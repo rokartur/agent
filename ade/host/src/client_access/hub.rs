@@ -83,6 +83,8 @@ struct Entry {
     follow: Follow,
     /// Also gets the records that change the list, of every session.
     milestones: bool,
+    /// The thread the client read last and has not left. Empty for none.
+    viewing: String,
     items: SyncSender<Item>,
     shared: Arc<Shared>,
 }
@@ -150,7 +152,7 @@ impl Hub {
         let (items, received) = sync_channel(QUEUE);
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let shared = Arc::new(Shared::default());
-        streams.push(Entry { id, client: client.to_string(), follow, milestones, items, shared: shared.clone() });
+        streams.push(Entry { id, client: client.to_string(), follow, milestones, viewing: String::new(), items, shared: shared.clone() });
         Some(Stream { items: received, id, shared, hub: self.clone() })
     }
 
@@ -167,6 +169,23 @@ impl Hub {
             }
             true
         });
+    }
+
+    /// `client` opened `session` on its screen, or left it. A page reads its open thread again on each new stream.
+    /// shortcut: two pages of one client count as the one that read last; have the page name itself if that matters.
+    pub fn view(&self, client: &str, session: &str, open: bool) {
+        for entry in self.streams.lock().unwrap().iter_mut().filter(|entry| entry.client == client) {
+            if open {
+                entry.viewing = session.to_string();
+            } else if entry.viewing == session {
+                entry.viewing.clear();
+            }
+        }
+    }
+
+    /// Whether a connected client has `session` on its screen, or asked for its records by name.
+    pub fn is_viewed(&self, session: &str) -> bool {
+        self.streams.lock().unwrap().iter().any(|entry| entry.viewing == session || matches!(&entry.follow, Follow::Sessions(named) if named.contains(session)))
     }
 
     /// Tells every stream that the session list changed.

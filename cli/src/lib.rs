@@ -756,6 +756,7 @@ fn run(options: Options) -> Result<(), String> {
         Some(Resume::Latest) => Session::resume(&sessions_dir, &Session::latest(&sessions_dir, &cwd)?)?,
         Some(Resume::Pick) | None => (Session::start(&sessions_dir, options.save, &cwd, &settings.model)?, Saved::default()),
     };
+    let journal = std::mem::take(&mut saved.journal);
     // Per-session choices never change settings.json. A copied, imported or old session must not grant
     // permission the current host did not grant. Explicit command-line choices always take precedence.
     let mut resume = tui::ResumeOptions::default();
@@ -938,7 +939,7 @@ fn run(options: Options) -> Result<(), String> {
     agent.interactive = true;
     agent.asks = true;
     // Its card is how `agent attach` finds this session, so a session server without one would be unreachable.
-    agent.inbox = Some(agent::peers::open(&home, &agent.follow_ups).map_err(|error| format!("Cannot list this session for agent attach: {error}"))?);
+    agent.inbox = Some(agent::peers::open(&home, &agent.follow_ups, &agent.stopping).map_err(|error| format!("Cannot list this session for agent attach: {error}"))?);
     agent.started_by = options.started_by;
     agent.delegated = options.delegated;
     if let Err(error) = handover::adopt(&mut agent, &settings) {
@@ -964,6 +965,7 @@ fn run(options: Options) -> Result<(), String> {
             plugin_updates,
             missing_cwd: options.missing_cwd,
             placed: options.placed,
+            journal,
         },
         model_lists,
         resume,

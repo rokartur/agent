@@ -20,6 +20,7 @@ fn a_page_published_with_no_terminal_attached_opens_in_the_next_one_that_attache
         plugin_updates: Vec::new(),
         missing_cwd: None,
         placed: None,
+        journal: String::new(),
     };
     let mut app = App::new(&agent, setup, mpsc::channel().0, mpsc::channel().0);
 
@@ -1180,6 +1181,7 @@ fn shown_marks_a_turn_that_ended_unseen_and_a_watched_background_task() {
         plugin_updates: Vec::new(),
         missing_cwd: None,
         placed: None,
+        journal: String::new(),
     };
     let mut app = App::new(&agent, setup, mpsc::channel().0, mpsc::channel().0);
 

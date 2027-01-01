@@ -372,6 +372,26 @@ fn a_request_that_clears_records_the_cut_in_its_usage_entry() {
 }
 
 #[test]
+fn a_session_with_something_that_no_file_has_is_known() {
+    let home = std::env::temp_dir().join(format!("agent-holds-state-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), false, &home, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    let nothing = agent.holds_state();
+    agent.worktree_session = Some(WorktreeSession { original_cwd: home.clone(), created: None });
+    let way_back = agent.holds_state();
+    agent.worktree_session = None;
+    agent.pages = Some(tools::page::Pages::start(std::net::Ipv4Addr::LOCALHOST.into(), None).unwrap());
+    let page = agent.holds_state();
+    agent.pages = None;
+    agent.late_results.push(json!({}));
+    let late_result = agent.holds_state();
+    std::fs::remove_dir_all(&home).unwrap();
+    assert_eq!([nothing, way_back, page, late_result], [false, true, true, true]);
+}
+
+#[test]
 fn idle_compaction_takes_a_large_session_an_hour_after_its_reply_and_never_a_resumed_one() {
     let home = std::env::temp_dir().join(format!("agent-idle-compact-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
@@ -1953,7 +1973,7 @@ fn a_managed_session_reports_its_answers_and_waits_to_its_orchestrator_and_start
     assert!(client.load_cached_catalog("openai-codex/gpt-5.5"));
     // The orchestrator's inbox poses as the parent process, which is alive: peers::list skips this one.
     let follow_ups = Arc::new(Mutex::new(Vec::new()));
-    let inbox = peers::open(&home, &follow_ups).unwrap();
+    let inbox = peers::open(&home, &follow_ups, &Arc::default()).unwrap();
     let parent = std::os::unix::process::parent_id();
     std::fs::rename(inbox.socket(), peers::dir(&home).join(format!("{parent}.sock"))).unwrap();
     std::fs::write(peers::dir(&home).join(format!("{parent}.json")), json!({"pid": parent, "session": "orch1"}).to_string()).unwrap();

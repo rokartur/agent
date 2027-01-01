@@ -1057,6 +1057,9 @@ fn call(gate: &Gate<'_>, client: &Client, name: &str, params: Value) -> Result<R
     } else {
         params
     };
+    if let ("session_records" | "mark_seen", Some(session)) = (method.name, params["id"].as_str()) {
+        context.hub.view(&client.id, session, method.name == "session_records");
+    }
     match method.name {
         "send_prompt" => send_prompt(context, client, params).map(Reply::Json),
         "prompt_status" => prompt_status(context, client, params).map(Reply::Json),

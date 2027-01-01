@@ -162,7 +162,10 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
             let naming = agent.naming();
             let interval = if naming { Duration::from_millis(100) } else { Duration::from_secs(60) };
             // The guard must not outlive the statement: a turn locks the inbox again between its requests.
+            let picked = inbox.lock().unwrap().picked.is_some();
+            agent.at_rest.store(!picked && !agent.holds_state(), Ordering::SeqCst);
             let next = inbox.lock().unwrap().next(interval);
+            agent.at_rest.store(false, Ordering::SeqCst);
             let command = match next {
                 Ok(command) => command,
                 Err(RecvTimeoutError::Timeout) if naming => continue,

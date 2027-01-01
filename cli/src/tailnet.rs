@@ -1406,7 +1406,7 @@ mod tests {
     fn a_message_a_stop_and_a_session_start_from_another_computer_name_their_sender_by_that_computer() {
         let home = std::env::temp_dir().join(format!("agent-tailnet-message-{}", std::process::id()));
         let follow_ups = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let inbox = peers::open(&home, &follow_ups).unwrap();
+        let inbox = peers::open(&home, &follow_ups, &std::sync::Arc::default()).unwrap();
         // peers::list skips this process, so the inbox poses as the parent process, which is alive.
         let parent = std::os::unix::process::parent_id();
         let dir = peers::dir(&home);

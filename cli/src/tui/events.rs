@@ -9,7 +9,15 @@ impl App {
         match msg {
             Msg::Attached(client) => self.add_client(client),
             Msg::StopSession(request) => {
-                if request.confirm(&self.session_id, |client| self.clients.is_empty() && self.stream.can_stop_alone(client)) {
+                let idle = request.idle;
+                // Before the queue is looked at, so that no message is taken after it.
+                self.stopping.store(true, Ordering::SeqCst);
+                let stops = request.confirm(&self.session_id, |client| {
+                    let alone = self.clients.is_empty() && self.stream.can_stop_alone(client);
+                    if alone && idle { self.sleep() } else { alone.then_some(Value::Null) }
+                });
+                self.stopping.store(stops, Ordering::SeqCst);
+                if stops {
                     self.abort.store(true, Ordering::Relaxed);
                     self.quit = true;
                     crate::process::hang_up_children();

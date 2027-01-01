@@ -130,6 +130,8 @@ struct Live {
     plugins: Mutex<Vec<event::PluginStatus>>,
     /// The connection to a session server whose history `join` saw to its end.
     joined: Mutex<std::sync::Weak<Agent>>,
+    /// What `stop_if_idle` gave. The next server of this thread takes it: what follows may not match these records.
+    journal: Mutex<Option<String>>,
 }
 
 impl Live {
@@ -155,6 +157,7 @@ impl Live {
             config_ready: std::sync::Condvar::new(),
             plugins: Mutex::new(Vec::new()),
             joined: Default::default(),
+            journal: Mutex::default(),
         }
     }
 }
@@ -3218,6 +3221,7 @@ async fn start_agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result
     if agents::attaches(&meta.command) {
         let (command, cwd, session) = (meta.command.clone(), meta.remote_cwd().unwrap_or(&meta.cwd).to_owned(), meta.agent_session.clone());
         let limit = live.state.lock().unwrap().max_mode.clone();
+        launch.journal = live.journal.lock().unwrap().take();
         return crate::shell::task::spawn_blocking(move || agents::attach::start_window(&command, &cwd, &session, events, &launch, &limit).map(Agent::Attach))
             .await
             .map_err(|error| error.to_string())?;
@@ -3260,7 +3264,6 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
     let mut new_reports = Vec::new();
     while let Ok(first) = received.recv_blocking() {
         let Some(live) = source.upgrade() else { return };
-        *live.last_active.lock().unwrap() = std::time::Instant::now();
         let mut records = Vec::new();
         let mut plugins = None;
         for event in std::iter::once(first).chain(std::iter::from_fn(|| received.try_recv().ok()).take(511)) {
@@ -3305,6 +3308,10 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
                     next += 1;
                 }
             }
+        }
+        // The status line of a plugin that shows an account's limit changes in every thread while one is used.
+        if !records.is_empty() || plugins.is_none() {
+            *live.last_active.lock().unwrap() = std::time::Instant::now();
         }
         if records.is_empty() && plugins.is_none() {
             continue;

@@ -122,6 +122,8 @@ pub struct Launch {
     /// Preserve the provider identity even when a profile replaces its executable.
     pub own_github_login: bool,
     pub fx: Option<FxSession>,
+    /// The journal a session server stopped with, whose history the window still shows.
+    pub journal: Option<String>,
     pub kiro: bool,
     pub kiro_fork: Option<(String, String)>,
 }

@@ -597,6 +597,7 @@ fn start_worker(app: &mut App, messages: Vec<Value>) -> Receiver<Msg> {
     app.plan = agent.plan.clone();
     app.memory_indexes = agent.memory_indexes.clone();
     app.permission_mode = agent.permission_mode.clone();
+    app.at_rest = agent.at_rest.clone();
     app.commands = commands;
     app.events = events.clone();
     app.stream.reset(&app.session_id, false, &agent.history.messages, app.cwd.clone(), agent.last_context_tokens);
@@ -608,7 +609,139 @@ fn start_worker(app: &mut App, messages: Vec<Value>) -> Receiver<Msg> {
         settled += usize::from(matches!(msg, Msg::ModelSettled { .. }));
         app.handle(msg);
     }
+    rested(app);
     inbox
+}
+
+fn rested(app: &App) {
+    while !app.at_rest.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_session_sleeps_only_when_a_stop_loses_nothing_and_a_resume_is_the_same() {
+    with_app("sleeps", |app| {
+        let inbox = start_worker(app, vec![]);
+        let path = app.sessions_dir.join(format!("{}.jsonl", app.session_id));
+        let used = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        std::fs::File::options().append(true).open(&path).unwrap().set_modified(used).unwrap();
+        let resume = app.sleep().unwrap();
+        // Elsewhere, as after the stop: here the worker has the session open.
+        let stopped = app.home.join("stopped");
+        std::fs::create_dir_all(&stopped).unwrap();
+        std::fs::copy(&path, stopped.join(path.file_name().unwrap())).unwrap();
+        let (_, saved) = Session::resume(&stopped, &app.session_id).unwrap();
+        assert_eq!(resume["journal"], saved.journal);
+        let config = saved.config.unwrap();
+        assert_eq!((config.mode, &config.model, &config.effort), (Mode::Ask, &app.settings.model, &app.settings.thinking));
+        assert_eq!(path.metadata().unwrap().modified().unwrap(), used, "agent -c still opens the session used last");
+
+        let call = |name: &str, input: Value, started: Option<Instant>| Item::Tool { id: "t".into(), name: name.into(), input, result: None, progress: None, started, calls: vec![] };
+        type Change = Box<dyn Fn(&mut App)>;
+        let blockers: Vec<(&str, Change, Change)> = vec![
+            ("a turn", Box::new(|app| app.working = Some(Instant::now())), Box::new(|app| app.working = None)),
+            ("a draft", Box::new(|app| app.editor.set("half a prompt")), Box::new(|app| app.editor.set(""))),
+            ("a pasted image", Box::new(|app| app.images.push(json!({}))), Box::new(|app| app.images.clear())),
+            ("a stashed draft", Box::new(|app| app.stashed_draft = Some(StashedDraft { text: "later".into(), pastes: vec![], images: vec![] })), Box::new(|app| app.stashed_draft = None)),
+            ("a queued prompt", Box::new(|app| app.queued_commands.push_back(("next".into(), vec![], None))), Box::new(|app| app.queued_commands.clear())),
+            (
+                "a message from a session",
+                Box::new(|app| app.follow_ups.lock().unwrap().push(crate::agent::FollowUp { source: "peer:x".into(), text: "hi".into() })),
+                Box::new(|app| app.follow_ups.lock().unwrap().clear()),
+            ),
+            ("a subagent", Box::new(|app| app.subagents.lock().unwrap().list.push(Arc::new(crate::agent::subagent::scan_run()))), Box::new(|app| app.subagents.lock().unwrap().list.clear())),
+            (
+                "a scheduled task",
+                Box::new(|app| drop(crate::tools::cron::create(&app.crons, &json!({"cron": "0 9 * * *", "prompt": "report"}), &app.follow_ups).unwrap())),
+                Box::new(|app| {
+                    let mut crons = app.crons.lock().unwrap();
+                    let id = crons.jobs()[0].id.clone();
+                    crons.cancel(&id).unwrap();
+                }),
+            ),
+            ("an open panel", Box::new(|app| app.panel = Some(Panel::Btw)), Box::new(|app| app.panel = None)),
+            ("an orchestrator", Box::new(|app| app.started_by = Some("orch1".into())), Box::new(|app| app.started_by = None)),
+            ("unloading turned off", Box::new(|app| app.settings.unload_idle_sessions_after_minutes = 0), Box::new(|app| app.settings.unload_idle_sessions_after_minutes = 30)),
+            ("a mode that a resume does not give", Box::new(|app| *app.permission_mode.lock().unwrap() = Mode::FullAccess), Box::new(|app| *app.permission_mode.lock().unwrap() = Mode::Ask)),
+            ("another speed", Box::new(|app| app.settings.speed = "fast".into()), Box::new(|app| app.settings.speed = "standard".into())),
+            ("trust for this run", Box::new(|app| app.trust_for_run = Some(app.cwd.clone())), Box::new(|app| app.trust_for_run = None)),
+            (
+                "an approval for the session",
+                Box::new(|app| app.grants.lock().unwrap().add_once(&crate::agent::permissions::request_for("Bash", &json!({"command": "npm publish"}), &[]).unwrap())),
+                Box::new(|app| *app.grants.lock().unwrap() = Grants::default()),
+            ),
+            ("a session on another computer", Box::new(move |app| app.push(call("StartSession", json!({"on": "studio"}), Some(Instant::now())))), Box::new(|app| drop(app.entries.pop()))),
+            ("an unsaved session", Box::new(|app| app.session_path = None), Box::new(|app| app.session_path = Some("saved".into()))),
+        ];
+        for (name, block, release) in blockers {
+            block(app);
+            assert!(app.sleep().is_none(), "{name}");
+            release(app);
+            assert!(app.sleep().is_some(), "after {name}");
+        }
+        app.commands.send(Command::Bash { command: "echo hi".into(), keep: true }).unwrap();
+        while !matches!(inbox.recv_timeout(Duration::from_secs(8)).unwrap(), Msg::Agent(Event::ToolEnd { .. })) {}
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(app.sleep().is_none(), "the next prompt takes the output of a ! command along");
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_window_stops_its_idle_session_and_is_refused_once_somebody_else_or_a_draft_is_there() {
+    use std::io::{BufRead, BufReader, Write};
+    with_app("stop-if-idle", |app| {
+        let _worker = start_worker(app, vec![]);
+        let (events, inbox) = mpsc::channel();
+        let socket = app.home.join("s.sock");
+        server::listen(&socket, events).unwrap();
+        let connect = |hello: Value| {
+            let mut stream = crate::local_socket::connect(&socket).unwrap();
+            writeln!(stream, "{hello}").unwrap();
+            BufReader::new(stream)
+        };
+        let line = |reader: &mut BufReader<crate::local_socket::Stream>| {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            serde_json::from_str::<Value>(&line).unwrap()
+        };
+        let wait = || inbox.recv_timeout(Duration::from_secs(5)).unwrap();
+        let hello = json!({"protocol": wire::PROTOCOL, "capabilities": ["events", "session_controls"]});
+        let mut window = connect(hello.clone());
+        app.handle(wait());
+        let greeting = line(&mut window);
+        let target = json!({"session": app.session_id, "pid": std::process::id()});
+        let ask = || connect(json!({"protocol": wire::PROTOCOL, "stop_if_idle": target, "client": greeting["client"], "generation": greeting["generation"]}));
+        let refused = |app: &mut App| {
+            let mut asked = ask();
+            app.handle(wait());
+            line(&mut asked)["error"].is_string() && !app.quit
+        };
+        app.editor.set("half a prompt");
+        assert!(refused(app));
+        app.editor.set("");
+
+        let other = connect(hello);
+        app.handle(wait());
+        assert!(refused(app));
+        other.get_ref().shutdown(std::net::Shutdown::Both).unwrap();
+        app.handle(wait());
+
+        let mut asked = ask();
+        // Not through `handle`: it would hang up the children of every test in this process.
+        let Msg::StopSession(request) = wait() else { panic!("no question") };
+        assert!(request.idle && request.confirm(&app.session_id, |client| app.stream.can_stop_alone(client).then(|| app.sleep())?));
+        let answer = line(&mut asked);
+        assert_eq!((&answer["stopped"], &answer["resume"]["seq"]), (&target, &json!(app.stream.last_seq())));
+
+        // The server that the next start brings up read the same journal.
+        app.stream.journal = answer["resume"]["journal"].as_str().unwrap().into();
+        let mut again = connect(json!({"protocol": wire::PROTOCOL, "capabilities": ["events"], "resume": answer["resume"]}));
+        app.handle(wait());
+        line(&mut again);
+        assert_eq!(line(&mut again)["replay"], false);
+    });
 }
 
 #[test]

@@ -720,6 +720,10 @@ impl Grants {
         self.once.remove(&request.grant);
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.always.is_empty() && self.once.is_empty()
+    }
+
     /// The "don't ask again" grant keys, sorted, for /permissions.
     pub fn list(&self) -> Vec<String> {
         let mut keys: Vec<String> = self.always.iter().cloned().collect();

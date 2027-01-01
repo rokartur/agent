@@ -256,6 +256,10 @@ pub struct Agent {
     result_blocks: Vec<Value>,
     /// What PostToolUse hooks said to the model and no tool result has carried yet.
     hook_context: Vec<String>,
+    /// The worker waits for a command and holds nothing that a stop would lose. The TUI reads it before a stop.
+    pub at_rest: Arc<AtomicBool>,
+    /// The process is about to end: its inbox takes no message that nobody would read.
+    pub stopping: Arc<AtomicBool>,
     /// Late results of async calls that finished while idle, sent ahead of the next prompt.
     late_results: Vec<Value>,
     /// Files the tool calls of the prompt in progress edited, for the edit hooks at its end.
@@ -558,6 +562,8 @@ pub struct Saved {
     pub accounts: HashMap<String, String>,
     pub extra_dirs: Vec<PathBuf>,
     pub config: Option<SessionConfig>,
+    /// The hash of the journal this was read from; empty for a new session and a copy.
+    pub journal: String,
     /// When the last reply came, in ms since the epoch: a resume within `cache_ttl` finds the prompt cache warm.
     pub last_reply_ms: Option<u64>,
 }
@@ -665,6 +671,8 @@ impl Agent {
             steering: Arc::new(Mutex::new(Vec::new())),
             result_blocks: Vec::new(),
             hook_context: Vec::new(),
+            at_rest: Arc::default(),
+            stopping: Arc::default(),
             late_results: Vec::new(),
             edited: Vec::new(),
             code_mode: settings.code_mode,
@@ -727,6 +735,11 @@ impl Agent {
             session,
             sessions_dir,
         }
+    }
+
+    /// Whether only this process has something that the session still needs.
+    pub fn holds_state(&self) -> bool {
+        self.worktree_session.is_some() || self.pages.is_some() || self.naming() || !self.shell_context.is_empty() || !self.late_results.is_empty() || !self.hook_context.is_empty()
     }
 
     /// Runs a `!cmd` the user typed, without asking; with `keep`, pi's "Ran `cmd`" block goes into the next prompt.
