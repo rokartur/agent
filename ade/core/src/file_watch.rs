@@ -144,6 +144,8 @@ mod tests {
             let (send, wakes) = mpsc::channel();
             let watch = FileWatch::start(repo, move |listed| {
                 let _ = send.send(listed);
+                // Longer than the 20 ms between the storm's writes: a wake always waits, so `recv_timeout` never times out.
+                std::thread::sleep(Duration::from_millis(100));
             });
             watch.ignore(crate::files::read(repo).unwrap().by_rule.iter().map(|name| repo.join(name)).collect());
             std::thread::sleep(Duration::from_millis(2300));
@@ -168,15 +170,15 @@ mod tests {
             std::fs::create_dir_all(repo.join(name).parent().unwrap()).unwrap();
             std::fs::write(repo.join(name), format!("{:?}", Instant::now())).unwrap();
         };
-        for name in ["target/debug/a.o", "out/kept", "out/deep/a.o", "logs/a.log"] {
+        for name in ["target/debug/a.o", "out/kept", "out/deep/a.o", "logs/a.log", "star/a.o"] {
             write(name);
         }
-        std::fs::write(repo.join(".gitignore"), "target/\nout/\n*.log\n").unwrap();
+        std::fs::write(repo.join(".gitignore"), "target/\nout/\n*.log\nstar/*\n!star/*.rs\n").unwrap();
         git(&repo, &["add", "--force", "out/kept", ".gitignore"]).unwrap();
         let (_watch, wakes) = watch(&repo);
 
-        // A file added by force stays listed, and `logs` holds only ignored files but no rule names it.
-        for name in ["README.md", "out/kept", "logs/new.txt", ".gitignore", "new/a", "target.txt"] {
+        // A file added by force stays listed. `logs` and `star` hold only ignored files, but a new one need not be.
+        for name in ["README.md", "out/kept", "logs/new.txt", "star/new.rs", ".gitignore", "new/a", "target.txt"] {
             write(name);
             assert_eq!(wakes.recv_timeout(SOON), Ok(true), "{name}");
             settle(&wakes);
