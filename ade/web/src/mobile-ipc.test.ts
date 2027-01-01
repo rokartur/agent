@@ -1,7 +1,7 @@
 // The paired device's IPC (MOB-01, MOB-02, MOB-04) and its privacy rules: a session whose server runs with
 // `--no-session` leaves nothing on the device, not in IndexedDB, the queue, a draft or a kept file. Fake data only.
-import { describe, expect, it } from "vitest";
-import { createMobileIpc, routeOf } from "./mobile-ipc";
+import { describe, expect, it, vi } from "vitest";
+import { createMobileIpc, FLUSH_RETRY_MS, routeOf } from "./mobile-ipc";
 import { createOffline, isOfflinePath } from "./mobile-offline";
 import { memoryStore } from "./mobile-store";
 import {
@@ -487,6 +487,52 @@ describe("the paired device's IPC", () => {
       }
     },
   );
+
+  it("retries newer typing when its save times out after a background clear, without a reconnect", async () => {
+    const { ipc, store } = await interruptedDraft();
+    await ipc.invoke("save_draft", edit("", "sent"));
+    const offline = createOffline(store);
+    const clearing = Promise.withResolvers<void>();
+    const cleared = Promise.withResolvers<void>();
+    const typing = Promise.withResolvers<void>();
+    const saved = Promise.withResolvers<void>();
+    const writes: unknown[] = [];
+    const next = fakeTransport({
+      ...answers,
+      save_draft: ({ draft }) => {
+        writes.push(draft);
+        if (writes.length === 1) {
+          clearing.resolve();
+          return cleared.promise;
+        }
+        if (writes.length === 2) {
+          typing.resolve();
+          return saved.promise;
+        }
+      },
+    });
+    const phone = createMobileIpc({ transport: next.transport, offline });
+    await phone.invoke("session_records", { id: PUBLIC });
+    vi.useFakeTimers();
+    try {
+      const flushing = phone.flush();
+      await clearing.promise;
+      const editing = phone.invoke("save_draft", edit("typing", ""));
+      await typing.promise;
+      cleared.resolve();
+      await flushing;
+      saved.reject(new TransportError("network", "The request timed out."));
+      await editing;
+      expect((await offline.draft(HOST, PUBLIC))?.text).toBe("typing");
+      await vi.advanceTimersByTimeAsync(FLUSH_RETRY_MS - 1);
+      expect(writes).toEqual(["", "typing"]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(writes).toEqual(["", "typing", "typing"]);
+      expect(await offline.draft(HOST, PUBLIC)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it.each(["not_found", "invalid", "unknown_method"])(
     "never retries a refused clear without its checks (%s)",
