@@ -132,10 +132,10 @@ fn read_log(path: &Path, old: Option<KeptLog>) -> io::Result<KeptLog> {
         if old.stamp == stamp {
             return Ok(old);
         }
-        if old.stamp.len < stamp.len {
+        // A replacement may have a valid record at exactly the old end.
+        if stamp.grew_from(&old.stamp) {
             let (records, end) = store::read_records(path, old.end, stamp.len)?;
-            // In a log that was cut or replaced meanwhile no record starts at the old end, so its checksum fails.
-            // A rewind takes back records from before it.
+            // A torn tail or a rewind needs a fresh summary.
             if end == stamp.len && !records.iter().any(|record| matches!(record.event, Event::Rewind { .. })) {
                 old.summary.add(&event::retire(records));
                 return Ok(KeptLog { stamp, end, summary: old.summary });
@@ -304,6 +304,18 @@ mod tests {
         assert_eq!(write("Two"), [(1, "Two".into())], "as long as before");
         assert_eq!(write("Three"), [(1, "Three".into())], "longer");
         assert_eq!(write("4"), [(1, "4".into())], "shorter");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_longer_replacement_is_not_an_append_even_at_a_record_boundary() {
+        let (_dir, store, path) = store_with("codex-acp");
+        let mut kept = Kept::new();
+        Log::open::<Record>(&path).unwrap().0.append(&records(vec![text("Old"), end()])).unwrap();
+        assert_eq!(read(&store, &mut kept), [(1, "Old".into())]);
+        std::fs::rename(&path, path.with_extension("old")).unwrap();
+        Log::open::<Record>(&path).unwrap().0.append(&records(vec![text("New"), end(), end()])).unwrap();
+        assert_eq!(read(&store, &mut kept), [(2, "New".into())]);
     }
 
     #[test]

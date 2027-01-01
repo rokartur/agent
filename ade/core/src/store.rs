@@ -2174,13 +2174,23 @@ impl Store {
 
 /// What tells that a file changed without reading it. Take it before the read, so a write that lands meanwhile shows
 /// the next time.
-/// shortcut: outside Unix a file replaced by one of the same size and time passes for the old one, until Rust can read its file index.
+/// Outside Unix the creation time is a hint only. The filesystem may reuse it or not report it.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Stamp {
     pub len: u64,
     modified: std::time::SystemTime,
     #[cfg(unix)]
-    inode: (u64, i64, i64),
+    file: (u64, u64),
+    #[cfg(not(unix))]
+    file: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    pub(crate) fn grew_from(&self, old: &Self) -> bool {
+        self.file == old.file && self.len > old.len
+    }
 }
 
 pub fn stamp(path: &Path) -> io::Result<Stamp> {
@@ -2191,7 +2201,11 @@ pub fn stamp(path: &Path) -> io::Result<Stamp> {
         len: meta.len(),
         modified: meta.modified()?,
         #[cfg(unix)]
-        inode: (meta.ino(), meta.ctime(), meta.ctime_nsec()),
+        file: (meta.dev(), meta.ino()),
+        #[cfg(not(unix))]
+        file: meta.created().ok(),
+        #[cfg(unix)]
+        changed: (meta.ctime(), meta.ctime_nsec()),
     })
 }
 
