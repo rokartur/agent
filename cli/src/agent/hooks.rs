@@ -1,7 +1,11 @@
 //! Lifecycle hooks compatible with Claude Code and Codex (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`,
 //! `Stop`, `SubagentStop`, `SessionStart`, `SessionEnd`, `PreCompact`, `Notification`).
 
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::os::fd::AsRawFd as AsPipe;
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle as AsPipe;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -100,40 +104,107 @@ enum OneResult {
     Block(String),
 }
 
+// A descendant can inherit stdin too. A blocking write of a large payload would leave
+// a thread behind even after we stopped reading the hook's output.
+fn input_pipe() -> io::Result<(io::PipeReader, io::PipeWriter)> {
+    let (reader, writer) = io::pipe()?;
+    #[cfg(unix)]
+    // SAFETY: this is the fresh write end of our pipe, with no other status flags to keep.
+    let ready = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) != -1 };
+    #[cfg(windows)]
+    let ready = {
+        use std::ptr::null;
+        unsafe extern "system" {
+            fn SetNamedPipeHandleState(pipe: std::os::windows::io::RawHandle, mode: *const u32, count: *const u32, timeout: *const u32) -> i32;
+        }
+        const PIPE_NOWAIT: u32 = 1;
+        // SAFETY: writer is open for writing, the mode is valid and both optional inputs are null.
+        unsafe { SetNamedPipeHandleState(writer.as_raw_handle(), &PIPE_NOWAIT, null(), null()) != 0 }
+    };
+    if ready { Ok((reader, writer)) } else { Err(io::Error::last_os_error()) }
+}
+
+// We own the only reader, so once bytes are ready no other read can take them.
+#[cfg(unix)]
+fn try_read(pipe: &mut (impl AsPipe + Read), buf: &mut [u8]) -> io::Result<usize> {
+    let mut fd = libc::pollfd { fd: pipe.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    // SAFETY: fd describes one open pipe for the duration of poll.
+    match unsafe { libc::poll(&mut fd, 1, 0) } {
+        -1 => Err(io::Error::last_os_error()),
+        0 => Err(io::ErrorKind::WouldBlock.into()),
+        _ => pipe.read(buf),
+    }
+}
+
+#[cfg(windows)]
+fn try_read(pipe: &mut (impl AsPipe + Read), buf: &mut [u8]) -> io::Result<usize> {
+    use std::os::windows::io::RawHandle;
+    use std::ptr::null_mut;
+    unsafe extern "system" {
+        fn PeekNamedPipe(pipe: RawHandle, buffer: *mut std::ffi::c_void, size: u32, read: *mut u32, available: *mut u32, left: *mut u32) -> i32;
+    }
+    let mut available = 0;
+    // SAFETY: the pipe stays open, available is writable and the other outputs are optional.
+    if unsafe { PeekNamedPipe(pipe.as_raw_handle(), null_mut(), 0, null_mut(), &mut available, null_mut()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if available == 0 { Err(io::ErrorKind::WouldBlock.into()) } else { pipe.read(buf) }
+}
+
+fn drain(pipe: &mut Option<impl AsPipe + Read>, output: &mut Vec<u8>) {
+    let Some(reader) = pipe else { return };
+    let mut buf = [0; 4096];
+    while output.len() < MAX_OUTPUT_BYTES {
+        let size = buf.len().min(MAX_OUTPUT_BYTES - output.len());
+        match try_read(reader, &mut buf[..size]) {
+            Ok(0) => break,
+            Ok(n) => output.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    *pipe = None;
+}
+
 fn run_one(entry: &HookEntry, payload: &Value, cwd: &Path) -> OneResult {
     let Ok(mut cmd) = crate::process::Shell::active().command(&entry.command, true) else {
         return OneResult::Pass { additional_context: None, allow: false };
     };
+    let (reader, writer) = match input_pipe() {
+        Ok(pipe) => pipe,
+        Err(e) => return OneResult::Block(format!("Cannot open stdin for {} hook: {e}", entry.event)),
+    };
     // The session may work in a subfolder: a hook finds its scripts from the project's root, as in Claude Code.
     let project = super::prompt::project_root(cwd);
-    let Ok(mut child) = cmd.current_dir(cwd).env("AGENT_PROJECT_DIR", &project).env("CLAUDE_PROJECT_DIR", &project).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else {
+    let Ok(mut child) = cmd.current_dir(cwd).env("AGENT_PROJECT_DIR", &project).env("CLAUDE_PROJECT_DIR", &project).stdin(reader).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else {
         return OneResult::Pass { additional_context: None, allow: false };
     };
+    drop(cmd); // Close our copy of the input reader.
     #[cfg(windows)]
     let job = crate::process::CommandJob::attach(&child);
-    if let Some(mut stdin) = child.stdin.take() {
-        let body = payload.to_string();
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(body.as_bytes());
-        });
-    }
-    let mut stdout_pipe = child.stdout.take().expect("stdout piped");
-    let mut stderr_pipe = child.stderr.take().expect("stderr piped");
-    let out_thread = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout_pipe.by_ref().take(MAX_OUTPUT_BYTES as u64).read_to_end(&mut buf);
-        buf
-    });
-    let err_thread = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr_pipe.by_ref().take(MAX_OUTPUT_BYTES as u64).read_to_end(&mut buf);
-        buf
-    });
     let deadline = Instant::now() + Duration::from_secs(entry.timeout_secs.max(1));
+    let mut stdin = Some(writer);
+    let body = payload.to_string();
+    let mut input = body.as_bytes();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() >= deadline => {
+        if let Some(writer) = &mut stdin {
+            match writer.write(input) {
+                Ok(n) if n < input.len() => input = &input[n..],
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => {}
+                _ => stdin = None, // EOF for the hook as soon as the payload is complete.
+            }
+        }
+        // A background job can keep the pipes open after the shell exits. Finish sending
+        // the payload and read any buffered decision, all within the original deadline.
+        let status = child.try_wait();
+        drain(&mut child.stdout, &mut stdout);
+        drain(&mut child.stderr, &mut stderr);
+        let left = deadline.saturating_duration_since(Instant::now());
+        match status {
+            Ok(Some(status)) if left.is_zero() || (stdin.is_none() && child.stdout.is_none() && child.stderr.is_none()) => break Some(status),
+            Ok(None) if left.is_zero() => {
                 #[cfg(windows)]
                 if let Some(ref j) = job {
                     j.terminate();
@@ -142,12 +213,16 @@ fn run_one(entry: &HookEntry, payload: &Value, cwd: &Path) -> OneResult {
                 let _ = child.wait();
                 break None;
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(15)),
+            Ok(_) => {
+                // A large tool response may need many writes before the hook can start.
+                let poll = Duration::from_millis(if stdin.is_some() { 1 } else { 15 });
+                std::thread::sleep(left.min(poll));
+            }
             Err(_) => break None,
         }
     };
-    let stdout = String::from_utf8_lossy(&out_thread.join().unwrap_or_default()).replace("\r\n", "\n");
-    let stderr = String::from_utf8_lossy(&err_thread.join().unwrap_or_default()).replace("\r\n", "\n");
+    let stdout = String::from_utf8_lossy(&stdout).replace("\r\n", "\n");
+    let stderr = String::from_utf8_lossy(&stderr).replace("\r\n", "\n");
     let Some(status) = status else {
         return OneResult::Block(format!("Hook `{}` timed out after {}s.", entry.command, entry.timeout_secs));
     };
@@ -233,6 +308,28 @@ fn read_json(path: &Path) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_background_writer_cannot_hold_a_hook_open_past_its_timeout() {
+        // Waiting for EOF would let the late line spoil the JSON and allow the call.
+        let command = r#"(sleep 3; echo late) & echo '{"decision":"block","reason":"denied"}'"#;
+        let hooks = json!({"PreToolUse":[{"hooks":[{"command":command,"timeout":1}]}]});
+        let cwd = std::env::temp_dir();
+        let cfg = HookConfig::load(Path::new("/nonexistent"), &cwd, false, &hooks);
+        assert_eq!(cfg.run("PreToolUse", Some("Bash"), &json!({}), &cwd).blocked.as_deref(), Some("denied"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_foreground_hook_receives_the_end_of_a_payload_larger_than_a_pipe() {
+        let command = "grep -q payload-end || exit 1; echo denied >&2; exit 2";
+        let hooks = json!({"PreToolUse":[{"hooks":[{"command":command,"timeout":5}]}]});
+        let cwd = std::env::temp_dir();
+        let cfg = HookConfig::load(Path::new("/nonexistent"), &cwd, false, &hooks);
+        let payload = json!({"input": format!("{}payload-end", "x".repeat(256 * 1024))});
+        assert_eq!(cfg.run("PreToolUse", Some("Bash"), &payload, &cwd).blocked.as_deref(), Some("denied"));
+    }
 
     #[test]
     #[cfg(unix)]
