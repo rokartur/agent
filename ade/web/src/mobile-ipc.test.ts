@@ -348,6 +348,178 @@ describe("the paired device's IPC", () => {
     }
   });
 
+  const edit = (draft: string, previous: string) => ({
+    id: PUBLIC,
+    draft,
+    previous,
+    attachments: [],
+    previousAttachments: [],
+    fresh: { previous: false, value: false },
+  });
+
+  /** The computer may have taken the first edit, but this device never heard its answer. */
+  async function interruptedDraft(first: Record<string, unknown> = {}) {
+    const phone = setup({
+      ...answers,
+      save_draft: () => {
+        phone.disconnect();
+        throw new TransportError("network", "The connection dropped.");
+      },
+    });
+    await phone.ipc.invoke("session_records", { id: PUBLIC });
+    await phone.ipc.invoke("save_draft", { ...edit("sent", ""), ...first });
+    return phone;
+  }
+
+  it("clears exactly the text whose save lost its answer, even across a restart", async () => {
+    const { ipc, offline, store } = await interruptedDraft();
+    await ipc.invoke("send_prompt", { id: PUBLIC, text: "sent" });
+    const [queued] = await offline.queued(HOST);
+    await ipc.invoke("save_draft", edit("", "sent"));
+    const next = fakeTransport(answers);
+    await createMobileIpc({ transport: next.transport, offline: createOffline(store) }).flush();
+    expect(next.calls).toEqual([
+      { method: "send_prompt", args: { id: PUBLIC, text: "sent", attachments: [], key: queued.id } },
+      { method: "save_draft", args: edit("", "sent") },
+    ]);
+    expect(await offline.draft(HOST, PUBLIC)).toBeUndefined();
+    expect(await offline.queued(HOST)).toEqual([]);
+  });
+
+  it.each([
+    { change: "the text", text: "from another phone", paths: [], fresh: false },
+    { change: "the attachments", text: "sent", paths: ["/attachment"], fresh: false },
+    { change: "the /clear flag", text: "sent", paths: [], fresh: true },
+  ])("keeps a conflict when the computer changed $change after the lost answer", async ({ text, paths, fresh }) => {
+    const { ipc, offline } = await interruptedDraft();
+    await ipc.invoke("save_draft", edit("", "sent"));
+    const next = fakeTransport({
+      save_draft: (args) => {
+        if (
+          args.previous !== text ||
+          JSON.stringify(args.previousAttachments) !== JSON.stringify(paths) ||
+          (args.fresh as { previous?: boolean })?.previous !== fresh
+        )
+          throw new TransportError("conflict", "The draft changed in another window.", 409);
+      },
+    });
+    await createMobileIpc({ transport: next.transport, offline }).flush();
+    expect(next.calls).toEqual([{ method: "save_draft", args: edit("", "sent") }]);
+    const kept = await offline.draft(HOST, PUBLIC);
+    expect(kept).toMatchObject({ text: "", conflict: "The draft changed in another window." });
+    expect(kept?.interrupted).toBeUndefined();
+  });
+
+  it("never treats text written entirely offline as a save the computer may have taken", async () => {
+    const { ipc, calls, ...phone } = setup(answers);
+    await ipc.invoke("session_records", { id: PUBLIC });
+    phone.disconnect();
+    await ipc.invoke("save_draft", edit("sent", ""));
+    await ipc.invoke("save_draft", edit("", "sent"));
+    phone.reconnect();
+    await ipc.flush();
+    expect(calls.filter(({ method }) => method === "save_draft")).toMatchObject([
+      { args: { previous: "", draft: "" } },
+    ]);
+  });
+
+  it("keeps the original base for a new edit typed after an interrupted save and a clear", async () => {
+    const { ipc, offline } = await interruptedDraft();
+    await ipc.invoke("save_draft", edit("", "sent"));
+    await ipc.invoke("save_draft", edit("new text", ""));
+    const next = fakeTransport(answers);
+    await createMobileIpc({ transport: next.transport, offline }).flush();
+    expect(next.calls).toMatchObject([{ method: "save_draft", args: { previous: "", draft: "new text" } }]);
+  });
+
+  it.each([
+    { change: "a nonempty base", first: { previous: "before" }, clear: {}, expected: "before" },
+    { change: "an attachment", first: { attachments: ["/a"] }, clear: { previousAttachments: ["/a"] }, expected: "" },
+    {
+      change: "/clear",
+      first: { fresh: { previous: false, value: true } },
+      clear: { fresh: { previous: true, value: false } },
+      expected: "",
+    },
+    { change: "a different edit", first: {}, clear: { previous: "not sent" }, expected: "" },
+  ])("keeps the original check for $change", async ({ first, clear, expected }) => {
+    const { ipc, offline } = await interruptedDraft(first);
+    await ipc.invoke("save_draft", { ...edit("", "sent"), ...clear });
+    const next = fakeTransport(answers);
+    await createMobileIpc({ transport: next.transport, offline }).flush();
+    expect(next.calls).toMatchObject([{ method: "save_draft", args: { previous: expected, draft: "" } }]);
+  });
+
+  it.each(["saved", "conflict", "private"])(
+    "respects a later edit or removal when a clear finishes late (%s)",
+    async (outcome) => {
+      const { ipc, store, offline } = await interruptedDraft();
+      await ipc.invoke("save_draft", edit("", "sent"));
+      const clear = await offline.draft(HOST, PUBLIC);
+      // Even in the same clock tick the answer belongs to the clear, not the next edit.
+      const restarted = createOffline(store, () => clear!.at);
+      const started = Promise.withResolvers<void>();
+      const answer = Promise.withResolvers<void>();
+      const next = fakeTransport({
+        ...answers,
+        save_draft: () => {
+          started.resolve();
+          return answer.promise;
+        },
+      });
+      const phone = createMobileIpc({ transport: next.transport, offline: restarted });
+      await phone.invoke("session_records", { id: PUBLIC });
+      const flushing = phone.flush();
+      await started.promise;
+      next.disconnect();
+      if (outcome === "private") {
+        next.emit("updates", [{ session: PUBLIC, record: { event: { type: "started", private: true } } }] as never);
+        await settle();
+      } else await phone.invoke("save_draft", edit("typing again", ""));
+      if (outcome === "saved") answer.resolve();
+      else answer.reject(new TransportError("conflict", "The draft changed.", 409));
+      await flushing;
+      const kept = await restarted.draft(HOST, PUBLIC);
+      if (outcome === "private") expect(kept).toBeUndefined();
+      else {
+        expect(kept?.text).toBe("typing again");
+        expect(!!kept?.conflict).toBe(outcome === "conflict");
+      }
+    },
+  );
+
+  it.each(["not_found", "invalid", "unknown_method"])(
+    "never retries a refused clear without its checks (%s)",
+    async (code) => {
+      const { ipc, offline } = await interruptedDraft();
+      await ipc.invoke("save_draft", edit("", "sent"));
+      const next = fakeTransport({
+        save_draft: () => {
+          throw new TransportError(code, "Refused.", code === "invalid" ? 400 : 404);
+        },
+      });
+      const phone = createMobileIpc({ transport: next.transport, offline });
+      await phone.flush();
+      await phone.flush();
+      expect(next.calls).toEqual([{ method: "save_draft", args: edit("", "sent") }]);
+      const kept = await offline.draft(HOST, PUBLIC);
+      if (code === "not_found") expect(kept).toBeUndefined();
+      else expect(kept?.conflict).toBe("Refused.");
+    },
+  );
+
+  it("keeps no interrupted draft for a private or unknown session", async () => {
+    const phone = setup({
+      ...answers,
+      save_draft: () => {
+        throw new TransportError("network", "The connection dropped.");
+      },
+    });
+    await phone.ipc.invoke("session_records", { id: PRIVATE });
+    for (const id of [PRIVATE, "unknown"]) await phone.ipc.invoke("save_draft", { ...edit("never keep", ""), id });
+    expect(await kept(phone.store)).toBe("");
+  });
+
   it("sends offline messages in order with their own keys once the computer is back", async () => {
     const { ipc, offline, calls, ...fake } = setup({ ...answers, send_prompt: () => "sent" });
     await ipc.invoke("session_records", { id: PUBLIC });

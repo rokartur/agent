@@ -579,16 +579,21 @@ export function createMobileIpc(options: MobileIpcOptions) {
   async function flushDraft(draft: LocalDraft, force = false) {
     const paths = await remotePaths(draft.paths, draft.session);
     const previousPaths = draft.previousPaths.filter((path) => !isOfflinePath(path));
+    const check = {
+      previous: draft.interrupted?.previous ?? draft.previous,
+      previousAttachments: previousPaths,
+      ...(draft.interrupted && { fresh: { previous: false, value: false } }),
+    };
     try {
       await transport.call("save_draft", {
         id: draft.session,
         draft: draft.text,
         attachments: paths,
-        ...(force ? {} : { previous: draft.previous, previousAttachments: previousPaths }),
+        ...(force ? {} : check),
       });
     } catch (error) {
       if (error instanceof TransportError && !error.network && !force && /changed/i.test(error.message)) {
-        await offline.keepDraft({ ...draft, conflict: error.message });
+        await offline.markDraftConflict(draft, error.message);
         return false;
       }
       if (error instanceof TransportError && error.code === "not_found") {
@@ -623,20 +628,18 @@ export function createMobileIpc(options: MobileIpcOptions) {
       }
       return null;
     }
+    const fresh = args.fresh as { previous: boolean; value: boolean } | undefined;
+    const plainText =
+      fresh?.previous === false && fresh.value === false && !local.paths.length && !local.previousPaths.length;
     if (!online()) {
-      await offline.keepDraft(local);
+      await offline.keepDraft(local, plainText);
       return null;
     }
     const pending = await offline.draft(local.host, local.session);
     try {
       if (pending) {
-        if (pending.conflict) {
-          await offline.keepDraft(local);
-          return null;
-        }
-        // The computer still has what it had before this device lost the connection: send that history first.
-        const kept = await offline.keepDraft(local);
-        await flushDraft(kept);
+        const kept = await offline.keepDraft(local, plainText);
+        if (!kept.conflict) await flushDraft(kept);
         return null;
       }
       const paths = await remotePaths(local.paths, local.session);
@@ -649,7 +652,12 @@ export function createMobileIpc(options: MobileIpcOptions) {
       return null;
     } catch (error) {
       if (!isNetworkError(error)) throw error;
-      await offline.keepDraft(local);
+      // A pending edit was already kept before trying it. Only a save actually sent from empty can be
+      // the previous text of a later clear. An edit made entirely offline never counts.
+      if (!pending && mayKeep(local.session)) {
+        const interrupted = plainText && args.previous === "" && local.text ? { previous: "" } : undefined;
+        await offline.keepDraft({ ...local, interrupted });
+      }
       return null;
     }
   }
@@ -1122,7 +1130,7 @@ export function createMobileIpc(options: MobileIpcOptions) {
         await flushDraft(draft);
       } catch (error) {
         if (isNetworkError(error)) return retryFlush();
-        await offline.keepDraft({ ...draft, conflict: String(error) });
+        await offline.markDraftConflict(draft, String(error));
       }
     }
   }

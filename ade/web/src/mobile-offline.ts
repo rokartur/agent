@@ -27,6 +27,8 @@ export type LocalDraft = {
   paths: string[];
   previous: string;
   previousPaths: string[];
+  /** A plain save from empty lost its answer, or this edit clears exactly that save. */
+  interrupted?: { previous: string };
   at: number;
   /** Why the computer refused it: its draft changed meanwhile. Both stay until the user picks one. */
   conflict?: string;
@@ -104,6 +106,15 @@ export function createOffline(store: MobileStore, now: () => number = Date.now) 
   const recordsKey = (host: string, session: string) => `records/${host}/${session}`;
   const uploadedKey = (host: string, path: string) => `uploaded/${host}/${path}`;
   const uploadingKey = (host: string, path: string) => `uploading/${host}/${path}`;
+
+  async function writeDraft(draft: Omit<LocalDraft, "at">, old: LocalDraft | undefined) {
+    // A clear and a new edit can fall in the same millisecond. Only the matching reply may drop this edit.
+    const next = { ...draft, at: Math.max(now(), (old?.at ?? -1) + 1) };
+    if (next.conflict) delete next.interrupted;
+    await store.set(draftKey(next.host, next.session), next);
+    changed();
+    return next;
+  }
 
   return {
     store,
@@ -198,20 +209,26 @@ export function createOffline(store: MobileStore, now: () => number = Date.now) 
       return (await store.get<LocalDraft>(draftKey(host, session)))?.value;
     },
     /** Keeps a draft written offline; the first one keeps what the computer had confirmed before, and a conflict. */
-    async keepDraft(draft: Omit<LocalDraft, "at">) {
+    async keepDraft(draft: Omit<LocalDraft, "at">, plainText = false) {
       const old = await this.draft(draft.host, draft.session);
-      const next: LocalDraft = {
+      const next = {
         ...draft,
         previous: old ? old.previous : draft.previous,
         previousPaths: old ? old.previousPaths : draft.previousPaths,
-        at: now(),
       };
+      // The computer accepts an already empty draft as-is. Otherwise only the exact save that may have
+      // landed can be cleared. A later edit still has the original confirmed base.
+      if (plainText && !draft.text && old?.interrupted && old.text && draft.previous === old.text)
+        next.interrupted = { previous: old.text };
       const conflict = draft.conflict ?? old?.conflict;
       if (conflict) next.conflict = conflict;
       else delete next.conflict;
-      await store.set(draftKey(draft.host, draft.session), next);
-      changed();
-      return next;
+      return writeDraft(next, old);
+    },
+    /** A late refusal must not restore a discarded draft or put a clear over text typed meanwhile. */
+    async markDraftConflict({ host, session }: LocalDraft, conflict: string) {
+      const latest = await this.draft(host, session);
+      if (latest) await writeDraft({ ...latest, conflict }, latest);
     },
     async dropDraft(host: string, session: string) {
       await store.delete(draftKey(host, session));
