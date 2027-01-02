@@ -860,7 +860,7 @@ fn a_title_ready_during_a_turn_shows_before_the_turn_ends() {
         Some(sender),
     );
     let server = start(&home, &api, &["--full-access"]);
-    let (mut owner, first) = Window::managed(&server.socket, None);
+    let (mut owner, first) = Window::extended(&server.socket, "memory_documents");
     let file = home.dir.join(format!(".agents/sessions/{}.jsonl", first[1]["session"].as_str().unwrap()));
     owner.send(&json!({"id":8,"prompt":[text("Start.")] }));
     let mut naming = titles.recv_timeout(WAIT).unwrap();
