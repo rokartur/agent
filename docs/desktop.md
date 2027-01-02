@@ -69,7 +69,7 @@ In a session of `agent`, these work too:
 | Ctrl+B during a turn | The running command or subagent goes on in the background. |
 | Ctrl+X Ctrl+S during a turn, on macOS also Ctrl+Enter | The draft and every waiting message reach the model at once. A message with files, or a waiting command, ends the turn first. An older Agent CLI on another computer reads them after its current step. |
 
-On Windows and Linux the window's own shortcuts come first: Ctrl+P opens a file and Ctrl+N starts a session. To use them in the message field, remove those shortcuts in **Settings → Keyboard shortcuts**. Ctrl+B belongs to the field during a turn and toggles the sidebar otherwise.
+On Windows and Linux the window's own shortcuts come first: Ctrl+P opens a file and Ctrl+N starts a thread. To use them in the message field, remove those shortcuts in **Settings → Keyboard shortcuts**. Ctrl+B belongs to the field during a turn and toggles the sidebar otherwise.
 
 A paste of more than 3 lines shows as one tag, `[Pasted text #1 +12 lines]`, and the message carries the whole text. With the caret at the tag, a box over the field shows the first lines. Paste the same text again or double-click the tag to put it all in the field. A key that deletes a word takes the whole tag, and Copy and Cut give the text it stands for. **Paste as Text** never makes a tag.
 
@@ -101,9 +101,21 @@ These commands of `agent` open a panel in a session's message field:
 
 A pasted picture shows a thumbnail above the message. Choose it to see the whole picture, and press Escape to close it.
 
+## Update the CLIs of your agents
+
+Open **Settings → Providers → Provider maintenance**. The list shows the CLI of every agent you have turned on: its version, what installed it, and when Agent last asked for a newer one. **Check for CLI updates** asks again, and **Update now** or **Update all** installs what it found.
+
+Agent updates a CLI with what installed it: npm, bun, pnpm, Yarn, Volta, Homebrew, winget (for your user only), or the own updater of Claude Code, Codex, OpenCode, GitHub Copilot, Pi, fx and Muse Code. For a CLI from mise, Scoop, Chocolatey, MacPorts, Nix, uv, your Linux distribution or another place, the list names the command to run yourself, where there is one.
+
+**Automatically update provider CLIs** installs a new version a day after its release, only while no agent works. Use the switch beside an agent to leave it out. An update that fails is tried once more a day later.
+
+The computer does not sleep during an update. Afterwards Agent starts the new version to check it. If that fails, the version from before keeps working: npm, bun, pnpm, Yarn and Volta put it back, and the list says which version runs. On Windows, Agent does not touch a CLI whose program is in use.
+
+To update the agents of a linked computer, pick it under **Computer**. That computer keeps its own choice, also of automatic updates, and runs the update itself. It needs the right to change its settings (see [Change settings on linked computers](#change-settings-on-linked-computers)), and a link with full access to install anything.
+
 ## Update everything at once
 
-Open **Settings → About** and choose **Update everything…**. The update button in the sidebar offers it too: when an app update waits, and when a check of the last day found an update for another computer or a provider CLI. Agent asks each part whether it has a newer version: the app, the Agent CLI, your provider CLIs, and Agent on the computers in **Settings → Environments** that you can reach. A computer that is only found on your tailnet is asked once you add it or its listener answers. The list shows what would change on each computer, and what it leaves out and why. It also says what else happens: npm packages of provider CLIs may run installation scripts, and updating the Agent CLI restarts its listener. Nothing changes until you choose **Update**.
+Open **Settings → About** and choose **Update everything…**. The update button in the sidebar offers it too: when an app update waits, and when a check of the last day found an update for another computer or a provider CLI. Agent asks each part whether it has a newer version: the app, the Agent CLI, your provider CLIs, and Agent on the computers in **Settings → Environments** that you can reach. A computer that is only found on your tailnet is asked once you add it or its listener answers. The list shows what would change on each computer, and what it leaves out and why. It also says what else happens: the installers of provider CLIs may run scripts, and updating the Agent CLI restarts its listener. Nothing changes until you choose **Update**.
 
 Computers update side by side. If one fails, the others go on, and **Try again** repeats only what failed. You can hide the window while it runs; it comes back if SSH asks for a password and when everything has ended. The app restarts last, after a five-second countdown. Choose **Later** to keep working and restart from the update button in the sidebar. Provider CLIs on other computers are not updated from here.
 
@@ -121,19 +133,23 @@ Agent 0.1.138 and earlier cannot update to the new app by itself. Install it by 
 
 The Linux packages do not update themselves: download the new one. For a Linux app that does, unpack `ADE-linux-x86_64.tar.gz` where you keep apps and start `ade-tauri` in the `ADE` folder. It needs WebKitGTK 4.1 installed too.
 
-Your data stays in `~/.agents/app`, and the new app opens it from there: sessions with their history and drafts, settings, keyboard shortcuts, light or dark mode, and the window layout. Terminal tabs do not reopen. A theme you imported in the old app has to be imported again.
+Your data stays in `~/.agents/app`, and the new app opens it from there: threads with their history and drafts, settings, keyboard shortcuts, light or dark mode, and the window layout. Terminal tabs do not reopen. A theme you imported in the old app has to be imported again.
 
-To go back, quit the new app and start the old one. It opens the same sessions, also the ones you made in the new app, and the same settings. The window layout goes back to the default, and the thread details card shows again if you had hidden it. Do not run both at once.
+To go back, quit the new app and start the old one. It opens the same threads, also the ones you made in the new app, and the same settings. The window layout goes back to the default, and the thread details card shows again if you had hidden it. Do not run both at once.
 
 ## Schedule a task
 
 Open **Settings → Scheduled tasks** and choose **New task**. A one-time task uses the local date and time. Recurring schedules follow the clock on the computer running Agent. If Agent is closed when a task is due, it runs once when Agent next opens, even if several intervals passed.
 
+**Runs on** picks this computer or a saved environment. The button beside the model picks the reasoning level of each new thread.
+
 **Upcoming runs** lists the next ten runs of the coming seven days. **Postpone…** moves the next run of a task once, and **Skip next** leaves it out. The schedule itself stays.
 
 A webhook task runs when a program sends a POST request to its address. Turn on **Receive webhooks on this computer** to start the listener on 127.0.0.1. Keep the address private. **Rotate** invalidates the old address. **Deliveries** shows which requests were accepted, filtered or rejected.
 
-An administrator can set `"webhookTasks": false` in the managed `policy.json` and restart Agent. This prevents the listener from starting and blocks pending webhook runs. Other scheduled tasks keep their schedules. Removing the restriction restores the device preference on the next launch.
+An administrator can set `"webhookTasks": false` in the managed `policy.json` and restart Agent. This prevents the listener from starting, blocks pending webhook runs and keeps agents from making webhook tasks. Other scheduled tasks keep their schedules. Removing the restriction restores the device preference on the next launch.
+
+An agent can schedule too: ask it to "run this every day at 9". It makes the task with `agent_schedule_task`, tells you the next run, and can list, change, pause, run or delete tasks with `agent_list_scheduled_tasks`, `agent_run_scheduled_task_now` and `agent_delete_scheduled_task`. The task shows in Settings like your own. Its runs never get more permissions than the thread that made it, and below full access an agent cannot change a task you made.
 
 ## Write a workflow
 
@@ -183,7 +199,7 @@ Agents know this API from the built-in skill `durable-workflows`. Turn it off un
 
 ## Work with issues
 
-Choose **Show issues** in the command palette to see the issues of the session's repository on GitHub, GitLab or Forgejo, or the work items of its Azure DevOps project. Agent signs in through each host's own tool: `gh`, `glab`, `gt`, or `az` with its `azure-devops` extension. Bitbucket Cloud issues are not supported.
+Choose **Show issues** in the command palette to see the issues of the thread's repository on GitHub, GitLab or Forgejo, or the work items of its Azure DevOps project. Agent signs in through each host's own tool: `gh`, `glab`, `gt`, or `az` with its `azure-devops` extension. Bitbucket Cloud issues are not supported, and Bitbucket Data Center has none.
 
 Narrow the list by state, author, assignee, label or text, then name the filters and choose **Save view** to return to them. Paste an issue's URL into the filter to open it.
 
@@ -191,21 +207,29 @@ Narrow the list by state, author, assignee, label or text, then name the filters
 
 ## Let an agent work with issues
 
-An agent in a trusted session on this computer gets tools for the same hosts:
+An agent in a trusted thread on this computer gets tools for the same hosts:
 
-- `list_issues` and `read_issue` read issues of the session's repository.
+- `list_issues` and `read_issue` read issues of the thread's repository.
 - `create_issue`, `comment_on_issue` and `set_issue_state` write to the host as you.
-- `link_issue` links an issue to the session by its URL or number. `list_thread_issues` shows the links and who added them. `unlink_issue` removes a link and leaves the issue as it is.
+- `link_issue` links an issue to the thread by its URL or number. `list_thread_issues` shows the links and who added them. `unlink_issue` removes a link and leaves the issue as it is.
 
-The tools are limited to the current session and project. They are unavailable in private, remote and child sessions.
+The tools are limited to the current thread and project. They are unavailable in private, remote and child threads.
 
 ## Let an agent work with other threads
 
-An agent in a trusted session on this computer can also list, read, search, start, message, stop and file your other threads, manage their queued messages, and add or change projects. It never starts or acts on a thread in a looser permission mode than its own, only reads in plan mode, and changes projects only with full access. Private threads stay hidden. Bots and sessions started through a link do not get these tools.
+An agent in a trusted thread on this computer can also list, read, search, start, message, stop and file your other threads, manage their queued messages, and add or change projects. It never starts or acts on a thread in a looser permission mode than its own, only reads in plan mode, and changes projects only with full access. Private threads stay hidden. Bots and threads started through a link do not get these tools.
+
+A thread another agent started links to it in the header. The name above a message from another thread opens that thread, and messages that wait for a running turn are listed over the message field in the same way. A deleted thread is only named.
+
+To put a thread under another project, choose **Move to project…** in its menu in the sidebar, or the command of the same name in the palette, and search for the project. The whole conversation moves with it. Files stay where they are. Stop a working thread first. A side chat and a thread that runs on another computer cannot move.
+
+In a Codex thread with OpenAI's **Sound** plugin enabled, type `$sound` and what you want to hear. Agent saves the WAV with the conversation, where it plays also after a restart.
 
 ## Add files and format them
 
 Drag files or folders from Finder or Explorer onto the **Files** tree. They are copied into the folder under the pointer, or into the project's folder when you drop them on empty space. A folder opens when you hold a drag over it. A file that is already there is never replaced: the tree names what it left out. Links are not copied.
+
+Right-click a file in the tree, its tab or an attachment you sent and choose **Copy file** to put the file itself on the clipboard. Paste it in Finder, Explorer, a Linux file manager or a web page that takes files. The menu has no **Copy file** for a folder or a thread on another computer.
 
 To format a file when you save it with `Mod+S`, set `"format"` in the project's `agent.json`, for example `"format": "prettier --write"`. Agent appends the file's path to the command. Approve the command in **Settings → Projects → Project scripts** before it runs. Saving after a pause does not format. If the formatter fails, the file stays saved and the editor shows its error.
 
@@ -213,7 +237,7 @@ To format a file when you save it with `Mod+S`, set `"format"` in the project's 
 
 Open the command palette, choose **Show pull requests** and open a pull request. **Summary** has its fields, checks and the **Merge** menu, **Timeline** the conversation and the review, and **Code** the diff. The **More** menu holds the remaining actions. Agent asks before it merges, closes, deletes a branch, reverts or approves a fork's workflows.
 
-To comment on a line, select it in **Code** and press `c`. Line comments stay drafts until you send the review from **Timeline**. The drafts and the review's text are kept when you switch tabs, close the app or the host refuses the review. If a host takes the review only in part, what it took leaves the draft and the rest stays. A private session's drafts are not kept on disk, and no other session shows them.
+To comment on a line, select it in **Code** and press `c`. Line comments stay drafts until you send the review from the bubble in the corner, also on a closed or merged pull request. The drafts and the review's text are kept when you switch tabs, close the app or the host refuses the review. If a host takes the review only in part, what it took leaves the draft and the rest stays. A private thread's drafts are not kept on disk, and no other thread shows them.
 
 If someone pushes while you read, choose **Load new commits** before you merge or send a review.
 
@@ -222,29 +246,32 @@ Each host offers what its own tools allow:
 - **GitHub** and **GitLab**: every action, except that only GitHub keeps which files you viewed and lets you approve a fork's workflows. GitLab needs `glab`.
 - **Forgejo and Gitea**: merge, auto-merge, reviews, comments, reactions, reviewers and labels. Replying to a thread, resolving it, drafts and the base branch are changed on the host.
 - **Bitbucket Cloud**: merge, close, reviews, comments, threads and reviewers. Bitbucket does not reopen a declined pull request. Sign in with an access token, or an Atlassian email and API token, in **Settings → Source control & issues**.
+- **Bitbucket Data Center**: merge, auto-merge, close, reopen, drafts, reviews, threads, tasks, reactions, reviewers and branch updates. Save the **Server URL**, with any path below the host, and an **HTTP access token** in **Settings → Source control & issues**. Agent sends the token to that address only and follows no redirect. A plain `http` address shows a warning, as the token is then sent unencrypted. It hides what your server, the repository or your account does not allow.
 - **Azure DevOps**: merge, auto-complete, draft, title, description, reviewers, close and reopen, through `az` with its `azure-devops` extension. Agent shows the comments and opens the pull request on the host when you want to write, edit or review.
 
 ### Let an agent work with pull requests
 
-An agent in a trusted session on this computer can list, read, create, update, review and merge pull requests of its repository, answer review threads, link pull requests to the session and write a review guide for one. A merge names the commit the agent read. If someone pushed since, Agent refuses it and the agent has to read the pull request again.
+An agent in a trusted thread on this computer can list, read, create, update, review and merge pull requests of its repository, answer review threads, link pull requests to the thread and write a review guide for one. A merge names the commit the agent read. If someone pushed since, Agent refuses it and the agent has to read the pull request again.
 
-`ci_logs` reads the log of a check and `ci_rerun` runs it again. They work with GitHub Actions, GitLab pipelines and Bitbucket Pipelines. On Azure DevOps and Forgejo, open the check's page instead.
+`ci_logs` reads the log of a check and `ci_rerun` runs it again. They work with GitHub Actions, GitLab pipelines and Bitbucket Pipelines. On Azure DevOps, Forgejo and Bitbucket Data Center, open the check's page instead.
 
 An agent pushes its branch and opens the pull request with `pull_request_create`. When Git would run hooks for that push (`pre-push`, `reference-transaction` or a hook from Git's configuration), a card names the branch, the hook files and the commands first. This applies to every mode below **Full access**, Plan included. **Deny** cancels the push, and Agent asks again at the next one. An agent that calls the tool while no turn runs has nowhere to ask: its branch is pushed with the hooks off, and the result tells it so.
 
 ## Give an agent a secret
 
-When an agent needs a password or a token, it opens a card in the session. Type the value, paste it, or name a 1Password field when 1Password is connected in **Settings → Secrets**, then choose **Save securely**. The value goes to a file that only your user can read and that is deleted after 24 hours. The agent, the conversation and the logs get only the file's name. **Decline** gives the agent nothing.
+When an agent needs a password or a token, it opens a card in the thread. Type the value, paste it, or name a 1Password field when 1Password is connected in **Settings → Secrets**, then choose **Save securely**. The value goes to a file that only your user can read and that is deleted after 24 hours. The agent, the conversation and the logs get only the file's name. **Decline** gives the agent nothing.
 
-A key you paste into a message can be saved the same way. The file stays on this computer, so a stashed prompt that names one cannot be restored in a session on another computer: secure the key again there.
+To give a secret first, open the attachment menu of the message and choose **Add secret**, or type `/secret` anywhere in the message. Name it as a variable, such as `API_KEY`, then type the value or take it from a keychain item or a 1Password field. The secret shows as a chip above the message, where you can change or remove it before you send. The message holds its name and the place of its file, never the value.
+
+A key you paste into a message can be saved the same way. The file stays on this computer, so a stashed prompt that names one cannot be restored in a thread on another computer: secure the key again there.
 
 ## Watch a pull request
 
-Open the command palette, choose **Show pull requests**, open a pull request and choose **Watch**. Agent links it to the current session. Use **Stop watching** to end the watch. Archiving or settling the session also ends it, and so does stopping the session's turn with **Stop**: the next message tells the agent which watches ended.
+Open the command palette, choose **Show pull requests**, open a pull request and choose **Watch**. Agent links it to the current thread. Use **Stop watching** to end the watch. Archiving or settling the thread also ends it, and so does stopping the thread's turn with **Stop**: the next message tells the agent which watches ended.
 
 For Forgejo, sign into the repository host with `gt` before opening the list. Agent uses the host in the Git remote. It checks every two minutes, or every 30 seconds while Forgejo checks are running. The watch reports new failures, comments from other people, conflicts and the final merge or closure. A closed pull request ends the watch even when its branch is gone.
 
-An ACP agent in a trusted local project can use `watch_pull_request` and `unwatch_pull_request` with a PR number or URL from that project. The tools only affect the current session. Stopping a watch keeps the link. Private sessions, subagents and remote sessions do not receive these tools.
+An ACP agent in a trusted local project can use `watch_pull_request` and `unwatch_pull_request` with a PR number or URL from that project. The tools only affect the current thread. Stopping a watch keeps the link. Private threads, subagents and remote threads do not receive these tools.
 
 For GitHub, Agent checks merge queue membership separately from auto-merge. It ignores queue information for a different commit. An unavailable queue response leaves the last known membership unchanged. When GitHub identifies required checks, Agent reports their success even if optional jobs are still running. You still hear about optional failures.
 
@@ -265,6 +292,10 @@ A thread moves to another account when a bar reaches the line on it. Drag the li
 The welcome page signs you in to Antigravity after installing it: open the Google link, paste the code from the page, and Agent starts a test session before it shows **Ready**.
 
 With `showAll`, **Settings → Providers → Codex** can connect a ChatGPT account of its own instead of the Codex CLI's login, and **Use existing CLI** goes back. On that connection Agent hides Fast and Ultrafast and the 5 hour and weekly bars, and links to **Manage usage** instead. A thread follows the switch at its next message and keeps its history.
+
+With `showAll`, GitHub Copilot is an agent of its own, run by your `copilot` CLI. Its turns can be steered, rewound, forked and compacted, and it offers the custom agents of your repository. In **Settings → Providers → GitHub Copilot**, sign in on GitHub.com or with your company's `ghe.com` address: the page shows a code to enter in the browser. The CLI keeps the login, in the system's keychain or, if you allow it, in a file without encryption. A login that comes from the GitHub CLI or a token in the environment is signed out where it is kept. Limits are on the provider's page and in **Usage** once a thread runs. A Copilot thread from an older version goes on as it was, over ACP.
+
+Under **Models** of an agent in **Settings → Providers**, turn a model off to hide it from the model picker, star it, move it up or down, or add one by its ID with **Add custom model**. **Show in Usage** lets the Usage page read the history of Codex, Claude Code or GitHub Copilot. The menu beside an agent's name has **Reset to defaults**, which clears its launch settings, variables and models but keeps its accounts, or **Remove provider** for one you added.
 
 ## Check providers in the background
 
@@ -292,9 +323,9 @@ Automatic mode also saves reports you didn't ask for, without conversation text.
 
 Use the clock on a conversation to move it to **Snoozed**. Choose **Wake** to bring it back early. A new unread reply, a question, an approval request or a failed turn can also bring it back. A reply that was already unread when you chose Snooze stays deferred.
 
-## Choose a background for new sessions
+## Choose a background for new threads
 
-An empty session has a dotted picture behind it until its first message. In **Settings → Appearance → New session background**, pick one of the 15 pictures, such as Horizon, Eclipse or Dunes, or **None** for a plain page. The picture takes the text color of your theme and is dimmed behind the prompt. With high contrast on, the page stays plain.
+An empty thread has a dotted picture behind it until its first message. In **Settings → Appearance → New thread background**, pick one of the 15 pictures, such as Horizon, Eclipse or Dunes, or **None** for a plain page. The picture takes the text color of your theme and is dimmed behind the prompt. With high contrast on, the page stays plain.
 
 ## Choose the app icon
 
@@ -340,6 +371,16 @@ Agent renders a closed `ui` code block as a report. A row of values stacks when 
 
 A report can also contain Markdown, a timeline, a sparkline or a chart. The first row of a chart names its series. While the block is arriving, you can read the source. If a node is invalid, you can copy the source and read the error below it.
 
+## Let an agent change MCP servers
+
+Ask an agent in a thread to add, change, switch off or remove an MCP server, for every project or for this one. It sees your servers without their secrets. A thread without full access shows you the command or address of the server first, and nothing is saved until you approve it. A secret goes in the private card the agent opens, not in the conversation. New threads use the change. A project's server goes into the project's `.agents/mcp.json`, which takes no secret in a variable, an argument or the address: name an environment variable as `${NAME}` there.
+
+An app connected through MCP needs full access for this.
+
+## Keep an approval of Agent's tools in Codex
+
+When Codex asks whether it may run one of Agent's own tools, such as the browser, **Always allow in this project** keeps your answer for that tool, project and Codex account. **Settings → Tools** lists these tools for the project you picked. **Revoke approval** makes Codex ask again at the next call.
+
 ## Use the app of an MCP server in a reply
 
 A tool of a Codex session's MCP server can show an app under its call. The app asks before it runs a tool that changes something, sends a message, opens a link or saves a file. What it tells the agent goes with your next messages, also after the agent or Agent itself restarts. `/clear` in a Codex session ends that: the messages stay above a **New session** line, and Codex starts anew without them and without what the apps said. An app above the line stays usable but can no longer tell the agent anything. To go on with the earlier conversation, fork it from a reply above the line.
@@ -358,6 +399,8 @@ When several accounts report the same subscription window, Usage shows a combine
 
 Usage reads the last 92 days of history by default. Set `usageHistoryRetentionDays` in `~/.agents/app/settings.json` to a positive number of whole days or `"unlimited"` and refresh Usage. The selected chart period still applies. Changing this setting leaves the original journals intact.
 
+Type `/wrapped` at the start of a message, or choose **Open Wrapped 2026** in the command palette, to see your year on this computer: your prompts, models, spend at API prices and longest thread. It reads the same history as Usage and sends nothing. Its comparisons use numbers about T3 Code users that come with Agent. The last card can be copied or saved as a PNG, and shows no project, thread title or amount of money.
+
 To filter usage, add `usageModelFilter` to `~/.agents/app/settings.json` and refresh Usage. For example, this keeps requests for two original model IDs and excludes one provider’s requests for the second model.
 
 ```json
@@ -373,7 +416,7 @@ Omit `include` to start with every model. An empty `include` selects none. The f
 
 ### Read usage from a terminal
 
-With Agent running on this Mac, run its desktop executable from a local terminal. Each successful command prints one JSON object.
+With Agent running on this computer, run its desktop executable from a local terminal. Each successful command prints one JSON object.
 
 ```sh
 ade=/Applications/Agent.app/Contents/MacOS/ade-tauri
@@ -382,13 +425,33 @@ ade=/Applications/Agent.app/Contents/MacOS/ade-tauri
 "$ade" usage cost --since 2026-12-01 --until 2026-12-07
 ```
 
-Dates include both endpoints in the app’s local time zone. Each omitted date defaults to today. Select at most 400 days. Use `--base-dir DIR` or set `T3CODE_HOME` to select the running app’s data directory (normally `~/.agents/app`). The flag takes precedence. The command needs the local Unix socket and rejects SSH sessions.
+Dates include both endpoints in the app’s local time zone. Each omitted date defaults to today. Select at most 400 days. Use `--base-dir DIR` or set `T3CODE_HOME` to select the running app’s data directory (normally `~/.agents/app`). The flag takes precedence. The command reaches Agent over a local socket that only your account can open, and it rejects SSH sessions.
 
 `limits` reads cached observations without contacting providers. Check `accessRequests` before using token and cost totals. You can grant access in **Usage access**. The report itself leaves permissions unchanged. A nonzero `unpricedRecords` count means the cost excludes some requests. Check `cacheSavingsStatus` before treating zero savings as a measured value.
 
 ## Take back a settle, archive or unpin
 
-After you settle, archive, snooze or unpin a session, **Undo** stays at the bottom of the sidebar for five seconds. Press Cmd+Z on macOS or Ctrl+Z elsewhere to use it, also from the message field until you type again. An undo that comes after a newer change to the session does nothing and says so.
+After you settle, archive, snooze or unpin a thread, **Undo** stays at the bottom of the sidebar for five seconds. Press Cmd+Z on macOS or Ctrl+Z elsewhere to use it, also from the message field until you type again. An undo that comes after a newer change to the thread does nothing and says so.
+
+## Let an agent sort conversations
+
+With thread groups on, an agent can sort conversations too: `agent_thread_organize` puts one in a group, makes a new group or takes it out, and `agent_thread_list` says which group each is in.
+
+## Get a new worktree sooner
+
+In a large project the files of a new worktree take a while to check out. Turn on **Settings → Worktrees → Creation → Advanced → Fast worktree checkout**.
+
+On Windows and Linux, Agent then makes the worktree while you type the first message of a thread that starts in one. It has no branch until you send. It goes away when you empty the draft, when you leave it alone for five minutes, when the branch it starts from changes, and when you quit Agent. If you write a file into it before that, it stays. Nothing of the project runs in it before you send. It needs Git 2.36, and a project with sparse checkout or its own worktree layout gets its worktree when you send.
+
+On a Mac, Agent keeps a copy of the last checkout and clones it instead. That needs Git 2.42 and an APFS disk.
+
+## Let an agent move its thread to a worktree
+
+Ask the agent to go on in a worktree of its own. It calls `agent_worktree_handoff` with a name for the new branch, and the thread shows that branch at once. The next turn works in the new folder and knows the conversation so far. Files you have not committed stay in the old folder. The setup script runs only when you approved it and the thread has Full access; git hooks of the project also need Full access. A thread that is already in a worktree cannot move again. Agent's own CLI uses its `EnterWorktree` tool instead, and the thread follows it.
+
+## Keep a thread working while the agent waits
+
+An agent can end its turn while a command still runs, such as a long build. With `agent_background_wait` it names the commands it waits on. Until they end, the thread shows as working, sends no finished notification and keeps the computer awake as a turn does. If only you can end the command, such as a sign-in, the thread shows that it needs you. A dev server the agent did not name holds nothing. Stop ends the wait too.
 
 ## Rename a conversation
 
@@ -397,6 +460,18 @@ Focus a conversation in the sidebar and press F2. Enter saves the new title. Esc
 For a writable Agent CLI session, open the title menu or right-click the sidebar row and choose **Regenerate title**. Wait for the current turn to finish first. The CLI asks the model for a title based on the first prompt. This leaves the conversation history unchanged. If the model rejects the request, the old title remains. Try again from the menu or enter a name with F2.
 
 To assign a shortcut, bind `thread.regenerateTitle` in `~/.agents/app/keybindings.json`. This command has no default shortcut.
+
+## Keep agents working after you close the window
+
+Turn on **Settings → Background activity → Keep working after the window closes**. Agent then has an icon in the macOS menu bar or the system tray, and closing the window hides it while the agents work on. Click the icon to bring the window back, or right-click it for **Open Agent** and **Quit Agent**. On macOS the Dock brings the window back too. Quitting from the icon, the menu or the keyboard always ends Agent, and asks first while an agent works. Some Linux desktops, such as GNOME without an extension, have no tray. There, closing the window quits as usual.
+
+## Fold background updates
+
+When subagents finish or a watched pull request changes, an agent often sends one short update after another. Turn on **Settings → Labs → Fold background updates** to fold such an update once a newer reply arrives. The newest reply, the answer to your own message, updates of 400 characters or more, those with an image, and the one you replied to stay in sight. Choose **Worked for** above the answer to see them all, or search with Cmd+F or Ctrl+F. The switch is for this device only.
+
+## Delete old tool calls
+
+Turn on **Settings → Labs → Delete old tool calls** to let Agent shrink its own thread logs in `~/.agents/app/sessions` once they pass 1 GiB together. It checks every six hours and removes finished tool calls and reasoning from subagents idle for two days and from other threads idle for 30 days. Messages, failed calls, subagents and results shown as cards stay, and you can go on with the thread. Threads that work, are open or are side chats are left alone. The deleted data cannot be recovered. The journals of Agent CLI stay as they are, because a resumed agent reads its context from them.
 
 ## Open a conversation in a separate window
 
@@ -411,6 +486,25 @@ A terminal can move between windows without restarting its shell. Browser pages 
 A program that asks for the kitty keyboard protocol gets it, so Shift+Enter starts a new line in Codex and Neovim tells Ctrl+I from Tab. The keys that copy, paste and scroll the output stay with Agent.
 
 A program that uses the mouse, such as Vim with `mouse=a`, gets your clicks and drags. To select text there, hold Option on macOS or Shift on Windows and Linux.
+
+### Open pages in the thread's browser
+
+Choose **Settings → Browser → Open links in → Built-in browser**. A web page that a program opens in a thread's terminal, or from a command the agent runs, then comes to the browser panel of that thread, also while you look at another one. With **Your default browser**, the default, pages open there as before. Sign-in pages, such as `accounts.google.com` and `github.com/login`, always open in the system browser, where you are signed in.
+
+| System | What Agent catches |
+| --- | --- |
+| macOS | Programs that read `BROWSER`, such as `npx vite --open`, `gh browse` and Python's `webbrowser`, and `open http://…` |
+| Linux | Programs that read `BROWSER`, and `xdg-open http://…` |
+| Windows | Programs that read `BROWSER`, such as `npx vite --open`, `gh browse` and Python's `webbrowser` |
+
+`open` and `xdg-open` with a file, a folder, an app (`open -a Safari …`) or any other kind of address work as they do without Agent. So does everything when Agent is closed.
+
+These still open in the system browser:
+
+- Programs that talk to the system themselves: `start` and `explorer` on Windows, AppleScript on macOS, `/usr/bin/open` by its full path.
+- Everything that reads `BROWSER` when you set that variable yourself, or when the path of Agent's folder (on Windows, of Agent itself) has a space in it.
+- Commands of an agent whose sandbox lets it reach no other program, such as Codex in its default sandbox, and commands in a container or over SSH.
+- Pages of private and archived threads, and of threads on another computer.
 
 ### Use the look of Ghostty
 
@@ -500,7 +594,7 @@ An administrator can set `browserCookieImport` to `false` under `limits` in the 
 
 ## Let an agent use a simulator or phone
 
-In **Settings → Devices**, enable **Use devices** to open the panel. To share it with an agent, also enable **Agents can use devices** and start a new session. Turning off access blocks the next call through the device tools.
+In **Settings → Devices**, enable **Use devices** to open the panel. To share it with an agent, also enable **Agents can use devices** and start a new thread. Turning off access blocks the next call through the device tools.
 
 For local app automation, Agent can use an existing `agent-device` executable on its search path. Opening a device returns the executable path and arguments for that device and thread. It does not install or start the program. The CLI runs with the agent’s shell permissions. Turning off the device tools does not revoke shell access or stop an independently launched program. SSH devices use the built-in tools.
 
@@ -532,15 +626,19 @@ A forwarded port cannot ask for a password or a code. For such a host it works w
 
 Client access starts off. Open **Settings → Sharing & access** and review the address before turning it on. The listener binds to this computer's loopback interface. To use it from another device, you need a route to the listener such as an SSH forward or an HTTPS proxy you control. Adding an address in Settings tells Agent which name to accept. You still need to set up the route. On a network you trust you can turn on network access instead.
 
-Choose **Create link**. Review the permissions, select the address the device will use, then scan the QR code on the device. Keep the link and code private. Each link works once and expires in five minutes. Under **Authorized clients**, revoke a device if it is lost or you want to change its permissions.
+Choose **Create link**. Review the permissions, select the address the device will use, then scan the QR code on the device. Keep the link and code private. Each link works once and expires in five minutes. Under **Clients**, revoke a device if it is lost or you want to change its permissions.
+
+**Clients** lists each device once, with a column for this computer and for every linked computer that lets this one change its settings. Agent matches devices by name, so give a device the same name on every computer. **Revoke everywhere** asks first, then revokes the device on each computer with a full access link. A computer that is offline or refuses stays listed under **Not revoked on**: revoke the device there when it is back.
 
 **Change pull requests and issues** lets the device file, edit, comment on, close and merge on the repository's host, as you. Without it the device only reads them. A device you paired before this permission existed does not have it, so pair it again to add it.
+
+**Read files** lets the device list the files of a thread's folder and read its changes: the commits of that thread, and no other worktree's. A device you paired when this permission listed files alone still does only that, so pair it again to read changes.
 
 ### Reach this computer over your local network
 
 With client access on, turn on **Network access** and read what it opens. Agent then listens on this computer's address on your network as well, for example `http://192.168.1.20:41234`. Choose that address in **Create link** and scan the QR code with a device on the same network.
 
-The connection is plain HTTP. Others on the network can read your sessions and copy the key that keeps the device paired, so use this only on a network you trust. Elsewhere, use Tailscale HTTPS or an SSH forward.
+The connection is plain HTTP. Others on the network can read your threads and copy the key that keeps the device paired, so use this only on a network you trust. Elsewhere, use Tailscale HTTPS or an SSH forward.
 
 - Turning it on or off restarts the listener and disconnects the devices that are connected. Turning client access off turns network access off too.
 - If this computer is on several networks, choose the ones to open. Public addresses, your tailnet and most VPNs are not listed. Some VPNs look like a network adapter, so check the name beside each address.
@@ -550,28 +648,66 @@ The connection is plain HTTP. Others on the network can read your sessions and c
 
 If the page does not open, check that this computer's firewall lets Agent accept connections.
 
-### Organize sessions from the device
+### Organize threads from the device
 
-Open a session's actions on the device to pin, settle or archive it, or to move it up or down among pinned or active sessions. The order and the sections belong to the computer, so the app's window and every paired device show the same list. If two devices move sessions at the same moment, both moves apply in turn. A move of a session that someone else filed elsewhere meanwhile is refused.
+Open a thread's actions on the device to pin, settle or archive it, or to move it up or down among pinned or active threads. The order and the sections belong to the computer, so the app's window and every paired device show the same list. If two devices move threads at the same moment, both moves apply in turn. A move of a thread that someone else filed elsewhere meanwhile is refused.
 
-Without a connection, pin, settle and archive wait on the device. The row shows **Pending** until the computer has the change. If the session changed on the computer in the meantime, through a new turn, a question, a move or another filing of that session, the computer's state stays and the waiting change is dropped. Moving a session up or down needs the connection. Changes to private sessions never wait on the device.
+Without a connection, pin, settle and archive wait on the device. The row shows **Pending** until the computer has the change. If the thread changed on the computer in the meantime, through a new turn, a question, a move or another filing of that thread, the computer's state stays and the waiting change is dropped. Moving a thread up or down needs the connection. Changes to private threads never wait on the device.
 
 ### Give a browser terminal access
 
 A terminal can run programs and change files with your operating system privileges, including files outside the project. Only grant this to a browser you control.
 
 1. With client access on, choose **Allow terminal pairing** and confirm.
-2. Choose **Create terminal link**. Review the separate grant for reading sessions and running shell commands. Confirm and use the link over HTTPS or loopback, not over the local network.
-3. On the device, open a session in a trusted project and choose its terminal. Private sessions and sessions with a permission limit cannot open a device terminal.
+2. Choose **Create terminal link**. Review the separate grant for reading threads and running shell commands. Confirm and use the link over HTTPS or loopback, not over the local network.
+3. On the device, open a thread in a trusted project and choose its terminal. Private threads and threads with a permission limit cannot open a device terminal.
 
 Under **Device terminals**, end one shell or all of them. Ending a shell can lose unsaved work. **Turn off terminal access** also cancels unused terminal links and revokes devices paired for terminal access. Ordinary device pairings stay in place.
+
+## Run Agent without a window
+
+On a computer without a screen, such as a Linux server, `serve` runs Agent in a terminal and shows it in a browser. It works on macOS and Linux:
+
+```sh
+ade=/usr/lib/agent/ade-tauri # on macOS /Applications/Agent.app/Contents/MacOS/ade-tauri
+$ade serve --trust ~/code/shop
+```
+
+It prints an address, a code, a link and a QR code. Open the link, or open the address and type the code. In the browser you can start threads, answer approvals, read a thread's changes and comment on them, and use a terminal. On a wide screen the changes and the terminal open beside the thread. The code pairs one browser within 5 minutes. For a code for another browser, run the `kill -USR1` command that `serve` prints.
+
+| Option | What it does |
+| --- | --- |
+| `PROJECT` | Adds a folder to your projects. Name as many as you like. |
+| `--trust` | Trusts those folders, as you would in the window. Without it their threads have no terminal in the browser. |
+| `--port PORT` | Listens on this port. Without it, on the port of the last time. |
+| `--lan`, `--lan=ADDRESS` | Lets the local network in. `ADDRESS` is this computer's own, needed when it is on more than one network. |
+| `--address URL` | The address of a route you made to this computer, such as Tailscale HTTPS. The link then opens there. |
+| `--no-terminal` | Gives the browser no terminal. |
+
+Only the computer itself can connect unless you say otherwise. To reach it from your laptop, forward the port with the `ssh -L` command that `serve` prints, then open the link there. `--lan` goes over plain HTTP: anyone on that network can read what the browser shows, and there is no terminal over it. With `--address`, the address must already lead to the port: for Tailscale run `tailscale serve --bg PORT` first.
+
+Agent keeps the threads, settings and paired devices it has with a window. The options of `serve` hold while it runs and change nothing in **Sharing & access**. Two Agents never run on the same data: `serve` refuses to start beside an open window, and opening the app while `serve` runs opens the browser instead. A browser paired with a terminal is refused later by the app, until you choose **Allow terminal pairing** there. Its terminal does not come back with that: pair it again for one.
+
+`serve` refuses to run as root, because whoever pairs runs programs as its user. Ctrl-C or `SIGTERM` ends it, with the terminals it opened. As with a window, a thread runs in a process of its own: a turn in progress goes on, and the next start shows it. It does not update itself.
+
+To keep it running on Linux, make it a service of your user in `~/.config/systemd/user/agent.service`. The login shell gives it your `PATH`:
+
+```ini
+[Service]
+ExecStart=/bin/sh -lc 'exec /usr/lib/agent/ade-tauri serve --port 4100'
+
+[Install]
+WantedBy=default.target
+```
+
+Start it with `systemctl --user enable --now agent`, and let it run without a login with `loginctl enable-linger`. The code is in `journalctl --user -u agent`, with the `kill -USR1` command for a new one.
 
 ## Choose where dictation is transcribed
 
 Open **Settings → Voice** and pick a place under **Transcribe with**. **Automatic** uses an engine on this computer and never sends a recording away.
 
 - **On-device (Apple)** needs macOS 26 or later. **Whisper (local model)** needs `ffmpeg`, a downloaded model and, on macOS and Linux, `whisper-server`. With a Parakeet, Canary or Moonshine model the entry carries that name and needs only `ffmpeg` and the model.
-- A linked environment is listed by its name. Agent records here and sends the finished recording there, where the local model chosen on that computer transcribes it. The link must allow more than reading sessions, and both computers need this version of Agent or later.
+- A linked environment is listed by its name. Agent records here and sends the finished recording there, where the local model chosen on that computer transcribes it. The link must allow more than reading threads, and both computers need this version of Agent or later.
 - **OpenAI**, **Grok**, **OpenRouter** and **ElevenLabs** need your own API key, and the provider charges your account. Paste a key, or give a `keychain:` or `op://` reference. For OpenRouter you can choose **Sign in with OpenRouter** instead. Agent offers only the OpenRouter models listed with zero data retention.
 
 A key you paste or sign in for goes to the system keychain: the login keychain on macOS, Credential Manager on Windows, or the desktop keyring on Linux, which needs `secret-tool`. `settings.json` holds only a reference to it.
@@ -602,9 +738,22 @@ Before a download Agent looks for the same file in the Hugging Face cache. **Use
 
 ## Link two of your computers
 
-Both computers need Agent. On the one to link to, turn on client access and add an address the other can reach. Then open **Settings → Environments → Linked environments**, turn it on and choose **Invite…** and **Create code**. **Copy pairing link** beside the address gives you an `agent://pair` link. Open it on the other computer within five minutes and choose **Link computer**. The code in the link works once, so keep the link private. If linked environments are off there, the question says so and your answer turns them on. Agents then start sessions on the linked computer that ask before commands and file changes. You can change this access in the same settings.
+Both computers need Agent. On the one to link to, turn on client access and add an address the other can reach. Then open **Settings → Environments → Linked environments**, turn it on and choose **Invite…** and **Create code**. **Copy pairing link** beside the address gives you an `agent://pair` link. Open it on the other computer within five minutes and choose **Link computer**. The code in the link works once, so keep the link private. If linked environments are off there, the question says so and your answer turns them on. Agents then start threads on the linked computer that ask before commands and file changes. You can change this access in the same settings.
 
 You can also enter the address and the code by hand under **Link…**.
+
+From a terminal of the computer that links, with Agent running there:
+
+```sh
+ade=/Applications/Agent.app/Contents/MacOS/ade-tauri
+pbpaste | "$ade" environment link https://studio.example.ts.net --access approval-required
+"$ade" environment link --from links.txt
+"$ade" environment list
+"$ade" environment unlink Studio
+"$ade" environment name "Kitchen Mac"
+```
+
+`link` reads the pairing code from standard input, never from the command line, where other programs could see it. `--from` takes a file with one address and pairing code per line, or `-` for standard input. `list` asks each computer whether it answers now. `name` names this computer and `name --reset` goes back to the system's name. Add `--json` to any of them for machine-readable output. A policy with `linkedEnvironments: false` refuses linking here too.
 
 ## Change settings on linked computers
 
@@ -644,7 +793,7 @@ You choose one of five access levels for each app:
 
 A thread the app starts keeps the level as its limit. You cannot raise its permission mode past that limit in Agent either. Below **Full access**, the app can message or change only threads that run within its level, so raising a thread's mode takes it out of the app's reach. No level lets an app approve what an agent asks to do.
 
-Access ends 30 days after the app signs in, even if the app is in use. To end it sooner, or to choose another level, revoke the app under **Authorized clients** and connect it again. A revoked app is refused from its next call.
+Access ends 30 days after the app signs in, even if the app is in use. To end it sooner, or to choose another level, revoke the app under **Clients** and connect it again. A revoked app is refused from its next call.
 
 If a turn is running, an app can leave a message for the thread. It waits above the composer with the app's name, and Agent sends it when the turn ends. Stopping the turn or turning client access off pauses what waits. Choose **Send now** to go on, or remove the message.
 
@@ -652,7 +801,9 @@ An app that repeats a launch or a message with the same `clientRequestId` gets t
 
 ## Work with threads from a terminal
 
-With Agent running, use its desktop executable from a local terminal on macOS or Linux. Client access can stay off. The commands need the local Unix socket and reject SSH sessions. On Windows, use Agent's window.
+With Agent running, use its desktop executable from a local terminal. Client access can stay off. The commands reach Agent over a local socket that only your account can open, and they reject SSH sessions.
+
+On Windows, run `ade-tauri.exe` from Agent's folder with the same words. Put `start /wait` before it in the command prompt, or add `| Out-Host` after it in PowerShell, to get the answer before the next prompt. A project's folder can be written with either slash and in any case.
 
 ```sh
 ade=/Applications/Agent.app/Contents/MacOS/ade-tauri
@@ -662,18 +813,29 @@ git diff | "$ade" thread start ~/work/shop - --title "Review" --worktree main --
 "$ade" thread send THREAD "Now update the docs"
 "$ade" thread show THREAD --messages 5
 "$ade" thread configure THREAD --model MODEL --option ID=VALUE
+"$ade" thread settle THREAD
 "$ade" thread list --project ~/work/shop
 "$ade" project rename ~/work/shop "Shop 2"
 "$ade" project remove ~/work/shop --force
 ```
 
-Name a project by its ID or by a path inside its folder. `-` reads the message from standard input. `--worktree` takes the branch the new worktree starts from.
+Name a project by its ID or by a path inside its folder. `-` reads the message from standard input. `--worktree` takes the branch the new worktree starts from. `--local` works in the project's folder even when new threads get a worktree by default.
 
 The commands also work on a thread you have not opened since Agent started. `thread configure` without flags shows the thread's agent and options, and starts the agent if it needs to ask it.
 
 `thread send` answers the question a thread waits on. Otherwise it starts a turn, or waits for the one that runs. You can change a thread's model during a turn, but its provider only once the turn ends.
 
 `--wait` ends with the turn and prints the reply. Ctrl+C stops waiting and leaves the turn running. The exit code is 0 when the work is done, 1 when it failed and 2 when the thread waits for you. Add `--json` for machine-readable output. A private thread is not available here.
+
+`thread settle` puts a thread away and `thread unsettle` brings it back. `thread show` names the thread that sent a message when it was not you, with `--json` in `createdBy` and `senderThreadId`.
+
+To get the result as data, name a file with a JSON Schema:
+
+```sh
+"$ade" thread start ~/work/shop "Which tests are flaky?" --output-schema flaky.json --wait --json | jq .output
+```
+
+The agent hands in data that matches the schema. When it does not match, the agent reads what is wrong and can try again. A turn that ends without a result fails the command. Apps connected over MCP pass `outputSchema` to `agent_thread_launch` or `agent_thread_send` and read `output` from `agent_thread_wait`. `--output-schema` needs an agent that gets Agent's own tools.
 
 ## Manage Agent for an organization
 
@@ -704,13 +866,43 @@ A setting with `"locked": true` cannot be changed. Settings shows **Managed by O
 
 | Limit | Effect |
 | --- | --- |
-| `maxRuntimeMode` | The loosest permission mode: `plan`, `approval-required`, `auto-accept-edits`, `auto` or `full-access`. A session set to start in a looser mode ends in an error and sends no prompt. Program paths, folders, launch arguments and environment variables of providers become read-only, and agents that run in their own terminal do not start. |
+| `maxRuntimeMode` | The loosest permission mode: `plan`, `approval-required`, `auto-accept-edits`, `auto` or `full-access`. A thread set to start in a looser mode ends in an error and sends no prompt. Program paths, folders, launch arguments and environment variables of providers become read-only, and agents that run in their own terminal do not start. |
 | `clients` | Who may use Agent: `desktop` for the window, `local-browser` for clients on this computer's own address, `remote` for clients on an added address or on the local network. An SSH forward arrives on the computer's own address. A client that is no longer allowed is unpaired. |
 | `webhookTasks`, `previewTunnel`, `worktreeLayoutCommands`, `linkedEnvironments`, `telemetry` | `false` turns the feature off, whatever the user or a project sets. |
+| `mcpGateway` | `false` turns the MCP gateway of Labs off in Agent and in the command line, also where it was on. Agents then sign in to MCP servers themselves. |
 | `providers.allowedDrivers` | The provider IDs people may use, such as `["codex", "claudeAgent"]`. |
 | `updates.mode`, `updates.allowNightly`, `updates.feedUrl` | `"off"` stops updates and `"auto"` keeps the user from turning them off. `false` removes the Pre-release channel. An HTTPS folder of yours replaces the public release feed. |
 | `browserCookieImport` | `false` forbids importing cookies from another browser. |
 
 On Windows any managed policy turns WSL off in Agent: distributions are not listed, added, checked or set up. The policy of Windows does not hold for the agent inside a distribution.
 
-The app's executable checks a policy without opening a window: `policy check <file>` reports what is wrong with it, `policy show` prints the installed one, `policy settings` lists the settings it can hold, and `policy templates <dir> --policy <file>` writes an MDM profile and the Group Policy templates. Restart Agent after changing a policy.
+### Host the policy on a web server
+
+Deploy a pointer once, then change the policy by replacing one file on a web server:
+
+1. Make a signing key: `openssl genpkey -algorithm ed25519 -out key.pem`, then `openssl pkey -in key.pem -pubout`. Keep `key.pem` private.
+2. Sign the policy and publish the result at an `https` address that needs no sign-in and does not redirect: `policy sign policy.json --key key.pem --url https://it.example.org/agent.jwt > agent.jwt`.
+3. Deploy this pointer in any of the places above. It cannot hold `settings` or `limits` of its own. `policy check` on the pointer confirms that the published policy works.
+
+```json
+{
+  "schemaVersion": 1,
+  "organization": "Orchard",
+  "remote": {
+    "url": "https://it.example.org/agent.jwt",
+    "publicKeys": ["-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"]
+  }
+}
+```
+
+Agent downloads the policy every time it starts. If it cannot download or use it, it applies the last copy that worked. With no such copy it does not start, so make sure each computer can reach the address the first time.
+
+To start without limits in that case instead, add `"required": false` to `remote`. Do not use this when the policy is a security control: the saved copy, `~/.agents/app/managed-policy.jwt`, is the user's own file, so a user who deletes it and blocks the address gets around the policy. The command line reads the `mcpGateway` limit from that copy too, and checks its signature.
+
+Agent also accepts any earlier policy you signed for the same address. To retire one, sign with a new key and remove the old key from the pointer.
+
+To change the signing key, deploy both public keys in `publicKeys`, publish a policy signed with the new key, then remove the old one. Versions of Agent without remote policies do not start with a pointer, so update Agent first.
+
+### Check a policy
+
+The app's executable checks a policy without opening a window: `policy check <file>` reports what is wrong with it, `policy show` prints the installed one, `policy settings` lists the settings it can hold, `policy sign` signs one for a web server, and `policy templates <dir> --policy <file>` writes an MDM profile and the Group Policy templates. Restart Agent after changing a policy.

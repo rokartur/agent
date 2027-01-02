@@ -307,7 +307,8 @@ Numery e2e niżej to kolejność w `e2e/mobile.e2e.ts`.
   - Szkice, wiadomości i pliki zapisane offline są w IndexedDB (`agent-mobile`, klucze `queue/`, `draft/`, `cache/`,
     `uploading/`, `uploaded/` z id hosta) i przeżywają przeładowanie.
   - Kolejka idzie po powrocie w kolejności zapisu, każda wiadomość z własnym kluczem (`prompt-keys`), więc trafia dokładnie
-    raz. Sesja zajęta (`409 busy`) czeka na `turn_end`.
+    raz. Sesja zajęta (`409 busy`) czeka na `turn_end`, a z nagłówkiem `Retry-After` (wątek przenosi się do worktree) pyta
+    ponownie po tym czasie.
   - Szkic zmieniony na komputerze w międzyczasie niczego nie nadpisuje po cichu. Pokazuje baner „The draft changed on
     the computer while this device was offline.” z wersją offline i wyborem „Keep mine” albo „Use the computer's”.
   - **Upload wznawia się:** po zerwaniu idzie od offsetu, który host ma, także po restarcie.

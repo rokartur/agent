@@ -92,3 +92,5 @@ Instructions that mention Playwright do not start a server. Agent does not copy 
 ```
 
 This example requires Node.js and npx. Review the package and configuration before approving the project server. Open **/mcp** to check the files in load order, approval, connection status and tool count. Agent reads the personal file first, then `.mcp.json`, then `.agents/mcp.json` in the working directory. If you start in a subdirectory, its parent’s MCP files are outside this lookup. A later command or URL replaces the previous launch configuration. Use **r** to reconnect.
+
+The server starts when the agent first uses one of its tools, not with the session. Add `"eager": true` to its entry for a server that must run from the start, such as one that watches files or opens a port. Details: [When an MCP server starts](../cli/docs/configuration.md#when-an-mcp-server-starts).

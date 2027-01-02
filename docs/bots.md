@@ -110,7 +110,7 @@ To have a bot do a known task on a schedule, give it a routine instead.
 
 Two switches in **Settings → Background activity** keep bots and scheduled tasks at work:
 
-- **Keep working after the window closes** hides the window instead of ending Agent. Open Agent again to bring it back. Quitting still ends the work.
+- **Keep working after the window closes** hides the window instead of ending Agent. Agent's icon in the menu bar or system tray brings it back. Quitting still ends the work.
 - **Start Agent at login** starts it without its window when you log in.
 
 Nothing runs while the computer sleeps or is off. For that, keep the bot on another computer that stays on.

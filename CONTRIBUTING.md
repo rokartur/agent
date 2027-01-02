@@ -48,7 +48,7 @@ bun run build
 
 A debug build of the app loads the interface from Vite's dev server, so keep `bun run dev` running in `ade/web` and start `cargo run --bin ade` in `ade` (`-p ade` compiles a second set of dependencies).
 
-To package the app, build the page as above, then:
+To package the app, run `cargo fetch --locked` in `ade`, so that the page can list the licenses of the Rust crates, build the page as above, then:
 
 ```sh
 cd ade

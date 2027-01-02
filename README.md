@@ -52,6 +52,7 @@ Several Claude subscriptions? Connect them to a [usagefleet](https://usagefleet.
 
 ## Features
 
+- **Desktop app.** Give a [bot](docs/bots.md) a job from the sidebar and follow its progress in the thread. In **Settings → Appearance**, pick an accent color and a background for new threads, or choose **None**. **Reduce motion** follows your system by default. Turn it on to skip animations.
 - **All your accounts.** Several Claude and ChatGPT accounts, Anthropic and OpenRouter keys; when one hits its limit, the next takes over.
 - **Any model.** Any OpenAI- or Anthropic-compatible server, Ollama and LM Studio included.
 - **Rewind.** Esc twice goes back to an earlier prompt, and your files go back with it.
