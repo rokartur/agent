@@ -17,6 +17,7 @@ import { installAppearance } from "./appearance";
 import { backOutOfPanel } from "./panel-keys";
 import { setPhones } from "./phones";
 import { UiLanguage } from "./ui-locale";
+import { dropUnusedOptions } from "./unused-queries";
 import { WindowCaption } from "./window-caption";
 
 installNative();
@@ -26,6 +27,7 @@ installAppearance();
 followTheme();
 
 const queryClient = new QueryClient();
+dropUnusedOptions(queryClient);
 const host = isTauri()
   ? createTauriHost({
       openUrl: async (url) => {
