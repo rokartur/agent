@@ -133,8 +133,8 @@ export function CommandOutput({ text, running }: { text: string; running: boolea
         onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
           atEnd.current = scrollHeight - scrollTop - clientHeight <= FOLLOW_SLACK;
         }}
-        className={cn("work-ansi overflow-auto text-muted", height === undefined ? "max-h-80" : "max-h-[60dvh]")}
-        style={{ height }}
+        className="work-ansi max-h-80 overflow-auto text-muted"
+        style={{ maxHeight: height && `min(${height}px, 60dvh)` }}
       >
         {cut && <p className="italic">{t("Earlier output not shown")}</p>}
         {lines.map((spans, ix) => (
@@ -222,6 +222,7 @@ function ResizeHandle({
       className="group/resize -mx-3 -mb-1.5 flex h-3 cursor-row-resize touch-none items-center justify-center outline-none select-none any-pointer-coarse:h-5"
       onPointerDown={(event) => {
         if (event.button !== 0) return;
+        event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
         drag.current = event.clientY - output.current!.offsetHeight;
       }}
