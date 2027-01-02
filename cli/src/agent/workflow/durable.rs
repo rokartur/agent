@@ -4,7 +4,7 @@ use super::*;
 use oxc::{
     allocator::Allocator,
     codegen::Codegen,
-    parser::Parser,
+    parser::{ParseOptions, Parser},
     semantic::SemanticBuilder,
     span::SourceType,
     transformer::{TransformOptions, Transformer},
@@ -29,35 +29,34 @@ fn compile(source: &str) -> Result<String, String> {
     }
     let arena = Allocator::default();
     let parsed = Parser::new(&arena, source, SourceType::ts()).parse();
-    if let Some(e) = parsed.errors.first() {
+    if let Some(e) = parsed.diagnostics.first() {
         return Err(e.to_string());
     }
     let mut program = parsed.program;
-    let semantic = SemanticBuilder::new().with_check_syntax_error(true).build(&program);
-    if let Some(e) = semantic.errors.first() {
+    let semantic = SemanticBuilder::new().with_check_syntax_error(true).with_enum_eval(true).build(&program);
+    if let Some(e) = semantic.diagnostics.first() {
         return Err(e.to_string());
     }
     let result = Transformer::new(&arena, Path::new("workflow.ts"), &TransformOptions::default()).build_with_scoping(semantic.semantic.into_scoping(), &mut program);
-    if let Some(e) = result.errors.first() {
+    if let Some(e) = result.diagnostics.first() {
         return Err(e.to_string());
     }
     let js = Codegen::new().build(&program).code;
     use oxc::{ast::ast::Statement, span::GetSpan};
     // Replace the export syntax only. A payload or template string can contain those words too.
-    let parsed = Parser::new(&arena, &js, SourceType::mjs()).parse();
-    if let Some(e) = parsed.errors.first() {
+    let options = ParseOptions { build_module_record: true, ..ParseOptions::default() };
+    let parsed = Parser::new(&arena, &js, SourceType::mjs()).with_options(options).parse();
+    if let Some(e) = parsed.diagnostics.first() {
         return Err(e.to_string());
     }
-    if !parsed.module_record.dynamic_imports.is_empty() {
+    if parsed.module_record.is_none_or(|record| !record.dynamic_imports.is_empty()) {
         return Err("Workflow scripts cannot load modules.".into());
     }
     let mut export = None;
     for statement in parsed.program.body.iter() {
         match statement {
             Statement::ExportDefaultDeclaration(item) => export = Some(item.span.start as usize..item.declaration.span().start as usize),
-            Statement::ImportDeclaration(_) | Statement::ExportAllDeclaration(_) | Statement::ExportNamedDeclaration(_) => {
-                return Err("A workflow must be self-contained.".into());
-            }
+            statement if statement.is_module_declaration() => return Err("A workflow must be self-contained.".into()),
             _ => {}
         }
     }
@@ -145,9 +144,21 @@ mod tests {
     }
 
     #[test]
+    fn a_string_enum_lists_only_its_own_members() {
+        let source = r#"enum Kind{Ship="ship"} export default T3.workflow("enum",{version:1},Effect.fn(function*(){return Object.keys(Kind);}));"#;
+        assert_eq!(evaluate(json!({"source":source})).unwrap()["result"], json!(["Ship"]));
+    }
+
+    #[test]
     fn rejects_modules_and_enforces_code_limits_before_any_action() {
-        for source in ["import './bad.js';export default 1;", "export default import('file.js')", "export default x; export const secret=0;"] {
-            assert!(compile(source).is_err());
+        for source in [
+            "import './bad.js';export default 1;",
+            "export default import('file.js')",
+            "export default x; export const secret=0;",
+            "export default 1; export {secret} from './bad.js';",
+            "export default 1; export * from './bad.js';",
+        ] {
+            assert!(compile(source).is_err(), "{source}");
         }
         assert!(compile(&"a".repeat(512 * 1024 + 1)).is_err());
         let source = r#"export default T3.workflow("bounded",{version:1},Effect.fn(function*(){
