@@ -28,7 +28,7 @@ mod page;
 mod routes;
 mod rpc;
 mod state;
-mod tasks;
+pub(crate) mod tasks;
 #[cfg(test)]
 mod tests;
 mod tools;

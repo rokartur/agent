@@ -149,7 +149,7 @@ A webhook task runs when a program sends a POST request to its address. Turn on 
 
 An administrator can set `"webhookTasks": false` in the managed `policy.json` and restart Agent. This prevents the listener from starting, blocks pending webhook runs and keeps agents from making webhook tasks. Other scheduled tasks keep their schedules. Removing the restriction restores the device preference on the next launch.
 
-An agent can schedule too: ask it to "run this every day at 9". It makes the task with `agent_schedule_task`, tells you the next run, and can list, change, pause, run or delete tasks with `agent_list_scheduled_tasks`, `agent_run_scheduled_task_now` and `agent_delete_scheduled_task`. The task shows in Settings like your own. Its runs never get more permissions than the thread that made it, and below full access an agent cannot change a task you made.
+An agent can schedule too: ask it to "run this every day at 9". It makes the task with `agent_schedule_task`, tells you the next run, and can list, change, pause, run or delete tasks with `agent_list_scheduled_tasks`, `agent_run_scheduled_task_now` and `agent_delete_scheduled_task`. The task shows in Settings like your own. Its runs never get more permissions than the thread that made it, and below full access an agent cannot change a task you made. A bot can list its own routines, but only you can make or change them.
 
 ## Write a workflow
 

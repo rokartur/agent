@@ -280,7 +280,7 @@ fn time(ms: &Value) -> Value {
     json!(ms.as_u64().map(iso))
 }
 
-fn shown(task: &Value, whole: bool) -> Value {
+pub(crate) fn shown(task: &Value, whole: bool) -> Value {
     let queued = task["last_status"] == "queued";
     let mut shown = json!({
         "scheduledTaskId": task["id"],

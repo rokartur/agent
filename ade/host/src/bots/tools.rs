@@ -97,6 +97,14 @@ const TOOLS: &[Tool] = &[
             ("quote", "string", "The user's words it comes from.", false),
         ],
     ),
+    tool(
+        "routine_list",
+        "team",
+        false,
+        "List your routines",
+        "Your scheduled tasks with their prompt, schedule, next run and how the last one ended. Only the user can make or change them, in the Calendar.",
+        &[],
+    ),
     tool("history_search", "team", false, "Search your history", "Find messages of your own threads and imported conversations that hold every word.", &[("query", "string", "The words.", true)]),
     tool(
         "history_read",
@@ -514,6 +522,7 @@ impl Call<'_> {
             "job_hand_over" => self.job_hand_over(file),
             "work_suggest" => self.suggest(),
             "memory_propose" => self.propose(file),
+            "routine_list" => self.routines(),
             "history_search" => self.search(),
             "history_read" => self.history(file),
             "session_list" => self.sessions(file),
@@ -783,6 +792,12 @@ impl Call<'_> {
         };
         state(self.app).change(self.app, |bots| bots.propose(memory, version))?;
         Ok(done(json!({ "message": "It holds once the user accepts it." }), text))
+    }
+
+    fn routines(&self) -> Result<Done, String> {
+        let tasks = self.app.state::<crate::automations::Automations>().view()?.tasks;
+        let own: Vec<Value> = tasks.iter().filter(|view| view.task.bot == self.bot.id).map(|view| crate::external_mcp::tasks::shown(&json!(view), true)).collect();
+        Ok(done(json!({ "routines": own }), ""))
     }
 
     fn search(&self) -> Result<Done, String> {
@@ -1247,4 +1262,32 @@ fn perform(app: &AppHandle, approval: &Approval) -> Result<String, String> {
         }
     }
     Err("It changed while it was being done. Ask again.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::automations::Automations;
+
+    #[test]
+    fn a_bot_lists_its_own_routines_and_nobody_elses() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        store.save_session(SessionMeta { id: "s".into(), bot: "a".into(), ..Default::default() }).unwrap();
+        core::change(root.path(), |bots| bots.save(Bot { id: "a".into(), name: "Ada".into(), ..Default::default() }, 1)).unwrap();
+        let (app, _requests) = crate::shell::app();
+        app.manage(Mutex::new(store));
+        app.manage(super::super::Bots::open(root.path()));
+        app.manage(Automations::open(root.path(), &Default::default()));
+        let list = || for_session(&app, "s", "routine_list", &json!({})).unwrap()["routines"].clone();
+        assert_eq!(list(), json!([]));
+        for (title, bot, enabled) in [("Triage", "a", true), ("Paused", "a", false), ("Other bot", "b", true), ("The user's", "", true)] {
+            let draft = json!({ "title": title, "prompt": "Sort the issues", "trigger": { "type": "fixed_time", "time_of_day": "09:00" }, "bot": bot, "enabled": enabled });
+            app.state::<Automations>().save(&app, serde_json::from_value(draft).unwrap()).unwrap();
+        }
+        let listed = list();
+        let titles: Vec<_> = listed.as_array().unwrap().iter().map(|one| (one["title"].as_str().unwrap(), one["nextRunAt"].is_string())).collect();
+        assert_eq!(titles, [("Triage", true), ("Paused", false)]);
+        assert_eq!((&listed[0]["prompt"], &listed[0]["schedule"]["timeOfDay"]), (&json!("Sort the issues"), &json!("09:00")));
+    }
 }
