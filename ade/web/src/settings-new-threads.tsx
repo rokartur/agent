@@ -255,7 +255,7 @@ export function EffortButton({
   const named = (level: string) => choiceLabel({ name: level, value: level });
   const shown = value === inherited ? t("{level} · Default", { level: named(value) }) : named(value);
   return (
-    <Menu>
+    <Menu modal={false}>
       <MenuTrigger
         disabled={disabled}
         render={
@@ -462,7 +462,7 @@ export function DefaultPermissionsRow({ project }: { project?: string }) {
             : undefined
         }
         control={
-          <Menu>
+          <Menu modal={false}>
             <MenuTrigger
               disabled={defaults.disabled}
               render={
