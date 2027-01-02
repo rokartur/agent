@@ -145,6 +145,7 @@ fn spec(transport: McpTransport) -> McpSpecView {
         url_hidden: false,
         headers: Vec::new(),
         enabled: true,
+        eager: false,
         extra_keys: Vec::new(),
     }
 }
@@ -179,14 +180,16 @@ fn json_entry(name: &str, entry: &Value, project: Option<String>) -> Option<Foun
         view.transport = McpTransport::Unsupported;
     }
     view.headers = variables(entry.get("headers"), &mut to_enter, |header| format!("{header} header"));
-    // The URL itself can hold a key; such a URL is entered again.
-    let (masked, hidden) = mcp::masked_url(url);
-    if hidden {
-        view.url = masked;
-        view.url_hidden = true;
+    hide_url(&mut view, &mut to_enter);
+    Some(Found { name: name.to_string(), project, spec: view, unsupported, disabled, values_to_enter: to_enter, dropped })
+}
+
+/// The URL itself can hold a key; such a URL is entered again.
+fn hide_url(view: &mut McpSpecView, to_enter: &mut Vec<String>) {
+    (view.url, view.url_hidden) = mcp::masked_url(&view.url);
+    if view.url_hidden {
         to_enter.push("URL".to_string());
     }
-    Some(Found { name: name.to_string(), project, spec: view, unsupported, disabled, values_to_enter: to_enter, dropped })
 }
 
 fn json_servers(servers: Option<&Value>, project: Option<&str>) -> Vec<Found> {
@@ -256,6 +259,7 @@ fn parse_codex(text: &str) -> Result<Vec<Found>, String> {
             }
         }
         view.headers = first_by_name(headers, true);
+        hide_url(&mut view, &mut to_enter);
         out.push(Found { name: name.clone(), project: None, spec: view, unsupported: None, disabled, values_to_enter: to_enter, dropped });
     }
     Ok(out)

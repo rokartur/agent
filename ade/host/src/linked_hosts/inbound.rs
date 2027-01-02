@@ -33,7 +33,7 @@ use super::hosts::Hosts;
 use super::model::{self, Inbound, Pr};
 use super::peer::{BASE, PROTOCOL};
 use super::settings::{self, Change};
-use super::{pr, secret};
+use super::{agent_updates, devices, pr, secret};
 
 /// A prompt may be long; nothing else comes near this.
 const MAX_BODY: usize = 1024 * 1024;
@@ -233,6 +233,12 @@ struct Back {
     code: String,
     routes: Vec<String>,
     access: Access,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Revoked {
+    client: String,
 }
 
 #[derive(Deserialize)]
@@ -476,6 +482,29 @@ impl Links {
                 }
                 made.map(|()| json!({})).map_err(|reason| Response::error(409, "conflict", &ade_core::log::redact(&reason)))
             })),
+            agent_updates::READ | agent_updates::CHANGE => result(self.settings(&inbound).and_then(|app| {
+                let request = Value::Object(parse::<Map<String, Value>>(&body)?);
+                if let Some((code, message)) = agent_updates::refused(name, inbound.access, &request) {
+                    return Err(forbidden(code, message));
+                }
+                let mut told = app.agent_updates(&request).map_err(|reason| Response::error(409, "conflict", &ade_core::log::redact(&reason)))?;
+                if request["action"] == "read" {
+                    told["may"] = json!(agent_updates::may(inbound.access));
+                }
+                Ok(told)
+            })),
+            devices::READ => result(
+                parse::<Map<String, Value>>(&body)
+                    .and_then(|_| self.settings(&inbound))
+                    .and_then(|app| serde_json::to_value(devices::listed(app.as_ref(), &inbound)).map_err(|error| Response::error(500, "failed", &error.to_string()))),
+            ),
+            devices::REVOKE => result(parse::<Revoked>(&body).and_then(|revoked| {
+                let app = self.settings(&inbound)?;
+                if let Some((code, message)) = devices::refused(&inbound, &revoked.client) {
+                    return Err(forbidden(code, message));
+                }
+                app.revoke_client(&revoked.client).map(|()| json!({})).map_err(|reason| Response::error(409, "conflict", &ade_core::log::redact(&reason)))
+            })),
             "connect" => result(parse::<Map<String, Value>>(&body).and_then(|_| self.connect(gate, &inbound))),
             "back" => result(parse::<Back>(&body).and_then(|back| self.back(gate, &inbound, back))),
             "unlink" => {
@@ -506,7 +535,7 @@ impl Links {
             return Err(forbidden("read_only", "This link reads only. It starts and changes nothing on this computer."));
         }
         if inbound.access != Access::Full && !inbound.started.iter().any(|started| started == session) {
-            return Err(forbidden("fence", "Below full access, a link changes only the sessions it started on this computer."));
+            return Err(forbidden("fence", "Below full access, a link changes only the threads it started on this computer."));
         }
         Ok(())
     }
@@ -522,10 +551,10 @@ impl Links {
         }
         let operator = operator(client);
         let session = replied(gate.call(&operator, "start_session", params))?;
-        let id = session.as_str().ok_or_else(|| Response::error(500, "failed", "The session did not start."))?.to_string();
+        let id = session.as_str().ok_or_else(|| Response::error(500, "failed", "The thread did not start."))?.to_string();
         // Before anything runs in it: its agent starts with the first prompt, and reads this limit as it starts.
         app.limit(&id, limit)
-            .map_err(|reason| Response::error(500, "failed", &format!("The session was made but could not be limited, so the link will not use it: {}", ade_core::log::redact(&reason))))?;
+            .map_err(|reason| Response::error(500, "failed", &format!("The thread was made but could not be limited, so the link will not use it: {}", ade_core::log::redact(&reason))))?;
         self.hosts.touch_inbound(&inbound.id, Some(&id));
         if start.prompt.trim().is_empty() {
             return Ok(json!({"session": id, "max_mode": limit, "sent": false}));
@@ -556,7 +585,7 @@ impl Links {
         // The session runs in no more than the link's access and the asking session's mode, or it is not messaged.
         if ceiling != "full-access" && (limit.is_empty() || !ade_core::event::mode_within(&limit, ceiling)) {
             let shown = if limit.is_empty() { "any mode".to_string() } else { limit };
-            return Err(forbidden("mode", &format!("That session may run in {shown}, more than {ceiling}, which this link allows the session that asked. Start a session through the link instead.")));
+            return Err(forbidden("mode", &format!("That thread may run in {shown}, more than {ceiling}, which this link allows the thread that asked. Start a thread through the link instead.")));
         }
         let operator = operator(client);
         if !limit.is_empty() {
@@ -597,7 +626,7 @@ impl Links {
 
     fn events(&self, gate: &Gate<'_>, client: &Client, inbound: &Inbound, followed: Followed) -> Outcome {
         if followed.sessions.is_empty() || followed.sessions.len() > MAX_FOLLOWED {
-            return answer(Response::error(400, "invalid", &format!("A stream follows 1 to {MAX_FOLLOWED} sessions, named by their ids.")));
+            return answer(Response::error(400, "invalid", &format!("A stream follows 1 to {MAX_FOLLOWED} threads, named by their ids.")));
         }
         for session in &followed.sessions {
             if let Err(refused) = gate.shared(session) {
@@ -670,7 +699,7 @@ impl Links {
                 // A change goes to a session this link may change, by the same fence as a prompt.
                 let session = call.params.get("id").or_else(|| call.params.get("scope").and_then(|scope| scope.get("session"))).and_then(Value::as_str).unwrap_or_default().to_string();
                 if session.is_empty() {
-                    return Err(Response::error(400, "invalid", "A change names the session whose pull request it is."));
+                    return Err(Response::error(400, "invalid", "A change names the thread whose pull request it is."));
                 }
                 gate.shared(&session)?;
                 self.fence(inbound, &session)?;

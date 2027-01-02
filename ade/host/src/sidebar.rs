@@ -1,5 +1,6 @@
 //! The sidebar's commands: the list as `ade_core::sidebar` builds it, and the changes its rows make to the index.
 
+pub(crate) mod groups;
 pub mod layout;
 /// T3 Code's sidebar views: device preferences and each session's sidebar state (`sidebar_views_*`).
 pub mod views;
@@ -24,6 +25,8 @@ pub struct Listing {
     pub groups: Vec<Group>,
     /// Callout lines: a session and why it needs a look.
     pub notices: Vec<Notice>,
+    /// The sessions whose agent waits, between turns, on background work it named.
+    pub awaiting: Vec<String>,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -44,7 +47,8 @@ pub fn sidebar(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>
             row.state.clone_from(step);
         }
     }
-    Listing { groups, notices: notices.into_iter().map(|(id, text)| Notice { id, text }).collect() }
+    let awaiting = sessions.awaiting(store.running());
+    Listing { groups, awaiting, notices: notices.into_iter().map(|(id, text)| Notice { id, text }).collect() }
 }
 
 /// The activity feed, and through its unread entries the bell.
@@ -53,14 +57,14 @@ pub async fn activity(store: State<'_, Mutex<Store>>, sessions: State<'_, crate:
     let feed = {
         let store = store.lock().unwrap();
         let statuses = sessions.statuses(store.running());
-        Feed::capture(&store, &statuses, |id| sessions.activity_summary(id))
+        Feed::capture(&store, &statuses, &sessions.needs(), |id| sessions.activity_summary(id))
     };
     let kept = sessions.activity_logs.clone();
     crate::shell::task::spawn_blocking(move || feed.read(&mut kept.lock().unwrap())).await.map_err(|error| error.to_string())
 }
 
 /// Tells the app's windows and the paired devices to read the list again.
-fn listed(app: &AppHandle) {
+pub(crate) fn listed(app: &AppHandle) {
     let _ = app.emit("session-progress", "");
 }
 

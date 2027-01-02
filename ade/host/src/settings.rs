@@ -183,7 +183,7 @@ pub(crate) fn view(store: &Store, project: Option<&str>) -> SettingsView {
         let mut field = general.fields.remove(index);
         field.label = "Prompt suggestions".into();
         pages.push(SettingsGroup {
-            title: "Sessions".into(),
+            title: "Threads".into(),
             note: Some("Claude and Codex can predict your next message after a turn. This can use an extra model request. Restart an open Claude session for the provider to apply a change.".into()),
             fields: vec![field],
         });
@@ -204,7 +204,7 @@ pub(crate) fn view(store: &Store, project: Option<&str>) -> SettingsView {
     let max_mode = &store.policy.max_mode;
     let diagnostics = Diagnostics {
         version: format!("{} on {} {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH),
-        policy: if max_mode.is_empty() { "No mode limit".to_string() } else { format!("Sessions run in {max_mode} at most") },
+        policy: if max_mode.is_empty() { "No mode limit".to_string() } else { format!("Threads run in {max_mode} at most") },
         log: ade_core::log::log_path(&store.root).display().to_string(),
         tail: ade_core::log::tail(&ade_core::log::log_path(&store.root), 40),
     };
@@ -236,7 +236,10 @@ pub(crate) fn view(store: &Store, project: Option<&str>) -> SettingsView {
 }
 
 fn project_key(path: &[String]) -> bool {
-    !matches!(path.first().map(String::as_str), Some("appearance" | "worktreesDirectory" | "previousWorktreesDirectories" | "enablePreviewTunnel" | "promptSuggestionsEnabled"))
+    !matches!(
+        path.first().map(String::as_str),
+        Some("appearance" | "worktreesDirectory" | "previousWorktreesDirectories" | "addProjectBaseDirectory" | "ghqCloneLayout" | "enablePreviewTunnel" | "promptSuggestionsEnabled")
+    )
 }
 
 #[tauri::command]

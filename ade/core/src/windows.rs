@@ -30,6 +30,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW, SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW, WM_SETTINGCHANGE, WNDCLASSW,
 };
 
+pub mod private_dir;
+
 /// Keeps `ssh`, which git and the forges' programs start, from asking on the console `share_console` made, where nobody
 /// would see the question: Windows' own ssh waits there without end, while Git's finds no terminal in it. It asks the
 /// user's `SSH_ASKPASS` program instead and refuses without one. git passes over an empty name.

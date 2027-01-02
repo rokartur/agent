@@ -344,6 +344,12 @@ fn antigravity_answers(app: &AppHandle, account: &str) -> Result<(), String> {
 #[tauri::command]
 pub fn onboarding_auth_start(app: AppHandle, id: String, method: Option<String>, account: Option<String>) -> Result<AuthFlow, String> {
     let entry = provider(&app, &id)?;
+    if id == auth::COPILOT {
+        let (command, launch) = crate::providers::copilot::server(&app.state::<Mutex<Store>>().lock().unwrap())?;
+        let home = std::env::home_dir().ok_or("Agent cannot find your home folder. Check the HOME setting, then sign in again.")?;
+        let launch = auth::Launch { program: command[0].clone(), args: command[1..].to_vec(), env: launch.env, home };
+        return app.state::<Onboarding>().flows.start_checked(&id, method.as_deref(), launch, || Ok(()), || Ok(()));
+    }
     let account = account.unwrap_or_else(|| entry.default_account.clone());
     let command = crate::providers::provider_auth_command(app.state(), app.state(), app.state(), id.clone(), account.clone(), crate::providers::AuthAction::Login, None)?;
     let home = std::env::home_dir().ok_or("Agent cannot find your home folder. Sign in from Settings → Providers instead.")?;

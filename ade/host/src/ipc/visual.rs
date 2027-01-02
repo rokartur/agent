@@ -13,13 +13,13 @@ fn allowed(state: &SessionState) -> bool {
 fn root(app: &AppHandle, id: &str) -> Result<std::path::PathBuf, String> {
     let store = app.state::<Mutex<Store>>();
     let store = store.lock().unwrap();
-    let meta = store.session(id).ok_or("Unknown session")?;
+    let meta = store.session(id).ok_or("Unknown thread")?;
     let dir = crate::files::local_folder(&meta)?;
     if meta.private
         || !store.policy.max_mode.is_empty() && !event::mode_within("full-access", &store.policy.max_mode)
         || !meta.max_mode.is_empty() && !event::mode_within("full-access", &meta.max_mode)
     {
-        return Err("Local images are disabled for this session.".into());
+        return Err("Local images are disabled for this thread.".into());
     }
     let sessions = app.state::<Sessions>();
     let active = sessions.live.lock().unwrap().get(id).cloned();
@@ -68,7 +68,7 @@ pub async fn visual_images(app: AppHandle, id: String, paths: Vec<String>) -> Re
         let mut budget = BUDGET;
         let images = paths.into_iter().filter_map(|path| image(&dir, &path, &mut budget).map(|data| (path, data))).collect();
         if root(&app, &id)? != dir {
-            return Err("Session changed".into());
+            return Err("Thread changed".into());
         }
         Ok(images)
     })

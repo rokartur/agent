@@ -15,6 +15,8 @@ use super::{ModelSource, ProviderEntry, ProvidersView, RunPath};
 pub(super) enum SignIn {
     /// `account/read` of `codex app-server`.
     Codex,
+    /// `auth.getStatus` of Copilot's server.
+    Copilot,
     /// `claude auth status --json`.
     Claude,
     /// `kiro-cli whoami --format json`.
@@ -175,7 +177,7 @@ const ENTRIES: [Entry; 21] = [
     Entry { known: Some("agent"), id: "agent", login: &["agent", "acp", "--login"], hint: LOGIN_PANEL, models: ModelSource::AgentCli, note: AGENT_CLI, ..BASE },
     Entry { known: Some("agent serve"), id: "agent-serve", login: &["agent", "acp", "--login"], hint: LOGIN_PANEL, sign_in: SignIn::Saved, models: ModelSource::AgentCli, note: AGENT_CLI, ..BASE },
     Entry { known: Some("Gemini CLI"), id: "gemini", ..BASE },
-    Entry { known: Some("GitHub Copilot"), id: "copilot", hint: SLASH_LOGIN, ..BASE },
+    Entry { known: Some("GitHub Copilot"), id: "copilot", hint: SLASH_LOGIN, sign_in: SignIn::Copilot, models: ModelSource::Copilot, ..BASE },
     Entry { known: Some("Qwen Code"), id: "qwen", ..BASE },
     Entry { known: Some("Auggie CLI"), id: "auggie", ..BASE },
     Entry { known: Some("Cline"), id: "cline", ..BASE },
@@ -314,7 +316,7 @@ fn entry(store: &Store, settings: &Settings, config: &Config, provider: Provider
         accounts: own.map(|own| own.accounts.clone()).unwrap_or_default(),
         default_account: own.map(|own| own.account.clone()).unwrap_or_default(),
         can_login: !provider.login.is_empty(),
-        can_logout: !provider.logout.is_empty(),
+        can_logout: !provider.logout.is_empty() || provider.sign_in == SignIn::Copilot,
         login_methods: provider.methods.iter().map(|(method, _)| method.to_string()).collect(),
         models: provider.models,
         env,
@@ -353,6 +355,8 @@ pub(super) fn run_path(command: &[String]) -> RunPath {
         RunPath::AgentServe
     } else if agents::speaks_codex(command) {
         RunPath::Codex
+    } else if agents::copilot::speaks(command) {
+        RunPath::Copilot
     } else {
         RunPath::Acp
     }

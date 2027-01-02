@@ -1,16 +1,13 @@
 //! The desktop shell of the window, after T3 Code's `apps/desktop` at 3f4e5a2: the application menu and its
-//! actions, zoom, "Paste as Text", `agent://` links, `agent app [path]`, the custom frontend and the `agent` command
-//! row. `plans/ade-t3-evidence/desktop.md` holds the contract `main.rs`, the window and `cli/` follow.
+//! actions, zoom, "Paste as Text", `agent://` links, `agent app [path]` and the `agent` command row.
+//! `plans/ade-t3-evidence/desktop.md` holds the contract `main.rs`, the window and `cli/` follow.
 //!
 //! The window takes part in most of it, so nearly everything here either tells the window (an event) or is asked by it (a
-//! command). What the window cannot be trusted with stays here: which frontend is trusted, what a socket may ask.
+//! command). What the window cannot be trusted with stays here: what a socket may ask.
 
 mod cli_command;
 mod control;
-pub use control::{ControlCode, ControlReply, ControlRequest, auth_cli, link_cli, owner_tool, workflow_cli};
-pub mod frontend;
-mod hosts;
-mod http;
+pub use control::{ControlCode, ControlReply, ControlRequest, auth_cli, owner_environment, owner_tool, workflow_cli};
 mod links;
 pub mod menu;
 mod paste;
@@ -21,7 +18,7 @@ mod trackpad;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::shell::{AppHandle, Edit, Request, State, Window, WindowAct};
@@ -29,7 +26,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::os::{self, Opened};
 pub use cli_command::CliCommandState;
-use frontend::{Candidate, Frontend, FrontendState, Selection};
 use menu::{Action, Platform};
 
 /// A menu item the window takes part in was clicked.
@@ -38,8 +34,6 @@ const MENU_EVENT: &str = "desktop-menu";
 const LINKS_EVENT: &str = "desktop-links";
 /// `agent app` asks for a folder.
 const CONTROL_EVENT: &str = "desktop-control";
-/// The custom frontend's state changed.
-const FRONTEND_EVENT: &str = "desktop-frontend";
 /// Debug builds only, for the window's page.
 const DEVTOOLS: bool = cfg!(debug_assertions);
 /// Something a menu item did failed; the window shows it.
@@ -108,14 +102,13 @@ fn link_args(harness: &Harness, debug: bool) -> Option<Vec<String>> {
 pub struct Env {
     /// The app's store, `<home>/.agents/app`.
     root: PathBuf,
-    home: PathBuf,
     temp: PathBuf,
     harness: Harness,
 }
 
 impl Env {
     pub fn detect(root: &Path) -> Env {
-        Env { root: root.to_path_buf(), home: std::env::home_dir().unwrap_or_default(), temp: std::env::temp_dir(), harness: harness(std::env::args().skip(1), |name| std::env::var(name).ok()) }
+        Env { root: root.to_path_buf(), temp: std::env::temp_dir(), harness: harness(std::env::args().skip(1), |name| std::env::var(name).ok()) }
     }
 }
 
@@ -124,8 +117,6 @@ impl Env {
 struct Saved {
     #[serde(default)]
     zoom: f64,
-    #[serde(default)]
-    frontend: Option<Selection>,
 }
 
 struct Settings {
@@ -137,11 +128,10 @@ struct Settings {
 impl Settings {
     fn open(path: PathBuf) -> Settings {
         let saved = ade_core::store::read_json::<Saved>(&path).unwrap_or_else(|error| {
-            eprintln!("ade: {error}. Zoom and the custom frontend start at their defaults; the file is left as it is.");
+            eprintln!("ade: {error}. Zoom starts at its default; the file is left as it is.");
             None
         });
-        let saved = saved.unwrap_or_default();
-        Settings { path, saved: Mutex::new(Saved { zoom: saved.zoom.clamp(ZOOM_MIN, ZOOM_MAX), ..saved }) }
+        Settings { path, saved: Mutex::new(Saved { zoom: saved.unwrap_or_default().zoom.clamp(ZOOM_MIN, ZOOM_MAX) }) }
     }
 
     fn update(&self, change: impl FnOnce(&mut Saved)) -> Result<(), String> {
@@ -166,16 +156,14 @@ struct Asked {
 
 pub struct Desktop {
     env: Env,
-    /// A bench runs on a store of its own and wants neither a socket nor someone's frontend.
+    /// A bench runs on a store of its own and wants no socket.
     bench: bool,
-    settings: Arc<Settings>,
+    settings: Settings,
     /// The zoom level the windows show, which is the saved one unless a save failed.
     zoom: Mutex<f64>,
-    handle: Arc<OnceLock<AppHandle>>,
     links: links::Links,
     broker: Arc<control::Broker>,
     control: Mutex<Option<control::Server>>,
-    frontend: Frontend,
     primary_paste: paste::PrimaryPaste,
     menu_locale: Mutex<String>,
     menu_popups: AtomicU32,
@@ -192,29 +180,14 @@ impl Desktop {
 
     /// `args` and `cwd` are this launch's: its links wait for the window.
     pub fn new(env: Env, args: &[String], cwd: &Path) -> Desktop {
-        let settings = Arc::new(Settings::open(env.root.join("desktop.json")));
-        let handle = Arc::new(OnceLock::<AppHandle>::new());
-        let save = {
-            let settings = settings.clone();
-            move |selection: Option<&Selection>| settings.update(|saved| saved.frontend = selection.cloned())
-        };
-        let changed = {
-            let handle = handle.clone();
-            move |state: &FrontendState| {
-                if let Some(app) = handle.get() {
-                    frontend_changed(app, state);
-                }
-            }
-        };
-        let saved = settings.saved.lock().unwrap().clone();
+        let settings = Settings::open(env.root.join("desktop.json"));
+        let zoom = settings.saved.lock().unwrap().zoom;
         Desktop {
             bench: args.iter().any(|arg| arg.starts_with("--bench-")),
-            zoom: Mutex::new(saved.zoom),
-            handle,
+            zoom: Mutex::new(zoom),
             links: links::Links::new(links::asked(args, cwd).links),
             broker: Arc::default(),
             control: Mutex::new(None),
-            frontend: Frontend::new(saved.frontend, Box::new(save), Box::new(changed)),
             primary_paste: paste::PrimaryPaste::detect(env.harness.primary_paste),
             menu_locale: Mutex::new("en".into()),
             menu_popups: AtomicU32::new(0),
@@ -257,15 +230,17 @@ pub fn raise(app: &AppHandle) {
 /// Installs the menu and starts what runs beside the window. Called once, from `setup`.
 pub fn start(app: &AppHandle) {
     let desktop = app.state::<Desktop>();
-    let _ = desktop.handle.set(app.clone());
+    let served = app.state::<crate::Launch>().served;
     #[cfg(target_os = "macos")]
-    trackpad::watch(app);
+    if !served {
+        trackpad::watch(app);
+    }
     if desktop.bench {
         return;
     }
     // Off this thread: Linux runs two tools for it.
     #[cfg(not(target_os = "macos"))]
-    if let Some(args) = link_args(&desktop.env.harness, cfg!(debug_assertions)) {
+    if !served && let Some(args) = link_args(&desktop.env.harness, cfg!(debug_assertions)) {
         let _ = std::thread::Builder::new().name("ade-link-scheme".into()).spawn(move || {
             if let Err(error) = crate::background::stay::program().and_then(|program| scheme::register(&program, &args)) {
                 eprintln!("ade: {error}");
@@ -279,26 +254,19 @@ pub fn start(app: &AppHandle) {
             let _ = app.emit_to("main", CONTROL_EVENT, ());
         })
     };
-    #[cfg(unix)]
     desktop.broker.attach_owner(app.clone());
     let user = control::user_id();
     match control::Server::start(control::address(&desktop.env.root, &desktop.env.temp, user), user, desktop.broker.clone(), announce) {
         Ok(server) => *desktop.control.lock().unwrap() = Some(server),
         Err(error) => eprintln!("ade: {error}. `agent app` cannot reach this window until Agent starts again."),
     }
-    // A saved development server is asked who it is before it is used, which may take seconds.
-    let frontend = desktop.frontend.clone();
-    if let Err(error) = std::thread::Builder::new().name("ade-frontend-start".into()).spawn(move || frontend.start()) {
-        eprintln!("ade: the saved frontend was not opened: {error}. The bundled frontend is in use.");
-    }
 }
 
-/// The app exits: waiting `agent app` commands hear it, and the socket and the frontend's server go away.
+/// The app exits: waiting `agent app` commands hear it, and the socket goes away.
 pub fn stop(app: &AppHandle) {
     let desktop = app.state::<Desktop>();
     desktop.broker.close();
     desktop.control.lock().unwrap().take();
-    desktop.frontend.stop();
 }
 
 /// One of the menu's items fired. The window sends an item that acts on a page only while a page of the app has the
@@ -333,14 +301,7 @@ fn focused_window(app: &AppHandle) -> Option<Window> {
     app.windows().into_iter().find(|window| window.status().is_ok_and(|state| state.focused))
 }
 
-fn frontend_changed(app: &AppHandle, state: &FrontendState) {
-    let _ = app.emit_to("main", FRONTEND_EVENT, state.clone());
-    // The View menu names the saved one.
-    let _ = app.request(Request::Menu);
-}
-
 /// `text` in the window's language, for what the system shows on the app's behalf.
-#[cfg(windows)]
 pub fn translated(app: &AppHandle, text: &str) -> String {
     menu::translated(&app.state::<Desktop>().menu_locale.lock().unwrap(), text)
 }
@@ -348,10 +309,15 @@ pub fn translated(app: &AppHandle, text: &str) -> String {
 /// The application menu as it is now, in the window's language: the menu bar on macOS, the Alt-tap popup elsewhere.
 pub fn application_menu(app: &AppHandle) -> Vec<menu::Top> {
     let desktop = app.state::<Desktop>();
-    let frontend = desktop.frontend.state();
-    let shown = menu::Shown { app: crate::shell::PRODUCT, frontend: frontend.saved.as_ref().map(|saved| (saved.label(), frontend.url.is_some())), devtools: DEVTOOLS };
+    let shown = menu::Shown { app: crate::shell::PRODUCT, devtools: DEVTOOLS };
     let locale = desktop.menu_locale.lock().unwrap().clone();
     menu::labelled(menu::template(Platform::current(), &shown), &locale, shown.app)
+}
+
+/// What the tray icon's menu says, in the window's language: to open the window and to quit.
+pub fn tray_words(app: &AppHandle) -> (String, String) {
+    let word = |text| translated(app, text).replace("{app}", crate::shell::PRODUCT);
+    (word("Open {app}"), word("Quit {app}"))
 }
 
 /// Tells `window`'s page that a menu item it takes part in was clicked.
@@ -433,13 +399,6 @@ fn quit(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn restore_failed(desktop: &Desktop) -> String {
-    format!(
-        "The window is back on the bundled frontend, but the choice could not be removed from {}, so the custom frontend loads again at the next launch. Check that the file is writable, then restore the bundled frontend again.",
-        desktop.settings.path.display()
-    )
-}
-
 /// Does what the menu item for `action` does. `invoking` is the window that asked; the menu itself acts on the app's
 /// page in the window that has the keyboard.
 fn perform(app: &AppHandle, action: Action, invoking: Option<&Window>) -> Result<(), String> {
@@ -450,7 +409,7 @@ fn perform(app: &AppHandle, action: Action, invoking: Option<&Window>) -> Result
         move |error| format!("The window did not {what}: {error}. It is as it was.")
     }
     match action {
-        Action::Settings | Action::CheckForUpdates | Action::ToggleDevTools | Action::CustomFrontend => ask(app, "main", action),
+        Action::Settings | Action::CheckForUpdates | Action::ToggleDevTools => ask(app, "main", action),
         Action::PasteAsText => {
             let Some(page) = focused() else { return Ok(()) };
             // The window arms itself and asks for the paste; a window that does not answer still gets one, unarmed.
@@ -481,16 +440,6 @@ fn perform(app: &AppHandle, action: Action, invoking: Option<&Window>) -> Result
         Action::Paste => in_focused(Edit::Paste),
         Action::Delete => in_focused(Edit::Delete),
         Action::SelectAll => in_focused(Edit::SelectAll),
-        Action::RestoreFrontend => {
-            let (frontend, app) = (desktop.frontend.clone(), app.clone());
-            let restoring = std::thread::Builder::new().name("ade-frontend-restore".into()).spawn(move || {
-                if frontend.restore().is_err() {
-                    let message = restore_failed(&app.state::<Desktop>());
-                    notice(&app, message);
-                }
-            });
-            restoring.map(drop).map_err(|error| format!("The bundled frontend was not restored: {error}. The custom frontend is still in use."))
-        }
         Action::ZoomReset => zoom(app, |_| 0.0),
         Action::ZoomIn => zoom(app, |level| level + ZOOM_STEP),
         Action::ZoomOut => zoom(app, |level| level - ZOOM_STEP),
@@ -611,41 +560,6 @@ pub fn desktop_paste_text(webview: Window, desktop: State<Desktop>) -> Result<()
     paste_text(&desktop, &webview)
 }
 
-#[tauri::command]
-pub fn desktop_frontend_state(desktop: State<Desktop>) -> FrontendState {
-    desktop.frontend.state()
-}
-
-/// Opens what the user typed once, without using it: the window shows what would be trusted.
-#[tauri::command]
-pub async fn desktop_frontend_check(app: AppHandle, input: String) -> Result<Candidate, String> {
-    blocking(app, move |desktop| desktop.frontend.check(&input, &desktop.env.home)).await?
-}
-
-/// Saves and loads a frontend the user approved in the window's own dialog.
-#[tauri::command]
-pub async fn desktop_frontend_use(app: AppHandle, selection: Selection) -> Result<FrontendState, String> {
-    blocking(app, move |desktop| {
-        desktop.frontend.choose(&selection).map_err(|error| {
-            if error != frontend::NOT_SAVED {
-                return error;
-            }
-            format!("The choice could not be saved to {}, so nothing was changed. Check that the file is writable, then try again.", desktop.settings.path.display())
-        })
-    })
-    .await?
-}
-
-#[tauri::command]
-pub async fn desktop_frontend_restore(app: AppHandle) -> Result<FrontendState, String> {
-    blocking(app, |desktop| desktop.frontend.restore().map_err(|_| restore_failed(desktop))).await?
-}
-
-#[tauri::command]
-pub async fn desktop_frontend_retry(app: AppHandle) -> Result<FrontendState, String> {
-    blocking(app, |desktop| desktop.frontend.retry()).await
-}
-
 #[derive(Clone, Copy)]
 enum CliRequest {
     State,
@@ -659,7 +573,7 @@ fn cli(desktop: &Desktop, request: CliRequest) -> Result<CliCommandState, String
     // The CLI that ships with the app sits beside its executable.
     let bundled = desktop.env.harness.cli.clone().or_else(|| Some(std::env::current_exe().ok()?.parent()?.join("agent")));
     let context = cli_command::Context {
-        home: desktop.env.home.clone(),
+        home: std::env::home_dir().unwrap_or_default(),
         launcher: desktop.env.root.join("bin").join("agent"),
         bundled: bundled.unwrap_or_else(|| PathBuf::from("agent")),
         path: std::env::var_os("PATH").unwrap_or_default(),
@@ -715,15 +629,7 @@ mod tests {
     #[test]
     fn desktop_bindings_match_the_rust_types() {
         let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
-            specta::Types::default()
-                .register::<DesktopState>()
-                .register::<MenuRequest>()
-                .register::<Notice>()
-                .register::<ControlRequest>()
-                .register::<ControlReply>()
-                .register::<FrontendState>()
-                .register::<Candidate>()
-                .register::<CliCommandState>(),
+            specta::Types::default().register::<DesktopState>().register::<MenuRequest>().register::<Notice>().register::<ControlRequest>().register::<ControlReply>().register::<CliCommandState>(),
         );
         let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/desktop.rs`.";
         let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
@@ -741,13 +647,14 @@ mod tests {
         let path = temp.path().join("desktop.json");
         let settings = Settings::open(path.clone());
         assert_eq!(*settings.saved.lock().unwrap(), Saved::default(), "no file is no choice");
-        let selection = Selection::Directory { directory: "/work/dist".into() };
         settings.update(|saved| saved.zoom = 1.5).unwrap();
-        settings.update(|saved| saved.frontend = Some(selection.clone())).unwrap();
-        let reopened = Settings::open(path.clone());
-        assert_eq!(*reopened.saved.lock().unwrap(), Saved { zoom: 1.5, frontend: Some(selection.clone()) });
+        assert_eq!(*Settings::open(path.clone()).saved.lock().unwrap(), Saved { zoom: 1.5 });
         let on_disk: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(on_disk, serde_json::json!({ "zoom": 1.5, "frontend": { "kind": "directory", "directory": "/work/dist" } }));
+        assert_eq!(on_disk, serde_json::json!({ "zoom": 1.5 }));
+
+        // 0.1 betas also kept a custom frontend here; it is ignored and the zoom beside it still counts.
+        std::fs::write(&path, r#"{ "zoom": 1.5, "frontend": { "kind": "directory", "directory": "/work/dist" } }"#).unwrap();
+        assert_eq!(*Settings::open(path.clone()).saved.lock().unwrap(), Saved { zoom: 1.5 });
 
         // A change that cannot be written is not kept in memory either, and the file stays as it was.
         let blocked = Settings { path: path.join("under-a-file.json"), saved: Mutex::new(Saved::default()) };

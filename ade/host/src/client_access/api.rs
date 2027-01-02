@@ -40,6 +40,7 @@ use super::extensions::{Caller, Lost, Methods, Registry};
 use super::http::{self, Head, Response};
 use super::hub::{self, End, Follow, Hub, Item};
 use super::model::{self, Access, AuthRefusal, Client, PairRefusal};
+use super::outputs::Outputs;
 use super::queue::{Entry, Gone, Queue};
 use super::scope::Scope;
 use super::sent::Sent;
@@ -145,6 +146,9 @@ pub const METHODS: &[Method] = &[
     method("usage_summary", Scope::Diagnostics, Names::None),
     method("usage_limits", Scope::Diagnostics, Names::None),
     method("session_files", Scope::Files, Names::Id),
+    method("review_snapshot", Scope::Files, Names::Id),
+    method("review_image", Scope::Files, Names::Id),
+    method("review_prompt", Scope::Operate, Names::None),
 ];
 
 /// What an outside app and this computer's own command line may call beside their part of `METHODS`. No paired device
@@ -169,11 +173,24 @@ pub const OUTSIDE: &[Method] = &[
     method("remove_project", Scope::Operate, Names::None),
     method("project_clone_start", Scope::Operate, Names::None),
     method("preferences_set", Scope::Operate, Names::None),
+    method("thread_groups", Scope::Read, Names::None),
+    method("group_session", Scope::Operate, Names::Id),
+    method("tasks", Scope::Read, Names::None),
+    method("task_save", Scope::Operate, Names::None),
+    method("task_delete", Scope::Operate, Names::None),
+    method("task_run", Scope::Operate, Names::None),
+    method("mcp_servers_read", Scope::Read, Names::None),
+    method("mcp_server_update", Scope::Operate, Names::None),
 ];
 
 /// The methods that change this computer's projects or Agent's defaults, past any one session. They are for a client
 /// at the loosest level there is: full access, or the managed policy's own limit.
-pub const FULL: &[&str] = &["add_project", "create_project", "set_project", "remove_project", "project_clone_start", "preferences_set"];
+pub const FULL: &[&str] = &["add_project", "create_project", "set_project", "remove_project", "project_clone_start", "preferences_set", "mcp_server_update"];
+
+/// A thread below full access may call this one of `FULL`: the method asks the person in that thread before it acts.
+pub fn asks_first(client: &Client, method: &str) -> bool {
+    method == "mcp_server_update" && client.id.starts_with(SESSION)
+}
 
 /// Whose the messages and sessions of this computer's own command line are. No paired client has such an id.
 pub const OWNER: &str = "owner";
@@ -243,6 +260,8 @@ pub struct Context {
     prompts: Mutex<VecDeque<Prompt>>,
     /// The names of the messages taken, kept over a restart of the app.
     sent: Sent,
+    /// The results asked of turns as data.
+    pub(super) outputs: Outputs,
     /// Sessions a client started under a request id: client, request id, session.
     starts: Mutex<VecDeque<(String, String, String)>>,
     /// Whether a session is private, as last asked. A private one stays private.
@@ -303,6 +322,7 @@ impl Context {
             generation: AtomicU64::default(),
             prompts: Mutex::default(),
             sent: Sent::open(root),
+            outputs: Outputs::open(root),
             starts: Mutex::default(),
             privacy: Mutex::default(),
             backend: RwLock::default(),
@@ -382,12 +402,13 @@ impl Context {
         self.uploads.drop_session(session);
         self.queue.retain(|entry| entry.session != session);
         self.sent.retain(|taken| taken.session != session);
+        self.outputs.retain(|_, _, asked| asked != session);
     }
 
     /// Refuses a session no client may see, in the app's own words for a session that does not exist.
     pub(super) fn shared(&self, session: &str) -> Result<(), Response> {
         if !is_session_id(session) || self.private(session, true) {
-            return Err(Response::error(404, "not_found", &format!("no session {}", model::plain(session, 64))));
+            return Err(Response::error(404, "not_found", &format!("no thread {}", model::plain(session, 64))));
         }
         Ok(())
     }
@@ -428,6 +449,7 @@ impl Context {
         self.queue.retain(|entry| entry.client != id);
         self.prompts.lock().unwrap().retain(|prompt| prompt.client != id);
         self.sent.retain(|taken| taken.client != id);
+        self.outputs.retain(|client, _, _| client != id);
         self.starts.lock().unwrap().retain(|(client, _, _)| client != id);
     }
 
@@ -554,7 +576,7 @@ impl Context {
     /// The client and this computer, as `me`, `pair` and the stream's `hello` say them.
     fn me(&self, client: &Client) -> Result<Value, Response> {
         let name = self.backend()?.name();
-        let mut methods: Vec<&str> = METHODS.iter().filter(|method| client.allows(method.scope)).map(|method| method.name).collect();
+        let mut methods: Vec<&str> = METHODS.iter().filter(|method| granted(client, method)).map(|method| method.name).collect();
         methods.extend(self.extensions.methods(client));
         let access = self.access.lock().unwrap();
         Ok(json!({
@@ -835,7 +857,7 @@ fn follow(context: &Arc<Context>, client: &Client, follow: Follow, milestones: b
     if let Follow::Sessions(sessions) = &follow
         && (sessions.len() > hub::MAX_SESSIONS_PER_STREAM || !sessions.iter().all(|id| is_session_id(id)))
     {
-        return Err(Response::error(400, "invalid", &format!("A stream follows up to {} sessions, named by their ids, or all of them when it names none.", hub::MAX_SESSIONS_PER_STREAM)));
+        return Err(Response::error(400, "invalid", &format!("A stream follows up to {} threads, named by their ids, or all of them when it names none.", hub::MAX_SESSIONS_PER_STREAM)));
     }
     let stream = context
         .hub
@@ -848,7 +870,7 @@ fn follow(context: &Arc<Context>, client: &Client, follow: Follow, milestones: b
 fn events(context: &Arc<Context>, head: &Head, client: &Client) -> Outcome {
     // Without `sessions` a stream is the one the app's own window has: every session's records.
     let (followed, named) = match head.query_value("sessions") {
-        None if head.query.split('&').any(|pair| pair == "sessions" || pair.starts_with("sessions=")) => return answer(Response::error(400, "invalid", "The session ids do not read.")),
+        None if head.query.split('&').any(|pair| pair == "sessions" || pair.starts_with("sessions=")) => return answer(Response::error(400, "invalid", "The thread ids do not read.")),
         None => (Follow::All, json!("all")),
         Some(listed) => {
             let mut ids: Vec<String> = listed.split(',').filter(|id| !id.is_empty()).map(str::to_string).collect();
@@ -961,6 +983,10 @@ fn write_events(context: &Arc<Context>, stream: &hub::Stream, client: &str, hell
     }
 }
 
+fn granted(client: &Client, method: &Method) -> bool {
+    client.allows(method.scope) && (client.changes_grant || !matches!(method.name, "review_snapshot" | "review_image"))
+}
+
 /// The refusal of a method the client's scopes do not cover: it says which permission a new pairing needs.
 fn lacking(scope: Scope) -> Response {
     let message = format!("This device was paired without the permission \"{}\". Pair it again from Agent with that permission.", scope.title());
@@ -971,12 +997,13 @@ fn refused(failure: Failure) -> Response {
     match failure {
         Failure::Params(reason) => Response::error(400, "invalid", &ade_core::log::redact(&reason)),
         Failure::Busy(reason) => Response::error(409, "busy", &ade_core::log::redact(&reason)),
+        Failure::Moving(reason) => Response::error(409, "busy", &ade_core::log::redact(&reason)).with("Retry-After", "5"),
         Failure::Forbidden(reason) => Response::error(403, "forbidden", &ade_core::log::redact(&reason)),
         Failure::Missing(reason) => Response::error(404, "not_found", &ade_core::log::redact(&reason)),
         Failure::Limit(reason) => Response::error(429, "rate_limited", &ade_core::log::redact(&reason)),
         Failure::Unavailable(reason) => Response::error(503, "unavailable", &ade_core::log::redact(&reason)),
         // The app's own words for a session that is not there.
-        Failure::Refused(reason) if reason.starts_with("no session ") => Response::error(404, "not_found", &ade_core::log::redact(&reason)),
+        Failure::Refused(reason) if reason.starts_with("no thread ") => Response::error(404, "not_found", &ade_core::log::redact(&reason)),
         Failure::Refused(reason) => Response::error(409, "conflict", &ade_core::log::redact(&reason)),
     }
 }
@@ -999,7 +1026,7 @@ fn replied(reply: Reply) -> Response {
 fn rpc(gate: &Gate<'_>, head: &mut Head, body: &mut dyn Read, client: &Client, name: &str) -> Response {
     let Some((method, _)) = gate.context.method(gate.kind, name) else { return unknown_method() };
     // Before the body is read and before the app hears of the call.
-    if !client.allows(method.scope) {
+    if !granted(client, &method) {
         return lacking(method.scope);
     }
     match head.json(body, MAX_JSON_BYTES).and_then(|params| gate.call(client, name, params)) {
@@ -1013,23 +1040,23 @@ fn named(context: &Context, names: Names, params: &Value) -> Result<(), Response
     let invalid = |what: &str| Response::error(400, "invalid", &format!("The parameters do not read: {what}."));
     let listed = |key: &str| match params.get(key).and_then(Value::as_array) {
         Some(items) if items.len() <= MAX_NAMED => Ok(items),
-        Some(_) => Err(invalid(&format!("`{key}` names at most {MAX_NAMED} sessions"))),
-        None => Err(invalid(&format!("`{key}` lists the sessions"))),
+        Some(_) => Err(invalid(&format!("`{key}` names at most {MAX_NAMED} threads"))),
+        None => Err(invalid(&format!("`{key}` lists the threads"))),
     };
     match names {
         Names::None => Ok(()),
-        Names::Id => context.shared(params.get("id").and_then(Value::as_str).ok_or_else(|| invalid("`id` names the session"))?),
-        Names::Ids => listed("ids")?.iter().try_for_each(|id| context.shared(id.as_str().ok_or_else(|| invalid("`ids` lists the sessions"))?)),
-        Names::Filed => listed("filed")?.iter().try_for_each(|entry| context.shared(entry.get("id").and_then(Value::as_str).ok_or_else(|| invalid("each of `filed` has the `id` of its session"))?)),
+        Names::Id => context.shared(params.get("id").and_then(Value::as_str).ok_or_else(|| invalid("`id` names the thread"))?),
+        Names::Ids => listed("ids")?.iter().try_for_each(|id| context.shared(id.as_str().ok_or_else(|| invalid("`ids` lists the threads"))?)),
+        Names::Filed => listed("filed")?.iter().try_for_each(|entry| context.shared(entry.get("id").and_then(Value::as_str).ok_or_else(|| invalid("each of `filed` has the `id` of its thread"))?)),
         Names::Moved => {
-            ["dragged", "target"].into_iter().try_for_each(|key| context.shared(params.get(key).and_then(Value::as_str).ok_or_else(|| invalid("`dragged` and `target` name the sessions"))?))
+            ["dragged", "target"].into_iter().try_for_each(|key| context.shared(params.get(key).and_then(Value::as_str).ok_or_else(|| invalid("`dragged` and `target` name the threads"))?))
         }
         Names::Scope => {
-            let scope = params.get("scope").and_then(Value::as_object).filter(|scope| scope.len() == 1).ok_or_else(|| invalid("`scope` is a session or a project"))?;
+            let scope = params.get("scope").and_then(Value::as_object).filter(|scope| scope.len() == 1).ok_or_else(|| invalid("`scope` is a thread or a project"))?;
             if let Some(session) = scope.get("session").and_then(Value::as_str) {
                 return context.shared(session);
             }
-            let project = scope.get("project").and_then(Value::as_str).ok_or_else(|| invalid("`scope` is a session or a project"))?;
+            let project = scope.get("project").and_then(Value::as_str).ok_or_else(|| invalid("`scope` is a thread or a project"))?;
             if context.backend()?.project(project) { Ok(()) } else { Err(Response::error(404, "not_found", "That project is not in Agent's list on this computer.")) }
         }
     }
@@ -1041,6 +1068,9 @@ fn call(gate: &Gate<'_>, client: &Client, name: &str, params: Value) -> Result<R
     let (method, module) = context.method(gate.kind, name).ok_or_else(unknown_method)?;
     let _operation = (method.scope == Scope::Terminal).then(|| context.extensions.operations.read().unwrap());
     gate.require(client, method.scope)?;
+    if !granted(client, &method) {
+        return Err(lacking(method.scope));
+    }
     if !params.is_object() {
         return Err(Response::error(400, "invalid", "The parameters are a JSON object."));
     }
@@ -1087,6 +1117,10 @@ fn outside_params(client: &Client, method: &str, mut params: Value) -> Result<Va
     match method {
         // The session itself keeps the limit: it holds for every later prompt and mode change, whoever makes it.
         "start_session" | "fork_session" => params["max_mode"] = json!(client.ceiling().filter(|ceiling| *ceiling != "full-access").unwrap_or_default()),
+        "tasks" | "task_save" | "task_delete" | "task_run" | "mcp_server_update" => {
+            let limit = client.ceiling().unwrap_or("plan");
+            params["asker"] = json!({"thread": client.id.strip_prefix(SESSION).unwrap_or_default(), "max_mode": if limit == "full-access" { "" } else { limit }});
+        }
         "answer" if params["answer"].is_object() => {
             let content = params["answer"].take();
             params["answer"] = json!({"action":"accept","content":content});
@@ -1109,7 +1143,7 @@ fn outside_params(client: &Client, method: &str, mut params: Value) -> Result<Va
 /// session loses it when the owner raises its mode.
 fn within_level(context: &Context, client: &Client, method: &Method, params: &Value) -> Result<(), Response> {
     let Some(level) = client.level() else { return Ok(()) };
-    if FULL.contains(&method.name) && !unlimited(context, client)? {
+    if FULL.contains(&method.name) && !unlimited(context, client)? && !asks_first(client, method.name) {
         return Err(Response::error(
             403,
             "mode",
@@ -1164,6 +1198,14 @@ pub(super) fn unlimited(context: &Context, client: &Client) -> Result<bool, Resp
     Ok(ceiling == "full-access" || (!policy.is_empty() && ade_core::event::mode_within(&policy, ceiling)))
 }
 
+/// Refuses a session that is not known to run within `limit`.
+pub(super) fn within_limit(backend: &dyn Backend, session: &str, limit: &str) -> Result<(), String> {
+    if limit.is_empty() || backend.modes(session).1.is_some_and(|option| ade_core::event::mode_within(&option.current, limit)) {
+        return Ok(());
+    }
+    Err(format!("The task may run no looser than {limit}, the mode of the thread that made it, and its thread runs looser or does not say. Nothing was sent."))
+}
+
 /// Brings a limited session's mode within its limit before a prompt from outside. An agent may start in a looser mode,
 /// and the app then refuses the prompt; an outside app picks no mode, so the session gets the loosest allowed one.
 fn comply(backend: &dyn Backend, session: &str, option: ConfigOption, limit: &str) -> Result<(), Response> {
@@ -1191,7 +1233,7 @@ fn start_session(context: &Context, client: &Client, mut params: Value) -> Resul
     let started = |params: Value| -> Result<Value, Response> {
         match context.backend()?.call("start_session", params).map_err(refused)? {
             Reply::Json(value) => Ok(value),
-            Reply::Bytes(_) => Err(Response::error(500, "failed", "The session did not start.")),
+            Reply::Bytes(_) => Err(Response::error(500, "failed", "The thread did not start.")),
         }
     };
     if let Some(fields) = params.as_object_mut() {
@@ -1201,7 +1243,7 @@ fn start_session(context: &Context, client: &Client, mut params: Value) -> Resul
     let request = match params.as_object_mut().and_then(|fields| fields.remove("requestId")) {
         None | Some(Value::Null) => return started(params),
         Some(Value::String(request)) if is_key(&request) => request,
-        Some(_) => return Err(Response::error(400, "invalid", "requestId is 8 to 64 letters, digits, - or _, and new for each session.")),
+        Some(_) => return Err(Response::error(400, "invalid", "requestId is 8 to 64 letters, digits, - or _, and new for each thread.")),
     };
     // The app keeps it with the session, so the request is known again after a restart.
     params["request"] = json!(format!("{}/{request}", client.id));
@@ -1234,6 +1276,9 @@ fn session_action(context: &Context, client: &Client, mut params: Value) -> Resu
     {
         return Ok(Reply::Json(Value::Null));
     }
+    if let Some(text) = params["text"].as_str() {
+        params["text"] = json!(told(&*backend, &client.id, text));
+    }
     backend.call("session_action", params).map_err(|failure| {
         if let Some(key) = &key {
             context.forget_sent(&client.id, key);
@@ -1252,12 +1297,39 @@ struct SendPrompt {
     attachments: Vec<String>,
     /// The client's own name for this prompt: a prompt sent twice under one key runs once.
     key: Option<String>,
+    /// The JSON Schema of a result the turn hands in as data, for `prompt_status` to tell under `key`.
+    #[serde(rename = "outputSchema")]
+    output_schema: Option<Value>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OfPrompt {
     key: String,
+}
+
+/// `text` as the agent gets it: a thread's message says which thread sent it. A command stays as it is, as the agent
+/// knows one by its start.
+fn told(backend: &dyn Backend, client: &str, text: &str) -> String {
+    match client.strip_prefix(SESSION) {
+        Some(from) if !access::is_command(text) => backend.told(from, text),
+        _ => text.to_string(),
+    }
+}
+
+/// Refuses a result no turn of `session` could hand in, before its message is taken.
+fn askable(backend: &dyn Backend, session: &str, text: &str, schema: &Value) -> Result<(), Response> {
+    let invalid = |message: &str| Err(Response::error(400, "invalid", message));
+    if let Some(problem) = ade_core::json_schema::problem(schema) {
+        return invalid(&problem);
+    }
+    if access::is_command(text) {
+        return invalid("A command cannot be asked for a result. Ask for it in a message.");
+    }
+    if !backend.takes_tools(session) {
+        return invalid("That thread's agent gets none of Agent's tools, so it cannot return a result as data: its project is not trusted, or it runs on another computer.");
+    }
+    Ok(())
 }
 
 fn forget_prompt(context: &Context, prompt: &Prompt) {
@@ -1272,6 +1344,12 @@ fn send_prompt(context: &Arc<Context>, client: &Client, params: Value) -> Result
         return Err(Response::error(400, "invalid", "key is 8 to 64 letters, digits, - or _, and new for each prompt."));
     }
     let backend = context.backend()?;
+    if let Some(schema) = &request.output_schema {
+        if request.key.is_none() {
+            return Err(Response::error(400, "invalid", "outputSchema needs a key to read the result under."));
+        }
+        askable(&*backend, &request.id, &request.text, schema)?;
+    }
     let prompt = request.key.clone().map(|key| Prompt { client: client.id.clone(), key, session: request.id.clone(), state: "running", detail: String::new() });
     if let Some(prompt) = &prompt {
         // Held from the lookup to the insert, so the same prompt arriving twice at once is taken once.
@@ -1292,8 +1370,17 @@ fn send_prompt(context: &Arc<Context>, client: &Client, params: Value) -> Result
         }
         prompts.push_back(prompt.clone());
     }
+    let output = prompt.as_ref().and_then(|prompt| {
+        if let Some(schema) = request.output_schema {
+            context.outputs.ask(&prompt.client, &prompt.key, &prompt.session, schema);
+        }
+        context.outputs.begin(&prompt.client, &prompt.key)
+    });
     let (ended, sent, session) = (context.clone(), prompt.clone(), request.id.clone());
     let done = Box::new(move |result: Result<String, String>| {
+        if let Some(sent) = &sent {
+            ended.outputs.ended(&sent.client, &sent.key, result.as_ref().is_ok_and(|reason| !stopped(reason)));
+        }
         let outcome = sent.as_ref().and_then(|sent| {
             let mut prompts = ended.prompts.lock().unwrap();
             let known = prompts.iter_mut().find(|known| known.client == sent.client && known.key == sent.key)?;
@@ -1316,7 +1403,8 @@ fn send_prompt(context: &Arc<Context>, client: &Client, params: Value) -> Result
         ended.hub.sessions_changed();
     });
     let attachments = request.attachments.clone();
-    match backend.send_prompt(request.id, request.text, request.attachments, done) {
+    let text = told(&*backend, &client.id, &request.text);
+    match backend.send_prompt(request.id, text, request.attachments, output, done) {
         Ok(()) => {
             // The prompt's record names the files now: they are the session's, no longer an upload that may be swept.
             context.uploads.taken(&attachments);
@@ -1327,14 +1415,28 @@ fn send_prompt(context: &Arc<Context>, client: &Client, params: Value) -> Result
             // Not taken, so the same key may be tried again; the files wait for it.
             if let Some(prompt) = &prompt {
                 forget_prompt(context, prompt);
+                context.outputs.back(&prompt.client, &prompt.key);
             }
             Err(refused(failure))
         }
     }
 }
 
+/// Whether a turn that ended for `reason` did not run to its end.
+fn stopped(reason: &str) -> bool {
+    matches!(reason, "cancelled" | "canceled" | "aborted" | "error" | "interrupted")
+}
+
 fn prompt_status(context: &Context, client: &Client, params: Value) -> Result<Value, Response> {
     let request: OfPrompt = serde_json::from_value(params).map_err(unreadable)?;
+    let mut status = status_of(context, client, &request)?;
+    if status["state"] != "unknown" {
+        context.outputs.report(&client.id, &request.key, &mut status);
+    }
+    Ok(status)
+}
+
+fn status_of(context: &Context, client: &Client, request: &OfPrompt) -> Result<Value, Response> {
     if let Some(known) = context.prompts.lock().unwrap().iter().find(|known| known.client == client.id && known.key == request.key) {
         return Ok(known.json());
     }
@@ -1389,7 +1491,7 @@ impl Context {
     }
 
     pub fn cancel_waiting(&self, session: &str, id: &str) -> Result<(), String> {
-        let taken = self.queue.take(session, id).map(drop).map_err(gone);
+        let taken = self.queue.take(session, id).map(|entry| self.forget_output(&entry)).map_err(gone);
         self.queued(session);
         taken
     }
@@ -1405,6 +1507,10 @@ impl Context {
         self.access.lock().unwrap().enabled()
     }
 
+    fn forget_output(&self, entry: &Entry) {
+        self.outputs.retain(|client, key, _| !(client == entry.client && key == entry.id));
+    }
+
     fn forget_sent(&self, client: &str, key: &str) {
         self.sent.retain(|taken| !(taken.client == client && taken.key == key));
     }
@@ -1415,7 +1521,7 @@ impl Context {
         if self.queue.of(session).is_empty() {
             return;
         }
-        if matches!(stop_reason, "cancelled" | "canceled" | "aborted" | "error" | "interrupted") {
+        if stopped(stop_reason) {
             self.queue.hold(session);
             self.queued(session);
             return;
@@ -1520,6 +1626,9 @@ struct QueueCall {
     message: Option<String>,
     text: Option<String>,
     before: Option<String>,
+    /// For `queue_add`, as in `SendPrompt`.
+    #[serde(rename = "outputSchema")]
+    output_schema: Option<Value>,
 }
 
 fn gone(gone: Gone) -> String {
@@ -1540,7 +1649,7 @@ fn said(refused: &Response) -> String {
 }
 
 fn queue_call(context: &Arc<Context>, client: &Client, name: &str, params: Value) -> Result<Value, Response> {
-    let QueueCall { id: session, message, text, before } = serde_json::from_value(params).map_err(unreadable)?;
+    let QueueCall { id: session, message, text, before, output_schema } = serde_json::from_value(params).map_err(unreadable)?;
     let invalid = |what: &str| Response::error(400, "invalid", &format!("The parameters do not read: {what}."));
     let said = |text: Option<String>| text.filter(|text| !text.trim().is_empty()).ok_or_else(|| invalid("`text` is the message"));
     let queue = &context.queue;
@@ -1552,8 +1661,14 @@ fn queue_call(context: &Arc<Context>, client: &Client, name: &str, params: Value
     match name {
         "queue_add" => {
             let text = said(text)?;
+            if let Some(schema) = &output_schema {
+                askable(&*context.backend()?, &session, &text, schema)?;
+            }
             // One that was sent already is not queued again.
             if context.sent.find(&client.id, &message).is_none() {
+                if let Some(schema) = output_schema.filter(|_| queue.find(&client.id, &message).is_none()) {
+                    context.outputs.ask(&client.id, &message, &session, schema);
+                }
                 queue.add(Entry { id: message.clone(), session: session.clone(), client: client.id.clone(), text, at: context.now(), ..Entry::default() }, context.apps()).map_err(queue_refused)?;
                 if context.send_next(&session, 0, None) {
                     context.keep_sending(&session, None, SETTLE_STEP);
@@ -1561,8 +1676,15 @@ fn queue_call(context: &Arc<Context>, client: &Client, name: &str, params: Value
             }
             return prompt_status(context, client, json!({"key": message}));
         }
-        "queue_edit" => queue.edit(&session, &message, &said(text)?).map_err(queue_refused)?,
-        "queue_cancel" => queue.take(&session, &message).map(drop).map_err(queue_refused)?,
+        "queue_edit" => {
+            let text = said(text)?;
+            let asks = |entry: &Entry| entry.id == message && context.outputs.wanted(&entry.client, &entry.id);
+            if access::is_command(&text) && queue.of(&session).iter().any(asks) {
+                return Err(Response::error(400, "invalid", "A command cannot be asked for a result. Ask for it in a message."));
+            }
+            queue.edit(&session, &message, &text).map_err(queue_refused)?;
+        }
+        "queue_cancel" => queue.take(&session, &message).map(|entry| context.forget_output(&entry)).map_err(queue_refused)?,
         "queue_move" => queue.reorder(&session, &message, before.as_deref()).map_err(queue_refused)?,
         "queue_send" => {
             let sent = send_waiting(context, &session, &message);
@@ -1593,9 +1715,13 @@ fn send_waiting(context: &Arc<Context>, session: &str, message: &str) -> Result<
             _ => Ok(false),
         };
     }
-    let after = queue.of(session).into_iter().skip_while(|entry| entry.id != message).nth(1).map(|entry| entry.id);
+    let entries = queue.of(session);
+    if entries.iter().any(|entry| entry.id == message && context.outputs.wanted(&entry.client, &entry.id)) {
+        return Err(Response::error(409, "conflict", "A message that asks for a result cannot go into the turn that runs. It goes when that turn ends."));
+    }
+    let after = entries.into_iter().skip_while(|entry| entry.id != message).nth(1).map(|entry| entry.id);
     let entry = queue.take(session, message).map_err(queue_refused)?;
-    match backend.call("session_action", json!({"id": session, "action": "steer", "text": entry.text})) {
+    match backend.call("session_action", json!({"id": session, "action": "steer", "text": told(&*backend, &entry.client, &entry.text)})) {
         Ok(_) => {
             context.sent.claim(&entry.client, &entry.id, session);
             Ok(true)
@@ -1639,7 +1765,7 @@ fn attach(context: &Context, head: &mut Head, body: &mut dyn Read, client: &Clie
     if !client.allows(Scope::Operate) {
         return lacking(Scope::Operate);
     }
-    let Some(session) = head.header("x-agent-session").map(str::to_string) else { return Response::error(400, "invalid", "A file is sent for a session: name it in the X-Agent-Session header.") };
+    let Some(session) = head.header("x-agent-session").map(str::to_string) else { return Response::error(400, "invalid", "A file is sent for a thread: name it in the X-Agent-Session header.") };
     // Before anything is stored: a file for a session no client may see is not taken at all.
     if let Err(refused) = context.shared(&session) {
         return refused;
@@ -1691,7 +1817,7 @@ fn upload_start(context: &Context, head: &mut Head, body: &mut dyn Read, client:
     if !client.allows(Scope::Operate) {
         return lacking(Scope::Operate);
     }
-    let misread = |_| Response::error(400, "invalid", "An upload starts with the file's name, its size and the session it is for.");
+    let misread = |_| Response::error(400, "invalid", "An upload starts with the file's name, its size and the thread it is for.");
     let request = match head.json(body, MAX_SMALL_BYTES).and_then(|value| serde_json::from_value::<NewUpload>(value).map_err(misread)) {
         Ok(request) => request,
         Err(refused) => return refused,

@@ -54,7 +54,7 @@ fn unique_commits(repo: &Path, branch: &str) -> Result<Vec<String>, String> {
 }
 
 /// The branches Agent made (it set `adeStartFrom` on them).
-fn agent_branches(repo: &Path) -> Vec<String> {
+pub(crate) fn agent_branches(repo: &Path) -> Vec<String> {
     git(repo, &["config", "--get-regexp", r"^branch\..*\.adestartfrom$"])
         .unwrap_or_default()
         .lines()
@@ -200,7 +200,7 @@ pub fn remove(root: &Path, repo: &Path, path: &Path, confirmed: &[String], conse
             git(repo, &["branch", "-D", &entry.branch])?;
             Ok(Discard::Removed(None))
         }
-        Kind::Active => Err("A session works in this worktree; close or delete the session first.".into()),
+        Kind::Active => Err("A thread works in this worktree; close or delete the thread first.".into()),
         Kind::Foreign => Err("Agent did not create this worktree, so it does not remove it.".into()),
         Kind::Missing => Err("This worktree's folder is gone; prune the stale entry instead.".into()),
         Kind::StaleBranch => Err("This is a branch, not a worktree.".into()),
@@ -261,10 +261,10 @@ fn judge(candidate: &Candidate, rules: &Rules, now: u64, busy: &[PathBuf]) -> Re
     let keep = |reason: String| Ok(Verdict::Keep { reason });
     let path = Path::new(&candidate.path);
     if candidate.active {
-        return keep("a session is open in it".into());
+        return keep("a thread is open in it".into());
     }
     if candidate.shared {
-        return keep("more than one session shares it".into());
+        return keep("more than one thread shares it".into());
     }
     let worktree = match Worktree::of(path) {
         Ok(worktree) if worktree.made_by_ade() => worktree,
@@ -302,7 +302,7 @@ fn judge(candidate: &Candidate, rules: &Rules, now: u64, busy: &[PathBuf]) -> Re
     let reason = if merged {
         "its branch is merged into where it started"
     } else if settled {
-        "its session was settled long enough ago"
+        "its thread was settled long enough ago"
     } else if inactive {
         "nobody worked in it for the set time"
     } else {
@@ -473,9 +473,9 @@ mod tests {
             Verdict::Keep { reason } => format!("keep: {reason}"),
         };
         assert!(reason(&old).starts_with("remove: nobody worked"), "{}", reason(&old));
-        assert!(reason(&settled).starts_with("remove: its session was settled"), "{}", reason(&settled));
+        assert!(reason(&settled).starts_with("remove: its thread was settled"), "{}", reason(&settled));
         assert_eq!(reason(&fresh), "keep: no rule matches");
-        assert!(reason(&active).contains("session is open") && reason(&shared).contains("shares it") && reason(&busy).contains("turn is running"), "{}", reason(&busy));
+        assert!(reason(&active).contains("thread is open") && reason(&shared).contains("shares it") && reason(&busy).contains("turn is running"), "{}", reason(&busy));
         assert!(reason(&commits).contains("work not merged or pushed") && reason(&own).contains("Agent did not create"), "{}", reason(&commits));
         let applied = apply(&root, &Layers::default(), &verdicts, std::slice::from_ref(&busy.path));
         assert!(!old.path.exists() && !settled.path.exists());

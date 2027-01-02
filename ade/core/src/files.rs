@@ -3,6 +3,10 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+use regex_automata::meta::Regex;
+use regex_automata::util::syntax;
 
 use crate::workspace;
 
@@ -63,21 +67,55 @@ pub fn blame_line(dir: &Path, path: &str, line: u32) -> Option<Blame> {
 /// Past this many lines a content search stops listing.
 pub const FOUND_LIMIT: usize = 200;
 
-/// A line `git grep` found: its file, 1-based line number and text. A session search's `path` is the session id.
+/// Past this many lines of one file a content search goes on to the next.
+const FILE_LINES: usize = 20;
+/// A line lists this many matches at most: a minified file can hold a hundred thousand in one.
+const LINE_MARKS: usize = 100;
+/// A pattern search leaves out files over this size, and what a line holds past its limit.
+const PATTERN_FILE: u64 = 10 << 20;
+const PATTERN_LINE: usize = 64 << 10;
+/// Bounds the work per character, as the time limit is read once a line.
+const PATTERN_SIZE: usize = 1 << 20;
+const PATTERN_TIME: Duration = Duration::from_secs(5);
+
+/// How a content search reads its query: by default as plain text, case aside.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Matching {
+    pub case: bool,
+    /// Whole words only.
+    pub word: bool,
+    /// The query is a regular expression.
+    pub regex: bool,
+}
+
+/// A line a content search found: its file, 1-based line number and text.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Found {
     pub path: String,
     pub line: u32,
     pub text: String,
+    /// Where each match starts and ends in `text`, in UTF-16 units as JavaScript counts.
+    pub marks: Vec<(u32, u32)>,
 }
 
-/// The lines of the folder's tracked and untracked files that hold `query`, case aside, `FOUND_LIMIT` at most.
-pub fn grep(cwd: &Path, query: &str) -> Result<Vec<Found>, String> {
+struct Needle<'a> {
+    query: &'a str,
+    matching: Matching,
+    regex: Regex,
+    until: Instant,
+}
+
+/// The lines of the folder's tracked and untracked files that hold `query`, `FOUND_LIMIT` at most.
+pub fn grep(cwd: &Path, query: &str, matching: Matching) -> Result<Vec<Found>, String> {
     if query.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let mut found = grep_repository(cwd, query)?;
+    // The spaces around a pattern are part of it.
+    let query = if matching.regex { query } else { query.trim() };
+    let needle = &Needle { query, matching, regex: pattern(query, matching)?, until: Instant::now() + PATTERN_TIME };
+    let mut found = grep_repository(cwd, needle)?;
     if found.len() >= FOUND_LIMIT {
         return Ok(found);
     }
@@ -90,7 +128,7 @@ pub fn grep(cwd: &Path, query: &str) -> Result<Vec<Found>, String> {
         if crate::workspace::canonicalize(&path).ok().as_ref() != Some(&path) || !path.starts_with(&root) || !path.join(".git").exists() {
             continue;
         }
-        for mut hit in grep_repository(&path, query)? {
+        for mut hit in grep_repository(&path, needle)? {
             hit.path = format!("{relative}/{}", hit.path);
             found.push(hit);
             if found.len() == FOUND_LIMIT {
@@ -101,8 +139,97 @@ pub fn grep(cwd: &Path, query: &str) -> Result<Vec<Found>, String> {
     Ok(found)
 }
 
-fn grep_repository(cwd: &Path, query: &str) -> Result<Vec<Found>, String> {
-    let output = workspace::git_raw(cwd, &["grep", "-n", "-z", "-I", "-i", "--untracked", "--fixed-strings", "--max-count=20", "-e", query.trim(), "--"])?;
+/// `query` as the regex that finds it in a line.
+fn pattern(query: &str, matching: Matching) -> Result<Regex, String> {
+    let invalid = |reason: &str| format!("Invalid regular expression: {reason}");
+    let syntax = syntax::Config::new().case_insensitive(!matching.case);
+    let mut pattern = if matching.regex { query.to_string() } else { escape(query) };
+    // On its own first: `a)(b` is valid once it stands in the word's group. The last line of the error says what is wrong.
+    if let Err(error) = syntax::parse_with(&pattern, &syntax) {
+        return Err(invalid(error.to_string().lines().last().unwrap_or_default().trim_start_matches("error: ")));
+    }
+    if matching.word {
+        pattern = format!(r"\b{{start-half}}(?:{pattern})\b{{end-half}}");
+    }
+    Regex::builder().configure(Regex::config().nfa_size_limit(Some(PATTERN_SIZE))).syntax(syntax).build(&pattern).map_err(|error| match error.size_limit() {
+        Some(_) => invalid("the pattern is too large"),
+        None => invalid(&error.to_string()),
+    })
+}
+
+fn escape(text: &str) -> String {
+    text.chars().flat_map(|letter| r"\.+*?()|[]{}^$#&-~".contains(letter).then_some('\\').into_iter().chain([letter])).collect()
+}
+
+/// The matches in `text`. An empty one, as `x*` has before every letter, is none.
+fn marks(regex: &Regex, text: &str) -> Vec<(u32, u32)> {
+    let (mut at, mut units) = (0, 0);
+    let mut reach = |to: usize| {
+        units += text[at..to].encode_utf16().count() as u32;
+        at = to;
+        units
+    };
+    regex.find_iter(text).filter(|found| !found.is_empty()).take(LINE_MARKS).map(|found| (reach(found.start()), reach(found.end()))).collect()
+}
+
+/// The lines a pattern matches. Git's own regexes backtrack and lack `\d`, so the files are read here.
+fn scan(cwd: &Path, needle: &Needle) -> Result<Vec<Found>, String> {
+    let mut found = Vec::new();
+    for path in list(cwd)? {
+        let file = cwd.join(&path);
+        // As git grep: a link is not followed, and a nested repository is a folder here.
+        if !file.symlink_metadata().is_ok_and(|meta| meta.is_file() && meta.len() <= PATTERN_FILE) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&file) else { continue };
+        // As git tells a binary file.
+        if bytes[..bytes.len().min(8000)].contains(&0) {
+            continue;
+        }
+        let before = found.len();
+        for (index, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
+            if Instant::now() > needle.until {
+                return Err("The search took too long. Make the pattern more specific.".into());
+            }
+            let text = head(line, PATTERN_LINE);
+            let marks = marks(&needle.regex, text);
+            if marks.is_empty() {
+                continue;
+            }
+            found.push(Found { path: path.clone(), line: index as u32 + 1, text: text.to_string(), marks });
+            if found.len() == FOUND_LIMIT {
+                return Ok(found);
+            }
+            if found.len() - before == FILE_LINES {
+                break;
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn head(line: &str, limit: usize) -> &str {
+    if line.len() <= limit {
+        return line;
+    }
+    let end = (0..=limit).rev().find(|at| line.is_char_boundary(*at)).unwrap_or_default();
+    &line[..end]
+}
+
+fn grep_repository(cwd: &Path, needle: &Needle) -> Result<Vec<Found>, String> {
+    if needle.matching.regex {
+        return scan(cwd, needle);
+    }
+    let per_file = format!("--max-count={FILE_LINES}");
+    let mut args = vec!["grep", "-n", "-z", "-I", "--untracked", "--fixed-strings", &per_file];
+    if !needle.matching.case {
+        args.push("-i");
+    }
+    if needle.matching.word {
+        args.push("-w");
+    }
+    args.extend(["-e", needle.query, "--"]);
+    let output = workspace::git_raw(cwd, &args)?;
     // 1: nothing found.
     if !output.status.success() && output.status.code() != Some(1) {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
@@ -112,7 +239,11 @@ fn grep_repository(cwd: &Path, query: &str) -> Result<Vec<Found>, String> {
         let mut fields = line.splitn(3, '\0');
         let (Some(path), Some(number), Some(text)) = (fields.next(), fields.next(), fields.next()) else { continue };
         let Ok(number) = number.parse() else { continue };
-        found.push(Found { path: path.to_string(), line: number, text: text.to_string() });
+        // Git takes the edge of `é` for the end of a word.
+        let marks = marks(&needle.regex, text);
+        if !marks.is_empty() {
+            found.push(Found { path: path.to_string(), line: number, text: text.to_string(), marks });
+        }
     }
     Ok(found)
 }
@@ -282,4 +413,71 @@ fn walk(root: &Path) -> Result<Vec<String>, String> {
     }
     paths.sort();
     Ok(paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::test_support::repo;
+
+    const PLAIN: Matching = Matching { case: false, word: false, regex: false };
+    const CASE: Matching = Matching { case: true, ..PLAIN };
+    const WORD: Matching = Matching { word: true, ..PLAIN };
+    const REGEX: Matching = Matching { regex: true, ..PLAIN };
+
+    fn found(repo: &Path, query: &str, matching: Matching) -> Vec<(u32, Vec<(u32, u32)>)> {
+        grep(repo, query, matching).unwrap().into_iter().map(|found| (found.line, found.marks)).collect()
+    }
+
+    #[test]
+    fn a_content_search_can_match_case_whole_words_and_a_pattern() {
+        let repo = repo("grep-matching");
+        std::fs::write(repo.join("a.ts"), "Limit the limits\r\nrate_limit = 100\nlimit\n\u{1F600} \u{e9}limit limit 42\n").unwrap();
+        assert_eq!(found(&repo, " limit ", PLAIN), [(1, vec![(0, 5), (10, 15)]), (2, vec![(5, 10)]), (3, vec![(0, 5)]), (4, vec![(4, 9), (10, 15)])]);
+        assert_eq!(found(&repo, "Limit", CASE), [(1, vec![(0, 5)])]);
+        assert_eq!(found(&repo, "limit", WORD), [(1, vec![(0, 5)]), (3, vec![(0, 5)]), (4, vec![(10, 15)])]);
+        assert_eq!(found(&repo, "limit", Matching { case: true, ..WORD }), [(3, vec![(0, 5)]), (4, vec![(10, 15)])]);
+        assert_eq!(found(&repo, r"^limits?$", REGEX), [(3, vec![(0, 5)])]);
+        assert_eq!(found(&repo, r"limits$", REGEX), [(1, vec![(10, 16)])]);
+        assert_eq!(found(&repo, r" \d+", REGEX), [(2, vec![(12, 16)]), (4, vec![(15, 18)])]);
+        assert_eq!(found(&repo, r"li|limits", Matching { word: true, ..REGEX }), [(1, vec![(10, 16)])]);
+        assert!(found(&repo, r"x*", REGEX).is_empty(), "an empty match is none");
+        // Git reads the punctuation of plain text as text, and so must the marks.
+        std::fs::write(repo.join("a.ts"), "a.b(c)[d]{e}|^$*+?\\#&-~%<>\naxb\n").unwrap();
+        assert_eq!(found(&repo, r"a.b(c)[d]{e}|^$*+?\#&-~%<>", PLAIN), [(1, vec![(0, 26)])]);
+    }
+
+    #[test]
+    fn a_pattern_that_cannot_run_says_why() {
+        let repo = repo("grep-invalid");
+        let refused = |query: &str, matching| grep(&repo, query, matching).unwrap_err();
+        assert_eq!(refused("limit(", REGEX), "Invalid regular expression: unclosed group");
+        assert_eq!(refused("a)(b", Matching { word: true, ..REGEX }), "Invalid regular expression: unopened group");
+        assert_eq!(refused("(((a{1000}){1000}){1000})", REGEX), "Invalid regular expression: the pattern is too large");
+    }
+
+    #[test]
+    fn a_pattern_that_makes_others_backtrack_ends_in_time() {
+        let repo = repo("grep-slow");
+        std::fs::write(repo.join("a.txt"), "a".repeat(200_000) + "\n").unwrap();
+        let started = Instant::now();
+        assert!(found(&repo, "(a+)+b", REGEX).is_empty());
+        assert!(started.elapsed() < PATTERN_TIME);
+    }
+
+    #[test]
+    fn a_pattern_search_leaves_out_what_git_grep_does() {
+        let repo = repo("grep-scan");
+        std::fs::write(repo.join(".gitignore"), "ignored.txt\n").unwrap();
+        std::fs::write(repo.join("ignored.txt"), "needle\n").unwrap();
+        std::fs::write(repo.join("binary"), b"\0needle\n").unwrap();
+        std::fs::write(repo.join("many.txt"), "needle\n".repeat(50)).unwrap();
+        let outside = repo.parent().unwrap().join("outside.txt");
+        std::fs::write(&outside, "needle\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, repo.join("link.txt")).unwrap();
+        let plain = grep(&repo, "needle", PLAIN).unwrap();
+        assert_eq!(plain.len(), FILE_LINES);
+        assert_eq!(plain, grep(&repo, "need.e", REGEX).unwrap());
+    }
 }

@@ -123,7 +123,7 @@ fn repositories<'a>(cli: &Cli, settings: &ForgeSettings, rows: impl Iterator<Ite
         }
         let (remote, checkout) = match github(cli, dir, settings) {
             Some(remote) => (remote, None),
-            None => (host::remote_of(cli, dir)?, Some(dir)),
+            None => (host::repository_of(cli, dir, settings)?, Some(dir)),
         };
         let disabled = settings.hosts.iter().any(|entry| entry.disabled && entry.host.eq_ignore_ascii_case(&remote.host));
         (!disabled).then_some((dir, Repository { remote, checkout }))

@@ -18,7 +18,7 @@ pub struct Located {
 /// `path` (relative, or absolute under `root`) when it exists inside `root`. A `..`, a path elsewhere and a
 /// symlink that leaves the folder are refused.
 pub fn locate(root: &Path, path: &str) -> Result<Located, String> {
-    let outside = || format!("{path} is outside the session's folder.");
+    let outside = || format!("{path} is outside the thread's folder.");
     let root = ade_core::workspace::canonicalize(root).map_err(|error| format!("Cannot read {}: {error}", root.display()))?;
     let given = Path::new(path);
     let joined = if given.is_absolute() {
@@ -88,7 +88,7 @@ mod tests {
         for refused in ["../x", "src/../../x", "/etc/hosts", "src/missing.rs"] {
             assert!(locate(&root, refused).is_err(), "{refused}");
         }
-        assert!(locate(&root, "../x").unwrap_err().contains("outside the session's folder"));
+        assert!(locate(&root, "../x").unwrap_err().contains("outside the thread's folder"));
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("/etc", root.join("out")).unwrap();

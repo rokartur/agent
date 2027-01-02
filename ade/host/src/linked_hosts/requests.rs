@@ -140,7 +140,7 @@ impl Hosts {
         Ok(json!({
             "status": "pending",
             "request": view.id,
-            "message": "The user sees a card in this session to link the computer. Do not ask for a pairing code. The outcome arrives as a message; environment_links lists it once linked.",
+            "message": "The user sees a card in this thread to link the computer. Do not ask for a pairing code. The outcome arrives as a message; environment_links lists it once linked.",
         }))
     }
 

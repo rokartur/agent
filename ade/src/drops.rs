@@ -48,7 +48,7 @@ fn on_clipboard() -> Vec<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn files_of(board: &objc2_app_kit::NSPasteboard) -> Vec<String> {
+pub fn files_of(board: &objc2_app_kit::NSPasteboard) -> Vec<String> {
     use objc2::ClassType as _;
     use objc2_foundation::{NSArray, NSURL};
 

@@ -2,6 +2,7 @@
 use super::{RunPath, catalog, probe};
 use crate::shell::State;
 use ade_core::agents::acp::history::{Listing, manage};
+use ade_core::agents::copilot;
 use ade_core::event::{Event, Record};
 use ade_core::store::{self, SessionMeta, Store};
 use serde::Serialize;
@@ -25,14 +26,22 @@ fn target(store: &Store, provider: &str, account: &str, cwd: &str) -> Result<Ses
     let entry = catalog::view(store)
         .providers
         .into_iter()
-        .find(|p| p.id == provider && p.run == RunPath::Acp && p.project_enabled.get(cwd).copied().unwrap_or(p.enabled))
+        .find(|p| p.id == provider && matches!(p.run, RunPath::Acp | RunPath::Copilot) && p.project_enabled.get(cwd).copied().unwrap_or(p.enabled))
         .ok_or("Choose an enabled ACP provider.")?;
     if !account.is_empty() && (!entry.accounts_supported || !entry.accounts.iter().any(|name| name == account)) {
         return Err("Choose an account of this provider.".into());
     }
-    let meta = SessionMeta { cwd: cwd.into(), command: entry.command, account: account.into(), ..SessionMeta::default() };
+    // Copilot lists and replays its sessions over ACP, and a thread made of one goes on there.
+    let (command, runs) = if entry.run == RunPath::Copilot {
+        let acp = catalog::Provider { command: copilot::ACP.map(str::to_string).to_vec(), ..catalog::find(store, provider)? };
+        let runs = catalog::command_of(store, &store.settings(None), &acp);
+        (acp.command, runs)
+    } else {
+        (entry.command, entry.runs)
+    };
+    let meta = SessionMeta { cwd: cwd.into(), command, account: account.into(), ..SessionMeta::default() };
     let (command, _) = crate::ipc::launch_of(store, &meta);
-    if command != entry.runs || catalog::run_path(&command) != RunPath::Acp {
+    if command != runs || catalog::run_path(&command) != RunPath::Acp {
         return Err("The project overrides this agent command. Choose a project using the configured ACP provider.".into());
     }
     Ok(meta)
@@ -42,7 +51,7 @@ fn imported(store: &Store, source: &SessionMeta) -> HashMap<String, String> {
     store
         .sessions()
         .into_iter()
-        .filter(|s| !s.private && !s.archived && !s.agent_session.is_empty() && s.cwd == source.cwd && s.account == source.account && crate::ipc::command_of(s) == source.command)
+        .filter(|s| !s.private && !s.archived && !s.agent_session.is_empty() && s.cwd == source.cwd && s.account == source.account && copilot::same_agent(&crate::ipc::command_of(s), &source.command))
         .map(|s| (s.agent_session, s.id))
         .collect()
 }
@@ -70,7 +79,9 @@ pub async fn provider_sessions(store: State<'_, Mutex<Store>>, provider: String,
     let (mut meta, command, launch) = {
         let store = store.lock().unwrap();
         let meta = target(&store, &provider, &account, &cwd)?;
-        if remove && store.sessions().iter().any(|row| Some(&row.agent_session) == selection.as_ref() && crate::ipc::command_of(row) == meta.command && row.account == meta.account) {
+        if remove
+            && store.sessions().iter().any(|row| Some(&row.agent_session) == selection.as_ref() && copilot::same_agent(&crate::ipc::command_of(row), &meta.command) && row.account == meta.account)
+        {
             return Err("This session is linked to an ADE thread. Keep its native history to resume it.".into());
         }
         let (command, launch) = crate::ipc::launch_of(&store, &meta);

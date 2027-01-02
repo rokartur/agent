@@ -1,7 +1,7 @@
 //! A provider's status as the page shows it: whether its program is on `PATH`, its version, whether it is signed in,
 //! its models and its limits. Each comes from a command that prints no secret, run without a terminal under the
 //! account's config directory and the agent's variables, with no secret reference read: `--version`, Codex's
-//! `account/read`, `model/list` and `account/rateLimits/read`, `claude auth status --json`, `kiro-cli whoami`,
+//! `account/read`, `model/list` and `account/rateLimits/read`, Copilot's own server, `claude auth status --json`, `kiro-cli whoami`,
 //! `fx status --json` and `fx models --json`. Only "Load models" starts an ACP agent, which reads its secrets then.
 
 use std::ffi::OsStr;
@@ -13,7 +13,8 @@ use std::sync::mpsc;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use ade_core::agents::{self, Launch, attach, codex};
+use ade_core::agents::{self, Launch, attach, codex, copilot};
+use ade_core::event::Choice;
 use ade_core::log::redact;
 use ade_core::store::{self, Store};
 use serde_json::Value;
@@ -105,6 +106,7 @@ pub(super) async fn status(target: Target, load_models: bool) -> Result<Provider
     .await
     .map_err(|error| format!("The provider check stopped: {error}"))?;
     probe.codex().await;
+    probe.copilot().await;
     if load_models && probe.target.catalog {
         probe.session_models().await;
     }
@@ -215,8 +217,8 @@ impl Probe {
     }
 
     fn version(&mut self) {
-        // Codex's `initialize` names its version.
-        if self.cli.is_none() || self.target.provider.sign_in == SignIn::Codex {
+        // Codex's `initialize` and Copilot's `status.get` name their version.
+        if self.cli.is_none() || self.target.provider.sign_in == SignIn::Codex || copilot::speaks(&self.target.command) {
             return;
         }
         let ran = match self.run(&["--version"]) {
@@ -273,7 +275,7 @@ impl Probe {
                 fx.auth
             }),
             SignIn::Saved => Ok(crate::tool_settings::saved_sign_in()),
-            SignIn::Codex | SignIn::Unknown => return,
+            SignIn::Codex | SignIn::Copilot | SignIn::Unknown => return,
         };
         self.signed(read, &help);
     }
@@ -378,6 +380,36 @@ impl Probe {
         }
     }
 
+    /// Copilot's server, started without a session: its version, account, models and limits.
+    async fn copilot(&mut self) {
+        if !self.installed || self.target.disabled || !copilot::speaks(&self.target.command) {
+            return;
+        }
+        let launch = Launch { env: self.env.clone(), ..Launch::default() };
+        let probed = match scratch() {
+            Ok(dir) => copilot::account::probe(&self.target.command, &launch, &dir.path().to_string_lossy(), PROBE_LIMIT, self.target.catalog).await,
+            Err(error) => Err(error),
+        };
+        let probe = match probed {
+            Ok(probe) => probe,
+            Err(error) => return self.step("Start", false, &error),
+        };
+        self.step("Version", true, &probe.version);
+        self.status.version = probe.version;
+        let state = if probe.signed_in { AuthState::SignedIn } else { AuthState::SignedOut };
+        self.signed(Ok(Auth { state, method: "GitHub".into(), email: probe.login, plan: probe.plan }), "");
+        if !probe.refused.is_empty() {
+            self.step("Access", false, &probe.refused);
+        }
+        if !probe.models.is_empty() {
+            self.listed(Ok(listed_models(probe.models)));
+        }
+        self.status.limits = probe.limits;
+        for failure in probe.failures {
+            self.step("GitHub Copilot", false, &failure);
+        }
+    }
+
     /// The models of an ACP agent's session pickers: the agent starts once, in an empty directory, with its secrets.
     async fn session_models(&mut self) {
         let acp = catalog::run_path(&self.target.command) == RunPath::Acp;
@@ -397,7 +429,7 @@ impl Probe {
             self.step("Models", false, "Pi did not list models. Using Pi default. Check login and /trust in Pi.");
             return;
         }
-        self.listed(listed.map(|choices| choices.into_iter().map(|choice| Model { id: choice.value, name: choice.name, description: choice.description, ..Model::default() }).collect()));
+        self.listed(listed.map(listed_models));
     }
 
     /// The status with its health and the line the list shows.
@@ -424,6 +456,10 @@ impl Probe {
         };
         self.status
     }
+}
+
+fn listed_models(choices: Vec<Choice>) -> Vec<Model> {
+    choices.into_iter().map(|choice| Model { id: choice.value, name: choice.name, description: choice.description, ..Model::default() }).collect()
 }
 
 /// An empty directory for an agent to start in, so it reads no repository's files.
@@ -464,13 +500,13 @@ pub(crate) async fn within<T>(limit: Duration, late: String, work: impl Future<O
 /// What a command printed and how it exited.
 #[derive(Debug, Default)]
 pub(super) struct Ran {
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
+    pub(super) code: Option<i32>,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
 }
 
 impl Ran {
-    fn ok(&self) -> bool {
+    pub(super) fn ok(&self) -> bool {
         self.code == Some(0)
     }
 
@@ -479,7 +515,7 @@ impl Ran {
     }
 
     /// Its first line of output, for a step: what it wrote to stderr, else to stdout.
-    fn said(&self) -> String {
+    pub(super) fn said(&self) -> String {
         let text = if self.stderr.trim().is_empty() { &self.stdout } else { &self.stderr };
         let line = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("no output");
         line.chars().take(300).collect()
@@ -501,9 +537,9 @@ pub(super) fn profile_output(program: &Path, args: &[&str], home: &Path, limit: 
     if ran.ok() { Ok(ran.stdout) } else { Err("Unable to read Antigravity limits.".into()) }
 }
 
-pub(super) fn npm_output(program: &Path, args: &[&str], root: &Path, limit: Duration) -> Result<String, String> {
-    let ran = run_in(program, args, &[], limit, None, Some(root)).map_err(|_| "npm failed to start or timed out.")?;
-    if ran.ok() { Ok(ran.stdout) } else { Err("npm failed. Check your installation and permissions.".into()) }
+/// Runs a program in `folder`, for the updates of agent CLIs.
+pub(super) fn run_at(folder: &Path, program: &Path, args: &[&str], env: &[(String, String)], limit: Duration) -> Result<Ran, String> {
+    run_in(program, args, env, limit, None, Some(folder))
 }
 
 fn run_in(program: &Path, args: &[&str], env: &[(String, String)], limit: Duration, profile_home: Option<&Path>, cwd: Option<&Path>) -> Result<Ran, String> {

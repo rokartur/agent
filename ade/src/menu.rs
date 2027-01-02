@@ -108,7 +108,6 @@ fn append(app: &AppHandle, parent: &Submenu, item: Item, keys: &HashMap<String, 
         Item::Native { role: Native::Quit, text } => parent.append(&own(app, Action::Quit, &text, Some("CmdOrCtrl+Q"), keys)?),
         Item::Native { role, text } => parent.append(&native(app, role, &text)?),
         Item::Action { action, text, accelerator } => parent.append(&own(app, action, &text, accelerator, keys)?),
-        Item::Label(text) => parent.append(&MenuItem::new(app, text, false, None::<&str>)?),
         Item::Submenu { text, items } => {
             let submenu = Submenu::new(app, text, true)?;
             for item in items {

@@ -13,9 +13,21 @@ use crate::store::{self, SessionMeta, Stamp, Store};
 /// Why a session waits on the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Attention {
-    NeedsYou,
+    /// What it asks for, where the session says.
+    NeedsYou(Option<Need>),
     /// A turn ended while the session was not shown, and it has not been shown since.
     Finished,
+}
+
+/// What a session needs from the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename = "ActivityNeed", rename_all = "snake_case")]
+pub enum Need {
+    Approval,
+    Question,
+    /// Its last turn failed at a usage limit.
+    Limit,
 }
 
 /// Bound the history we scan on refresh. Older sessions waiting on the user must still appear in the bell.
@@ -50,6 +62,7 @@ pub struct Entry {
     pub title: String,
     pub project: String,
     pub kind: Kind,
+    pub needs: Option<Need>,
     pub at: u64,
     pub ago: String,
     pub unread: bool,
@@ -65,6 +78,10 @@ pub struct Summary {
     replying: bool,
     started: Option<u64>,
     handoff: bool,
+    /// Its last turn ended with an error.
+    failed: bool,
+    /// The agent's usage limit is reached. A handoff leaves the limit of the agent or account before it behind.
+    limit_reached: bool,
 }
 
 impl Summary {
@@ -75,7 +92,7 @@ impl Summary {
         let mut run = 0..0;
         for (at, record) in records.iter().enumerate() {
             if matches!(record.event, Event::Replay) {
-                *self = Self { handoff: self.handoff, ..Self::default() };
+                *self = Self { handoff: self.handoff, failed: self.failed, limit_reached: self.limit_reached, ..Self::default() };
                 run = 0..0;
                 continue;
             }
@@ -96,8 +113,16 @@ impl Summary {
                     self.reply = String::new();
                     run = 0..0;
                 }
-                Event::TurnEnd { .. } => self.ended = Some(record.at),
-                Event::Handoff { .. } => self.handoff = true,
+                Event::TurnEnd { stop_reason, .. } => {
+                    self.ended = Some(record.at);
+                    self.failed = stop_reason == "error";
+                }
+                Event::Limits { limits } => self.limit_reached = limits.reached,
+                Event::Handoff { .. } => {
+                    self.handoff = true;
+                    self.failed = false;
+                    self.limit_reached = false;
+                }
                 _ => {}
             }
             self.replying = false;
@@ -156,7 +181,7 @@ pub fn entries(metas: &[SessionMeta], waiting: &[(String, Attention)], summaries
         let attention = waiting.get(&meta.id).copied();
         let summary = summaries.get(&meta.id).unwrap_or(&empty);
         let (kind, at) = match (attention, summary.ended) {
-            (Some(Attention::NeedsYou), _) => (Kind::NeedsYou, meta.updated),
+            (Some(Attention::NeedsYou(_)), _) => (Kind::NeedsYou, meta.updated),
             (_, Some(ended)) if meta.failed => (Kind::Failed, ended),
             (_, Some(ended)) => (Kind::Finished, ended),
             // An unopened CLI session may have only its index entry. Its transcript stays on the server.
@@ -164,11 +189,17 @@ pub fn entries(metas: &[SessionMeta], waiting: &[(String, Attention)], summaries
             _ if crate::sidebar::in_worktree(meta, root) => (Kind::NewWorktree, summary.started.unwrap_or(meta.updated)),
             _ => continue,
         };
+        let needs = match (attention, kind) {
+            (Some(Attention::NeedsYou(needs)), _) => needs,
+            (_, Kind::Failed) if summary.failed && summary.limit_reached => Some(Need::Limit),
+            _ => None,
+        };
         entries.push(Entry {
             id: meta.id.clone(),
             title: crate::sidebar::title(meta),
             project: crate::projects::label_of(meta.project(), root),
             kind,
+            needs,
             at,
             ago: crate::sidebar::ago(at),
             unread: attention.is_some(),
@@ -189,12 +220,12 @@ pub struct Feed {
 }
 
 impl Feed {
-    pub fn capture(store: &Store, statuses: &HashMap<String, Status>, mut live: impl FnMut(&str) -> Option<Summary>) -> Self {
+    pub fn capture(store: &Store, statuses: &HashMap<String, Status>, needs: &HashMap<String, Need>, mut live: impl FnMut(&str) -> Option<Summary>) -> Self {
         let mut feed = Self { root: store.root.clone(), metas: Vec::new(), waiting: Vec::new(), summaries: HashMap::new(), logs: Vec::new() };
         for meta in store.sessions().into_iter().filter(|meta| !meta.archived) {
             if statuses.get(&meta.id) == Some(&Status::NeedsYou) {
-                feed.waiting.push((meta.id.clone(), Attention::NeedsYou));
-            } else if meta.unread {
+                feed.waiting.push((meta.id.clone(), Attention::NeedsYou(needs.get(&meta.id).copied())));
+            } else if meta.unread && (statuses.get(&meta.id) != Some(&Status::Working) || store.running().contains(&meta.id)) {
                 feed.waiting.push((meta.id.clone(), Attention::Finished));
             } else if feed.metas.len() >= LIMIT {
                 continue;
@@ -228,6 +259,7 @@ impl Feed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::Limits;
     use crate::store::Log;
 
     fn text(text: &str) -> Event {
@@ -235,7 +267,11 @@ mod tests {
     }
 
     fn end() -> Event {
-        Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }
+        ended("end_turn")
+    }
+
+    fn ended(reason: &str) -> Event {
+        Event::TurnEnd { stop_reason: reason.into(), tokens: None }
     }
 
     fn prompt() -> Event {
@@ -255,7 +291,19 @@ mod tests {
     }
 
     fn read(store: &Store, kept: &mut Kept) -> Vec<(u64, String)> {
-        Feed::capture(store, &HashMap::new(), |_| None).read(kept).into_iter().map(|entry| (entry.at, entry.reply)).collect()
+        Feed::capture(store, &HashMap::new(), &HashMap::new(), |_| None).read(kept).into_iter().map(|entry| (entry.at, entry.reply)).collect()
+    }
+
+    #[test]
+    fn a_thread_that_waits_on_background_work_is_not_finished_yet() {
+        let (_dir, mut store, _) = store_with("codex-acp");
+        store.save_session(SessionMeta { unread: true, ..store.session("s").unwrap() }).unwrap();
+        let waiting = |store: &Store, status| Feed::capture(store, &HashMap::from([("s".to_string(), status)]), &HashMap::new(), |_| None).waiting;
+        assert_eq!(waiting(&store, Status::Working), []);
+        assert_eq!(waiting(&store, Status::NeedsYou), [("s".to_string(), Attention::NeedsYou(None))]);
+        assert_eq!(waiting(&store, Status::Done), [("s".to_string(), Attention::Finished)]);
+        store.set_running("s", true);
+        assert_eq!(waiting(&store, Status::Working), [("s".to_string(), Attention::Finished)], "the turn before this one is still unread");
     }
 
     #[test]
@@ -287,7 +335,7 @@ mod tests {
 
         store.delete_session("s").unwrap();
         assert!(read(&store, &mut kept).is_empty());
-        assert!(kept.is_empty(), "nothing of a deleted session stays");
+        assert!(kept.is_empty(), "nothing of a deleted thread stays");
     }
 
     #[test]
@@ -331,5 +379,30 @@ mod tests {
         assert!(read(&store, &mut kept).is_empty());
         log.append(&[Record { seq: 2, at: 2, event: Event::Handoff { from: String::new(), to: String::new(), fresh: false } }]).unwrap();
         assert_eq!(read(&store, &mut kept), [(1, "Done".into())]);
+    }
+
+    fn limits(reached: bool) -> Event {
+        Event::Limits { limits: Limits { reached, ..Limits::default() } }
+    }
+
+    fn entry(meta: &SessionMeta, attention: Attention, events: Vec<Event>) -> Entry {
+        let summaries = HashMap::from([(meta.id.clone(), summary(&records(events)))]);
+        entries(std::slice::from_ref(meta), &[(meta.id.clone(), attention)], &summaries, Path::new("/ade")).remove(0)
+    }
+
+    #[test]
+    fn an_entry_says_what_the_session_needs() {
+        let meta = SessionMeta { id: "s".into(), cwd: "/code/app".into(), ..SessionMeta::default() };
+        let failed = SessionMeta { failed: true, ..meta.clone() };
+        let handoff = Event::Handoff { from: "a".into(), to: "b".into(), fresh: false };
+        let says = |entry: Entry| (entry.kind, entry.needs);
+        for need in [Some(Need::Approval), Some(Need::Question), None] {
+            assert_eq!(says(entry(&meta, Attention::NeedsYou(need), vec![Event::TurnStart])), (Kind::NeedsYou, need));
+        }
+        assert_eq!(says(entry(&failed, Attention::Finished, vec![limits(true), Event::TurnStart, ended("error")])), (Kind::Failed, Some(Need::Limit)));
+        assert_eq!(says(entry(&failed, Attention::Finished, vec![limits(true), limits(false), ended("error")])), (Kind::Failed, None), "the limit was reset");
+        assert_eq!(says(entry(&failed, Attention::Finished, vec![limits(true), handoff, ended("error")])), (Kind::Failed, None), "the account before had the limit");
+        assert_eq!(says(entry(&meta, Attention::Finished, vec![limits(true), end()])), (Kind::Finished, None));
+        assert_eq!(serde_json::to_value(entry(&meta, Attention::NeedsYou(Some(Need::Approval)), Vec::new())).unwrap()["needs"], "approval");
     }
 }

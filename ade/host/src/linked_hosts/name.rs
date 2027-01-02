@@ -25,18 +25,18 @@ fn validate(input: &str) -> Result<&str, String> {
     Ok(name)
 }
 
-fn run(root: &Path, args: &[String]) -> Result<String, String> {
-    let value = match args {
-        [] => {
-            return Ok(saved(root)?.unwrap_or_else(|| {
-                let name = super::device_name();
-                if name.is_empty() { "This computer".into() } else { format!("{name} (the machine name)") }
-            }));
-        }
-        [flag] if flag == "--reset" => None,
-        [name] if !name.starts_with("--") => Some(validate(name)?),
-        _ => return Err("Usage: environment name [NAME | --reset]".into()),
-    };
+/// The name this computer goes by, and whether the person gave it: without one it is the machine's.
+pub fn shown(root: &Path) -> Result<(String, bool), String> {
+    if let Some(name) = saved(root)? {
+        return Ok((name, true));
+    }
+    let name = super::device_name();
+    Ok((if name.is_empty() { "This computer".into() } else { name }, false))
+}
+
+/// Gives this computer `name`, or its machine name again without one.
+pub fn save(root: &Path, name: Option<&str>) -> Result<(), String> {
+    let name = name.map(validate).transpose()?;
     let mut directory = std::fs::DirBuilder::new();
     directory.recursive(true);
     #[cfg(unix)]
@@ -45,24 +45,5 @@ fn run(root: &Path, args: &[String]) -> Result<String, String> {
         directory.mode(0o700);
     }
     directory.create(root).map_err(|e| e.to_string())?;
-    ade_core::store::write_json(&root.join(FILE), &serde_json::json!(value))?;
-    Ok(value.map_or_else(|| "This environment uses its machine name again.".into(), |name| format!("Renamed this environment to {name}.")))
-}
-
-pub fn cli(args: &[String]) -> Option<i32> {
-    let [_, command, action, rest @ ..] = args else { return None };
-    if command != "environment" || action != "name" {
-        return None;
-    }
-    let result = std::env::home_dir().ok_or_else(|| "Missing home folder.".to_string()).and_then(|home| run(&home.join(".agents/app"), rest));
-    Some(match result {
-        Ok(text) => {
-            println!("{text}");
-            0
-        }
-        Err(error) => {
-            eprintln!("{error}");
-            1
-        }
-    })
+    ade_core::store::write_json(&root.join(FILE), &serde_json::json!(name))
 }

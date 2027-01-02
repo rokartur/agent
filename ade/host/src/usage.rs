@@ -8,14 +8,15 @@
 
 mod access;
 mod claude;
-#[cfg(unix)]
 pub(crate) mod cli;
 mod codex;
+mod copilot;
 mod files;
 mod kept;
 pub(crate) use files::rfc3339_ms;
 pub mod credits;
 pub mod quota;
+pub mod wrapped;
 
 pub use access::{UsageAccess, UsageAccessAgent, UsageAccessChoice, UsageAccessInput, UsageAccessState, UsageAgent};
 
@@ -190,7 +191,7 @@ pub enum UsageStatus {
 
 #[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
 pub struct UsageSource {
-    /// `agent_cli`, `ade_sessions`, `claude_code` or `codex_cli`.
+    /// `agent_cli`, `ade_sessions`, `claude_code`, `codex_cli` or `copilot_cli`.
     pub kind: String,
     pub status: UsageStatus,
     pub scanned_files: u32,
@@ -295,9 +296,11 @@ pub struct Paths {
     pub catalog: PathBuf,
     pub root: PathBuf,
     pub metas: Vec<SessionMeta>,
-    /// Claude Code's `projects` folder and Codex's `sessions` folder. Opened only for an agent `access` allows.
+    /// Claude Code's `projects` folder, Codex's `sessions` and Copilot's `session-state`. Opened only for an agent
+    /// `access` allows.
     pub claude: PathBuf,
     pub codex: PathBuf,
+    pub copilot: PathBuf,
     pub access: UsageAccess,
     kept: kept::Kept,
     /// Codex accounts on their ChatGPT connection.
@@ -381,6 +384,11 @@ fn price<'a>(catalog: &'a [Entry], id: &str) -> Option<&'a Price> {
 fn rates_for<'a>(rec: &Rec, price: &'a Price) -> &'a Rates {
     let prompt = rec.input + rec.cache_read + rec.cache_write;
     price.long.iter().filter(|(min, _)| prompt >= *min).max_by_key(|(min, _)| *min).map_or(&price.base, |(_, rates)| rates)
+}
+
+/// Dollars at a price the user typed, which has one rate for every cache write.
+fn custom_cost(rec: &Rec, Price { base, .. }: &Price) -> f64 {
+    rec.input as f64 * base.input + rec.output as f64 * base.output + rec.cache_read as f64 * base.cache_read + rec.cache_write as f64 * base.cache_write
 }
 
 /// Dollars at catalog prices, for a request with no billed cost. A 1 h cache write costs twice the input rate.
@@ -617,8 +625,15 @@ fn scan_outside(paths: &Paths, from: u64, to: u64) -> Outside {
                 outside.sources.push(scan.source);
                 outside.observed = scan.observed;
             }
+            UsageAgent::Copilot if paths.access.allows(agent) => {
+                let mut scan = copilot::scan(&paths.copilot, &paths.kept.copilot, from, to);
+                scan.source.duplicate_records += dedup(&mut scan.journals);
+                outside.journals.append(&mut scan.journals);
+                outside.sources.push(scan.source);
+            }
             UsageAgent::Claude => outside.sources.push(off(agent, "claude_code")),
             UsageAgent::Codex => outside.sources.push(off(agent, "codex_cli")),
+            UsageAgent::Copilot => outside.sources.push(off(agent, "copilot_cli")),
         }
     }
     outside
@@ -885,9 +900,7 @@ fn report(paths: &Paths, input: &UsageSummaryInput, now: u64) -> UsageSummary {
                 }
                 (None, None, Some(custom)) => {
                     acc.custom += 1;
-                    let rates = custom.base;
-                    let amount = rec.input as f64 * rates.input + rec.output as f64 * rates.output + rec.cache_read as f64 * rates.cache_read + rec.cache_write as f64 * rates.cache_write;
-                    (Some(amount), Some(custom))
+                    (Some(custom_cost(rec, custom)), Some(custom))
                 }
                 (None, None, None) => {
                     acc.unpriced += 1;
@@ -945,6 +958,7 @@ fn report(paths: &Paths, input: &UsageSummaryInput, now: u64) -> UsageSummary {
             "agent_cli" => distinct(UsageOrigin::AgentCli, None),
             "claude_code" => distinct(UsageOrigin::Outside, Some("claude")),
             "codex_cli" => distinct(UsageOrigin::Outside, Some("codex")),
+            "copilot_cli" => distinct(UsageOrigin::Outside, Some("copilot")),
             _ => distinct(UsageOrigin::Ade, None),
         };
     }
@@ -1105,7 +1119,7 @@ pub fn limits(paths: &Paths, now: u64) -> Result<UsageLimits, String> {
     let mut accounts: Vec<UsageAccountRow> = accounts.into_values().collect();
     accounts.sort_by(|a, b| b.last_at.cmp(&a.last_at).then(a.provider.cmp(&b.provider)).then(a.account.cmp(&b.account)));
 
-    // Claude Code and Codex, for the agents the user allowed: what they spent here lately, and what Codex last wrote
+    // Claude Code, Codex and Copilot, for the agents the user allowed: what they spent here lately, and what Codex last wrote
     // about its limits. Claude Code writes no percent to its history, so it has only the spending.
     let outside = scan_outside(paths, from, to);
     let mut local: BTreeMap<String, UsageLocalRow> = BTreeMap::new();
@@ -1154,18 +1168,18 @@ fn paths(store: &Mutex<Store>) -> Result<Paths, String> {
         let store = store.lock().unwrap();
         (store.root.clone(), store.sessions(), crate::providers::chatgpt::connected(&store))
     };
-    let (claude, codex) = outside_dirs(&home, |name| std::env::var(name).ok());
+    let [claude, codex, copilot] = outside_dirs(&home, |name| std::env::var(name).ok());
     // Taken before the answers are read: maps of a permission that is withdrawn after this are no longer the shared ones.
     let kept = KEPT.lock().unwrap().clone();
     let access = access::read(&root);
     KEPT.lock().unwrap().forget_denied(&access);
-    Ok(Paths { cli_sessions: home.join(".agents/sessions"), catalog: home.join(".agents/cache/models.json"), root, metas, claude, codex, access, kept, chatgpt })
+    Ok(Paths { cli_sessions: home.join(".agents/sessions"), catalog: home.join(".agents/cache/models.json"), root, metas, claude, codex, copilot, access, kept, chatgpt })
 }
 
 /// Where the agents keep their history: their own variables when set to an absolute folder, else under the home folder.
-fn outside_dirs(home: &Path, var: impl Fn(&str) -> Option<String>) -> (PathBuf, PathBuf) {
+fn outside_dirs(home: &Path, var: impl Fn(&str) -> Option<String>) -> [PathBuf; 3] {
     let chosen = |name: &str, default: &str, sub: &str| var(name).map(PathBuf::from).filter(|path| path.is_absolute()).unwrap_or_else(|| home.join(default)).join(sub);
-    (chosen("CLAUDE_CONFIG_DIR", ".claude", "projects"), chosen("CODEX_HOME", ".codex", "sessions"))
+    [chosen("CLAUDE_CONFIG_DIR", ".claude", "projects"), chosen("CODEX_HOME", ".codex", "sessions"), chosen("COPILOT_HOME", ".copilot", "session-state")]
 }
 
 /// Tokens, cost and sessions per bucket of `input.edges`.
@@ -1239,6 +1253,7 @@ mod tests {
                 catalog: self.dir.path().join("models.json"),
                 claude: self.dir.path().join("claude"),
                 codex: self.dir.path().join("codex"),
+                copilot: self.dir.path().join("copilot"),
                 access,
                 kept: self.kept.clone(),
                 root,
@@ -1438,7 +1453,7 @@ mod tests {
         // Nobody was asked: the CLI and the window's logs show, the others say they are off.
         let summary = summarize(&home.paths(vec![]), &window);
         assert_eq!(total(&summary), 0);
-        for kind in ["claude_code", "codex_cli"] {
+        for kind in ["claude_code", "codex_cli", "copilot_cli"] {
             let source = source(&summary, kind);
             assert_eq!((source.status, source.scanned_files), (UsageStatus::Off, 0));
             assert!(source.message.as_deref().unwrap().contains("usage is off"), "{source:?}");

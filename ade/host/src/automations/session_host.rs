@@ -47,7 +47,7 @@ impl SessionHost {
     fn fresh(&self, session: &str, bot: Option<&str>) -> Result<(), String> {
         let store = self.app.state::<Mutex<Store>>();
         let mut store = store.lock().unwrap();
-        let meta = store.session(session).ok_or("The task's session was deleted.")?;
+        let meta = store.session(session).ok_or("The task's thread was deleted.")?;
         if bot.is_some_and(|bot| meta.bot != bot) {
             return Ok(());
         }
@@ -76,7 +76,7 @@ impl SessionHost {
                     let Ok(runs) = Sessions::look(&app, &session, &mut tail, |records, dropped| at_work(records, mark - dropped, prompt)) else { return };
                     match runs {
                         Some(true) => {
-                            if let Err(error) = ipc::end_turn(&app.state::<Sessions>(), &session) {
+                            if let Err(error) = ipc::stop_turn(&app, &session) {
                                 eprintln!("ade: automations: a cancelled run goes on: {error}");
                             }
                             return;
@@ -138,7 +138,7 @@ fn at_work(records: &[Record], mark: usize, prompt: &str) -> Option<bool> {
 
 /// Runs a future of the app to its end on a thread of its own, from any thread.
 fn wait<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
-    std::thread::spawn(work).join().map_err(|_| "The session did not answer. Nothing was sent.".to_string())
+    std::thread::spawn(work).join().map_err(|_| "The thread did not answer. Nothing was sent.".to_string())
 }
 
 impl Host for SessionHost {
@@ -158,9 +158,16 @@ impl Host for SessionHost {
             Some(meta) if meta.archived => SessionState::Archived,
             Some(meta) if store.running().contains(id) => SessionState::Busy { serve: ade_core::agents::attaches(&ipc::command_of(&meta)) },
             Some(_) => {
+                let awaiting = store.is_busy(id);
                 drop(store);
                 // A bot's job may wait between two turns: for its parts, a decision or CI.
-                if crate::bots::holds(&self.app, id) { SessionState::Busy { serve: false } } else { SessionState::Idle }
+                if crate::bots::holds(&self.app, id) || self.app.state::<Sessions>().moving(id) {
+                    SessionState::Busy { serve: false }
+                } else if awaiting {
+                    SessionState::Awaiting
+                } else {
+                    SessionState::Idle
+                }
             }
         }
     }
@@ -183,9 +190,10 @@ impl Host for SessionHost {
             return Ok(Launched { session, queued: false });
         }
         let (session, via) = match &launch.target {
-            Target::New { project, command, title } => {
-                let worktree = ipc::unattended_mode(&self.app.state::<Mutex<Store>>().lock().unwrap(), project)?;
-                let start = ipc::start_unattended(self.app.clone(), command.clone(), project.clone(), worktree, None, String::new());
+            Target::New { project, command, workspace, starting, title } => {
+                // Agent makes worktrees on this computer only, so a project that wants one starts in its checkout on another.
+                let worktree = workspace.is_none() && ade_core::agents::attach::host(command).is_none() && ipc::unattended_mode(&self.app.state::<Mutex<Store>>().lock().unwrap(), project)?;
+                let start = ipc::start_unattended(self.app.clone(), command.clone(), project.clone(), worktree, workspace.clone(), launch.max_mode.clone(), starting.clone());
                 let id = wait(move || crate::shell::task::block_on(start))??;
                 let store = self.app.state::<Mutex<Store>>();
                 let mut store = store.lock().unwrap();
@@ -203,18 +211,19 @@ impl Host for SessionHost {
         };
         let mut tail = Tail::default();
         let mark = Sessions::look(&self.app, &session, &mut tail, |records, _| records.len()).unwrap_or(0);
-        let (app, id, text, run) = (self.app.clone(), session.clone(), launch.prompt.clone(), launch.run.clone());
+        let (app, id, text, run, limit) = (self.app.clone(), session.clone(), launch.prompt.clone(), launch.run.clone(), launch.max_mode.clone());
         match via {
             Via::Start => {
                 crate::shell::task::spawn(async move {
                     // A prompt that was refused leaves no record: its error is the run's.
-                    if let Err(error) = ipc::send_run(app.clone(), id, text, run.clone()).await {
+                    if let Err(error) = ipc::send_run(app.clone(), id, text, run.clone(), limit).await {
                         let error = Some(ade_core::log::redact(&error));
                         let _ = crate::shell::task::spawn_blocking(move || app.state::<Automations>().job_ended(&app, &run, false, error)).await;
                     }
                 });
             }
             Via::Steer | Via::Queue => {
+                crate::client_access::within_limit(&app, &id, &limit)?;
                 let action = if via == Via::Steer { SessionAction::Steer } else { SessionAction::Queue };
                 wait(move || crate::shell::task::block_on(ipc::session_action(app, id, action, text)))??;
             }
@@ -245,7 +254,7 @@ impl Host for SessionHost {
         if queued {
             return Ok(());
         }
-        ipc::cancel_work(self.app.state::<Sessions>(), session, |work| work == run)
+        ipc::cancel_work(&self.app, session, |work| work == run)
     }
 
     fn settle(&self, session: &str) -> Result<(), String> {
@@ -253,14 +262,14 @@ impl Host for SessionHost {
         let mut store = store.lock().unwrap();
         let Some(meta) = store.session(session) else { return Ok(()) };
         // Pinned, snoozed, watching a pull request, archived or at work again: it stays where it is.
-        if meta.section != Section::Active || meta.archived || meta.wake.is_some() || store.running().contains(session) {
+        if meta.section != Section::Active || meta.archived || meta.wake.is_some() || store.is_busy(session) {
             return Ok(());
         }
         store.save_session(SessionMeta { section: Section::Settled, unread: false, ..meta })
     }
 
     fn answer(&self, session: &str, question: &Question, choice: Option<&str>, reason: Option<&str>) -> Result<(), String> {
-        let request: Value = serde_json::from_str(&question.id).map_err(|_| "The question's id does not read. Answer it in its session.")?;
+        let request: Value = serde_json::from_str(&question.id).map_err(|_| "The question's id does not read. Answer it in its thread.")?;
         let answer = reply(question, choice, reason)?;
         let (app, id) = (self.app.clone(), session.to_string());
         wait(move || crate::shell::task::block_on(async { ipc::answer(app.state::<Sessions>(), id, request, answer).await }))?
@@ -270,7 +279,7 @@ impl Host for SessionHost {
 /// The form answer for a choice, or the refusal that withdraws the question.
 fn reply(question: &Question, choice: Option<&str>, reason: Option<&str>) -> Result<Value, String> {
     let Some(choice) = choice else { return Ok(json!({"action": "decline"})) };
-    let field = question.field.as_ref().ok_or("This question is a form with more than one choice. Open its session to answer it.")?;
+    let field = question.field.as_ref().ok_or("This question is a form with more than one choice. Open its thread to answer it.")?;
     let mut content = Map::new();
     content.insert(field.clone(), Value::String(choice.to_string()));
     if let (Some(reason), Some(field)) = (reason, &question.reason_field) {
@@ -371,7 +380,7 @@ impl Scan {
                 Event::Answered { request, .. } => seen.push(Seen::Answered(request.to_string())),
                 Event::TurnEnd { stop_reason, .. } => {
                     let error = self.error.take().or_else(|| match stop_reason.as_str() {
-                        "error" => Some("The turn ended with an error. Open the session to see it.".to_string()),
+                        "error" => Some("The turn ended with an error. Open the thread to see it.".to_string()),
                         "cancelled" => Some("The turn was stopped.".to_string()),
                         _ => None,
                     });
@@ -409,6 +418,27 @@ mod tests {
         assert!(!ipc::unattended_mode(&store, &project).unwrap());
     }
 
+    #[test]
+    fn a_thread_that_waits_on_background_work_is_neither_idle_nor_settled() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        store.save_session(SessionMeta { id: "s".into(), ..Default::default() }).unwrap();
+        store.set_awaiting(["s".to_owned()].into());
+        let (app, _requests) = crate::shell::app();
+        app.manage(Mutex::new(store));
+        app.manage(Sessions::default());
+        app.manage(crate::bots::Bots::open(root.path()));
+        let host = SessionHost::new(app.clone());
+        let section = || app.state::<Mutex<Store>>().lock().unwrap().session("s").unwrap().section;
+        assert_eq!(host.session("s"), SessionState::Awaiting);
+        host.settle("s").unwrap();
+        assert_eq!(section(), Section::Active);
+        app.state::<Mutex<Store>>().lock().unwrap().set_awaiting(Default::default());
+        assert_eq!(host.session("s"), SessionState::Idle);
+        host.settle("s").unwrap();
+        assert_eq!(section(), Section::Settled);
+    }
+
     fn records(events: Vec<Event>) -> Vec<Record> {
         events.into_iter().enumerate().map(|(seq, event)| Record { seq: seq as u64, at: 100 + seq as u64, event }).collect()
     }
@@ -431,7 +461,7 @@ mod tests {
         let [Seen::Started, Seen::Ended { replied: false, error: Some(error), .. }] = &scan(0, false).read(&failed, 0)[..] else { panic!("an error was expected") };
         assert!(error.starts_with("401 for key") && !error.contains("AAAAAAAA"), "{error}");
         let bare = records(vec![Event::TurnStart, end("error")]);
-        assert_eq!(scan(0, false).read(&bare, 0)[1], Seen::Ended { replied: false, reply: None, error: Some("The turn ended with an error. Open the session to see it.".into()) });
+        assert_eq!(scan(0, false).read(&bare, 0)[1], Seen::Ended { replied: false, reply: None, error: Some("The turn ended with an error. Open the thread to see it.".into()) });
         let stopped = records(vec![Event::TurnStart, text("half"), end("cancelled")]);
         assert_eq!(scan(0, false).read(&stopped, 0)[1], Seen::Ended { replied: true, reply: Some("half".into()), error: Some("The turn was stopped.".into()) });
         // After a rewind the list is shorter than what was read.

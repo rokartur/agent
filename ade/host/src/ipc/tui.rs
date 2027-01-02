@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex};
 
 pub(crate) fn attach(app: &AppHandle, id: &str) -> Result<Arc<Terminal>, String> {
     let sessions = app.state::<Sessions>();
-    let live = sessions.live.lock().unwrap().get(id).cloned().ok_or("The session is inactive.")?;
+    let live = sessions.live.lock().unwrap().get(id).cloned().ok_or("The thread is inactive.")?;
     let terminal = match live.agent.lock().unwrap().as_deref() {
         Some(Agent::Terminal(tui)) => tui.terminal(),
-        _ => return Err("This session does not have a terminal agent.".into()),
+        _ => return Err("This thread does not have a terminal agent.".into()),
     };
     live.tui_watcher.call_once(|| {
         let weak = Arc::downgrade(&terminal);
@@ -68,7 +68,7 @@ pub(crate) fn attach(app: &AppHandle, id: &str) -> Result<Arc<Terminal>, String>
 pub(super) fn restart(app: &AppHandle, id: &str, action: &str) -> Result<(), String> {
     let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
     let sessions = app.state::<Sessions>();
-    let mut meta = store.session(id).ok_or("This session is closed.")?;
+    let mut meta = store.session(id).ok_or("This thread is closed.")?;
     require_unarchived(&meta)?;
     let command = command_of(&meta);
     let abilities = agents::abilities(&command);

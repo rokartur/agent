@@ -16,13 +16,16 @@
 pub(crate) mod access;
 pub(crate) mod acp_bridge;
 mod address;
+mod agent_updates;
 mod batch;
+mod devices;
 mod health;
 mod hosts;
 mod inbound;
 pub mod mcp;
 mod model;
 pub mod name;
+pub mod owner;
 mod peer;
 mod place;
 mod pr;
@@ -48,6 +51,7 @@ use serde_json::{Value, json};
 pub use access::{Access, AccessOption};
 pub use address::normalize as normalize_address;
 pub use batch::{BatchReport, Outcome, Report};
+pub use devices::{Device, Devices};
 pub use health::Status;
 pub use hosts::{Hosts, InboundView, InvitationTicket, InvitationView, LinkResult, LinkView, LinkedHostsView, RouteView, SessionEvent, Sharing};
 pub use model::Pr;
@@ -55,6 +59,7 @@ pub(crate) use peer::said;
 pub use peer::{Forgotten, Linked, There};
 pub use place::{Considered, Placement};
 pub use requests::{Answer, RequestState, RequestView};
+pub(crate) use secret::is_code as is_pairing_code;
 pub use settings::{Change, Edit, HostProject, HostSettings};
 
 /// The window event that says the settings' view changed.
@@ -110,7 +115,7 @@ impl LinkedHosts {
         if !*open {
             let hosts = self.hosts.clone();
             mcp::listen(&mcp::socket_path(&self.root), move |token, tool, input| {
-                let session = hosts.agent_session(&token).ok_or("This session may not use linked environments. Start a new session to use them.")?;
+                let session = hosts.agent_session(&token).ok_or("This thread may not use linked environments. Start a new thread to use them.")?;
                 tools::call(&hosts, &session, &tool, &input)
             })
             .map_err(|error| format!("linked environment tools unavailable: {error}"))?;
@@ -263,11 +268,25 @@ impl hosts::App for Adapter {
         ready(crate::client_access::client_access_revoke(self.app.clone(), self.app.state(), client.to_string())).ok_or(BUSY)?.map(drop)
     }
 
+    fn devices(&self) -> Devices {
+        let Some(Ok(view)) = ready(crate::client_access::client_access_view(self.app.state())) else { return Devices { now: ade_core::store::now_ms(), devices: Vec::new() } };
+        let devices = view.clients.into_iter().map(|client| Device {
+            id: client.id,
+            label: client.label,
+            device: client.device,
+            kind: client.kind,
+            created: client.created,
+            last_seen: client.last_seen,
+            connected: client.connected,
+        });
+        Devices { now: view.now, devices: devices.collect() }
+    }
+
     fn limit(&self, session: &str, max_mode: &str) -> Result<(), String> {
         let mut store = self.store();
-        let mut meta = store.session(session).ok_or("The session is gone.")?;
+        let mut meta = store.session(session).ok_or("The thread is gone.")?;
         if store.running().contains(session) {
-            return Err("The session is already running.".into());
+            return Err("The thread is already running.".into());
         }
         meta.max_mode = ade_core::policy::tighter(&meta.max_mode, max_mode);
         store.save_session(meta)
@@ -283,7 +302,7 @@ impl hosts::App for Adapter {
     }
 
     fn working(&self) -> u32 {
-        self.store().running().len().min(u32::MAX as usize) as u32
+        self.store().working().min(u32::MAX as usize) as u32
     }
 
     fn pair_device(&self, label: &str, address: &str) -> Result<(String, u64), String> {
@@ -349,7 +368,7 @@ impl hosts::App for Adapter {
     fn tell(&self, session: &str, text: &str) -> Result<(), String> {
         let running = {
             let store = self.store();
-            store.session(session).ok_or("The session is gone.")?;
+            store.session(session).ok_or("The thread is gone.")?;
             store.running().contains(session)
         };
         let (app, id, text) = (self.app.clone(), session.to_string(), text.to_string());
@@ -379,6 +398,10 @@ impl hosts::App for Adapter {
         crate::background::follow_settings(&self.app);
         let _ = self.app.emit(SETTINGS, ());
         Ok(())
+    }
+
+    fn agent_updates(&self, request: &Value) -> Result<Value, String> {
+        crate::providers::maintenance::answer(&self.app, request, true)
     }
 
     fn emit(&self, what: &str, payload: Value) {
@@ -440,21 +463,6 @@ pub async fn linked_hosts_link(state: State<'_, LinkedHosts>, address: String, c
         Ok(LinkResult { linked, back })
     })
     .await
-}
-
-/// The local owner socket only. Give a batch caller line numbers and outcomes, never the input, URLs or server replies.
-#[cfg(unix)]
-pub(crate) fn owner_link(app: &AppHandle, text: &str, access: Access) -> Result<Value, String> {
-    let state = app.state::<LinkedHosts>();
-    state.hosts.active()?;
-    let count = text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).count();
-    if count == 0 || count > batch::MAX_ENTRIES {
-        return Err(format!("Give 1 to {} lines of address and pairing code.", batch::MAX_ENTRIES));
-    }
-    let report = state.hosts.link_batch(text, access, Pr::Off);
-    let ok = report.reports.iter().all(|row| matches!(row.outcome, batch::Outcome::Linked | batch::Outcome::Kept));
-    let rows: Vec<_> = report.reports.into_iter().map(|row| json!({"line":row.line,"outcome":row.outcome})).collect();
-    Ok(json!({"ok":ok,"summary":report.summary,"reports":rows}))
 }
 
 /// "Link several…": one computer a line, `address code`, four at a time.
@@ -547,6 +555,18 @@ pub async fn linked_hosts_change_settings(state: State<'_, LinkedHosts>, id: Opt
     blocking(state.hosts.clone(), move |hosts| hosts.change_settings(id.as_deref(), &change)).await
 }
 
+/// The devices that can open the linked computer `id`.
+#[tauri::command]
+pub async fn linked_hosts_devices(state: State<'_, LinkedHosts>, id: String) -> Result<Devices, String> {
+    blocking(state.hosts.clone(), move |hosts| hosts.devices_of(&id)).await
+}
+
+/// Revokes one of them there. An error says it may still have access.
+#[tauri::command]
+pub async fn linked_hosts_revoke_device(state: State<'_, LinkedHosts>, id: String, client: String) -> Result<(), String> {
+    blocking(state.hosts.clone(), move |hosts| hosts.revoke_device(&id, &client)).await
+}
+
 #[tauri::command]
 pub async fn linked_hosts_cancel_invite(state: State<'_, LinkedHosts>, id: String) -> Result<LinkedHostsView, String> {
     changed(state, move |hosts| {
@@ -572,6 +592,11 @@ pub async fn linked_hosts_inbound_pr(state: State<'_, LinkedHosts>, id: String, 
 #[tauri::command]
 pub async fn linked_hosts_place(state: State<'_, LinkedHosts>) -> Result<Placement, String> {
     blocking(state.hosts.clone(), |hosts| Ok(hosts.place())).await
+}
+
+/// What this window asks about the updates of a linked computer's agent CLIs.
+pub(crate) fn agent_updates(app: &AppHandle, id: &str, request: &Value) -> Result<Value, String> {
+    agent_updates::run(&app.state::<LinkedHosts>().hosts, id, request)
 }
 
 /// Read only for a host the owner is currently viewing. Do not refresh idle links.
@@ -637,7 +662,7 @@ pub async fn linked_hosts_follow(app: AppHandle, state: State<'_, LinkedHosts>, 
     {
         let mut follows = state.follows.lock().unwrap();
         if follows.len() >= MAX_FOLLOWS {
-            return Err(format!("A window follows up to {MAX_FOLLOWS} sessions of linked computers at once. Close one first."));
+            return Err(format!("A window follows up to {MAX_FOLLOWS} threads of linked computers at once. Close one first."));
         }
         follows.insert(follow.clone(), stop.clone());
     }

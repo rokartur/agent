@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 
+use crate::activity::Need;
 use crate::event::{Event, Record, Tokens};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -139,6 +140,14 @@ impl Turn {
         if self.open { &self.requests } else { &[] }
     }
 
+    /// What the Session waits on the user for: an approval before a question, as T3 Code's notices tell them.
+    pub fn need(&self) -> Option<Need> {
+        if self.requests().iter().any(|asked| matches!(asked, Event::Permission { .. })) {
+            return Some(Need::Approval);
+        }
+        (!self.requests().is_empty() || self.gate.is_some()).then_some(Need::Question)
+    }
+
     /// The tool call the open Turn runs last.
     pub fn tool(&self) -> Option<&str> {
         self.tool.as_deref().filter(|_| self.open)
@@ -178,5 +187,23 @@ fn request_of(event: &Event) -> Option<&Value> {
     match event {
         Event::Permission { request, .. } | Event::Question { request, .. } => Some(request),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_needs_an_approval_before_an_answer() {
+        let question = Event::Question { request: Value::from(1), message: "Which one?".into(), schema: Value::Null };
+        let permission = Event::Permission { request: Value::from(2), title: "ls".into(), options: Vec::new(), tool: Value::Null };
+        let gate = Event::Gate { question: "Go on?".into(), options: Vec::new() };
+        let need = |events: Vec<Event>| Turn::of(&(0..).zip(events).map(|(seq, event)| Record { seq, at: 0, event }).collect::<Vec<_>>()).need();
+        assert_eq!(need(vec![Event::TurnStart]), None);
+        assert_eq!(need(vec![Event::TurnStart, question.clone()]), Some(Need::Question));
+        assert_eq!(need(vec![Event::TurnStart, question, permission.clone()]), Some(Need::Approval));
+        assert_eq!(need(vec![Event::TurnStart, permission, Event::Answered { request: Value::from(2), answer: Value::Null }]), None);
+        assert_eq!(need(vec![gate]), Some(Need::Question));
     }
 }

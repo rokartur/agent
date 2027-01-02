@@ -55,6 +55,10 @@ pub(super) fn install(store: &Store) -> Result<TerminalCommand, String> {
     })
 }
 
+pub(super) fn version() -> &'static str {
+    DIR.rsplit('/').next().unwrap_or_default()
+}
+
 pub(crate) fn installed(store: &Store) -> bool {
     let path = store.root.join(DIR).join("node_modules/@cursor/sdk/package.json");
     std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).is_some_and(|v| v["name"] == "@cursor/sdk" && v["version"] == "1.5.5")

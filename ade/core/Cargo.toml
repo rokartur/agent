@@ -23,7 +23,11 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 async-channel = "2"
 jiff = { version = "1", default-features = false, features = ["std", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 base64 = "0.23"
+# The signature of a policy kept on a web server; already in the tree through ade-host.
+ring = "0.17"
 portable-pty = "0.9"
+# A content search by pattern, in linear time; already in the tree through fancy-regex.
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "meta", "hybrid", "unicode", "perf-literal"] }
 libghostty-vt.workspace = true
 specta = { version = "=2.0.0-rc.29", features = ["derive", "serde_json1"], optional = true }
 
@@ -51,7 +55,7 @@ windows-registry = "0.101"
 # The folder a program works in, for the local servers of a worktree; already in the app's tree.
 sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 # Job objects, process times, the time zone, the animation setting, stderr and Credential Manager; already in the tree through notify and rustix.
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Time", "Win32_System_Console", "Win32_System_Environment", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_Media_Audio", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Time", "Win32_System_Console", "Win32_System_Environment", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_Media_Audio", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 
 [target."cfg(unix)".dependencies]
 close_fds = "0.3.2"

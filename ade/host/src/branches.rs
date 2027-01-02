@@ -31,9 +31,9 @@ use copy::{ORIGIN, Origin};
 /// How a prompt names another session, as the window's thread view reads it.
 pub(crate) const MENTION: &str = "ade://session/";
 
-const CLOSED: &str = "The source session was closed. Reopen it and try again.";
-const EXISTS: &str = "That session already exists. Open it instead of creating it again.";
-const PRIVATE: &str = "This session is private: no transcript is written, so there is nothing to copy. Ask a side question with /btw instead.";
+const CLOSED: &str = "The source thread was closed. Reopen it and try again.";
+const EXISTS: &str = "That thread already exists. Open it instead of creating it again.";
+const PRIVATE: &str = "This thread is private: no transcript is written, so there is nothing to copy. Ask a side question with /btw instead.";
 const RUNNING: &str = "Wait for the current turn to finish, then fork again. Nothing was created.";
 const NOT_STARTED_FORK: &str = "Nothing to fork yet. Send a message first.";
 const NOT_STARTED_SIDE: &str = "Side chats start after the first message.";
@@ -43,9 +43,9 @@ const NOT_READY: &str = "Side chats are not ready yet. Try again in a moment.";
 const SERVED_RUNNING: &str = "Wait for the current turn to finish before starting a side chat. Ask with /btw to get an answer now.";
 const NO_SUMMARY: &str = "This agent cannot write a summary. Fork with the full history instead.";
 const SAME_FOLDER: &str = "This folder is not a Git repository, so the fork works in the same folder.";
-const LIMITED: &str = "This session has a permission limit a new worktree cannot carry yet, so the fork works in the same folder.";
+const LIMITED: &str = "This thread has a permission limit a new worktree cannot carry yet, so the fork works in the same folder.";
 const UNCOMMITTED: &str = "The fork starts from the last commit. Uncommitted changes stay in the original folder.";
-const NOT_A_SIDE_CHAT: &str = "Only a side chat can be changed here. The session is unchanged.";
+const NOT_A_SIDE_CHAT: &str = "Only a side chat can be changed here. The thread is unchanged.";
 const BEFORE_FIRST: &str = "Available after the first message.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -164,7 +164,7 @@ pub struct Inherited {
 /// A session id becomes a branch name, a folder and a log file, so only these characters: `worktrees::valid_id`.
 fn valid_id(id: &str) -> Result<(), String> {
     if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err(format!("{id:?} is not a valid session id: use letters, digits, - and _ (at most 64)."));
+        return Err(format!("{id:?} is not a valid thread id: use letters, digits, - and _ (at most 64)."));
     }
     Ok(())
 }
@@ -195,7 +195,7 @@ fn fork_refusal(meta: &SessionMeta, started: bool, running: bool) -> Option<&'st
     if is_private(meta) {
         Some(PRIVATE)
     } else if meta.archived {
-        Some("Unarchive the session before forking it.")
+        Some("Unarchive the thread before forking it.")
     } else if setup_status(meta) == "preparing" {
         Some("Wait for the worktree setup to finish before forking.")
     } else if !started {
@@ -215,7 +215,7 @@ fn side_refusal(meta: &SessionMeta, started: bool) -> Option<&'static str> {
     } else if is_private(meta) {
         Some(PRIVATE)
     } else if meta.archived {
-        Some("Unarchive the session before starting a side chat.")
+        Some("Unarchive the thread before starting a side chat.")
     } else if matches!(setup_status(meta), "preparing" | "failed" | "interrupted" | "missing") {
         // T3 Code offers it once the worktree is set up.
         Some(NOT_READY)
@@ -394,7 +394,8 @@ fn beside(source: &SessionMeta, id: &str, side: bool, title: String, draft: Stri
 // A summary, handoff, partial turn or missing checkpoint uses the portable transcript.
 fn native_fork(meta: &mut SessionMeta, seed: &Seed) {
     let kiro = seed.source.command == agents::KIRO;
-    if (!kiro && seed.source.command != ["pi", "--mode", "rpc"]) || meta.command != seed.source.command || meta.account != seed.source.account || !seed.records.iter().any(is_prompt) {
+    let copilot = agents::copilot::speaks(&seed.source.command);
+    if (!kiro && !copilot && seed.source.command != ["pi", "--mode", "rpc"]) || meta.command != seed.source.command || meta.account != seed.source.account || !seed.records.iter().any(is_prompt) {
         return;
     }
     let visible = event::retire(seed.all.clone());
@@ -408,11 +409,24 @@ fn native_fork(meta: &mut SessionMeta, seed: &Seed) {
     if let Some(boundary) = seed
         .source
         .extra
-        .get(if kiro { "kiro_runs" } else { "pi_runs" })
+        .get(if kiro {
+            "kiro_runs"
+        } else if copilot {
+            "copilot_runs"
+        } else {
+            "pi_runs"
+        })
         .and_then(Value::as_array)
-        .and_then(|runs| runs.iter().find(|r| r["session"] == seed.source.agent_session && r["seq"] == last.seq))
+        .and_then(|runs| runs.iter().find(|r| (copilot || r["session"] == seed.source.agent_session) && r["seq"] == last.seq))
     {
-        meta.extra.insert(if kiro { "kiro_fork" } else { "pi_fork" }.into(), boundary.clone());
+        let key = if kiro {
+            "kiro_fork"
+        } else if copilot {
+            "copilot_fork"
+        } else {
+            "pi_fork"
+        };
+        meta.extra.insert(key.into(), boundary.clone());
         meta.agent_session.clear();
         meta.handoff = false;
     }
@@ -695,7 +709,7 @@ fn delete(store: &mut Store, sessions: &Sessions, id: &str) -> Result<(), String
     if kind_of(&meta) != Some(BranchKind::Side) {
         return Err(NOT_A_SIDE_CHAT.into());
     }
-    if store.running().contains(id) {
+    if store.is_busy(id) {
         return Err("Stop the side chat's turn before deleting it.".into());
     }
     sessions.forget(id);
@@ -715,7 +729,7 @@ fn mention(store: &Store, sessions: &Sessions, id: &str) -> Result<Mention, Stri
         return Err(NOT_A_SIDE_CHAT.into());
     }
     if store.session(&meta.forked_from).is_none() {
-        return Err("The session this side chat came from was deleted.".into());
+        return Err("The thread this side chat came from was deleted.".into());
     }
     if !activity(store, sessions, &meta).0 {
         return Err(BEFORE_FIRST.into());
@@ -823,6 +837,24 @@ mod tests {
             std::fs::read_dir(store.root.join("sessions")).map(|dir| dir.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_fork_of_a_copilot_thread_starts_from_copilots_own_copy_of_that_turn() {
+        let (home, mut store, sessions) = home();
+        let mut meta = seeded(&mut store, "s", home.path());
+        meta.command = agents::copilot::COMMAND.map(str::to_string).to_vec();
+        meta.agent_session = "now".into();
+        meta.extra.insert("copilot_runs".into(), json!([{"seq": 4, "session": "before", "run": "run-1"}]));
+        store.save_session(meta).unwrap();
+        let fork = |turns: u32| {
+            let seed = seed_fork(&store, &sessions, "s", "fork", turns, None, None).unwrap();
+            let mut meta = beside(&seed.source, "fork", false, String::new(), String::new(), 0, turns);
+            native_fork(&mut meta, &seed);
+            (meta.handoff, meta.extra.get("copilot_fork").map(|fork| fork["run"].clone()))
+        };
+        assert_eq!(fork(1), (false, Some(json!("run-1"))));
+        assert_eq!(fork(2), (true, None), "a turn without a checkpoint uses the transcript");
     }
 
     #[test]

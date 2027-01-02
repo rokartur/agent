@@ -4,7 +4,10 @@
 
 mod events;
 mod mcp;
+mod mcp_servers;
 mod oauth;
+mod outputs;
+mod tasks;
 mod tools;
 mod webhooks;
 

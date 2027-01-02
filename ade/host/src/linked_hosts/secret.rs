@@ -77,6 +77,10 @@ pub fn code_digest(text: &str) -> Option<String> {
     (code.len() == CODE_LENGTH && code.bytes().all(|byte| CODE_ALPHABET.contains(&byte))).then(|| digest(&code))
 }
 
+pub fn is_code(text: &str) -> bool {
+    code_digest(text).is_some()
+}
+
 /// A fresh challenge for a route.
 pub fn nonce() -> Result<String, String> {
     let mut bytes = [0u8; 24];

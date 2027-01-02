@@ -248,8 +248,8 @@ fn a_target_the_store_does_not_vouch_for_is_refused() {
     refuses(Target::Session("bad".into()), "isolated");
     refuses(Target::Session("far".into()), "another host");
     refuses(Target::Session("gone".into()), "folder");
-    refuses(Target::Session("../etc".into()), "session");
-    refuses(Target::Session("unknown".into()), "session");
+    refuses(Target::Session("../etc".into()), "thread");
+    refuses(Target::Session("unknown".into()), "thread");
     refuses(Target::Project(repo.path().to_string_lossy().into_owned()), "project");
     refuses(Target::Project("relative/dir".into()), "project");
     refuses(Target::Project("/".into()), "project");

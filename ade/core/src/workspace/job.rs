@@ -26,6 +26,8 @@ pub struct Control {
     limit: Option<Duration>,
     review_only: bool,
     skip_automatic_setup: bool,
+    skip_setup: bool,
+    skip_hooks: bool,
 }
 
 impl Control {
@@ -44,6 +46,11 @@ impl Control {
     /// Restrict only T3 automatic actions. ADE's separately confirmed setup stays available.
     pub fn without_automatic_setup(&self) -> Self {
         Self { skip_automatic_setup: true, ..self.clone() }
+    }
+
+    /// No setup script of any kind. Without `hooks` the repository's git hooks do not run either.
+    pub fn without_setup(&self, hooks: bool) -> Self {
+        Self { skip_automatic_setup: !hooks, skip_setup: true, skip_hooks: !hooks, ..self.clone() }
     }
 
     /// The script is stopped after `limit` instead of the default quarter hour.
@@ -380,7 +387,7 @@ fn run_setup_script(script: &str, repo: &Path, path: &Path, control: &Control, l
 }
 
 /// Read both files from the exact commit being checked out, never from the user's working tree.
-fn sparse_patterns(repo: &Path, base: &str) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn sparse_patterns(repo: &Path, base: &str) -> Result<Option<Vec<u8>>, String> {
     let config = git_raw(repo, &["cat-file", "blob", &format!("{base}:t3.json")])?;
     if !config.status.success() {
         return Ok(None);
@@ -410,26 +417,33 @@ fn apply_patterns(path: &Path, patterns: &[u8]) -> Result<(), String> {
 /// Mechanic 21 as `create` has it, with a rollback: a failure after `worktree add`, and a cancellation, remove the
 /// worktree and branch this call made. A rollback that would lose work (the script wrote files) keeps them and says so.
 pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&str>, control: &Control, log: &mut Log, emit: &mut dyn FnMut(Event)) -> Result<Created, Stop> {
-    let Creation { repo, path, name, start_from } = creation;
+    let Creation { repo, path, name, start_from, branch } = creation;
+    let hooks: &[&str] = if control.skip_hooks { &["-c", "core.hooksPath=/dev/null"] } else { &[] };
+    let git = |dir: &Path, args: &[&str]| super::git(dir, &[hooks, args].concat());
     let project = ProjectFile::read(repo, layers).map_err(|error| failed(Stage::Validate, error))?;
-    let branch = format!("{}{name}", project.worktree.branch_prefix);
+    let branch = branch.clone().unwrap_or_else(|| format!("{}{name}", project.worktree.branch_prefix));
     if let Some(rule) = plan::branch_rule(&branch) {
         return Err(failed(Stage::Validate, rule));
     }
     // `worktree add` takes an empty directory: a second session must never land in a first one's worktree.
-    if path.symlink_metadata().is_ok() {
-        return Err(failed(Stage::Validate, format!("{} already exists; Agent does not share a worktree between sessions.", path.display())));
+    let unused = || match path.symlink_metadata() {
+        Ok(_) => Err(failed(Stage::Validate, format!("{} already exists; Agent does not share a worktree between threads.", path.display()))),
+        Err(_) => Ok(()),
+    };
+    let early = ahead::claim(repo, path);
+    if early.is_none() {
+        unused()?;
     }
     if git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok() {
-        return Err(failed(Stage::Validate, format!("The branch {branch} already exists; Agent does not share a branch between sessions.")));
+        return Err(failed(Stage::Validate, format!("The branch {branch} already exists; Agent does not share a branch between threads.")));
     }
     let setup = &project.scripts.setup;
     // Before `worktree add`: a broken approvals file must not leave a half-made worktree.
     let restricted = control.skip_automatic_setup && project.automatic_setup;
-    if restricted {
-        emit(Event::Warning { stage: Stage::Setup, text: "Skipped automatic project setup because this session does not have Full access.".into() });
+    if restricted && !control.skip_setup {
+        emit(Event::Warning { stage: Stage::Setup, text: "Skipped automatic project setup because this thread does not have Full access.".into() });
     }
-    let run_setup = !restricted && !control.review_only && will_run(root, repo, setup, consent).map_err(|error| failed(Stage::Validate, error))?;
+    let run_setup = !restricted && !control.skip_setup && !control.review_only && will_run(root, repo, setup, consent).map_err(|error| failed(Stage::Validate, error))?;
     if !run_setup && !setup.is_empty() && consent.is_some_and(|seen| seen != setup) {
         emit(Event::Warning { stage: Stage::Setup, text: "The setup script changed after you approved it, so it does not run. Approve the new text to run it.".into() });
     }
@@ -439,7 +453,7 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
     if let Some((remote, name)) = remote_branch(repo, start_from).map_err(|error| failed(Stage::Validate, error))? {
         emit(Event::Step { text: format!("Fetching {start_from}") });
         // Offline, the local copy of the remote branch still works as a start point.
-        if let Err(error) = git_within(repo, &["fetch", "--end-of-options", remote, name], NETWORK_LIMIT) {
+        if let Err(error) = git_within(repo, &[hooks, &["fetch", "--end-of-options", remote, name]].concat(), NETWORK_LIMIT) {
             emit(Event::Warning { stage: Stage::Fetch, text: error });
         }
     }
@@ -448,6 +462,11 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
     emit(Event::Step { text: format!("Creating {branch}") });
     let worktree = Worktree { repo: repo.to_path_buf(), path: path.to_path_buf(), branch: branch.clone(), base: base.clone(), start_from: start_from.to_string() };
     let custom_layout = if control.review_only { None } else { custom::checked(root, repo, layers, custom::CREATE).map_err(|why| failed(Stage::Validate, why))? };
+    let ordinary = !control.review_only && project.worktree.sparse.is_empty() && patterns.is_none() && custom_layout.is_none();
+    let early = early.filter(|early| ordinary && early.is_at(&base));
+    if early.is_none() {
+        unused()?;
+    }
     if let Some(text) = custom_layout.as_deref() {
         if control.skip_automatic_setup {
             return Err(failed(Stage::Validate, "Project layout commands require Full access.".into()));
@@ -475,9 +494,11 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
         let target = path.to_string_lossy();
         let sparse = &project.worktree.sparse;
         if custom_layout.is_some() { /* The project already created and checked out this worktree. */
+        } else if let Some(early) = early {
+            early.take(&branch, hooks).map_err(|error| (Stage::Worktree, error))?;
         } else if sparse.is_empty() && patterns.is_none() {
             #[cfg(target_os = "macos")]
-            let cloned = !control.review_only && fast::allowed(root, layers) && fast::add(root, &worktree).map_err(|error| (Stage::Worktree, error))?;
+            let cloned = !control.review_only && !control.skip_hooks && fast::allowed(root, layers) && fast::add(root, &worktree).map_err(|error| (Stage::Worktree, error))?;
             #[cfg(not(target_os = "macos"))]
             let cloned = false;
             if cloned {
@@ -526,7 +547,7 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
         Submodules::Init => Some(&["submodule", "update", "--init"][..]),
         Submodules::Recursive => Some(&["submodule", "update", "--init", "--recursive"][..]),
     };
-    if let Some(update) = submodules.filter(|_| !control.review_only) {
+    if let Some(update) = submodules.filter(|_| !control.review_only && path.join(".gitmodules").is_file()) {
         emit(Event::Step { text: "Checking out the submodules".into() });
         // The worktree stays usable without them, as after an offline fetch.
         if let Err(error) = git(path, update) {
@@ -554,6 +575,8 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
         }
     } else if control.review_only {
         emit(Event::Step { text: "Isolated checkout: skipped setup, shared files, local copies and submodules.".into() });
+    } else if control.skip_setup && !setup.is_empty() {
+        emit(Event::Step { text: "Skipped the setup script.".into() });
     } else if !setup.is_empty() {
         emit(Event::Step { text: "Skipped the setup script: it is not approved.".into() });
     }
@@ -760,6 +783,30 @@ mod tests {
 
     fn read_log(log: &Log) -> String {
         std::fs::read_to_string(log.path().expect("a log file")).unwrap()
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_restricted_job_runs_no_setup_and_no_hook_and_takes_the_branch_it_is_given() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let repo = repo("wt-job-restricted");
+        project(&repo, serde_json::json!({"scripts": {"setup": "touch setup.txt"}}));
+        commit_all(&repo, "setup");
+        approve(&app_root(&repo), &repo, "touch setup.txt").unwrap();
+        let hook = repo.join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\ntouch hook.txt\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let control = Control::default();
+        for (id, control, setup, hooked) in [("s1", control.without_setup(false), false, false), ("s2", control.without_setup(true), false, true), ("s3", control.clone(), true, true)] {
+            let branch = format!("feat/{id}");
+            let creation = Creation { branch: Some(branch.clone()), ..creation(&repo, id) };
+            let mut log = Log::in_dir(&app_root(&repo).join(LOG_DIR), id);
+            let made = run(&creation, &app_root(&repo), &Layers::default(), None, &control, &mut log, &mut |_| {}).unwrap();
+            assert_eq!(made.worktree.branch, branch);
+            assert_eq!(git(&made.worktree.path, &["branch", "--show-current"]).unwrap(), branch);
+            assert_eq!((made.worktree.path.join("setup.txt").exists(), made.worktree.path.join("hook.txt").exists()), (setup, hooked), "{id}");
+        }
     }
 
     #[test]

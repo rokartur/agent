@@ -3,16 +3,19 @@
 //! `SessionEvent`, so the session server stays the source of truth. Every method takes the time, and a host call is
 //! never made while the state is locked.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use ade_core::workspace::plan::Pick;
 use serde_json::json;
 
 use super::model::*;
 use super::store::{BODY_KEPT, Files, Held, Memory, Secret, Signal};
 use super::webhook::{self, Request};
 use super::{crypto, durable, schedule, workflows};
+use crate::ipc::Starting;
+use crate::linked_hosts::access::is_command;
 
 /// A duplicate key is remembered this long.
 pub const REPLAY_MS: u64 = 7 * 24 * 3_600_000;
@@ -29,14 +32,16 @@ const RUNS_KEPT: usize = 100;
 const POLL_MS: u64 = 60_000;
 /// How long a stopped turn may still be followed: longer than `session_host` takes to notice.
 const STOPPING_MS: u64 = 5000;
-const CLOSED: &str = "Agent was closed before the run ended. Its session keeps what was done.";
-const GONE: &str = "Its session was deleted, so the task was removed.";
+const CLOSED: &str = "Agent was closed before the run ended. Its thread keeps what was done.";
+const GONE: &str = "Its thread was deleted, so the task was removed.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionState {
     Missing,
     Archived,
     Idle,
+    /// Between turns, while its agent waits on background work, which ends with the agent's process.
+    Awaiting,
     /// A turn runs. `serve`: a session server runs it, which takes a message into the turn or queues one behind it.
     Busy {
         serve: bool,
@@ -44,7 +49,7 @@ pub enum SessionState {
 }
 
 /// How a prompt reaches an existing session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Via {
     /// The session is idle: the prompt starts a turn.
     Start,
@@ -56,10 +61,21 @@ pub enum Via {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
-    /// A new session in `project` (empty for none) for the agent `command` (empty for the default).
-    New { project: String, command: Vec<String>, title: String },
+    /// A new session in `project` (empty for none) for the agent `command` (empty for the default), in `workspace` (none
+    /// for the project's own setting) and with `model` (empty for the agent's default).
+    New { project: String, command: Vec<String>, workspace: Option<Pick>, starting: Starting, title: String },
     /// An existing session. `fresh` starts a new agent session in it first.
     Session { id: String, fresh: bool, via: Via },
+}
+
+fn new_session(run: &Run, title: &str) -> Target {
+    Target::New {
+        project: run.project.clone(),
+        command: run.command.clone(),
+        workspace: run.workspace.clone(),
+        starting: Starting { model: run.model.clone(), effort: run.effort.clone() },
+        title: title.into(),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +86,8 @@ pub struct Launch {
     pub prompt: String,
     /// The bot whose job the run becomes; empty for a plain session.
     pub bot: String,
+    /// The loosest permission mode the turn may run in; empty for no limit.
+    pub max_mode: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -174,6 +192,8 @@ pub struct Engine {
     /// Why the policy keeps webhook tasks off, if it does.
     webhook_denial: Option<String>,
     files: Files,
+    /// The sessions of the runs the last launch of the app left open.
+    left_open: HashSet<String>,
     state: Mutex<State>,
     /// One tick at a time, so two of them never start the same run.
     flow: Mutex<()>,
@@ -182,7 +202,7 @@ pub struct Engine {
 enum Decision {
     Wait,
     Hold,
-    Launch(Launch),
+    Launch(Box<Launch>),
     Fail(String),
     DropTask(String),
 }
@@ -230,6 +250,14 @@ fn active(run: &Run) -> bool {
     matches!(run.status, RunStatus::Running | RunStatus::Waiting) || run.status == RunStatus::Queued && run.started_at.is_some()
 }
 
+/// Pauses or resumes. A resumed task counts from now: what it missed while paused does not run.
+fn switch(task: &mut Task, enabled: bool, now: u64) {
+    if enabled && !task.enabled && !matches!(task.trigger, Trigger::Once { .. }) {
+        (task.anchor, task.postponed) = (now, None);
+    }
+    task.enabled = enabled;
+}
+
 impl Engine {
     pub fn open(root: &Path, webhook_denial: Option<String>) -> Engine {
         let files = Files::new(root);
@@ -259,7 +287,8 @@ impl Engine {
                 Memory::default()
             }),
         };
-        Engine { webhook_denial, files, state: Mutex::new(State { data, rate: HashMap::new(), revision: 1, broken, unchecked: true, early: HashMap::new() }), flow: Mutex::new(()) }
+        let left_open = data.runs.iter().filter(|run| active(run) && !durable::asking(run)).filter_map(|run| run.session.clone()).collect();
+        Engine { webhook_denial, files, left_open, state: Mutex::new(State { data, rate: HashMap::new(), revision: 1, broken, unchecked: true, early: HashMap::new() }), flow: Mutex::new(()) }
     }
 
     /// The store, after `writes`: a `{"value"}` for each key to set, null for one to delete.
@@ -348,6 +377,9 @@ impl Engine {
                     },
                     trigger,
                     command: vec![],
+                    workspace: None,
+                    model: String::new(),
+                    effort: String::new(),
                     thread: None,
                     thread_mode: ThreadMode::NewThread,
                     send_mode: SendMode::Queue,
@@ -357,6 +389,7 @@ impl Engine {
                     bot: String::new(),
                     source: String::new(),
                     skip_missed: false,
+                    max_mode: String::new(),
                     postponed: None,
                     created_at: now,
                     updated_at: now,
@@ -521,7 +554,7 @@ impl Engine {
             workflows::runnable(&self.files.workflows(), file)?;
         }
         if draft.thread_mode == ThreadMode::NewThread && draft.thread.is_some() {
-            return Err("A task that starts a new session each run takes no session.".into());
+            return Err("A task that starts a new thread each run takes no thread.".into());
         }
         let typed = draft.secret.as_deref().map(str::trim).filter(|secret| !secret.is_empty()).map(String::from);
         self.write(|data| {
@@ -539,6 +572,9 @@ impl Engine {
                     trigger: draft.trigger.clone(),
                     project: String::new(),
                     command: Vec::new(),
+                    workspace: None,
+                    model: String::new(),
+                    effort: String::new(),
                     thread: None,
                     thread_mode: ThreadMode::NewThread,
                     send_mode: SendMode::Queue,
@@ -548,6 +584,7 @@ impl Engine {
                     bot: String::new(),
                     source: draft.source.clone(),
                     skip_missed: false,
+                    max_mode: draft.max_mode.clone(),
                     postponed: None,
                     created_at: now,
                     updated_at: now,
@@ -561,11 +598,15 @@ impl Engine {
             if task.trigger != draft.trigger || task.time_zone != draft.time_zone {
                 (task.anchor, task.postponed) = (now, None);
             }
+            if let Some(enabled) = draft.enabled {
+                switch(&mut task, enabled, now);
+            }
             (task.time_zone, task.bot, task.skip_missed) = (draft.time_zone.clone(), draft.bot.clone(), draft.skip_missed);
             let was_webhook = task.trigger.is_webhook() && existing.is_some();
             (task.title, task.prompt, task.trigger, task.project, task.command) = (title, prompt, draft.trigger.clone(), draft.project.clone(), draft.command.clone());
             (task.thread, task.thread_mode, task.send_mode, task.workflow, task.concurrency, task.updated_at) =
                 (draft.thread.clone(), draft.thread_mode, draft.send_mode, draft.workflow.clone(), draft.concurrency, now);
+            (task.workspace, task.model, task.effort) = (draft.workspace.clone(), draft.model.clone(), draft.effort.clone());
             match &task.trigger {
                 Trigger::Webhook { signature, .. } => {
                     let secret = data.secrets.entry(task.id.clone()).or_insert_with(|| Secret { token: crypto::random_hex(32), secret: None });
@@ -591,14 +632,11 @@ impl Engine {
         })
     }
 
-    /// Pauses or resumes. A resumed task counts from now: what it missed while paused does not run.
     pub fn set_enabled(&self, task: &str, enabled: bool, now: u64) -> Result<(), String> {
         self.write(|data| {
             let task = data.tasks.iter_mut().find(|saved| saved.id == task).ok_or("The task no longer exists.")?;
-            if enabled && !task.enabled && !matches!(task.trigger, Trigger::Once { .. }) {
-                (task.anchor, task.postponed) = (now, None);
-            }
-            (task.enabled, task.updated_at) = (enabled, now);
+            switch(task, enabled, now);
+            task.updated_at = now;
             Ok(())
         })
     }
@@ -666,8 +704,9 @@ impl Engine {
         sessions
     }
 
-    /// Deletes the task with its address, secret and deliveries, and stops the runs it still has.
-    pub fn delete_task(&self, host: &dyn Host, task: &str, now: u64) -> Result<(), String> {
+    /// Deletes the task with its address, secret and deliveries, and stops the runs it still has. `asker`: the session
+    /// whose agent asked, empty for the user; its own turn goes on.
+    pub fn delete_task(&self, host: &dyn Host, task: &str, asker: &str, now: u64) -> Result<(), String> {
         let sessions = self.write(|data| {
             if !data.tasks.iter().any(|saved| saved.id == task) {
                 return Err("The task no longer exists.".to_string());
@@ -675,7 +714,7 @@ impl Engine {
             Ok(Self::drop_task(data, task, now, "The task was deleted."))
         })?;
         self.files.forget_deliveries(task);
-        for (run, session, queued) in sessions {
+        for (run, session, queued) in sessions.into_iter().filter(|(_, session, _)| session != asker) {
             let _ = host.stop(&run, &session, queued);
         }
         Ok(())
@@ -697,6 +736,9 @@ impl Engine {
             status: RunStatus::Queued,
             project: task.project.clone(),
             command: task.command.clone(),
+            workspace: task.workspace.clone(),
+            model: task.model.clone(),
+            effort: task.effort.clone(),
             bot: task.bot.clone(),
             session: None,
             prompt,
@@ -710,6 +752,7 @@ impl Engine {
             question: None,
             reason: None,
             delivery: None,
+            max_mode: task.max_mode.clone(),
             untrusted: false,
         }
     }
@@ -766,6 +809,9 @@ impl Engine {
             trigger: Trigger::Once { run_at: now },
             project: project.to_string(),
             command,
+            workspace: None,
+            model: String::new(),
+            effort: String::new(),
             thread: None,
             thread_mode: ThreadMode::NewThread,
             send_mode: SendMode::Queue,
@@ -775,6 +821,7 @@ impl Engine {
             bot: String::new(),
             source: String::new(),
             skip_missed: false,
+            max_mode: String::new(),
             postponed: None,
             created_at: now,
             updated_at: now,
@@ -795,13 +842,14 @@ impl Engine {
         if state["poll"].is_object() {
             return self.poll(host, run, state, now);
         }
-        // A child belongs to its parent: the project and the agent, and whether its input can be trusted.
+        // A child belongs to its parent: the project, the workspace and the agent, and whether its input can be trusted.
         let child = |data: &mut Data, of: &serde_json::Value, key: String| {
             let file = workflows::file_name(of["workflow"].as_str().unwrap_or_default())?;
             self.check_workflow(&file)?;
             let made = self.add_workflow_run(data, &file, &of["input"].to_string(), Some(key), &run.project, run.command.clone(), now)?;
             if let Some(saved) = data.runs.iter_mut().find(|saved| saved.id == made.id && saved.created_at == now) {
                 (saved.untrusted, saved.retry_at) = (run.is_untrusted(), Some(now));
+                (saved.workspace, saved.model, saved.effort) = (run.workspace.clone(), run.model.clone(), run.effort.clone());
             }
             Ok::<_, String>(made.id)
         };
@@ -942,6 +990,10 @@ impl Engine {
     /// Whether the run is over, or gone with its task.
     pub fn run_ended(&self, run: &str) -> bool {
         !self.state.lock().unwrap().data.runs.iter().any(|saved| saved.id == run && !saved.status.ended())
+    }
+
+    pub fn left_open(&self) -> &HashSet<String> {
+        &self.left_open
     }
 
     /// The run was handed to a session and has not ended: its turn is still worth following.
@@ -1323,6 +1375,10 @@ impl Engine {
         if run.workflow.is_some() && !settings.workflows {
             return Decision::Hold;
         }
+        // A placeholder a request leaves empty may turn a checked prompt into a command, which the agent's mode does not hold back.
+        if !run.max_mode.is_empty() && is_command(&run.prompt) {
+            return Decision::Fail("The message became a command (it starts with ! or /name), which this task's permission limit does not allow.".into());
+        }
         let (thread, fresh, auto) = match task.filter(|task| one_thread(task)) {
             Some(task) => (task.thread.clone(), task.thread_mode == ThreadMode::FreshSession, task.thread_mode == ThreadMode::Continue && task.send_mode == SendMode::Auto),
             None => (None, false, false),
@@ -1332,26 +1388,37 @@ impl Engine {
             (Some(session), _) => (session.clone(), false),
             (None, Some(thread)) => (thread, true),
             (None, None) => {
-                return Decision::Launch(Launch {
+                return Decision::Launch(Box::new(Launch {
                     run: run.id.clone(),
-                    target: Target::New { project: run.project.clone(), command: run.command.clone(), title: run.title.clone() },
+                    target: new_session(run, &run.title),
                     prompt: run.prompt.clone(),
                     bot: run.bot.clone(),
-                });
+                    max_mode: run.max_mode.clone(),
+                }));
             }
         };
         let fresh = fresh && bound;
-        let launch = |via: Via| Decision::Launch(Launch { run: run.id.clone(), target: Target::Session { id: session.clone(), fresh, via }, prompt: run.prompt.clone(), bot: run.bot.clone() });
+        let launch = |via: Via| {
+            Decision::Launch(Box::new(Launch {
+                run: run.id.clone(),
+                target: Target::Session { id: session.clone(), fresh, via },
+                prompt: run.prompt.clone(),
+                bot: run.bot.clone(),
+                max_mode: run.max_mode.clone(),
+            }))
+        };
         match host.session(&session) {
             SessionState::Missing if bound => Decision::DropTask(GONE.into()),
-            SessionState::Missing => Decision::Fail("The run's session was deleted.".into()),
+            SessionState::Missing => Decision::Fail("The run's thread was deleted.".into()),
             SessionState::Archived => {
-                Decision::Fail("The task's session is archived, so the run did not start. Unarchive it, or settle a session instead of archiving it to keep its task running.".into())
+                Decision::Fail("The task's thread is archived, so the run did not start. Unarchive it, or settle a thread instead of archiving it to keep its task running.".into())
             }
-            // Only a conversation that goes on has a turn to join; a fresh session waits for the turn to end.
-            SessionState::Busy { serve: true } if bound && !fresh && (auto || !host.queues(&session)) => launch(if auto { Via::Steer } else { Via::Queue }),
+            // Only a conversation that goes on has a turn to join; a fresh session waits for the turn to end. The server
+            // starts a queued prompt in whatever mode the thread has by then, so a run with a limit is not queued.
+            SessionState::Busy { serve: true } if bound && !fresh && (auto || (run.max_mode.is_empty() && !host.queues(&session))) => launch(if auto { Via::Steer } else { Via::Queue }),
             SessionState::Busy { .. } => Decision::Wait,
-            SessionState::Idle => launch(Via::Start),
+            SessionState::Awaiting if fresh => Decision::Wait,
+            SessionState::Awaiting | SessionState::Idle => launch(Via::Start),
         }
     }
 
@@ -1547,8 +1614,7 @@ impl Engine {
                                     Some(Err(error))
                                 } else if let Some(brief) = state["agent"]["brief"].as_str() {
                                     if state["agent"]["fresh"] == true {
-                                        launch.target =
-                                            Target::New { project: run.project.clone(), command: run.command.clone(), title: state["agent"]["title"].as_str().unwrap_or(&run.title).into() };
+                                        launch.target = new_session(&run, state["agent"]["title"].as_str().unwrap_or(&run.title));
                                     }
                                     launch.prompt = if run.is_untrusted() {
                                         let request = Request { body: brief.as_bytes().to_vec(), ..Default::default() };
@@ -1750,7 +1816,7 @@ impl Engine {
                     }
                     gone = bound;
                     for run in data.runs.iter_mut().filter(|run| run.session.as_deref() == Some(session.as_str()) && !run.status.ended()) {
-                        (run.status, run.ended_at, run.error) = (RunStatus::Cancelled, Some(now), Some("The run's session was deleted.".into()));
+                        (run.status, run.ended_at, run.error) = (RunStatus::Cancelled, Some(now), Some("The run's thread was deleted.".into()));
                     }
                 }
             }
@@ -1801,7 +1867,7 @@ impl Engine {
                 Ok(())
             });
         }
-        host.answer(session.as_deref().ok_or("The run has no session to answer.")?, &question, choice, reason)?;
+        host.answer(session.as_deref().ok_or("The run has no thread to answer.")?, &question, choice, reason)?;
         self.write(|data| {
             if let Some(saved) = data.runs.iter_mut().find(|saved| saved.id == run) {
                 saved.status = RunStatus::Running;
@@ -1853,7 +1919,7 @@ impl Engine {
             self.cancel(host, &child, reason, now)?;
         }
         match session {
-            Some((session, queued)) => host.stop(id, &session, queued).map_err(|error| format!("The run is cancelled, but its session did not stop: {error}")),
+            Some((session, queued)) => host.stop(id, &session, queued).map_err(|error| format!("The run is cancelled, but its thread did not stop: {error}")),
             None => Ok(()),
         }
     }

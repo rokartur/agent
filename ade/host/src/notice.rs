@@ -46,7 +46,7 @@ pub enum About {
 
 /// Posts a notice whose click opens `target`.
 pub fn show(app: &AppHandle, target: &Opened, about: About, title: &str, body: &str) -> Result<(), String> {
-    imp::show(app, key(target).ok_or("Only a session has notifications.")?, about, title, body)
+    imp::show(app, key(target).ok_or("Only a thread has notifications.")?, about, title, body)
 }
 
 #[cfg(windows)]
@@ -114,7 +114,7 @@ mod imp {
             .and_then(|class| class.set_string("DisplayName", crate::shell::PRODUCT))
             .map_err(|error| format!("Cannot register Agent's notifications: {error}"))?;
         let away = !crate::os::in_front(app);
-        let xml = super::toast_xml(title, body, away.then(|| crate::desktop::translated(app, "Open session")).as_deref());
+        let xml = super::toast_xml(title, body, away.then(|| crate::desktop::translated(app, "Open thread")).as_deref());
         let (handle, target) = (app.clone(), key.clone());
         let toast = post(id, &xml, move || super::clicked(&handle, &target)).map_err(|error| error.to_string())?;
         if !away {

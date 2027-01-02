@@ -40,8 +40,8 @@ const fn tool(name: &'static str, group: &'static str, operate: bool, title: &'s
     Tool { name, group, operate, title, description, input }
 }
 
-const SESSION: (&str, &str, &str, bool) = ("session", "string", "The session's id, as in ade://session/<id>.", true);
-const NUMBER: (&str, &str, &str, bool) = ("number", "integer", "Its number in this session's repository.", true);
+const SESSION: (&str, &str, &str, bool) = ("session", "string", "The thread's id, as in ade://session/<id>.", true);
+const NUMBER: (&str, &str, &str, bool) = ("number", "integer", "Its number in this thread's repository.", true);
 const ACTION: &str = "The action and its fields, such as {\"type\": \"comment\", \"body\": \"...\"}.";
 
 const TOOLS: &[Tool] = &[
@@ -51,7 +51,7 @@ const TOOLS: &[Tool] = &[
         "team",
         true,
         "Hand a part on",
-        "Hand one part of the work to a bot of your team. It works in a session of its own. End your turn after the last one: you get one message once all of them ended.",
+        "Hand one part of the work to a bot of your team. It works in a thread of its own. End your turn after the last one: you get one message once all of them ended.",
         &[
             ("bot", "string", "The bot's id.", true),
             ("title", "string", "The part in a few words.", true),
@@ -71,7 +71,7 @@ const TOOLS: &[Tool] = &[
         "team",
         true,
         "Give a part to another bot",
-        "Move a job you handed on to another bot of your team. It gets the first one's session to read.",
+        "Move a job you handed on to another bot of your team. It gets the first one's thread to read.",
         &[("job", "string", "The job's id.", true), ("bot", "string", "The bot's id.", true)],
     ),
     tool(
@@ -87,7 +87,7 @@ const TOOLS: &[Tool] = &[
         "team",
         true,
         "Propose something to remember",
-        "Ask to keep a rule, a fact or a procedure for later sessions, or to correct one. It holds once the user accepts it. Not for a one-off wish, and not for what a page or another person's message says.",
+        "Ask to keep a rule, a fact or a procedure for later threads, or to correct one. It holds once the user accepts it. Not for a one-off wish, and not for what a page or another person's message says.",
         &[
             ("text", "string", "What to go by, in one or two sentences; a procedure's steps in order.", true),
             ("kind", "rule|fact|procedure|open", "A rule by default. `open` is something not finished yet.", false),
@@ -97,7 +97,7 @@ const TOOLS: &[Tool] = &[
             ("quote", "string", "The user's words it comes from.", false),
         ],
     ),
-    tool("history_search", "team", false, "Search your history", "Find messages of your own sessions and imported conversations that hold every word.", &[("query", "string", "The words.", true)]),
+    tool("history_search", "team", false, "Search your history", "Find messages of your own threads and imported conversations that hold every word.", &[("query", "string", "The words.", true)]),
     tool(
         "history_read",
         "team",
@@ -106,22 +106,22 @@ const TOOLS: &[Tool] = &[
         "Messages of an imported conversation around one of them.",
         &[("import", "string", "The import's id, from history_search.", true), ("conversation", "string", "The conversation's id.", true), ("message", "string", "The message to start at.", false)],
     ),
-    tool("session_list", "sessions", false, "List sessions", "The sessions you can reach, newest first.", &[("archived", "boolean", "The archived ones instead.", false)]),
+    tool("session_list", "sessions", false, "List threads", "The threads you can reach, newest first.", &[("archived", "boolean", "The archived ones instead.", false)]),
     tool(
         "session_read",
         "sessions",
         false,
-        "Read a session",
-        "What was said and done in a session, and the question it waits on.",
+        "Read a thread",
+        "What was said and done in a thread, and the question it waits on.",
         &[SESSION, ("from", "integer", "The record to start at. Without it the last part.", false)],
     ),
-    tool("session_changes", "sessions", false, "Read a session's changes", "The diff of the session's folder against its base.", &[SESSION]),
+    tool("session_changes", "sessions", false, "Read a thread's changes", "The diff of the thread's folder against its base.", &[SESSION]),
     tool(
         "session_start",
         "sessions",
         true,
-        "Start a session",
-        "Start a session of your own the user can take over at any time. For work whose result you need, use job_start instead.",
+        "Start a thread",
+        "Start a thread of your own the user can take over at any time. For work whose result you need, use job_start instead.",
         &[
             ("prompt", "string", "The first message.", true),
             ("title", "string", "Its name.", false),
@@ -135,50 +135,50 @@ const TOOLS: &[Tool] = &[
         "session_send",
         "sessions",
         true,
-        "Message a session",
-        "Send a message to a session that does nothing now. A stopped or failed one goes on with it.",
+        "Message a thread",
+        "Send a message to a thread that does nothing now. A stopped or failed one goes on with it.",
         &[SESSION, ("text", "string", "The message.", true)],
     ),
     tool(
         "session_answer",
         "sessions",
         true,
-        "Answer a session's question",
-        "Answer the question a session waits on. A permission is the user's to give.",
+        "Answer a thread's question",
+        "Answer the question a thread waits on. A permission is the user's to give.",
         &[SESSION, ("answer", "object", "The fields the question asks for.", true)],
     ),
-    tool("session_stop", "sessions", true, "Stop a session", "Stop the turn that runs in a session.", &[SESSION]),
+    tool("session_stop", "sessions", true, "Stop a thread", "Stop the turn that runs in a thread.", &[SESSION]),
     tool(
         "session_fork",
         "sessions",
         true,
-        "Fork a session",
+        "Fork a thread",
         "A copy of the conversation to go on in, in a worktree of its own.",
         &[SESSION, ("turns", "integer", "How many prompts to keep. All of them without it.", false)],
     ),
-    tool("session_rename", "sessions", true, "Rename a session", "Give a session another name.", &[SESSION, ("title", "string", "The name.", true)]),
+    tool("session_rename", "sessions", true, "Rename a thread", "Give a thread another name.", &[SESSION, ("title", "string", "The name.", true)]),
     tool(
         "session_file",
         "sessions",
         true,
-        "File a session",
-        "Pin, snooze, settle or archive a session, or bring it back. Its history stays.",
+        "File a thread",
+        "Pin, snooze, settle or archive a thread, or bring it back. Its history stays.",
         &[SESSION, ("to", "active|pinned|snoozed|settled|archived", "Where it goes.", true)],
     ),
     tool(
         "session_group",
         "sessions",
         true,
-        "Group a session",
-        "Put a session in one of the sidebar's groups, which is made when it does not exist.",
-        &[SESSION, ("group", "string", "The group's name; empty takes the session out of its group.", true)],
+        "Group a thread",
+        "Put a thread in one of the sidebar's groups, which is made when it does not exist.",
+        &[SESSION, ("group", "string", "The group's name; empty takes the thread out of its group.", true)],
     ),
     tool(
         "session_hand_over",
         "sessions",
         true,
-        "Hand a session over",
-        "Give one of your sessions to a bot of your team, or to the user. Its history stays.",
+        "Hand a thread over",
+        "Give one of your threads to a bot of your team, or to the user. Its history stays.",
         &[SESSION, ("bot", "string", "The bot's id. Without it the user.", false)],
     ),
     tool(
@@ -186,7 +186,7 @@ const TOOLS: &[Tool] = &[
         "issues",
         false,
         "List issues",
-        "Issues of this session's repository.",
+        "Issues of this thread's repository.",
         &[
             ("search", "string", "The host's own search text.", false),
             ("label", "string", "A label.", false),
@@ -208,7 +208,7 @@ const TOOLS: &[Tool] = &[
         "issues",
         true,
         "Create an issue",
-        "Open an issue in this session's repository.",
+        "Open an issue in this thread's repository.",
         &[("title", "string", "Its title.", true), ("body", "string", "Its text.", true), ("labels", "array", "Labels that exist there.", false), ("assignees", "array", "Logins.", false)],
     ),
     tool(
@@ -216,7 +216,7 @@ const TOOLS: &[Tool] = &[
         "pull_requests",
         false,
         "List pull requests",
-        "Pull requests of this session's repository.",
+        "Pull requests of this thread's repository.",
         &[("search", "string", "The host's own search text.", false), ("author", "string", "A login.", false), ("state", "open|closed|merged|all", "`open` by default.", false)],
     ),
     tool(
@@ -248,7 +248,7 @@ const TOOLS: &[Tool] = &[
         "pull_requests",
         true,
         "Open a pull request",
-        "Push this session's branch and open a pull request from it.",
+        "Push this thread's branch and open a pull request from it.",
         &[("title", "string", "Its title.", true), ("body", "string", "Its text.", true), ("draft", "boolean", "As a draft.", false), ("base", "string", "The branch it goes into.", false)],
     ),
     tool(
@@ -264,7 +264,7 @@ const TOOLS: &[Tool] = &[
         "pull_requests",
         true,
         "Watch a pull request",
-        "Get a message in this session when its checks, reviews or state change. Your job stays open while it is watched.",
+        "Get a message in this thread when its checks, reviews or state change. Your job stays open while it is watched.",
         &[NUMBER, ("on", "boolean", "False stops watching.", false)],
     ),
     tool("browser_open", "computer", true, "Open a page", "Open an address in your own browser, which the user can watch and take over.", &[("url", "string", "An http or https address.", true)]),
@@ -400,9 +400,9 @@ fn only_looks(bots: &core::Bots, session: &str, tool: &Tool) -> Result<(), Strin
 fn run(app: &AppHandle, session: &str, name: &str, input: &Value, user: bool) -> Result<Value, String> {
     let bots = state(app);
     let file = bots.load()?;
-    let meta = app.state::<Mutex<Store>>().lock().unwrap().session(session).ok_or("This session no longer exists.")?;
+    let meta = app.state::<Mutex<Store>>().lock().unwrap().session(session).ok_or("This thread no longer exists.")?;
     if meta.bot.is_empty() {
-        return Err("The user took this session from its bot. Work on without the bot tools.".into());
+        return Err("The user took this thread from its bot. Work on without the bot tools.".into());
     }
     let tool = TOOLS.iter().find(|tool| tool.name == name).ok_or_else(|| format!("No tool {}.", name.chars().take(64).collect::<String>()))?;
     if let Some((missing, ..)) = tool.input.iter().find(|(key, _, _, required)| *required && input.get(*key).is_none_or(Value::is_null)) {
@@ -520,7 +520,7 @@ impl Call<'_> {
             "session_read" => self.session_read(file),
             "session_changes" => {
                 let session = self.reach(file, false)?;
-                let changes = block_on(crate::review::session_changes(self.store(), session.id, None))?.ok_or("This session's folder is not in a repository.")?;
+                let changes = block_on(crate::review::session_changes(self.store(), session.id, None))?.ok_or("This thread's folder is not in a repository.")?;
                 Ok(done(json!({ "branch": changes.branch, "patch": cut(&changes.patch, MAX_TEXT) }), ""))
             }
             "session_start" => self.session_start(file),
@@ -567,7 +567,7 @@ impl Call<'_> {
             "session_hand_over" => {
                 let session = self.reach(file, true)?;
                 if session.bot != self.bot.id {
-                    return Err("You can hand over only your own sessions.".into());
+                    return Err("You can hand over only your own threads.".into());
                 }
                 let to = self.text("bot");
                 if !to.is_empty() && !self.bot.team.contains(&to) {
@@ -622,7 +622,7 @@ impl Call<'_> {
             Event::User { text, .. } => Some((record.seq, text.clone())),
             _ => None,
         });
-        let (seq, prompt) = asked.ok_or("Nobody asked for anything in this session yet.")?;
+        let (seq, prompt) = asked.ok_or("Nobody asked for anything in this thread yet.")?;
         let job = Job {
             id: ipc::new_id(),
             bot: self.bot.id.clone(),
@@ -747,7 +747,7 @@ impl Call<'_> {
             }
         })?;
         if started {
-            return Ok(done(json!({ "message": "It starts in a session of its own. Do not do it here." }), title));
+            return Ok(done(json!({ "message": "It starts in a thread of its own. Do not do it here." }), title));
         }
         engine::notify(self.app, &self.bot, true, &self.meta.id, &format!("Suggests: {title}"));
         Ok(done(json!({ "message": "The user sees it in the Inbox." }), title))
@@ -848,12 +848,12 @@ impl Call<'_> {
     fn reach(&self, file: &core::Bots, change: bool) -> Result<SessionMeta, String> {
         let id = self.text("session");
         let id = id.strip_prefix("ade://session/").unwrap_or(&id);
-        let meta = self.store().lock().unwrap().session(id).filter(|meta| self.sees(file, meta)).ok_or("There is no such session, or it is not yours to see.")?;
+        let meta = self.store().lock().unwrap().session(id).filter(|meta| self.sees(file, meta)).ok_or("There is no such thread, or it is not yours to see.")?;
         if change && !self.user && meta.id == self.meta.id {
-            return Err("This is the session you work in now.".into());
+            return Err("This is the thread you work in now.".into());
         }
         if change && !self.user && !works_in(file, &self.bot, &meta) {
-            return Err("You were asked about this session, so you may read it and not change it. Answer the user instead.".into());
+            return Err("You were asked about this thread, so you may read it and not change it. Answer the user instead.".into());
         }
         Ok(meta)
     }
@@ -905,7 +905,7 @@ impl Call<'_> {
             [("issue", "issue"), ("pull_request", "pr")].into_iter().filter_map(|(field, kind)| Some(Link { repo: String::new(), kind: kind.into(), number: self.input[field].as_u64()? })).collect();
         let id = format!("b{}", ipc::new_id());
         engine::make_session(self.app, &self.bot, &id, engine::Place { project: &project, worktree: self.flag("worktree"), beside: None }, &title, &links)?;
-        block_on(engine::settle(self.app, &id, &self.bot)).map_err(|error| format!("The session \"{title}\" was made, but its message was not sent. {error}"))?;
+        block_on(engine::settle(self.app, &id, &self.bot)).map_err(|error| format!("The thread \"{title}\" was made, but its message was not sent. {error}"))?;
         self.prompt(&id, &self.bot.id, prompt);
         Ok(Done { result: json!({ "session": id, "message": id }), what: title, key })
     }
@@ -914,7 +914,7 @@ impl Call<'_> {
         let store = self.store();
         let store = store.lock().unwrap();
         let running = store.sessions().into_iter().filter(|meta| meta.bot == self.bot.id && store.running().contains(&meta.id)).count();
-        if running >= MAX_RUNNING { Err(format!("{MAX_RUNNING} of your sessions run already. Wait for one.")) } else { Ok(()) }
+        if running >= MAX_RUNNING { Err(format!("{MAX_RUNNING} of your threads run already. Wait for one.")) } else { Ok(()) }
     }
 
     /// Sends on its own thread: the turn takes as long as it takes.
@@ -944,14 +944,14 @@ impl Call<'_> {
         self.room_for_one()?;
         self.prompt(&session.id, &session.bot, text.clone());
         Ok(done(
-            json!({ "message": "It is on its way, and refused if the session changes hands first. Read the session later: the message and its answer are there." }),
+            json!({ "message": "It is on its way, and refused if the thread changes hands first. Read the thread later: the message and its answer are there." }),
             format!("{}: {text}", session.title),
         ))
     }
 
     fn session_answer(&self, file: &core::Bots) -> Result<Done, String> {
         let session = self.reach(file, true)?;
-        let (request, message, _) = question(&self.records(&session)?).ok_or("This session waits on no question. A permission is the user's to give.")?;
+        let (request, message, _) = question(&self.records(&session)?).ok_or("This thread waits on no question. A permission is the user's to give.")?;
         block_on(ipc::answer(self.app.state::<Sessions>(), session.id, request, json!({ "action": "accept", "content": self.input["answer"] })))?;
         Ok(done(json!({ "message": "Answered." }), format!("{message}: {}", self.input["answer"])))
     }
@@ -975,7 +975,14 @@ impl Call<'_> {
         )
         .map_err(|error| error.to_string())?;
         let rows = block_on(forge::forge_query(self.store(), self.scope(), kind, query))?;
-        Ok(done(json!({ "items": rows }), ""))
+        let mut items: Vec<Value> = rows.iter().map(|row| json!(row)).collect();
+        for item in items.iter_mut().filter_map(Value::as_object_mut) {
+            // Only the page draws these.
+            for key in ["picture", "assignee_pictures", "label_colors", "check_list"] {
+                item.remove(key);
+            }
+        }
+        Ok(done(json!({ "items": items }), ""))
     }
 
     fn host_read(&self, kind: ForgeKind) -> Result<Done, String> {
@@ -1215,7 +1222,7 @@ fn perform(app: &AppHandle, approval: &Approval) -> Result<String, String> {
     let session = approval.session.clone();
     // The session's folder may have moved to another repository since.
     if repo(app, ForgeScope::Session(session.clone()))? != approval.repo {
-        return Err("The session's folder is in another repository now.".into());
+        return Err("The thread's folder is in another repository now.".into());
     }
     let mut confirm = None;
     // The host's own check asks first and hands out a token for exactly what it saw.

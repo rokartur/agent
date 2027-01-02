@@ -103,14 +103,14 @@ pub fn listed() -> Vec<Value> {
         tool(
             "preview_status",
             "Get preview status",
-            "Report tab state: owner, dialog, URL, title, loading and viewport. No tab (`tabId:null`): try `preview_open`. `tabs`: this session's tabs, the user's beside this conversation included; `profiles`: logins. Read any tab; act on yours or unclaimed tabs without human control.",
+            "Report tab state: owner, dialog, URL, title, loading and viewport. No tab (`tabId:null`): try `preview_open`. `tabs`: this thread's tabs, the user's beside this conversation included; `profiles`: logins. Read any tab; act on yours or unclaimed tabs without human control.",
             of_tab(json!({}), &[]),
             Kind::Reads,
         ),
         tool(
             "preview_open",
             "Open browser preview",
-            "Open a preview tab in this session and show it. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`.",
+            "Open a preview tab in this thread and show it. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one thread must each use `reuseExistingTab=false`, then their own returned `tabId`.",
             of_tab(
                 json!({
                     "url": url(&format!("First page URL. {URLS} Omit to open a blank tab.")),
@@ -231,14 +231,14 @@ pub fn listed() -> Vec<Value> {
         tool(
             LIST,
             "List preview tabs",
-            "List this session's preview tabs, the user's beside this conversation included.",
+            "List this thread's preview tabs, the user's beside this conversation included.",
             schema(json!({ "cursor": { "type": "integer", "minimum": 0 }, "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 20." } }), &[]),
             Kind::Reads,
         ),
         tool(
             CLOSE,
             "Close a preview tab",
-            "Close one preview tab this session owns. Use it on a tab you opened for your own check when you finish.",
+            "Close one preview tab this thread owns. Use it on a tab you opened for your own check when you finish.",
             schema(json!({ "tabId": { "type": "string" } }), &["tabId"]),
             Kind::Acts,
         ),

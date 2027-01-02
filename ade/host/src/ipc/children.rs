@@ -12,10 +12,14 @@ fn parent_ok(parent: &SessionMeta) -> Result<(), String> {
     Ok(())
 }
 
+/// A child's id, title, whether it works, and what it waits on the user for.
+type Child = (String, String, bool, Option<ade_core::activity::Need>);
+
 #[tauri::command]
-pub fn child_sessions(store: State<Mutex<Store>>, id: String) -> Option<Vec<(String, String, bool)>> {
+pub fn child_sessions(store: State<Mutex<Store>>, sessions: State<Sessions>, id: String) -> Option<Vec<Child>> {
     let store = store.lock().unwrap();
     parent_ok(&store.session(&id)?).ok()?;
+    let mut needs = sessions.needs();
     Some(
         store
             .sessions()
@@ -24,7 +28,8 @@ pub fn child_sessions(store: State<Mutex<Store>>, id: String) -> Option<Vec<(Str
             .map(|m| {
                 let working = store.running().contains(&m.id);
                 let title = ade_core::sidebar::title(&m);
-                (m.id, title, working)
+                let needs = needs.remove(&m.id);
+                (m.id, title, working, needs)
             })
             .collect(),
     )
@@ -32,10 +37,10 @@ pub fn child_sessions(store: State<Mutex<Store>>, id: String) -> Option<Vec<(Str
 
 pub(super) fn capacity(store: &Store, parent: &SessionMeta) -> Result<(), String> {
     if !parent.parent.is_empty() {
-        return Err("A child session cannot start sessions of its own.".into());
+        return Err("A child thread cannot start threads of its own.".into());
     }
     if store.sessions().iter().filter(|child| child.parent == parent.id && !child.archived).count() >= 8 {
-        return Err("A session runs at most 8 child sessions. Archive an idle child first.".into());
+        return Err("A thread runs at most 8 child threads. Archive an idle child first.".into());
     }
     Ok(())
 }
@@ -115,7 +120,7 @@ pub async fn start_child(app: AppHandle, id: String, provider: Option<String>, m
         .transpose()?;
     let child = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
-        let parent = store.session(&id).ok_or("Choose a session first.")?;
+        let parent = store.session(&id).ok_or("Choose a thread first.")?;
         if !matches!(mode.as_str(), "ask" | "plan") || (review && mode != "plan") {
             return Err("Choose Plan for reviews or Plan or Ask for a subagent.".into());
         }
@@ -188,5 +193,5 @@ pub(super) fn report(app: &AppHandle, store: &Store, child: &SessionMeta, target
         let (mut log, records) = store.open_session(&parent.id)?;
         log.append(&[Record { seq: records.last().map_or(0, |r| r.seq + 1), at: store::now_ms(), event: report.clone() }])?;
     }
-    owner.events.try_send(report).map_err(|_| "The parent session closed before its report arrived.".into())
+    owner.events.try_send(report).map_err(|_| "The parent thread closed before its report arrived.".into())
 }

@@ -28,8 +28,8 @@ pub fn label(id: RepairId) -> &'static str {
     match id {
         RepairId::Permissions => "Restrict permissions",
         RepairId::RecoverIndex => "Repair index.log",
-        RepairId::RecoverSessions => "Repair session transcripts",
-        RepairId::RestoreSessions => "Restore sessions",
+        RepairId::RecoverSessions => "Repair thread transcripts",
+        RepairId::RestoreSessions => "Restore threads",
         RepairId::Reclaim => "Reclaim index space",
         RepairId::DeleteCopies => "Delete copies",
     }
@@ -132,15 +132,15 @@ pub fn findings(inspection: &Inspection) -> Vec<Finding> {
             Tail::Unrecognized => Some((
                 Severity::Error,
                 FindingKind::UnrecognizedLog,
-                format!("Agent cannot read {path}: a newer format, or a first write cut short. The session will not open; the file stays as it is."),
+                format!("Agent cannot read {path}: a newer format, or a first write cut short. The thread will not open; the file stays as it is."),
             )),
             _ if log.newer_last => {
-                Some((Severity::Warning, FindingKind::NewerSession, format!("{path} ends in a record from a newer Agent: the session opens only in that version. The file stays as it is.")))
+                Some((Severity::Warning, FindingKind::NewerSession, format!("{path} ends in a record from a newer Agent: the thread opens only in that version. The file stays as it is.")))
             }
             Tail::Damaged if log.kept_newer_last => Some((
                 Severity::Warning,
                 FindingKind::NewerSession,
-                format!("{path} has damaged records followed by a newer Agent's records. The file stays as it is; open the session with that version."),
+                format!("{path} has damaged records followed by a newer Agent's records. The file stays as it is; open the thread with that version."),
             )),
             Tail::Damaged => {
                 let after = if log.scan.after_damage == 0 { String::new() } else { format!(", and {} after them", count(log.scan.after_damage, "whole record", "whole records")) };
@@ -148,7 +148,7 @@ pub fn findings(inspection: &Inspection) -> Vec<Finding> {
                     Severity::Warning,
                     FindingKind::DamagedLog,
                     format!(
-                        "{path} ends in {} that are no whole record{after}. Agent cuts them off when the session opens, after a copy to {}.corrupt.",
+                        "{path} ends in {} that are no whole record{after}. Agent cuts them off when the thread opens, after a copy to {}.corrupt.",
                         bytes(log.scan.lost() as u64),
                         log.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
                     ),
@@ -176,12 +176,11 @@ pub fn findings(inspection: &Inspection) -> Vec<Finding> {
     for orphan in &inspection.orphans {
         let path = shown(root, &orphan.path);
         let (severity, message) = match &orphan.source {
-            Source::Copy { path: copy, .. } => (Severity::Warning, format!("{path} has no entry in index.log. {} still holds it: Restore sessions adds it back.", shown(root, copy))),
+            Source::Copy { path: copy, .. } => (Severity::Warning, format!("{path} has no entry in index.log. {} still holds it: Restore threads adds it back.", shown(root, copy))),
             Source::Newer(copy) => (Severity::Info, format!("{path} has no entry in index.log. {} holds one from a newer Agent, which this Agent does not add back.", shown(root, copy))),
-            Source::Private(copy) => (
-                Severity::Info,
-                format!("{path} has no entry in index.log. {} saved it from a private server (--no-session), and nothing about a private session is written again.", shown(root, copy)),
-            ),
+            Source::Private(copy) => {
+                (Severity::Info, format!("{path} has no entry in index.log. {} saved it from a private server (--no-session), and nothing about a private thread is written again.", shown(root, copy)))
+            }
             Source::None => (Severity::Info, format!("{path} has no entry in index.log or in any copy of it. It stays where it is.")),
         };
         found.push(finding(severity, FindingKind::OrphanTranscript, Some(&orphan.path), message));
@@ -196,7 +195,7 @@ pub fn findings(inspection: &Inspection) -> Vec<Finding> {
         for copy in inspection.copies.iter().filter(|copy| copy.missing_sessions + copy.missing_projects + copy.missing_records > 0) {
             let message = if copy.missing_records == 0 {
                 format!(
-                    "  {}: the current index is missing records. Sessions missing: {}. Projects missing: {}. Keep it for recovery.",
+                    "  {}: the current index is missing records. Threads missing: {}. Projects missing: {}. Keep it for recovery.",
                     shown(root, &copy.path),
                     copy.missing_sessions,
                     copy.missing_projects
@@ -254,13 +253,13 @@ pub fn findings(inspection: &Inspection) -> Vec<Finding> {
             FindingKind::PrivateSessions,
             None,
             format!(
-                "The index holds {} an older Agent saved from a private server (--no-session). They stay as they are, and nothing more is written about a private session.",
+                "The index holds {} an older Agent saved from a private server (--no-session). They stay as they are, and nothing more is written about a private thread.",
                 count(inspection.private.len(), "session", "sessions")
             ),
         ));
     }
     if let Some(journals) = inspection.journals.as_ref().filter(|journals| journals.files > 0) {
-        let partial = if journals.partial == 0 { String::new() } else { format!(" {} end mid-line: a session writing now, or one cut short.", count(journals.partial, "journal", "journals")) };
+        let partial = if journals.partial == 0 { String::new() } else { format!(" {} end mid-line: a thread writing now, or one cut short.", count(journals.partial, "journal", "journals")) };
         found.push(finding(
             Severity::Info,
             FindingKind::CliJournals,
@@ -324,7 +323,7 @@ pub fn repairs(inspection: &Inspection) -> Vec<Repair> {
         offered.push(offer(
             RepairId::RestoreSessions,
             format!(
-                "Adds {} back to the index as a copy of the index last saved them; their transcripts are still there. Copies index.log to index.log.pre-repair first.\n  A session deleted just before Agent stopped can come back too.",
+                "Adds {} back to the index as a copy of the index last saved them; their transcripts are still there. Copies index.log to index.log.pre-repair first.\n  A thread deleted just before Agent stopped can come back too.",
                 count(restorable.len(), "session", "sessions")
             ),
             false,

@@ -3,7 +3,7 @@
 
 use std::sync::Mutex;
 
-use crate::shell::State;
+use crate::shell::{AppHandle, State};
 use ade_core::projects::Form;
 use ade_core::store::Store;
 use serde::Serialize;
@@ -30,6 +30,68 @@ pub fn projects(store: State<Mutex<Store>>, archived: Option<bool>) -> Vec<Proje
 #[tauri::command]
 pub fn set_project_archived(store: State<Mutex<Store>>, path: String, archived: bool) -> Result<bool, String> {
     ade_core::projects::set_archived(&mut store.lock().unwrap(), &path, archived)
+}
+
+/// What removing a project deletes.
+#[derive(Debug, Serialize, specta::Type)]
+pub struct ProjectThreads {
+    /// Every thread, archived ones, side chats and subagents' among them.
+    pub ids: Vec<String>,
+    /// How many of them the user started, which is what they are told.
+    pub count: u32,
+}
+
+#[tauri::command]
+pub fn project_threads(store: State<Mutex<Store>>, path: String) -> ProjectThreads {
+    let store = store.lock().unwrap();
+    let ids = threads_of(&store, &path);
+    let started = ids.iter().filter_map(|id| store.session(id)).filter(|meta| meta.parent.is_empty() && !meta.side).count();
+    ProjectThreads { ids, count: started as u32 }
+}
+
+fn threads_of(store: &Store, path: &str) -> Vec<String> {
+    store.sessions().into_iter().filter(|meta| meta.project() == path).map(|meta| meta.id).collect()
+}
+
+/// Deletes project `path` and its `threads`, the ones the user was told of. Nothing in its folder or in a worktree is
+/// touched, and the providers keep their own sessions.
+#[tauri::command]
+pub async fn remove_project(app: AppHandle, path: String, threads: Vec<String>) -> Result<(), String> {
+    crate::shell::task::spawn_blocking(move || {
+        let store = app.state::<Mutex<Store>>();
+        let mut store = store.lock().unwrap();
+        removable(&store, &path, &threads)?;
+        let sessions = app.state::<crate::ipc::Sessions>();
+        threads.iter().for_each(|id| sessions.forget(id));
+        let removed = remove(&mut store, &path, &threads);
+        drop(store);
+        crate::sidebar::listed(&app);
+        removed
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn remove(store: &mut Store, path: &str, threads: &[String]) -> Result<(), String> {
+    let gone: Vec<_> = threads.iter().filter_map(|id| store.session(id)).collect();
+    store.delete_project(path, threads)?;
+    let blobs = store.blobs();
+    gone.iter().for_each(|meta| crate::sidebar::views::remove_attachments(&blobs, meta));
+    Ok(())
+}
+
+fn removable(store: &Store, path: &str, threads: &[String]) -> Result<(), String> {
+    let mut now = threads_of(store, path);
+    let mut told = threads.to_vec();
+    now.sort();
+    told.sort();
+    if now != told {
+        return Err("The project's threads changed. Check them and try again.".into());
+    }
+    if now.iter().any(|id| store.is_busy(id)) {
+        return Err("Stop the project's running threads first.".into());
+    }
+    Ok(())
 }
 
 /// The folders the user hid, also those only bots have.
@@ -253,4 +315,39 @@ pub async fn project_folders(store: State<'_, Mutex<Store>>, project: String, pr
         store.save_project(record)?;
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ade_core::store::SessionMeta;
+
+    #[test]
+    fn a_project_goes_with_exactly_the_threads_the_user_was_told_of_and_its_folder_stays() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("app");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.to_string_lossy().into_owned();
+        let mut store = Store::open(&home.path().join("store")).unwrap();
+        ade_core::projects::add(&mut store, &path).unwrap();
+        store.change_settings(None, |settings| settings.pinned_projects.push(path.clone())).unwrap();
+        for id in ["one", "two"] {
+            store.save_session(SessionMeta { id: id.into(), cwd: path.clone(), archived: id == "two", ..SessionMeta::default() }).unwrap();
+        }
+        assert!(removable(&store, &path, &["one".into()]).is_err(), "the archived one was not told of");
+        let threads = threads_of(&store, &path);
+        store.set_running("one", true);
+        assert!(removable(&store, &path, &threads).is_err(), "a running thread is not cut off");
+        store.set_running("one", false);
+        store.set_awaiting(["one".to_owned()].into());
+        assert!(removable(&store, &path, &threads).is_err(), "nor is a build its agent waits on");
+        store.set_awaiting(Default::default());
+        removable(&store, &path, &threads).unwrap();
+        remove(&mut store, &path, &threads).unwrap();
+        assert!(!store.session_log("one").exists());
+        drop(store);
+        let store = Store::open(&home.path().join("store")).unwrap();
+        assert_eq!((ade_core::projects::named(&store), store.settings(None).pinned_projects), (vec![], vec![]));
+        assert!(folder.is_dir());
+    }
 }

@@ -14,6 +14,7 @@ pub(crate) fn gateway_cli() -> Option<std::path::PathBuf> {
 }
 pub mod chatgpt;
 pub(crate) mod config;
+pub mod copilot;
 pub mod defaults;
 mod failover;
 pub mod maintenance;
@@ -132,6 +133,8 @@ pub enum RunPath {
     Codex,
     /// The Agent Client Protocol over stdio.
     Acp,
+    /// Copilot's own server, through ADE's Copilot adapter.
+    Copilot,
     /// The agent's own terminal UI in an app terminal.
     Terminal,
     /// An Agent CLI session server the window attaches to.
@@ -144,6 +147,8 @@ pub enum RunPath {
 pub enum ModelSource {
     /// `model/list` of `codex app-server`.
     Codex,
+    /// `models.list` of Copilot's server.
+    Copilot,
     /// `fx models --json`.
     Fx,
     /// `kiro-cli chat --list-models --format json`, once signed in.
@@ -277,6 +282,10 @@ pub enum ProviderChange {
     RemoveEnv {
         id: String,
         name: String,
+    },
+    /// Takes a built-in provider's own settings away. Its accounts and their logins stay.
+    Reset {
+        id: String,
     },
 }
 
@@ -435,7 +444,7 @@ pub(crate) fn require_enabled(store: &Store, command: &[String], project: &str) 
         // Match the exact catalog command before reading project overrides. A custom
         // entry with identical arguments must not reclassify a built-in driver.
         let driver = catalog.iter().find(|provider| {
-            if provider.command == command {
+            if ade_core::agents::copilot::same_agent(&provider.command, command) {
                 return true;
             }
             if provider.id != "agent-serve" || !command.starts_with(&provider.command) {
@@ -465,7 +474,7 @@ pub(crate) fn require_enabled(store: &Store, command: &[String], project: &str) 
         return Ok(());
     }
     for provider in catalog::all(&config.custom) {
-        let same = provider.command == command || (provider.id == "agent-serve" && ade_core::agents::attaches(command));
+        let same = ade_core::agents::copilot::same_agent(&provider.command, command) || (provider.id == "agent-serve" && ade_core::agents::attaches(command));
         if same && config.disabled.contains(&provider.id) {
             return Err(format!("{} is disabled. Enable it in Settings → Providers or choose another agent. Your draft is unchanged.", provider.name));
         }

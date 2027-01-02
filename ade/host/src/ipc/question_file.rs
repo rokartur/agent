@@ -9,7 +9,7 @@ use std::collections::HashSet;
 const CHUNK: usize = 256 * 1024;
 const MIB: usize = 1024 * 1024;
 const EXPIRED: &str = "This question is no longer open. Check the latest messages.";
-const UNAVAILABLE: &str = "This session cannot receive files with an answer. You can still answer without files.";
+const UNAVAILABLE: &str = "This thread cannot receive files with an answer. You can still answer without files.";
 const BAD_TICKET: &str = "The attachment is no longer available. Attach it again.";
 
 #[derive(Deserialize, Serialize)]

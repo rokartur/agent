@@ -269,19 +269,19 @@ impl Life {
                 }
                 Gate::Open { busy: true, .. } => {
                     self.send_at = now + self.timing.busy;
-                    self.unsent = Some("Waiting for the session to finish its turn.".to_string());
+                    self.unsent = Some("Waiting for the thread to finish its turn.".to_string());
                 }
                 Gate::Open { .. } => {
                     self.refusals += 1;
                     self.send_at = now + self.timing.backoff(self.refusals);
                     if let (Some(ended), true) = (&self.ended, self.refusals >= GIVE_UP) {
                         // The watch is over and the session cannot be told: the window says so, and the watch goes.
-                        self.said = format!("{ended} The session could not be told: {}", tidy(&error, 160));
+                        self.said = format!("{ended} The thread could not be told: {}", tidy(&error, 160));
                         self.queue.clear();
                         self.unsent = None;
                         backend.emit(ForgeWatchEvent { session: self.key.session.clone(), number: self.key.number, reasons: Vec::new(), woke: false, ended: self.said.clone() });
                     } else {
-                        self.unsent = Some(format!("Agent could not wake the session: {} It will try again.", tidy(&error, 160)));
+                        self.unsent = Some(format!("Agent could not wake the thread: {} It will try again.", tidy(&error, 160)));
                     }
                 }
             },
@@ -311,7 +311,7 @@ impl Life {
         }
         self.said = if ended.is_empty() { reasons.join(" ") } else { ended.clone() };
         if missed {
-            self.said.push_str(" A note could not be added to this session.");
+            self.said.push_str(" A note could not be added to this thread.");
         }
         if !ended.is_empty() {
             self.ended = Some(ended.clone());
@@ -328,7 +328,7 @@ impl Life {
         }
         if busy {
             self.send_at = now + self.timing.busy;
-            self.unsent = Some("Waiting for the session to finish its turn.".to_string());
+            self.unsent = Some("Waiting for the thread to finish its turn.".to_string());
             return;
         }
         if self.queue.len() > QUEUE {

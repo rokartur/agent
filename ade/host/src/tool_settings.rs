@@ -5,6 +5,7 @@
 //! `plans/ade-t3-evidence/tool-settings.md`.
 
 pub mod account_login;
+pub(crate) mod agent_servers;
 mod device_accounts;
 pub mod documents;
 mod files;
@@ -22,6 +23,7 @@ mod sha256;
 pub(crate) mod skills;
 #[cfg(test)]
 mod tests;
+pub mod thread_defaults;
 
 use std::path::{Path, PathBuf};
 
@@ -84,7 +86,7 @@ pub struct McpView {
     pub errors: Vec<String>,
 }
 
-fn home() -> Result<PathBuf, String> {
+pub(crate) fn home() -> Result<PathBuf, String> {
     std::env::home_dir().filter(|home| home.is_absolute()).ok_or_else(|| "Agent cannot find your home folder, where ~/.agents is.".to_string())
 }
 
@@ -103,7 +105,7 @@ pub(crate) fn update_settings(home: &Path, change: impl FnOnce(&mut Map<String, 
 }
 
 /// The project folder the page was opened for: absolute and existing.
-fn project_dir(project: Option<&str>) -> Result<Option<PathBuf>, String> {
+pub(crate) fn project_dir(project: Option<&str>) -> Result<Option<PathBuf>, String> {
     let Some(project) = project.map(str::trim).filter(|project| !project.is_empty()) else { return Ok(None) };
     let path = PathBuf::from(project);
     if !path.is_absolute() {
@@ -412,9 +414,9 @@ fn set_external_imports(home: &Path, project: &Path, allowed: bool) -> Result<()
 pub async fn composer_skill(store: crate::shell::State<'_, std::sync::Mutex<ade_core::store::Store>>, id: String, name: String) -> Result<String, String> {
     let cwd = {
         let store = store.lock().unwrap();
-        let session = store.session(&id).ok_or("The session is no longer available.")?;
+        let session = store.session(&id).ok_or("The thread is no longer available.")?;
         if session.remote_host().is_some() || store.settings(Some(session.project())).hidden_skills.contains(&name) {
-            return Err("The skill is unavailable in this session.".into());
+            return Err("The skill is unavailable in this thread.".into());
         }
         PathBuf::from(session.cwd)
     };
@@ -430,13 +432,30 @@ pub async fn composer_skill(store: crate::shell::State<'_, std::sync::Mutex<ade_
     .await
 }
 
+/// The organization decides what Agent threads start with.
+fn managed(store: &ade_core::store::Store) -> bool {
+    ["providers", "agents", "permissions", "permission_mode"].iter().any(|key| store.locked(&[key]))
+}
+
+/// The model new Agent threads start with, as a linked computer reads it: only the models this one has are offered.
+pub(crate) fn model_field(store: &ade_core::store::Store) -> Option<crate::settings::SettingField> {
+    routing::model_field(&home().ok()?, managed(store).then(|| store.policy.owner()))
+}
+
+/// `model` from `model_field`'s choices, or this computer's built-in one when empty.
+pub(crate) fn set_model(store: &ade_core::store::Store, model: &str) -> Result<(), String> {
+    if managed(store) {
+        return Err(store.policy.manages("provider settings"));
+    }
+    routing::set_model(&home()?, model)
+}
+
 #[tauri::command]
 pub async fn provider_routing(store: crate::shell::State<'_, std::sync::Mutex<ade_core::store::Store>>, change: Option<RoutingEdit>) -> Result<ProviderRouting, String> {
     let (managed, locked, owner) = {
         let state = store.lock().unwrap();
         let locked = routing::BEHAVIOR_KEYS.iter().copied().filter(|key| state.locked(&[key])).map(String::from).collect::<Vec<_>>();
-        let managed = state.locked(&["providers"]) || state.locked(&["agents"]) || state.locked(&["permissions"]) || state.locked(&["permission_mode"]);
-        (managed, locked, state.policy.clone())
+        (managed(&state), locked, state.policy.clone())
     };
     if let Some(RoutingEdit::Behavior { key, .. } | RoutingEdit::Exclusion { key, .. } | RoutingEdit::Limit { key, .. }) = &change
         && locked.contains(key)

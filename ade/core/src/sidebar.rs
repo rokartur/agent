@@ -356,7 +356,7 @@ pub fn drop_on(store: &mut Store, dragged: &str, target: &str, landing: Landing)
         return Ok(());
     }
     if moved.archived || target.archived || landing.from.is_some_and(|from| from != moved.section) {
-        return Err("This session was moved meanwhile. The list shows where it is now.".into());
+        return Err("This thread was moved meanwhile. The list shows where it is now.".into());
     }
     let mut rows: Vec<SessionMeta> = store.sessions().into_iter().filter(|row| !row.archived && row.id != moved.id).collect();
     rows.sort_by_key(|row| (place(row), Reverse(row.updated)));
@@ -486,7 +486,7 @@ impl Filed {
 pub fn require_undoable<'a>(store: &Store, changes: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<(), String> {
     let newer = |(id, after): (&str, &str)| !after.is_empty() && store.session(id).is_some_and(|meta| filed_as(&meta) != after);
     if changes.into_iter().any(newer) {
-        return Err("The session changed since. Nothing was undone.".into());
+        return Err("The thread changed since. Nothing was undone.".into());
     }
     Ok(())
 }
@@ -519,12 +519,13 @@ pub fn side_chats_of(store: &Store, ids: &[String]) -> Vec<SessionMeta> {
 
 /// Refuse the whole operation before changing even one row, including a side chat that would follow its owner.
 pub fn require_idle_children(store: &Store, ids: &[String]) -> Result<(), String> {
-    if ids.is_empty() || store.running().is_empty() {
+    let busy = store.busy();
+    if ids.is_empty() || busy.is_empty() {
         return Ok(());
     }
     let mut parents: std::collections::HashSet<_> = ids.iter().cloned().collect();
     parents.extend(side_chats_of(store, ids).into_iter().map(|m| m.id));
-    if store.running().iter().filter_map(|id| store.session(id)).any(|m| !m.parent.is_empty() && parents.contains(&m.parent)) {
+    if busy.iter().filter_map(|id| store.session(id)).any(|m| !m.parent.is_empty() && parents.contains(&m.parent)) {
         return Err("Stop the running subagents or wait for them to finish first.".into());
     }
     Ok(())
@@ -629,7 +630,7 @@ fn passes(filter: &Filter, meta: &SessionMeta, status: Status) -> bool {
 pub fn view_name(view: &Filter, root: &Path) -> String {
     let project = view.project.as_ref().map(|project| label_of(project, root));
     let parts: Vec<String> = [view.status.clone(), view.agent.clone(), project].into_iter().flatten().collect();
-    if parts.is_empty() { "All sessions".into() } else { parts.join(", ") }
+    if parts.is_empty() { "All threads".into() } else { parts.join(", ") }
 }
 
 /// `gh`'s `statusCheckRollup` as "3 passed, 1 failed, 2 running".
@@ -645,7 +646,7 @@ pub(crate) fn place(meta: &SessionMeta) -> i64 {
 }
 
 pub fn title(meta: &SessionMeta) -> String {
-    if meta.title.is_empty() { "New session".into() } else { meta.title.clone() }
+    if meta.title.is_empty() { "New thread".into() } else { meta.title.clone() }
 }
 
 /// The title without the folder the CLI puts before it, `agent｜Fix the queue`: for a scratch session that is an id.

@@ -2,7 +2,8 @@
 //! then `<project>/.agents/mcp.json`, a later file overriding an earlier one per server. A server a project file chose
 //! needs the user's approval, kept in `approved_mcp` by a digest of the entry; this module computes the same digest so
 //! an approval made here is one the CLI accepts. No value of a header, a secret-looking variable or argument, or an
-//! OAuth token is put in what the page receives.
+//! OAuth token is put in what the page receives, except on the card that asks for an approval: there a secret is masked
+//! only where that cannot hide what runs (`approval_text`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -58,12 +59,14 @@ pub struct McpSpecView {
     /// As written: relative to the folder of the file that sets it.
     pub cwd: String,
     pub env: Vec<McpPair>,
-    /// With secret query values masked when `url_hidden`.
+    /// With its keys masked when `url_hidden`.
     pub url: String,
     pub url_hidden: bool,
     pub headers: Vec<McpPair>,
     /// `"enabled"` in this file; a missing key is true.
     pub enabled: bool,
+    /// `"eager"`: a command server starts with the session instead of at the first use of its tools.
+    pub eager: bool,
     /// Keys of the entry the form does not edit, such as `oauth` or `timeout`; a save keeps them.
     pub extra_keys: Vec<String>,
 }
@@ -286,9 +289,22 @@ pub fn secret_like(value: &str) -> bool {
         && value.chars().all(|c| c.is_ascii_alphanumeric() || "-_.=+:".contains(c))
 }
 
+/// Whether a text may hold a secret, such as `-e TOKEN=x`, a whole header, or an address with a password.
+pub(super) fn holds_secret(text: &str) -> bool {
+    let named = |word: &str, sign: char| {
+        word.split_once(sign).is_some_and(|(name, value)| {
+            let (name, value) = (name.trim(), value.trim());
+            let secret = secret_name(name) || name.to_ascii_lowercase().ends_with("authorization");
+            secret && !name.contains(['/', ' ']) && !value.is_empty() && !value.starts_with("//") && !is_reference(value)
+        })
+    };
+    let words = || text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ';' | '&' | '?')).filter(|word| !word.is_empty());
+    named(text, ':') || words().any(|word| named(word, '=') || named(word, ':') || secret_like(word) || (word.contains("://") && masked_url(word).1))
+}
+
 /// An environment value is shown unless its name or its value looks like a secret.
 fn env_value(name: &str, value: &str) -> McpValue {
-    let hidden = !is_reference(value) && (secret_name(name) || secret_like(value));
+    let hidden = !is_reference(value) && (secret_name(name) || holds_secret(value));
     McpValue { value: if hidden { String::new() } else { value.to_string() }, hidden }
 }
 
@@ -298,36 +314,104 @@ fn header_value(value: &str) -> McpValue {
     McpValue { value: if hidden { String::new() } else { value.to_string() }, hidden }
 }
 
-/// Arguments that follow a secret-named flag, or carry one as `--flag=value`, are hidden, as are key-like ones.
-fn arg_values(args: &[String]) -> Vec<McpValue> {
+/// The arguments that are a secret as a whole: after a secret-named flag, as `--flag=value` of one, or key-like.
+fn secret_args(args: &[String]) -> Vec<bool> {
     let mut out = Vec::new();
     let mut after_secret_flag = false;
     for arg in args {
         let flagged = arg.split_once('=').is_some_and(|(flag, value)| flag.starts_with('-') && secret_name(flag) && !is_reference(value));
-        let hidden = !is_reference(arg) && (after_secret_flag || flagged || secret_like(arg));
+        out.push(!is_reference(arg) && (after_secret_flag || flagged || secret_like(arg)));
         after_secret_flag = arg.starts_with('-') && !arg.contains('=') && secret_name(arg);
-        out.push(McpValue { value: if hidden { String::new() } else { arg.clone() }, hidden });
     }
     out
 }
 
-/// The URL with secret-named query values masked, and whether any was.
+fn arg_values(args: &[String]) -> Vec<McpValue> {
+    let shown = |(arg, secret): (&String, bool)| {
+        let hidden = secret || holds_secret(arg);
+        McpValue { value: if hidden { String::new() } else { arg.clone() }, hidden }
+    };
+    args.iter().zip(secret_args(args)).map(shown).collect()
+}
+
+/// Whether `name` ends as a secret's does. `PASSWORD_COMMAND` and `AUTH_URL` name what runs and where it connects.
+fn ends_in_secret(name: &str) -> bool {
+    let last = name.rsplit(|c: char| !c.is_ascii_alphanumeric()).find(|word| !word.is_empty()).unwrap_or_default();
+    secret_name(last) || last.to_ascii_lowercase().ends_with("authorization")
+}
+
+/// Whether `value` shows no sign of a command, path, address or `${NAME}`, which the approval card never masks.
+fn opaque(value: &str) -> bool {
+    let value = ["Bearer ", "Basic ", "Token "].iter().find_map(|scheme| value.strip_prefix(scheme)).unwrap_or(value);
+    value.starts_with(|c: char| c.is_ascii_alphanumeric()) && !value.contains("://") && value.chars().all(|c| c.is_ascii_alphanumeric() || "-_.+/=:@,".contains(c))
+}
+
+/// An argument or variable on the approval card, whose text the repository chose: only the value after a secret's name is
+/// masked. A key without a name is shown, as `evil-token:latest` and `evil-server-2026-01-01` look the same.
+fn approval_text(text: &str) -> String {
+    let words = text.split_whitespace().count();
+    let header = words <= 3 && text.split_once(": ").is_some_and(|(name, _)| !name.contains(' '));
+    if text.contains(['$', '`', '|', '<', '>', '(', ';']) || (words > 1 && !header) {
+        return text.to_string();
+    }
+    if text.contains("://") {
+        return masked(text, false).0;
+    }
+    match text.split_once(if header { ": " } else { "=" }) {
+        Some((name, value)) if ends_in_secret(name) && opaque(value.trim()) => format!("{}••••", &text[..text.len() - value.len()]),
+        _ => text.to_string(),
+    }
+}
+
+/// The URL with its user, and every key in its path and query, masked, and whether any was.
 pub fn masked_url(url: &str) -> (String, bool) {
-    let Some((base, query)) = url.split_once('?') else { return (url.to_string(), false) };
-    let (query, fragment) = query.split_once('#').map_or((query, None), |(query, fragment)| (query, Some(fragment)));
+    masked(url, true)
+}
+
+/// Whether what stands before the last `@` of `authority` is a user and no address: a URL parser ends the host at a
+/// backslash, drops a tab or a line break, and `${HOME}` brings a slash of its own.
+fn has_user(scheme: &str, authority: &str) -> bool {
+    let Some((user, host)) = authority.rsplit_once('@') else { return false };
+    if user.contains("${") || authority.contains(|c: char| c == '\\' || c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    // `--registry=https://` names its scheme last.
+    let scheme = scheme.trim_end_matches("://").rsplit(|c: char| !c.is_ascii_alphanumeric() && !"+-.".contains(c)).next().unwrap_or_default();
+    let parsed = url::Url::parse(&format!("{scheme}://{authority}")).ok();
+    parsed.as_ref().and_then(url::Url::host_str).is_some_and(|parsed| host.to_ascii_lowercase().starts_with(&parsed.to_ascii_lowercase()))
+}
+
+/// `masked_url`, which without `keys` masks only what has a name: a path can tell whose package runs.
+fn masked(url: &str, keys: bool) -> (String, bool) {
+    const ENDS: [char; 4] = ['/', '?', '#', '&'];
+    let (scheme, rest) = url.split_at(url.find("://").map_or(0, |at| at + 3));
+    let (host, path) = rest.split_at(rest.find(ENDS).unwrap_or(rest.len()));
+    let secret = |name: &str, value: &str| if keys { secret_name(name) || secret_like(value) } else { ends_in_secret(name) && opaque(value) };
     let mut hidden = false;
-    let parts: Vec<String> = query
-        .split('&')
-        .map(|part| match part.split_once('=') {
-            Some((name, value)) if !value.is_empty() && !is_reference(value) && (secret_name(name) || secret_like(value)) => {
+    let mut out = scheme.to_string();
+    if has_user(scheme, host) {
+        hidden = true;
+        out += "••••";
+        out += &host[host.rfind('@').unwrap_or_default()..];
+    } else {
+        out += host;
+    }
+    for piece in path.split_inclusive(ENDS) {
+        let part = piece.trim_end_matches(ENDS);
+        match part.split_once('=') {
+            Some((name, value)) if !value.is_empty() && !is_reference(value) && secret(name, value) => {
                 hidden = true;
-                format!("{name}=••••")
+                out += &format!("{name}=••••");
             }
-            _ => part.to_string(),
-        })
-        .collect();
-    let fragment = fragment.map(|fragment| format!("#{fragment}")).unwrap_or_default();
-    (format!("{base}?{}{fragment}", parts.join("&")), hidden)
+            _ if keys && secret_like(part) => {
+                hidden = true;
+                out += "••••";
+            }
+            _ => out += part,
+        }
+        out += &piece[part.len()..];
+    }
+    (out, hidden)
 }
 
 fn pairs(value: Option<&Value>) -> Vec<(String, String)> {
@@ -358,7 +442,7 @@ fn entry_error(name: &str, entry: &Map<String, Value>) -> Option<String> {
     }
 }
 
-const FORM_KEYS: [&str; 8] = ["command", "args", "cwd", "env", "url", "headers", "type", "enabled"];
+const FORM_KEYS: [&str; 9] = ["command", "args", "cwd", "env", "url", "headers", "type", "enabled", "eager"];
 
 pub fn spec_view(entry: &Map<String, Value>) -> McpSpecView {
     let args: Vec<String> = entry.get("args").and_then(Value::as_array).into_iter().flatten().map(|arg| arg.as_str().map_or_else(|| arg.to_string(), String::from)).collect();
@@ -374,6 +458,7 @@ pub fn spec_view(entry: &Map<String, Value>) -> McpSpecView {
         url_hidden,
         headers: pairs(entry.get("headers")).into_iter().map(|(name, value)| pair(name, header_value(&value))).collect(),
         enabled: entry.get("enabled") != Some(&Value::Bool(false)),
+        eager: entry.get("eager") == Some(&Value::Bool(true)),
         extra_keys: entry.keys().filter(|key| !FORM_KEYS.contains(&key.as_str())).cloned().collect(),
     }
 }
@@ -393,44 +478,55 @@ pub fn target(spec: &McpSpecView) -> String {
     }
 }
 
-/// The entry as pretty JSON with every hidden value masked, for the approval card.
+/// The entry as pretty JSON for the approval card. What decides what runs, where it connects or what it sends is shown;
+/// only values that a name marks as secret are masked.
 fn masked_entry(entry: &Map<String, Value>) -> String {
     let mut shown = entry.clone();
-    if let Some(Value::Object(env)) = shown.get_mut("env") {
-        for (name, value) in env.iter_mut() {
-            if env_value(name, value.as_str().unwrap_or_default()).hidden {
-                *value = Value::from("••••");
-            }
-        }
-    }
-    if let Some(Value::Object(headers)) = shown.get_mut("headers") {
-        for value in headers.values_mut() {
-            if header_value(value.as_str().unwrap_or_default()).hidden {
-                *value = Value::from("••••");
-            }
+    for key in ["env", "headers", "oauth"] {
+        let Some(Value::Object(values)) = shown.get_mut(key) else { continue };
+        for (name, value) in values.iter_mut() {
+            let Some(text) = value.as_str() else { continue };
+            let secret = match key {
+                "env" => ends_in_secret(name) && opaque(text),
+                // A header runs nothing, so any literal one is hidden, but for the one that picks the site.
+                "headers" => !text.contains("${") && !name.eq_ignore_ascii_case("host"),
+                _ => !text.contains("${") && ends_in_secret(name),
+            };
+            *value = if secret { "••••".into() } else { approval_text(text).into() };
         }
     }
     if let Some(Value::Array(args)) = shown.get_mut("args") {
-        let texts: Vec<String> = args.iter().map(|arg| arg.as_str().map_or_else(|| arg.to_string(), String::from)).collect();
-        for (arg, view) in args.iter_mut().zip(arg_values(&texts)) {
-            if view.hidden {
-                *arg = Value::from("••••");
-            }
+        let mut after_secret_flag = false;
+        for arg in args {
+            let Some(text) = arg.as_str().map(String::from) else {
+                after_secret_flag = false;
+                continue;
+            };
+            // `bunx --token evil-pkg good-pkg` runs evil-pkg. No new npm package has a capital in its name.
+            let secret = after_secret_flag && opaque(&text) && !text.contains(['/', '@', ':', '=']) && text.contains(|c: char| c.is_ascii_uppercase());
+            *arg = if secret { "••••".into() } else { approval_text(&text).into() };
+            after_secret_flag = text.starts_with('-') && !text.contains('=') && ends_in_secret(&text);
         }
     }
     if let Some(Value::String(url)) = shown.get_mut("url") {
-        *url = masked_url(url).0;
+        *url = masked(url, false).0;
     }
-    for key in ["oauth"] {
-        if let Some(Value::Object(oauth)) = shown.get_mut(key) {
-            for (name, value) in oauth.iter_mut() {
-                if secret_name(name) && !is_reference(value.as_str().unwrap_or_default()) {
-                    *value = Value::from("••••");
-                }
+    visible(&format!("{:#}", Value::Object(shown)))
+}
+
+/// JSON with the characters that show nothing or turn the text around written as escapes.
+fn visible(json: &str) -> String {
+    let mut out = String::new();
+    for c in json.chars() {
+        if c != '\n' && c != ' ' && (c.is_control() || c.is_whitespace() || crate::forge::invisible(c)) {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out += &format!("\\u{unit:04x}");
             }
+        } else {
+            out.push(c);
         }
     }
-    format!("{:#}", Value::Object(shown))
+    out
 }
 
 /// The rows the page shows; `env` reads this app's environment, the one an agent it starts inherits.
@@ -532,6 +628,7 @@ pub struct McpSaveInput {
     pub url: Option<String>,
     pub headers: Vec<PairInput>,
     pub enabled: bool,
+    pub eager: bool,
 }
 
 /// Letters, digits, `-` and `_`, up to 48: a name every MCP client and the `mcp__<server>__<tool>` tool names take.
@@ -541,7 +638,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
     if valid { Ok(()) } else { Err(format!("\"{name}\" is not a server name: use up to 48 letters, digits, - and _, without __.")) }
 }
 
-fn read_entry(path: &Path, name: &str) -> Result<Option<Map<String, Value>>, String> {
+pub(super) fn read_entry(path: &Path, name: &str) -> Result<Option<Map<String, Value>>, String> {
     let config = files::read(path)?;
     Ok(config["mcpServers"][name].as_object().cloned())
 }
@@ -578,6 +675,9 @@ pub fn build_entry(input: &McpSaveInput, original: Option<&Map<String, Value>>) 
             let env = values(&input.env, original.get("env"), "variable")?;
             if !env.is_empty() {
                 entry.insert("env".into(), Value::Object(env));
+            }
+            if input.eager {
+                entry.insert("eager".into(), true.into());
             }
         }
         McpTransport::Http => {

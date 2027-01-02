@@ -76,7 +76,7 @@ pub(super) fn number(target: &Target, prefix: &str) -> Result<u64, String> {
     let key = target.key.as_deref().map(|k| parse(k.trim())).transpose()?;
     if let Some(url) = &target.url {
         let lower = url.trim().trim_end_matches('/').to_ascii_lowercase();
-        let n = parse(lower.strip_prefix(&prefix.to_ascii_lowercase()).ok_or("Use an issue from this session's repository.")?)?;
+        let n = parse(lower.strip_prefix(&prefix.to_ascii_lowercase()).ok_or("Use an issue from this thread's repository.")?)?;
         if key.is_some_and(|k| k != n) {
             return Err("The URL and issue key disagree.".into());
         }
@@ -91,7 +91,7 @@ pub(crate) fn call(app: &AppHandle, meta: &SessionMeta, input: Value, linking: O
     let store = app.state::<Mutex<Store>>();
     let location = place(&store, &ForgeScope::Session(meta.id.clone()))?;
     if location.dir != std::path::Path::new(&meta.cwd) {
-        return Err("The session moved to a different folder.".into());
+        return Err("The thread moved to a different folder.".into());
     }
     let reach = location.reach().map_err(Blocked::message)?;
     let tracker = Tracker::of(&reach)?;
@@ -130,9 +130,9 @@ pub(crate) fn call(app: &AppHandle, meta: &SessionMeta, input: Value, linking: O
         None
     };
     let mut store = store.lock().unwrap();
-    let mut current = store.session(&meta.id).ok_or("The session closed.")?;
+    let mut current = store.session(&meta.id).ok_or("The thread closed.")?;
     if current.cwd != meta.cwd || current.project() != meta.project() || !crate::ipc::pull_requests::eligible(&current) {
-        return Err("This session can no longer change issue links.".into());
+        return Err("This thread can no longer change issue links.".into());
     }
     let was = current.links.contains(&key);
     if let Some(saved) = saved(&current, n)

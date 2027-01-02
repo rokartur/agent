@@ -41,11 +41,11 @@ pub struct Transcript {
 pub fn session_records(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, id: String) -> Result<Transcript, String> {
     let store = store.lock().unwrap();
     // The id names a file under the store, so only an indexed session's log is read.
-    let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    let meta = store.session(&id).ok_or_else(|| format!("no thread {id}"))?;
     let working = store.running().contains(&id);
     let settings = store.settings(Some(meta.project()));
     let command = crate::ipc::command_of(&meta);
-    let records = sessions.records(&store, &meta)?;
+    let records = sessions.shown_records(&store, &meta)?;
     let served = agents::attaches(&crate::ipc::launch_of(&store, &meta).0);
     Ok(Transcript {
         previous_session: crate::ipc::previous::source(&store, &meta).map(|previous| previous.id),
@@ -80,7 +80,7 @@ pub fn mark_seen(store: State<Mutex<Store>>, id: String, seq: u64) -> Result<(),
 #[tauri::command]
 pub fn rename_session(store: State<Mutex<Store>>, id: String, title: String) -> Result<(), String> {
     let mut store = store.lock().unwrap();
-    let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    let mut meta = store.session(&id).ok_or_else(|| format!("no thread {id}"))?;
     meta.title = title;
     store.save_session(meta)
 }
@@ -88,7 +88,7 @@ pub fn rename_session(store: State<Mutex<Store>>, id: String, title: String) -> 
 /// The files of session `id`'s folder, for the composer's `@` menu.
 #[tauri::command]
 pub async fn session_files(store: State<'_, Mutex<Store>>, id: String) -> Result<Vec<String>, String> {
-    let cwd = store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?.cwd;
+    let cwd = store.lock().unwrap().session(&id).ok_or_else(|| format!("no thread {id}"))?.cwd;
     ade_core::files::list(Path::new(&cwd))
 }
 
@@ -139,7 +139,7 @@ pub fn draft_bytes(path: &str, offset: Option<u64>) -> Result<Vec<u8>, String> {
 pub async fn draft_attachment(store: State<'_, Mutex<Store>>, sessions: State<'_, crate::ipc::Sessions>, id: String, path: String, offset: Option<u64>) -> Result<tauri::ipc::Response, String> {
     {
         let store = store.lock().unwrap();
-        let meta = store.session(&id).ok_or("This session is closed.")?;
+        let meta = store.session(&id).ok_or("This thread is closed.")?;
         if !meta.draft_attachments.contains(&path) {
             return Err("This file is no longer in the draft.".into());
         }
@@ -217,7 +217,9 @@ pub fn save_draft(
     }
     set_fresh_draft(&mut meta, fresh.value);
     meta.draft = draft;
-    store.save_session(meta)
+    store.save_session(meta.clone())?;
+    crate::worktrees::ahead::follow(&store, &meta);
+    Ok(())
 }
 
 /// What a rewind changes from the chosen prompt on: the four choices of the CLI's /rewind.
@@ -241,14 +243,14 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, scope: Rewin
     let sessions = app.state::<crate::ipc::Sessions>();
     let (served, prior, check) = {
         let mut store = store.lock().unwrap();
-        let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        let meta = store.session(&id).ok_or_else(|| format!("no thread {id}"))?;
         if store.running().contains(&id) {
             return Err("A turn is running. Stop it before rewinding.".into());
         }
         let served = agents::attaches(&crate::ipc::launch_of(&store, &meta).0);
         if !served {
             if matches!(scope, RewindScope::Code | RewindScope::Summary) {
-                return Err("Only an Agent session can keep the conversation or summarize it.".into());
+                return Err("Only an Agent thread can keep the conversation or summarize it.".into());
             }
             if files {
                 if meta.remote_host().is_some() {
@@ -257,7 +259,7 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, scope: Rewin
                 let root = ade_core::workspace::canonicalize(&meta.cwd).map_err(|error| error.to_string())?;
                 for other in store.sessions().into_iter().filter(|s| s.id != id && s.remote_host().is_none() && (store.running().contains(&s.id) || sessions.has_live_agent(&s.id))) {
                     if ade_core::workspace::canonicalize(&other.cwd).is_ok_and(|peer| peer.starts_with(&root) || root.starts_with(peer)) || shared_checkout(&meta.cwd, &[other.cwd]) {
-                        return Err("Another active session uses this worktree. Revert and keep changes instead.".into());
+                        return Err("Another active thread uses this worktree. Revert and keep changes instead.".into());
                     }
                 }
             }
@@ -279,7 +281,7 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, scope: Rewin
         && !peers.is_empty()
         && crate::shell::task::spawn_blocking(move || shared_checkout(&cwd, &peers)).await.map_err(|error| error.to_string())?
     {
-        return Err("Another active session uses this worktree. Revert and keep changes instead.".into());
+        return Err("Another active thread uses this worktree. Revert and keep changes instead.".into());
     }
     // An older server knows only `files`, and refuses the two scopes it cannot do.
     let request = match scope {
@@ -293,9 +295,9 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, scope: Rewin
     }
     let draft = reply.draft.ok_or("The server did not return the prompt. Check the conversation before trying again.")?;
     let mut store = store.lock().unwrap();
-    let mut meta = store.session(&id).ok_or("The original session was closed.")?;
+    let mut meta = store.session(&id).ok_or("The original thread was closed.")?;
     if meta.agent_session != served {
-        return Err("The active session changed during the rewind. Reopen the original session.".into());
+        return Err("The active thread changed during the rewind. Reopen the original thread.".into());
     }
     if meta.draft == prior {
         restore_prompt(&mut meta, draft, Vec::new());
@@ -365,7 +367,16 @@ fn rewind_local(store: &mut Store, sessions: &crate::ipc::Sessions, mut meta: st
         .filter(|r| meta.command == ["pi", "--mode", "rpc"] && matches!(&r.event,Event::TurnEnd{stop_reason,..} if stop_reason=="end_turn"))
         .and_then(|r| meta.extra.get("pi_runs")?.as_array()?.iter().find(|entry| entry["session"] == meta.agent_session && entry["seq"] == r.seq))
         .cloned();
-    if let Some(pi) = pi {
+    // Copilot copies the conversation up to the prompt, so its earlier sessions stay whole and can be copied from too.
+    let copilot = previous
+        .filter(|r| ade_core::agents::copilot::speaks(&meta.command) && matches!(&r.event,Event::TurnEnd{stop_reason,..} if stop_reason=="end_turn"))
+        .and_then(|r| meta.extra.get("copilot_runs")?.as_array()?.iter().find(|entry| entry["seq"] == r.seq))
+        .cloned();
+    if let Some(copilot) = copilot {
+        meta.extra.insert("copilot_fork".into(), copilot);
+        meta.agent_session.clear();
+        meta.handoff = false;
+    } else if let Some(pi) = pi {
         // Fork at the original native boundary. Never truncate the source file.
         meta.extra.insert("pi_fork".into(), pi);
         meta.agent_session.clear();
@@ -392,7 +403,7 @@ pub async fn open_link(store: State<'_, Mutex<Store>>, id: String, url: String) 
     if ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme)) {
         return crate::media::open_target(url.as_ref(), false);
     }
-    let session = store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?;
+    let session = store.lock().unwrap().session(&id).ok_or_else(|| format!("no thread {id}"))?;
     let cwd = crate::files::local_folder(&session)?;
     open_local(&url, &cwd.to_string_lossy())
 }
@@ -409,4 +420,34 @@ pub async fn open_terminal_link(cwd: String, url: String) -> Result<(), String> 
 fn open_local(url: &str, cwd: &str) -> Result<(), String> {
     let Some(path) = local_file(url, cwd) else { return Ok(()) };
     crate::media::open_target(path.as_os_str(), !is_document(&path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ade_core::agents::copilot::{ACP, COMMAND};
+    use serde_json::json;
+
+    #[test]
+    fn a_copilot_thread_rewinds_to_a_copy_of_its_conversation_and_an_older_one_to_the_transcript() {
+        let rewound = |command: Vec<String>| {
+            let home = tempfile::tempdir().unwrap();
+            let mut store = Store::open(home.path()).unwrap();
+            let runs = json!([{"seq": 2, "session": "before", "run": "run-1"}, {"seq": 5, "session": "now", "run": "run-2"}]);
+            let mut meta = store::SessionMeta { id: "s".into(), cwd: home.path().to_string_lossy().into_owned(), command, agent_session: "now".into(), ..Default::default() };
+            meta.extra.insert("copilot_runs".into(), runs);
+            store.save_session(meta.clone()).unwrap();
+            let user = |text: &str| Event::User { text: text.into(), attachments: Vec::new() };
+            let end = || Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None };
+            let events = [user("first"), Event::TurnStart, end(), user("second"), Event::TurnStart, end()];
+            let records: Vec<_> = (0..).zip(events).map(|(seq, event)| Record { seq, at: 1, event }).collect();
+            store.open_session("s").unwrap().0.append(&records).unwrap();
+            rewind_local(&mut store, &Default::default(), meta, 1, "second", false).unwrap();
+            let meta = store.session("s").unwrap();
+            let fork = crate::ipc::launch_of(&store, &meta).1.copilot_fork;
+            (meta.agent_session, meta.handoff, fork)
+        };
+        assert_eq!(rewound(COMMAND.map(str::to_string).to_vec()), (String::new(), false, Some(("before".to_string(), "run-1".to_string()))));
+        assert_eq!(rewound(ACP.map(str::to_string).to_vec()), (String::new(), true, None));
+    }
 }

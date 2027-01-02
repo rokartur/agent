@@ -7,7 +7,11 @@ use std::sync::Mutex;
 const ENABLED: &str = "mcpGatewayEnabled";
 const GRANTS: &str = "mcpGatewayServers";
 fn locked(store: &Store) -> bool {
-    [ENABLED, GRANTS, "mcp_servers"].iter().any(|key| store.locked(&[key]))
+    denied(store) || [ENABLED, GRANTS, "mcp_servers"].iter().any(|key| store.locked(&[key]))
+}
+/// The policy's `mcpGateway: false` beats a switch the user turned on before it was installed.
+pub(super) fn denied(store: &Store) -> bool {
+    store.policy.mcp_gateway == Some(false)
 }
 fn eligible(name: &str, row: &Value) -> bool {
     if name.is_empty()
@@ -96,5 +100,23 @@ pub(crate) fn apply(store: &Store, project: &str, launch: &mut Launch, codex: bo
         } else {
             launch.mcp_servers.push(gateway);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_policy_locks_a_gateway_the_user_turned_on() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        store.set_key(None, &[ENABLED], Some(json!(true))).unwrap();
+        assert!(!locked(&store));
+
+        store.policy = ade_core::policy::parse(json!({"schemaVersion": 1, "organization": "Org", "limits": {"mcpGateway": false}})).unwrap();
+        assert!(locked(&store) && denied(&store));
+        assert!(store.policy.manages("MCP sharing").starts_with("Org"));
+        assert_eq!(store.layers("").user[ENABLED], true);
     }
 }

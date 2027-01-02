@@ -17,7 +17,7 @@ pub enum Scope {
     /// Usage totals and limits.
     #[serde(rename = "diagnostics:read")]
     Diagnostics,
-    /// The names of the files in a session's folder.
+    /// The names of the files in a session's folder, and its changes.
     #[serde(rename = "filesystem:read")]
     Files,
     /// A separately confirmed browser grant. Never part of ordinary pairing.
@@ -57,11 +57,11 @@ impl Scope {
 
     fn description(self) -> &'static str {
         match self {
-            Scope::Read => "Read sessions, their status, projects and pull requests.",
-            Scope::Operate => "Start, change and stop sessions, send prompts, and answer what an agent asks, its permission requests included.",
+            Scope::Read => "Read threads, their status, projects and pull requests.",
+            Scope::Operate => "Start, change and stop threads, send prompts, and answer what an agent asks, its permission requests included.",
             Scope::SourceControl => "File, edit, comment on, close and merge pull requests and issues on their host, as this computer's user there.",
             Scope::Diagnostics => "Read usage totals and limits.",
-            Scope::Files => "List the files of a session's folder.",
+            Scope::Files => "List the files of a thread's folder and read its changes.",
             Scope::Terminal => "Open and control a login shell in a trusted project as this computer's user.",
         }
     }

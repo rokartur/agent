@@ -1,6 +1,8 @@
 //! The review model: a worktree's changes against the commit its session started from, the lines the agent wrote
 //! through `fs/write_text_file` or a Codex file change, and diff comments folded into one prompt.
 
+#[path = "review_device.rs"]
+pub mod device;
 #[path = "review_git.rs"]
 pub mod git;
 #[path = "review_hunks.rs"]

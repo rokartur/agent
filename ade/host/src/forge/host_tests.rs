@@ -40,6 +40,22 @@ fn bitbucket(lab: &Lab, state: &str, more: &[(&str, &str, i32)]) -> Reach {
 }
 
 #[test]
+fn a_failed_read_of_bitbuckets_builds_leaves_the_pull_request_and_says_why() {
+    let lab = Lab::new();
+    let asked = ["diff", "comments", "commits", "statuses", "conflicts"].map(|part| format!("GET {BITBUCKET}/{part}"));
+    let empty = r#"{"values":[]}"#;
+    let host = bitbucket(
+        &lab,
+        "OPEN",
+        &[(&asked[0], PATCH, 0), (&asked[1], empty, 0), (&asked[2], empty, 0), (&asked[3], "{}", 22), (&asked[4], empty, 0), ("GET https://api.bitbucket.org/2.0/user", "{}", 0)],
+    );
+    let (item, patch) = host.read(&lab.repo, PULL, 7).unwrap();
+    assert_eq!((&item["number"], &item["statusCheckRollup"], patch.as_str()), (&json!(7), &json!([]), PATCH));
+    assert!(item["checksError"].as_str().unwrap().starts_with("The checks could not be read: "), "{}", item["checksError"]);
+    assert!(host.checks(&lab.repo, 7).is_err(), "who waits for the checks does not take them for none");
+}
+
+#[test]
 fn a_bitbucket_pull_request_reads_as_the_fields_gh_prints() {
     let lab = Lab::new();
     let comments = json!({"values": [

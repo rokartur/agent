@@ -12,7 +12,7 @@ use super::pr::{self, ForgeCiAction};
 use super::run::{Cli, Program};
 use super::settings::{self, ForgeHostSetting, ForgeJira, ForgeLinear, ForgeSettings};
 use super::tracker::{self, ForgeTrackerRequest};
-use super::{ForgeAction, ForgeKind, Reach};
+use super::{ForgeAction, ForgeKind, Reach, history, people};
 
 pub(super) struct Lab {
     _temp: tempfile::TempDir,
@@ -386,4 +386,203 @@ fn pr_push_confirmation_tracks_files_and_config_without_disclosing_command_value
     assert!(open(Some(&fresh.token)).done);
     assert!(lab.repo.join("approved.txt").exists());
     assert_eq!(lab.git(&["rev-parse", "origin/orchard"]), lab.git(&["rev-parse", "HEAD"]));
+}
+
+// --- the page's lists: people, pictures, what the tools leave out ---
+
+fn github(lab: &Lab) -> Reach {
+    Reach { cli: lab.cli(), provider: Provider::Github, settings: ForgeSettings::default(), repo: "github.com/acme/api".into() }
+}
+
+#[test]
+fn a_row_says_whose_it_is_what_blocks_it_and_whether_my_review_is_asked_for() {
+    let lab = Lab::new();
+    let mut pull = pr_json(7, "api", "main");
+    pull["createdAt"] = json!("2026-01-01T00:00:00Z");
+    pull["mergeable"] = json!("CONFLICTING");
+    pull["author"] = json!({"login": "ann", "name": "Ann Lee", "is_bot": false});
+    pull["labels"] = json!([{"name": "bug", "color": "D73A4A"}, {"name": "odd", "color": "red\"><script>"}]);
+    pull["reviewRequests"] = json!([{"__typename": "Team", "name": "Core", "slug": "acme/core"}, {"__typename": "User", "login": "Me"}]);
+    pull["assignees"] = json!([{"login": "bob"}, {"login": ""}]);
+    let known = people::Known { login: "me".into(), private: true };
+    let row = |pull: &Value, known: &people::Known| super::row(pull, std::slice::from_ref(pull), ForgeKind::PullRequests, &github(&lab), known);
+    let shown = row(&pull, &known);
+    assert_eq!((shown.author_name.as_str(), shown.picture.as_str()), ("Ann Lee", "https://avatars.githubusercontent.com/ann?s=80"));
+    assert_eq!((shown.assignees, shown.assignee_pictures), (vec!["bob".to_string()], vec!["https://avatars.githubusercontent.com/bob?s=80".to_string()]));
+    assert_eq!(shown.label_colors, ["#d73a4a", ""], "only a colour comes out as one");
+    assert!(shown.conflicting && shown.review_requested && shown.private);
+    assert_eq!((shown.created.as_str(), shown.viewer.as_str()), ("2026-01-01T00:00:00Z", "me"));
+    assert_eq!((shown.check_list[0].name.as_str(), shown.check_list[0].outcome.as_str()), ("build", "passed"));
+    // Nobody is asked where the host does not say who reads, nor once it is merged.
+    assert!(!row(&pull, &people::Known::default()).review_requested);
+    pull["state"] = json!("MERGED");
+    let merged = row(&pull, &known);
+    assert!(!merged.review_requested && !merged.conflicting);
+}
+
+#[test]
+fn a_token_that_may_not_read_teams_still_lists_pull_requests() {
+    let lab = Lab::new();
+    let refused = "GraphQL: Your token has not been granted the required scopes to execute this query. The 'login' field requires one of the following scopes: ['read:org']";
+    lab.fake("gh", &[("pr list '*'reviewRequests", refused, 1), ("pr list", r#"[{"number":7}]"#, 0)]);
+    let rows = pr::list(&lab.cli(), &lab.repo, Provider::Github, ForgeKind::PullRequests, &pr::ForgeQuery::default()).unwrap();
+    assert_eq!(rows, [json!({"number": 7})]);
+}
+
+#[test]
+fn pictures_name_people_and_no_app() {
+    let lab = Lab::new();
+    let item = json!({"author": {"login": "ann"}, "commits": [{"authors": [{"login": "bob"}, {"login": ""}]}],
+        "comments": [{"isBot": true, "author": {"login": "dependabot"}}, {"isBot": false, "author": {"login": "cleo"}}],
+        "events": [{"actor": {"__typename": "Bot", "login": "github-actions"}}], "assignees": [{"login": "app/renovate"}]});
+    assert_eq!(people::pictures(&github(&lab), &item).into_keys().collect::<Vec<_>>(), ["ann", "bob", "cleo"]);
+    let gitlab = Reach { provider: Provider::Gitlab, repo: "gitlab.com/acme/api".into(), ..github(&lab) };
+    let read = pr::from_gitlab(&json!({"author": {"username": "ann", "name": "Ann", "avatar_url": "https://gitlab.com/uploads/ann.png"}, "assignees": [{"username": "bob"}]}), &Value::Null);
+    assert_eq!(people::pictures(&gitlab, &read).into_iter().collect::<Vec<_>>(), [("ann".to_string(), "https://gitlab.com/uploads/ann.png".to_string())]);
+}
+
+#[test]
+fn the_host_is_asked_once_who_reads_a_repository() {
+    let lab = Lab::new();
+    lab.fake("gh", &[("api graphql", r#"{"data":{"viewer":{"login":"me"},"repository":{"isPrivate":true}}}"#, 0)]);
+    let reach = github(&lab);
+    let me = people::Known { login: "me".into(), private: true };
+    assert_eq!((people::known(&reach, &lab.repo), people::known(&reach, &lab.repo)), (me.clone(), me));
+    assert_eq!(lab.calls("gh").len(), 1);
+    // Another token is another reader.
+    people::known(&Reach { cli: lab.cli().with_env("GH_TOKEN", "ghp_another".into()), ..github(&lab) }, &lab.repo);
+    assert_eq!(lab.calls("gh").len(), 2);
+    // A host that did not answer is asked again.
+    let lab = Lab::new();
+    lab.fake("gh", &[]);
+    let reach = github(&lab);
+    assert_eq!((people::known(&reach, &lab.repo), people::known(&reach, &lab.repo)), Default::default());
+    assert_eq!(lab.calls("gh").len(), 2);
+}
+
+#[test]
+fn a_list_of_issues_counts_their_comments_in_one_call() {
+    let lab = Lab::new();
+    lab.fake("gh", &[("api graphql", r#"{"data":{"part0":[{"id":"I_1","comments":{"totalCount":4}},null]}}"#, 0)]);
+    let mut issues = vec![json!({"id": "I_1", "number": 1}), json!({"id": "I_2", "number": 2}), json!({"id": "x\"]){evil", "number": 3})];
+    history::count_comments(&github(&lab), &lab.repo, &mut issues);
+    assert_eq!((&issues[0]["commentCount"], &issues[1]["commentCount"]), (&json!(4), &Value::Null));
+    let calls = lab.calls("gh");
+    assert!(calls.len() == 1 && calls[0].contains(r#"nodes(ids:["I_1","I_2"])"#) && !calls[0].contains("evil"), "{calls:?}");
+}
+
+#[test]
+fn a_picture_comes_only_from_the_repositorys_host_and_only_as_an_image() {
+    let lab = Lab::new();
+    lab.init();
+    lab.git(&["remote", "add", "origin", "git@github.com:acme/api.git"]);
+    let place = super::Place { dir: lab.repo.clone(), root: lab.root.clone() };
+    let curl = |kind: &str, bytes: usize| {
+        lab.fake("curl", &[]);
+        let log = lab.bin.join("curl.log").display().to_string();
+        lab.script(&lab.bin.join("curl"), &format!("echo \"$*\" >> '{log}'\ncat >> '{log}.stdin'\nhead -c {bytes} /dev/zero | tr '\\0' 'a'\nprintf '{kind}' >&2"));
+    };
+    let ask = |url: &str| super::picture_of(&lab.cli(), &place, url);
+    curl("image/png", 3);
+    for refused in [
+        "http://avatars.githubusercontent.com/ann",
+        "https://avatars.githubusercontent.com.evil.example/ann",
+        "https://avatars.githubusercontent.com:8443/ann",
+        "https://me:pass@avatars.githubusercontent.com/ann",
+        "https://169.254.169.254/latest",
+        "file:///etc/passwd",
+    ] {
+        assert!(ask(refused).unwrap_err().contains("not on the repository's host"), "{refused}");
+    }
+    assert!(lab.calls("curl").is_empty(), "nothing was asked for");
+    let first = "https://avatars.githubusercontent.com/one-of-the-picture-test?s=80";
+    assert_eq!((ask(first).unwrap(), ask(first).unwrap()), ("data:image/png;base64,YWFh".to_string(), "data:image/png;base64,YWFh".to_string()));
+    let calls = lab.calls("curl");
+    assert!(calls.len() == 1 && calls[0].starts_with("--disable") && !calls[0].contains("location"), "{calls:?}");
+    assert!(lab.stdin("curl").contains(&format!("url = \"{first}\"")) && !lab.stdin("curl").contains("Authorization"));
+    curl("image/svg+xml", 3);
+    assert!(ask("https://avatars.githubusercontent.com/two-of-the-picture-test").unwrap_err().contains("not a picture"));
+    curl("image/png", (1 << 20) + 1);
+    assert!(ask("https://avatars.githubusercontent.com/three-of-the-picture-test").unwrap_err().contains("larger than 1 MB"));
+}
+
+#[test]
+fn a_project_is_worked_from_only_when_the_app_knows_it() {
+    let lab = Lab::new();
+    let mut store = ade_core::store::Store::open(&lab.root).unwrap();
+    let known = lab.repo.to_string_lossy().into_owned();
+    store.save_session(ade_core::store::SessionMeta { id: "s1".into(), cwd: known.clone(), ..Default::default() }).unwrap();
+    let place = |path: &str| super::place_of(&store, &super::ForgeScope::Project(path.into())).map(|place| place.dir);
+    assert_eq!(place(&known).unwrap(), lab.repo);
+    for other in ["/", "/etc", &format!("{known}/../repo"), &format!("{known}/"), ""] {
+        assert!(place(other).unwrap_err().contains("is not a project"), "{other}");
+    }
+}
+
+#[test]
+fn an_issue_says_what_happened_to_it_and_what_closes_it() {
+    let lab = Lab::new();
+    let pull = |number: u64| json!({"__typename": "PullRequest", "number": number, "title": "Fix", "url": format!("https://github.com/acme/api/pull/{number}"), "state": "OPEN", "isDraft": false, "repository": {"nameWithOwner": "acme/api"}});
+    let at = "2026-01-02T00:00:00Z";
+    let more = json!({"data": {"repository": {"issue": {
+    "comments": {"nodes": [{"id": "C1", "author": {"__typename": "Bot"}, "viewerCanUpdate": true, "reactionGroups": []}]},
+    "closedByPullRequestsReferences": {"nodes": [pull(8)]},
+    "timelineItems": {"nodes": [
+        {"__typename": "LabeledEvent", "id": "E1", "createdAt": at, "actor": {"login": "ann"}, "label": {"name": "bug"}},
+        {"__typename": "RenamedTitleEvent", "id": "E2", "createdAt": at, "actor": {"login": "ann"}, "currentTitle": "New name"},
+        {"__typename": "CrossReferencedEvent", "id": "E3", "createdAt": at, "actor": {"login": "bob"}, "source": pull(8)},
+        {"__typename": "CrossReferencedEvent", "id": "E4", "createdAt": at, "actor": {"login": "bob"}, "source": pull(9)},
+        {"__typename": "CrossReferencedEvent", "id": "E5", "createdAt": at, "actor": null, "source": {"__typename": "Issue", "number": 3, "url": "javascript:alert(1)", "repository": {"nameWithOwner": "acme/api"}}},
+        {"__typename": "ClosedEvent", "id": "E7", "createdAt": at, "actor": {"login": "ann"}, "stateReason": "NOT_PLANNED"},
+        {"__typename": "PinnedEvent", "id": "E6"}
+    ]}}}}});
+    lab.fake("gh", &[("issue view 5 --json", r#"{"number":5,"comments":[{"id":"C1","author":{"login":"a-bot"}}]}"#, 0), ("api graphql", &more.to_string(), 0)]);
+    let (issue, _) = pr::read(&lab.cli(), &lab.repo, Provider::Github, ForgeKind::Issues, 5).unwrap();
+    assert_eq!((&issue["comments"][0]["isBot"], &issue["comments"][0]["viewerCanUpdate"]), (&json!(true), &json!(true)));
+    let events: Vec<(&str, &Value, &Value)> = issue["events"].as_array().unwrap().iter().map(|event| (event["kind"].as_str().unwrap(), &event["detail"], &event["source"]["number"])).collect();
+    let none = &Value::Null;
+    assert_eq!(
+        events,
+        [
+            ("labeled", &json!("bug"), none),
+            ("renamed", &json!("New name"), none),
+            ("referenced", none, &json!(8)),
+            ("referenced", none, &json!(9)),
+            ("referenced", none, none),
+            ("closed", &json!("NOT_PLANNED"), none)
+        ]
+    );
+    let linked: Vec<(&Value, &Value)> = issue["linkedPullRequests"].as_array().unwrap().iter().map(|pull| (&pull["number"], &pull["closes"])).collect();
+    assert_eq!(linked, [(&json!(8), &json!(true)), (&json!(9), &json!(false))]);
+    assert_eq!(lab.calls("gh").len(), 2);
+}
+
+#[test]
+fn a_long_gitlab_issue_shows_every_comment() {
+    let lab = Lab::new();
+    let notes = |from: u64, to: u64| (from..=to).map(|id| json!({"id": id, "body": "Hi", "author": {"username": "ann"}, "created_at": "2026-01-01T00:00:00Z"})).collect::<Value>().to_string();
+    lab.fake(
+        "glab",
+        &[
+            ("api projects/:id/issues/5/notes?sort=asc&per_page=100&page=1", &notes(1, 100), 0),
+            ("api projects/:id/issues/5/notes?sort=asc&per_page=100&page=2", &notes(101, 120), 0),
+            ("api projects/:id/issues/5", r#"{"iid":5,"title":"Long","state":"opened"}"#, 0),
+        ],
+    );
+    let (issue, _) = pr::read(&lab.cli(), &lab.repo, Provider::Gitlab, ForgeKind::Issues, 5).unwrap();
+    assert_eq!(issue["comments"].as_array().unwrap().len(), 120);
+}
+
+#[test]
+fn a_commit_is_read_by_its_hash_alone() {
+    let lab = Lab::new();
+    lab.fake("gh", &[("api -H Accept: application/vnd.github.diff repos/{owner}/{repo}/commits/abcdef1234", "diff --git a/a b/a\n", 0)]);
+    let commit = |oid: &str| pr::ci(&github(&lab), &lab.repo, 7, ForgeCiAction::Commit { oid: oid.into() });
+    assert_eq!(commit("abcdef1234").unwrap(), "diff --git a/a b/a\n");
+    for refused in ["main", "abc", "abcdef1/../../issues", "--help", ""] {
+        assert!(commit(refused).unwrap_err().contains("Choose a commit"), "{refused}");
+    }
+    assert_eq!(lab.calls("gh").len(), 1);
+    let gitlab = Reach { provider: Provider::Gitlab, ..github(&lab) };
+    assert!(pr::ci(&gitlab, &lab.repo, 7, ForgeCiAction::Commit { oid: "abcdef1234".into() }).unwrap_err().contains("merge request on GitLab"));
 }

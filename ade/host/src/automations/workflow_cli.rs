@@ -37,7 +37,7 @@ pub(crate) const TOOL: &str = "workflow";
 pub(crate) fn tool() -> Value {
     json!({
         "name": TOOL,
-        "description": "Manage durable workflow runs of Agent, by command line words in args. Load the durable-workflows skill first. start NAME [--input JSON] [--key KEY] | list [--status S] [--tag T] [--subject ID] | show RUN | resume RUN | cancel RUN [--reason TEXT] | questions [--kind K] | signal JSON (--run RUN --wait NAME | --workflow NAME --channel C) | withdraw --run RUN --wait NAME | hooks | store list [PREFIX] | store set KEY JSON | store delete KEY. A question of a run is the user's to answer: signal an answer only when the user gave it. Changes need a session with full access.",
+        "description": "Manage durable workflow runs of Agent, by command line words in args. Load the durable-workflows skill first. start NAME [--input JSON] [--key KEY] | list [--status S] [--tag T] [--subject ID] | show RUN | resume RUN | cancel RUN [--reason TEXT] | questions [--kind K] | signal JSON (--run RUN --wait NAME | --workflow NAME --channel C) | withdraw --run RUN --wait NAME | hooks | store list [PREFIX] | store set KEY JSON | store delete KEY. A question of a run is the user's to answer: signal an answer only when the user gave it. Changes need a thread with full access.",
         "inputSchema": {"type": "object", "properties": {"args": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 16}}, "required": ["args"], "additionalProperties": false},
         "annotations": {"title": "Workflow runs", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true},
     })
@@ -48,7 +48,7 @@ pub(crate) fn tool() -> Value {
 pub(crate) fn call(app: &AppHandle, input: &Value, limited: bool) -> Result<Value, String> {
     let args: Vec<String> = serde_json::from_value(input["args"].clone()).map_err(|_| "Pass args, a list of words.")?;
     if limited && !looks(&args) {
-        return Err("A workflow does not run in this session's permission mode. Without full access this session can only list and show runs.".into());
+        return Err("A workflow does not run in this thread's permission mode. Without full access this thread can only list and show runs.".into());
     }
     workflow_request(app, &args)
 }

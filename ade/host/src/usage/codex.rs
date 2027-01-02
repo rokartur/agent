@@ -31,26 +31,31 @@ pub struct Scan {
     pub observed: Option<Observed>,
 }
 
-fn source() -> UsageSource {
-    UsageSource { kind: "codex_cli".into(), status: UsageStatus::Ok, scanned_files: 0, skipped_files: 0, malformed_records: 0, duplicate_records: 0, distinct_sessions: 0, message: None }
+fn source(kind: &str) -> UsageSource {
+    UsageSource { kind: kind.into(), status: UsageStatus::Ok, scanned_files: 0, skipped_files: 0, malformed_records: 0, duplicate_records: 0, distinct_sessions: 0, message: None }
 }
 
 /// The journals of `dir` with their requests inside `[from, to)`, oldest first, the newest limit report, and how the
 /// read went.
 pub fn scan(dir: &Path, kept: &kept::Files, from: u64, to: u64) -> Scan {
-    let mut source = source();
+    scan_history(dir, DEPTH, ("codex_cli", "Codex"), read, kept, from, to)
+}
+
+/// `scan` of the agent `name`, whose files lie at most `depth` folders down and are parsed by `read`.
+pub(super) fn scan_history(dir: &Path, depth: usize, (kind, name): (&str, &str), read: fn(&Path) -> std::io::Result<kept::Parsed>, kept: &kept::Files, from: u64, to: u64) -> Scan {
+    let mut source = source(kind);
     let mut result = Scan { journals: Vec::new(), source: source.clone(), observed: None };
-    let (paths, unreadable_dirs) = match files::jsonl_files(dir, DEPTH) {
+    let (paths, unreadable_dirs) = match files::jsonl_files(dir, depth) {
         Ok(found) => found,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             source.status = UsageStatus::Missing;
-            source.message = Some("Codex has no history folder on this computer, so none of its usage was read.".into());
+            source.message = Some(format!("{name} has no history folder on this computer, so none of its usage was read."));
             result.source = source;
             return result;
         }
         Err(error) => {
             source.status = UsageStatus::Failed;
-            source.message = Some(format!("Cannot read Codex's history folder ({error}). Nothing was changed. Check its permissions, then refresh."));
+            source.message = Some(format!("Cannot read {name}'s history folder ({error}). Nothing was changed. Check its permissions, then refresh."));
             result.source = source;
             return result;
         }

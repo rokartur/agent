@@ -15,15 +15,18 @@ use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
 use super::access::Access;
+use super::mcp_servers;
 use super::rpc::{self, Fail};
 use super::state::{Shared, ToolView, plain};
-use crate::client_access::{Client, FULL, Scope};
+use super::tasks;
+use crate::client_access::{Client, FULL, Scope, asks_first};
+use crate::linked_hosts::access::is_command;
 use crate::widgets::mcp as widgets;
 
-type Args = Map<String, Value>;
+pub(super) type Args = Map<String, Value>;
 
-const MAX_MESSAGE_CHARS: usize = 120_000;
-const MAX_TITLE_CHARS: usize = 200;
+pub(super) const MAX_MESSAGE_CHARS: usize = 120_000;
+pub(super) const MAX_TITLE_CHARS: usize = 200;
 const MAX_REQUEST_CHARS: usize = 200;
 const LIST_DEFAULT: usize = 50;
 const READ_DEFAULT: usize = 20;
@@ -140,7 +143,7 @@ pub const TOOLS: &[Tool] = &[
     reads(
         "agent_thread_read",
         "Read a thread",
-        "Read a thread's conversation, newest first: what the user asked and what the agent answered. `view: activity` also lists tool calls, thoughts and turns, by name and status only. Long text is cut; ask for the rest with itemId and textOffset.",
+        "Read a thread's conversation, newest first: what was asked and what the agent answered. A message another thread sent has `createdBy: agent` and that thread's `senderThreadId`. `view: activity` also lists tool calls, thoughts and turns, by name and status only. Long text is cut; ask for the rest with itemId and textOffset.",
         &["session_records", "sidebar"],
         "transcript conversation messages history session",
         thread_read_schema,
@@ -296,9 +299,9 @@ pub const TOOLS: &[Tool] = &[
     operates(
         "agent_thread_organize",
         "File a thread",
-        "Pin, settle, snooze or archive a thread, undo any of those, or mark it unread.",
+        "Pin, settle, snooze or archive a thread, undo any of those, or mark it unread. group puts it in a group of the sidebar and ungroup takes it out: reuse a group of agent_thread_list by its id, or give a new one a short topic name, an icon that fits the work and a color other groups do not use. A thread in another group needs ungroup first.",
         &["file_sessions", "set_unread"],
-        "pin archive settle snooze unread section session",
+        "pin archive settle snooze unread section session group ungroup topic t3_thread_group",
         thread_organize_schema,
         thread_organize,
     ),
@@ -373,6 +376,61 @@ pub const TOOLS: &[Tool] = &[
         preferences_schema,
         preferences_update,
     ),
+    Tool {
+        destructive: true,
+        ..operates(
+            "agent_schedule_task",
+            "Schedule a task",
+            tasks::SAVE,
+            &["tasks", "task_save"],
+            "schedule_task scheduled automation cron daily recurring remind later webhook pause resume",
+            tasks::save_schema,
+            tasks::save,
+        )
+    },
+    reads("agent_list_scheduled_tasks", "List scheduled tasks", tasks::LIST, &["tasks"], "list_scheduled_tasks schedule automation cron next run webhook", tasks::list_schema, tasks::list),
+    Tool {
+        destructive: true,
+        ..operates(
+            "agent_delete_scheduled_task",
+            "Delete a scheduled task",
+            tasks::DELETE,
+            &["task_delete"],
+            "delete_scheduled_task schedule automation remove cancel",
+            tasks::one_schema,
+            tasks::delete,
+        )
+    },
+    Tool {
+        destructive: true,
+        ..operates("agent_run_scheduled_task_now", "Run a scheduled task now", tasks::RUN, &["task_run"], "run_scheduled_task_now schedule automation start", tasks::run_schema, tasks::run)
+    },
+    reads(
+        "agent_mcp_servers_read",
+        "List MCP servers",
+        "List this computer's MCP servers, or with `projectId` that project's own. A secret shows as `{ stored: true }`. `approved: false` marks a server of a project the person has to approve in Settings > Tools before it runs.",
+        &["mcp_servers_read"],
+        "t3_mcp_servers_read mcp server tools settings configuration",
+        mcp_servers::read_schema,
+        |call, args| ask(call, "mcp_servers_read", Value::Object(args.clone())),
+    ),
+    Tool {
+        destructive: true,
+        ..operates(
+            "agent_mcp_server_update",
+            "Change an MCP server",
+            "Add, replace or remove (`server: null`) an MCP server, only when the person asks. Below full access the person is asked first. `command` (+ `args`, `cwd`, `env`) or `url` (+ `headers`, `oauth` for a client the person registered). A secret is `${ENV_VAR}`, `{ secretRef, prefix? }` with the file request_secret returned, or `{ stored: true }` to keep one where it was. What is left out is dropped. With `projectId`, that project's server; `{ enabled }` alone switches a server on or off there. New threads use the change.",
+            &["mcp_server_update"],
+            "t3_mcp_server_update mcp server add install remove configure settings tools",
+            mcp_servers::update_schema,
+            |call, args| {
+                if !args.contains_key("server") {
+                    return Err(bad("`server` is required; null removes the server."));
+                }
+                ask(call, "mcp_server_update", Value::Object(args.clone()))
+            },
+        )
+    },
     // Home Screen widgets: their words and schemas are the widget module's, and so are the three methods, which
     // client access has for an outside app only while the owner's `home_widgets` flag is on. An app sets widgets of
     // its own: the method takes whose widget it is from the paired client the gate hands it.
@@ -413,7 +471,7 @@ impl Shown {
     }
 }
 
-fn object(properties: Value, required: &[&str]) -> Value {
+pub(super) fn object(properties: Value, required: &[&str]) -> Value {
     json!({"type": "object", "additionalProperties": false, "properties": properties, "required": required})
 }
 
@@ -564,6 +622,12 @@ fn run(call: &Call, name: &str, arguments: &Args, direct: bool) -> Result<Value,
     let name = match name {
         "t3_theme_read" => "agent_theme_read",
         "t3_theme_set" => "agent_theme_set",
+        "t3_mcp_servers_read" => "agent_mcp_servers_read",
+        "t3_mcp_server_update" => "agent_mcp_server_update",
+        "schedule_task" => "agent_schedule_task",
+        "list_scheduled_tasks" => "agent_list_scheduled_tasks",
+        "delete_scheduled_task" => "agent_delete_scheduled_task",
+        "run_scheduled_task_now" => "agent_run_scheduled_task_now",
         other => other,
     };
     let Some(tool) = TOOLS.iter().find(|tool| tool.name == name && offered(call.access, tool)) else {
@@ -574,7 +638,7 @@ fn run(call: &Call, name: &str, arguments: &Args, direct: bool) -> Result<Value,
     };
     // Before the arguments are read and before the app hears anything.
     require(call.client, tool.scope)?;
-    if full(tool) && !call.access.full(call.client) {
+    if full(tool) && !call.access.full(call.client) && !tool.uses.iter().all(|method| asks_first(call.client, method)) {
         return Err(Fail::tool("capability_denied", "Only an app with Full access changes projects or Agent's defaults. The person at the computer can connect this app again with more access."));
     }
     check(&(tool.schema)(), arguments)?;
@@ -608,7 +672,7 @@ fn require(client: &Client, scope: Scope) -> Result<(), Fail> {
     Err(Fail::tool("capability_denied", format!("This client was paired without the permission \"{}\". Its owner pairs it again from Agent with that permission.", scope.title())))
 }
 
-fn bad(message: impl Into<String>) -> Fail {
+pub(super) fn bad(message: impl Into<String>) -> Fail {
     Fail::tool("invalid_request", message)
 }
 
@@ -624,11 +688,11 @@ fn check(schema: &Value, arguments: &Args) -> Result<(), Fail> {
     }
 }
 
-fn given<'a>(arguments: &'a Args, key: &str) -> Option<&'a Value> {
+pub(super) fn given<'a>(arguments: &'a Args, key: &str) -> Option<&'a Value> {
     arguments.get(key).filter(|value| !value.is_null())
 }
 
-fn opt_text<'a>(arguments: &'a Args, key: &str) -> Result<Option<&'a str>, Fail> {
+pub(super) fn opt_text<'a>(arguments: &'a Args, key: &str) -> Result<Option<&'a str>, Fail> {
     match given(arguments, key) {
         None => Ok(None),
         Some(Value::String(text)) => Ok(Some(text)),
@@ -636,19 +700,19 @@ fn opt_text<'a>(arguments: &'a Args, key: &str) -> Result<Option<&'a str>, Fail>
     }
 }
 
-fn text<'a>(arguments: &'a Args, key: &str) -> Result<&'a str, Fail> {
+pub(super) fn text<'a>(arguments: &'a Args, key: &str) -> Result<&'a str, Fail> {
     opt_text(arguments, key)?.ok_or_else(|| bad(format!("`{key}` is required.")))
 }
 
 /// Text of 1 to `max` characters that is not only spaces.
-fn bounded<'a>(arguments: &'a Args, key: &str, max: usize) -> Result<Option<&'a str>, Fail> {
+pub(super) fn bounded<'a>(arguments: &'a Args, key: &str, max: usize) -> Result<Option<&'a str>, Fail> {
     match opt_text(arguments, key)? {
         Some(text) if text.trim().is_empty() || text.chars().count() > max => Err(bad(format!("`{key}` holds 1 to {max} characters."))),
         other => Ok(other),
     }
 }
 
-fn opt_bool(arguments: &Args, key: &str) -> Result<Option<bool>, Fail> {
+pub(super) fn opt_bool(arguments: &Args, key: &str) -> Result<Option<bool>, Fail> {
     match given(arguments, key) {
         None => Ok(None),
         Some(Value::Bool(value)) => Ok(Some(*value)),
@@ -681,7 +745,7 @@ fn session<'a>(arguments: &'a Args, key: &str) -> Result<&'a str, Fail> {
     Ok(id)
 }
 
-fn ask(call: &Call, method: &str, params: Value) -> Result<Value, Fail> {
+pub(super) fn ask(call: &Call, method: &str, params: Value) -> Result<Value, Fail> {
     rpc::gate(call.access, call.client, method, params).map_err(rpc::Refused::for_tool)
 }
 
@@ -697,7 +761,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// The name a prompt or a new session goes to client access under. One made of the client's own request id is the
 /// same each time, so the gate takes a repeat for the same request, and no other client's; without one it is new.
-fn request_key(call: &Call, arguments: &Args, parts: &[&str]) -> Result<String, Fail> {
+pub(super) fn request_key(call: &Call, arguments: &Args, parts: &[&str]) -> Result<String, Fail> {
     match bounded(arguments, "clientRequestId", MAX_REQUEST_CHARS)? {
         Some(request) => Ok(key_of(call.client, request, parts)),
         None => Ok(format!("mcp-{}", hex(&call.shared.random(20).map_err(|reason| Fail::tool("orchestration_error", reason))?))),
@@ -713,7 +777,7 @@ fn thread_property() -> Value {
     json!({"type": "string", "description": "The thread's id, from agent_thread_list."})
 }
 
-fn request_property() -> Value {
+pub(super) fn request_property() -> Value {
     json!({"type": "string", "maxLength": MAX_REQUEST_CHARS, "description": "Your own id for this request. Sent again with the same id, it happens once."})
 }
 
@@ -737,6 +801,14 @@ fn thread_list_schema() -> Value {
         }),
         &[],
     )
+}
+
+/// The sidebar's groups and who is in them. None while the user has groups off.
+fn groups(call: &Call) -> Result<Option<Value>, Fail> {
+    if !call.access.offers("thread_groups") {
+        return Ok(None);
+    }
+    Ok(Some(ask(call, "thread_groups", json!({}))?).filter(|groups| groups["enabled"] == true))
 }
 
 fn thread_of(row: &Value) -> Value {
@@ -796,9 +868,14 @@ fn thread_list(call: &Call, arguments: &Args) -> Result<Value, Fail> {
         .map(thread_of)
         .collect();
     let total = threads.len();
-    let page: Vec<Value> = threads.into_iter().skip(cursor).take(limit).collect();
+    let mut page: Vec<Value> = threads.into_iter().skip(cursor).take(limit).collect();
     let next = (cursor + page.len() < total).then_some(cursor + page.len());
-    Ok(json!({"projectId": project, "threads": page, "nextCursor": next, "total": total}))
+    let Some(groups) = groups(call)? else { return Ok(json!({"projectId": project, "threads": page, "nextCursor": next, "total": total})) };
+    for thread in &mut page {
+        let named = thread["threadId"].as_str().map_or(&Value::Null, |id| &groups["threads"][id]);
+        thread["group"] = groups["groups"].as_array().into_iter().flatten().find(|group| group["id"] == *named).cloned().unwrap_or_default();
+    }
+    Ok(json!({"projectId": project, "threads": page, "nextCursor": next, "total": total, "groups": groups["groups"]}))
 }
 
 fn thread_read_schema() -> Value {
@@ -864,7 +941,13 @@ fn items_of(records: &Value) -> Vec<Item> {
             "thought" => piece("thought", &mut items),
             "user" => {
                 let names: Vec<String> = event["attachments"].as_array().into_iter().flatten().filter_map(Value::as_str).map(file_name).collect();
-                items.push(whole("user", Some(said("text")), if names.is_empty() { json!({}) } else { json!({"attachments": names}) }));
+                let text = said("text");
+                let sender = crate::ipc::sender_of(&text);
+                let mut more = json!({"createdBy": if sender.is_some() { "agent" } else { "user" }, "senderThreadId": sender.and_then(|(thread, _)| thread)});
+                if !names.is_empty() {
+                    more["attachments"] = json!(names);
+                }
+                items.push(whole("user", Some(sender.map_or(text.as_str(), |(_, message)| message).to_string()), more));
             }
             "tool_call" => items.push(Item { tool: said("id"), ..whole("tool_call", None, json!({"title": said("title"), "kind": said("kind"), "status": said("status")})) }),
             "tool_update" => {
@@ -997,12 +1080,15 @@ fn thread_wait_schema() -> Value {
     object(
         json!({
             "threadId": thread_property(),
-            "runId": {"type": "string", "description": "The runId agent_thread_send or agent_thread_launch returned: waits for that message's turn."},
+            "runId": {"type": "string", "description": "The runId agent_thread_send or agent_thread_launch returned: waits for that message's turn, and returns the `output` it was asked for."},
+            "untilOutput": {"type": "boolean", "description": "With runId: also wait for the `output` the run was asked for, which a later turn may submit."},
             "timeoutMs": {"type": "integer", "minimum": 0, "maximum": WAIT_MAX_MS, "description": "How long to wait; 30000 unless given, 45000 at most."},
         }),
         &["threadId"],
     )
 }
+
+const NO_OUTPUT: &str = "The turn ended without the result it was asked for.";
 
 /// What a wait has seen of a session so far.
 #[derive(Default)]
@@ -1040,8 +1126,14 @@ impl Seen {
         }
     }
 
-    fn result(&self, id: &str, run: Option<&str>, status: &str, timed_out: bool) -> Value {
+    /// `prompt` is what the gate says of the message waited for.
+    fn result(&self, id: &str, run: Option<&str>, prompt: &Value, status: &str, timed_out: bool) -> Value {
         let mut result = json!({"threadId": id, "runId": run, "status": status, "timedOut": timed_out});
+        if let Some(output) = prompt.get("output") {
+            result["output"] = output.clone();
+        } else if prompt["output_owed"].is_boolean() && status == "idle" {
+            result["message"] = json!(NO_OUTPUT);
+        }
         if let Some(stop) = &self.stop {
             result["stopReason"] = json!(stop);
         }
@@ -1067,6 +1159,10 @@ fn thread_wait(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     if run.is_some_and(|run| run.is_empty() || run.len() > 64 || !run.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')) {
         return Err(bad("`runId` is the runId a send or a launch returned."));
     }
+    let until_output = opt_bool(arguments, "untilOutput")? == Some(true);
+    if until_output && run.is_none() {
+        return Err(bad("`untilOutput` needs the `runId` that was asked for a result."));
+    }
     let timeout = opt_whole(arguments, "timeoutMs")?.unwrap_or(WAIT_DEFAULT_MS).min(WAIT_MAX_MS);
     if call.shared.waits.try_update(Ordering::SeqCst, Ordering::SeqCst, |waits| (waits < MAX_WAITS).then_some(waits + 1)).is_err() {
         return Err(Fail::tool("orchestration_error", "This computer already waits on as many threads as it does at once. Try again shortly, or follow events instead."));
@@ -1074,23 +1170,25 @@ fn thread_wait(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     let _waiting = Waiting(call.shared);
     let (started, mut seen) = (call.shared.now(), Seen::default());
     loop {
-        let mut running = false;
+        let (mut running, mut status) = (false, Value::Null);
         if let Some(run) = run {
-            let status = ask(call, "prompt_status", json!({"key": run}))?;
+            status = ask(call, "prompt_status", json!({"key": run}))?;
             match status["state"].as_str() {
+                // A later turn of the thread may still hand the result in.
+                Some("done") if until_output && status["output_owed"] == true => {}
                 Some("done") => {
                     seen.stop = status["stop_reason"].as_str().map(str::to_string);
-                    return Ok(seen.result(id, Some(run), "idle", false));
+                    return Ok(seen.result(id, Some(run), &status, "idle", false));
                 }
                 Some("failed") => {
-                    let mut result = seen.result(id, Some(run), "failed", false);
+                    let mut result = seen.result(id, Some(run), &status, "failed", false);
                     result["message"] = status["message"].clone();
                     return Ok(result);
                 }
                 Some("running") => running = true,
                 // It stopped waiting for a turn: someone sends it on, or it stays.
                 Some("queued") if status["held"] == true => {
-                    let mut result = seen.result(id, Some(run), "queued", false);
+                    let mut result = seen.result(id, Some(run), &status, "queued", false);
                     result["held"] = json!(true);
                     return Ok(result);
                 }
@@ -1105,13 +1203,18 @@ fn thread_wait(call: &Call, arguments: &Args) -> Result<Value, Fail> {
         }
         let transcript = ask(call, "session_records", asked)?;
         seen.take(&transcript["records"]);
-        if !running && transcript["working"] != true {
-            let status = if seen.stop.as_deref() == Some("aborted") { "failed" } else { "idle" };
-            return Ok(seen.result(id, run, status, false));
+        let idle = !running && transcript["working"] != true;
+        if idle && !(until_output && status["output_owed"] == true) {
+            let state = if seen.stop.as_deref() == Some("aborted") { "failed" } else { "idle" };
+            return Ok(seen.result(id, run, &status, state, false));
         }
         if call.shared.now().saturating_sub(started) >= timeout || call.shared.stopped() {
-            let status = if seen.questions.is_empty() && seen.approvals.is_empty() { "working" } else { "needs_input" };
-            return Ok(seen.result(id, run, status, true));
+            let state = match seen.questions.is_empty() && seen.approvals.is_empty() {
+                false => "needs_input",
+                true if idle => "idle",
+                true => "working",
+            };
+            return Ok(seen.result(id, run, &status, state, true));
         }
         std::thread::sleep(call.shared.wait_step);
     }
@@ -1404,7 +1507,7 @@ fn project_read_schema() -> Value {
     project_only_schema()
 }
 
-fn projects(call: &Call) -> Result<Vec<Value>, Fail> {
+pub(super) fn projects(call: &Call) -> Result<Vec<Value>, Fail> {
     let listed = ask(call, "projects", json!({}))?;
     Ok(listed
         .as_array()
@@ -1415,7 +1518,7 @@ fn projects(call: &Call) -> Result<Vec<Value>, Fail> {
         .collect())
 }
 
-fn no_project() -> Fail {
+pub(super) fn no_project() -> Fail {
     bad("No project of this computer has that `projectId`. agent_project_list names them.")
 }
 
@@ -1546,6 +1649,7 @@ fn thread_launch_schema() -> Value {
             },
             "title": {"type": "string", "maxLength": MAX_TITLE_CHARS, "description": "The thread's title."},
             "message": {"type": "string", "maxLength": MAX_MESSAGE_CHARS, "description": "The first message for the agent. Without it the thread waits."},
+            "outputSchema": {"type": "object", "description": "As in `agent_thread_send`. Needs `message`."},
             "agent": {"type": "string", "description": "An agent of agent_environment_read. Without it, the one this computer starts by default."},
             "model": {"type": "string", "description": "The model to use, by the value its agent gives it."},
             "options": options_property("Other options of the agent, such as its effort."),
@@ -1553,6 +1657,20 @@ fn thread_launch_schema() -> Value {
         }),
         &["title"],
     )
+}
+
+/// The JSON Schema of the result the turn of `message` returns. What the gate would refuse once the thread is there is
+/// refused here, before it is.
+fn output_schema<'a>(arguments: &'a Args, message: Option<&str>) -> Result<Option<&'a Value>, Fail> {
+    let Some(schema) = given(arguments, "outputSchema") else { return Ok(None) };
+    let message = message.ok_or_else(|| bad("`outputSchema` needs a `message` that asks for the result."))?;
+    if is_command(message) {
+        return Err(bad("A command cannot be asked for a result. Ask for it in a message."));
+    }
+    match ade_core::json_schema::problem(schema) {
+        Some(problem) => Err(bad(problem)),
+        None => Ok(Some(schema)),
+    }
 }
 
 /// `workspaceStrategy` as the gate's `start_session` takes it.
@@ -1574,6 +1692,7 @@ fn thread_launch(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     let title = bounded(arguments, "title", MAX_TITLE_CHARS)?.ok_or_else(|| bad("`title` is required."))?.trim();
     let (project, scratch) = (opt_text(arguments, "projectId")?, opt_bool(arguments, "scratch")? == Some(true));
     let message = bounded(arguments, "message", MAX_MESSAGE_CHARS)?;
+    let schema = output_schema(arguments, message)?;
     let (agent, setup, workspace) = (opt_text(arguments, "agent")?, Setup::of(arguments)?, workspace_of(arguments)?);
     let key = request_key(call, arguments, &["launch"])?;
     match (project, scratch) {
@@ -1615,7 +1734,11 @@ fn thread_launch(call: &Call, arguments: &Args) -> Result<Value, Fail> {
         set_up(call, id, &setup).map_err(there)?;
     }
     if let Some(message) = message {
-        ask(call, "send_prompt", json!({"id": id, "text": message, "key": key})).map_err(there)?;
+        let mut prompt = json!({"id": id, "text": message, "key": key});
+        if let Some(schema) = schema {
+            prompt["outputSchema"] = schema.clone();
+        }
+        ask(call, "send_prompt", prompt).map_err(there)?;
         return Ok(answer(true, Some(&key)));
     }
     Ok(answer(false, None))
@@ -1627,26 +1750,36 @@ fn thread_send_schema() -> Value {
             "threadId": thread_property(),
             "message": {"type": "string", "maxLength": MAX_MESSAGE_CHARS, "description": "What to tell the agent."},
             "mode": {"type": "string", "enum": ["auto", "queue", "steer"], "description": "auto: start a turn, or join the one running. queue: after the turn that runs. steer: into the turn that runs."},
+            "outputSchema": {"type": "object", "description": "JSON Schema for a result the turn must return as data, read back as `output` from `agent_thread_wait`. Never steers."},
             "clientRequestId": request_property(),
         }),
         &["threadId", "message"],
     )
 }
 
+fn sent(id: &str, delivery: &str, status: &str, run: Option<&str>) -> Result<Value, Fail> {
+    Ok(json!({"threadId": id, "runId": run, "delivery": delivery, "status": status}))
+}
+
+/// Sends `text` once no turn runs. The queue is the computer's own: the message goes when the turn ends, whether or not
+/// anyone watches.
+fn enqueue(call: &Call, id: &str, text: &str, schema: Option<&Value>, key: &str) -> Result<Value, Fail> {
+    let mut entry = json!({"id": id, "message": key, "text": text});
+    if let Some(schema) = schema {
+        entry["outputSchema"] = schema.clone();
+    }
+    let queued = ask(call, "queue_add", entry)?;
+    if queued["state"] == "queued" { sent(id, "queued", "queued", Some(key)) } else { sent(id, "started", "running", Some(key)) }
+}
+
 /// Sends `text` to a session: a new turn, into the running one, or after it.
 fn deliver(call: &Call, id: &str, text: &str, attachments: Option<&[&str]>, mode: &str, key: String) -> Result<Value, Fail> {
     let steer = || rpc::gate(call.access, call.client, "session_action", json!({"id": id, "action": "steer", "text": text, "key": key}));
-    let sent = |delivery: &str, status: &str, run: Option<&str>| Ok(json!({"threadId": id, "runId": run, "delivery": delivery, "status": status}));
-    // The queue is the computer's own: the message goes when the turn ends, whether or not anyone watches.
-    let queue = || {
-        let queued = ask(call, "queue_add", json!({"id": id, "message": key, "text": text}))?;
-        if queued["state"] == "queued" { sent("queued", "queued", Some(&key)) } else { sent("started", "running", Some(&key)) }
-    };
     match mode {
-        "queue" => return queue(),
+        "queue" => return enqueue(call, id, text, None, &key),
         "steer" => {
             steer().map_err(rpc::Refused::for_tool)?;
-            return sent("steered", "running", None);
+            return sent(id, "steered", "running", None);
         }
         _ => {}
     }
@@ -1655,12 +1788,12 @@ fn deliver(call: &Call, id: &str, text: &str, attachments: Option<&[&str]>, mode
         prompt["attachments"] = json!(attachments);
     }
     match rpc::gate(call.access, call.client, "send_prompt", prompt) {
-        Ok(_) => sent("started", "running", Some(&key)),
+        Ok(_) => sent(id, "started", "running", Some(&key)),
         // A turn runs: the message joins it, as it does when typed into the app. An agent that takes none while it
         // works gets it after the turn.
         Err(refused) if refused.status == 409 && refused.code == "busy" && attachments.is_none() => match steer() {
-            Ok(_) => sent("steered", "running", None),
-            Err(refused) if refused.status == 409 => queue(),
+            Ok(_) => sent(id, "steered", "running", None),
+            Err(refused) if refused.status == 409 => enqueue(call, id, text, None, &key),
             Err(refused) => Err(refused.for_tool()),
         },
         Err(refused) => Err(refused.for_tool()),
@@ -1784,6 +1917,12 @@ fn thread_send(call: &Call, arguments: &Args) -> Result<Value, Fail> {
         Some(_) => return Err(bad("`mode` is auto, queue or steer.")),
     };
     let key = request_key(call, arguments, &["send", id])?;
+    if let Some(schema) = output_schema(arguments, Some(message))? {
+        if mode == "steer" {
+            return Err(bad("A message that asks for a result can't steer the current turn."));
+        }
+        return enqueue(call, id, message, Some(schema), &key);
+    }
     deliver(call, id, message, None, mode, key)
 }
 
@@ -1814,15 +1953,41 @@ fn thread_update(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     Ok(json!({"threadId": id, "title": title}))
 }
 
-const FILINGS: [&str; 10] = ["pin", "unpin", "settle", "unsettle", "snooze", "unsnooze", "archive", "unarchive", "mark_unread", "mark_read"];
+const FILINGS: [&str; 12] = ["pin", "unpin", "settle", "unsettle", "snooze", "unsnooze", "archive", "unarchive", "mark_unread", "mark_read", "group", "ungroup"];
 
 fn thread_organize_schema() -> Value {
-    object(json!({"threadId": thread_property(), "action": {"type": "string", "enum": FILINGS, "description": "Where to file the thread, or whether it shows as unread."}}), &["threadId", "action"])
+    object(
+        json!({
+            "threadId": thread_property(),
+            "action": {"type": "string", "enum": FILINGS, "description": "Where to file the thread, or whether it shows as unread."},
+            "group": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "id": {"type": "string", "maxLength": 64, "description": "A group of agent_thread_list."},
+                    "name": {"type": "string", "maxLength": 80, "description": "Without an id: the group of this name, made when there is none. With one: its new name."},
+                    "icon": {"type": "string", "description": "An emoji, one or two letters, or iconly:<name>, such as iconly:rocket, iconly:bot or iconly:flask-conical."},
+                    "color": {"type": "string", "description": "A name such as blue, teal or amber, or #rrggbb."},
+                },
+                "description": "With group: the group to put the thread in.",
+            },
+        }),
+        &["threadId", "action"],
+    )
 }
 
 fn thread_organize(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     let id = session(arguments, "threadId")?;
     let action = text(arguments, "action")?;
+    let group = given(arguments, "group");
+    if group.is_some() != (action == "group") {
+        return Err(bad("`group` names the group by its `id` or `name`, and goes with the action group alone."));
+    }
+    if matches!(action, "group" | "ungroup") {
+        needs(call, "group_session")?;
+        let placed = ask(call, "group_session", json!({"id": id, "group": group}))?;
+        return Ok(json!({"threadId": id, "action": action, "status": "done", "group": placed["group"]}));
+    }
     let filed = |section: Value, archived: bool| ask(call, "file_sessions", json!({"ids": [id], "section": section, "archived": archived}));
     match action {
         "pin" => filed(json!("pinned"), false)?,

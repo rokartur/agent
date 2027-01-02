@@ -3,6 +3,8 @@
 //! page's link and opens it only when the user asks; a code the page shows goes to the CLI's input. Codes and keys
 //! never reach a log, an error message or the page's state.
 
+mod copilot;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -20,6 +22,8 @@ use super::types::{AuthFlow, AuthInput, AuthInteraction, AuthMethod, AuthPhase, 
 pub const CLAUDE: &str = "claudeAgent";
 pub const CODEX: &str = "codex";
 pub const ANTIGRAVITY: &str = "antigravity";
+pub const COPILOT: &str = "copilot";
+const COPILOT_METHODS: [(&str, &str); 2] = [("github", "GitHub.com"), ("enterprise", "GitHub Enterprise Cloud (ghe.com)")];
 const ANTIGRAVITY_METHODS: [(&str, &str); 1] = [("google", "Google account")];
 /// The page Google sends an Antigravity sign-in to, which shows the code.
 const ANTIGRAVITY_REDIRECT: &str = "https://antigravity.google/oauth-callback";
@@ -55,6 +59,7 @@ pub fn methods(provider: &str) -> Vec<AuthMethod> {
         CLAUDE => &CLAUDE_METHODS,
         CODEX => &CODEX_METHODS,
         ANTIGRAVITY => &ANTIGRAVITY_METHODS,
+        COPILOT => &COPILOT_METHODS,
         _ => &[],
     };
     methods.iter().map(|(id, name)| AuthMethod { id: id.to_string(), name: name.to_string() }).collect()
@@ -64,6 +69,7 @@ fn agent_name(provider: &str) -> &'static str {
     match provider {
         CLAUDE => "Claude Code",
         ANTIGRAVITY => "Antigravity",
+        COPILOT => "GitHub Copilot",
         _ => "Codex",
     }
 }
@@ -87,6 +93,8 @@ struct Flow {
 enum Given {
     Code(String),
     ApiKey(String),
+    Host(String),
+    PlainFile(bool),
 }
 
 fn ended(phase: AuthPhase) -> bool {
@@ -180,6 +188,7 @@ impl Flows {
             let result = match provider.as_str() {
                 CLAUDE => claude(&flow, &launch, &method, &receiver),
                 ANTIGRAVITY => antigravity(&flow, &launch, &receiver, sending, check),
+                COPILOT => copilot::sign_in(&flow, &launch, &method, &receiver),
                 _ => codex(&flow, &launch, &method, &receiver),
             };
             flow.end(result);
@@ -233,6 +242,11 @@ impl Flows {
                 }
                 Given::Code(code.to_string())
             }
+            (Some(AuthInteraction::Credentials { .. }), AuthInput::Credentials { values }) if view.provider == COPILOT => {
+                let typed = values.iter().find(|value| value.name == copilot::HOST_FIELD).map_or("", |value| &value.value);
+                Given::Host(ade_core::agents::copilot::account::enterprise_host(typed).ok_or(copilot::BAD_HOST)?)
+            }
+            (Some(AuthInteraction::PlainFile), AuthInput::PlainFile { allow }) => Given::PlainFile(allow),
             (Some(AuthInteraction::Credentials { .. }), AuthInput::Credentials { values }) => {
                 let key = values.iter().find(|value| value.name == "apiKey").map(|value| value.value.trim().to_string()).unwrap_or_default();
                 if key.is_empty() {
@@ -362,7 +376,7 @@ fn antigravity_child(flow: &Flow, child: &mut Child, given: &Receiver<Given>, mu
                 return Err("Antigravity returned an invalid Google sign-in link.".into());
             }
             let host = host_of(&url).unwrap_or_default();
-            flow.waiting(AuthInteraction::Browser { url, host, accepts_code: true, opened: false });
+            flow.waiting(AuthInteraction::Browser { url, host, accepts_code: true, user_code: String::new(), opened: false });
             shown = true;
         }
         if let Ok(Given::Code(code)) = given.try_recv()
@@ -464,7 +478,7 @@ fn claude_child(flow: &Flow, launch: &Launch, child: &mut Child, capturing: bool
     // A link back to this machine finishes by itself; claude.ai's code page shows a code to paste here.
     let accepts_code = !from_opened || !loopback_redirect(&url);
     let host = host_of(&url).unwrap_or_default();
-    flow.waiting(AuthInteraction::Browser { url, host, accepts_code, opened: false });
+    flow.waiting(AuthInteraction::Browser { url, host, accepts_code, user_code: String::new(), opened: false });
     let status = loop {
         if flow.cancelled() {
             return Ok(());
@@ -741,7 +755,7 @@ fn codex_chatgpt(flow: &Flow, rpc: &Rpc) -> Result<(), String> {
         return Err("Codex returned an invalid sign-in link. Start again.".into());
     }
     let host = host_of(&url).unwrap_or_default();
-    flow.waiting(AuthInteraction::Browser { url, host, accepts_code: false, opened: false });
+    flow.waiting(AuthInteraction::Browser { url, host, accepts_code: false, user_code: String::new(), opened: false });
     loop {
         if flow.cancelled() {
             let _ = rpc.request("account/login/cancel", json!({"loginId": login}), CANCEL_TIMEOUT);
@@ -769,7 +783,7 @@ fn codex_api_key(flow: &Flow, rpc: &Rpc, given: &Receiver<Given>) -> Result<(), 
         }
         match given.recv_timeout(TICK) {
             Ok(Given::ApiKey(key)) => break key,
-            Ok(Given::Code(_)) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(_) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
         if rpc.closed.load(Ordering::SeqCst) {

@@ -271,7 +271,7 @@ mod tests {
         meta.stash.push("private stash".into());
         store.save_session(meta).unwrap();
         assert_eq!(store.session(&id).unwrap().draft, "private draft");
-        assert_eq!(store.sessions()[0].title, "Private session");
+        assert_eq!(store.sessions()[0].title, "Private thread");
         assert!(store.open_session(&id).is_err());
         let index = std::fs::read(home.path().join("index.log")).unwrap();
         assert!(!String::from_utf8_lossy(&index).contains("private"));

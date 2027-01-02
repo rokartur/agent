@@ -9,11 +9,17 @@ mod secret_request;
 pub use approvals::ChildApproval;
 mod branch_naming;
 pub mod children;
+pub mod codex_tools;
+mod command_list;
 mod command_wake;
+#[cfg(all(test, unix))]
+mod copilot_tests;
 pub(crate) use command_wake::wake_up;
 pub mod hibernate;
 mod memory;
+pub mod move_thread;
 pub mod peers;
+pub(crate) use peers::{sender_of, told_by};
 pub mod plugin_status;
 mod portable;
 pub mod previous;
@@ -24,6 +30,8 @@ pub use transfer::HandoffOptions;
 mod state;
 pub(crate) mod tui;
 pub mod visual;
+pub(crate) mod waits;
+pub(crate) mod worktree_move;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -98,6 +106,10 @@ struct Sender {
     author: Option<crate::bots::Author>,
     /// The scheduled run it is of.
     run: String,
+    /// The loosest permission mode that run may have, empty for no limit.
+    limit: String,
+    /// What the agent alone is told about the result the turn hands in.
+    output: Option<String>,
 }
 
 /// A session's agent and its intake: everything the agent and the app say goes through `events`, and one thread
@@ -108,6 +120,9 @@ struct Live {
     /// A device preference for a new conversation only. Never change a resumed conversation.
     starting_mode: Mutex<Option<String>>,
     starting_model: Mutex<Option<String>>,
+    starting_effort: Mutex<Option<String>>,
+    /// What the thread ran with until it left its agent's session behind. The next one would open on the agent's defaults.
+    kept: Mutex<Vec<ConfigOption>>,
     tui_watcher: std::sync::Once,
     last_active: Mutex<std::time::Instant>,
     root: std::path::PathBuf,
@@ -117,6 +132,8 @@ struct Live {
     cancel: Mutex<Option<ActiveTurn>>,
     /// The user stopped the last turn. Its agent may still have a call on the way; the next prompt clears this.
     halted: std::sync::atomic::AtomicBool,
+    /// The next message of the user replaces the turn: its end is no stop.
+    replaced: std::sync::atomic::AtomicBool,
     /// Closed once the agent being started is up or failed: a second caller waits on it rather than starting another.
     starting: Mutex<Option<async_channel::Receiver<()>>>,
     /// The CLI permits a single background job per client. Opening a linked
@@ -125,9 +142,13 @@ struct Live {
     /// Why the agent must not start: its worktree was not made.
     refused: Mutex<Option<String>>,
     state: Mutex<SessionState>,
+    waits: Mutex<ade_core::waits::Waits>,
+    /// The thread moves to a worktree once its turn ends. The number of prompts that wait for it.
+    moving: Mutex<Option<usize>>,
     inbox: Mutex<peers::Inbox>,
     config_ready: std::sync::Condvar,
     plugins: Mutex<Vec<event::PluginStatus>>,
+    commands: Mutex<command_list::CommandList>,
     /// The connection to a session server whose history `join` saw to its end.
     joined: Mutex<std::sync::Weak<Agent>>,
     /// What `stop_if_idle` gave. The next server of this thread takes it: what follows may not match these records.
@@ -141,6 +162,8 @@ impl Live {
             parent: meta.parent.clone(),
             starting_mode: Mutex::default(),
             starting_model: Mutex::default(),
+            starting_effort: Mutex::default(),
+            kept: Mutex::default(),
             tui_watcher: std::sync::Once::new(),
             last_active: Mutex::new(std::time::Instant::now()),
             root: root.to_path_buf(),
@@ -149,13 +172,17 @@ impl Live {
             agent: Mutex::new(None),
             cancel: Mutex::new(None),
             halted: Default::default(),
+            replaced: Default::default(),
             starting: Mutex::new(None),
             file_requests: crate::shell::task::Mutex::new(()),
             refused: Mutex::new(setup_refusal(meta.extra.get("setup_status").and_then(Value::as_str))),
             state: Mutex::new(state),
+            waits: Mutex::default(),
+            moving: Mutex::default(),
             inbox: Mutex::new(inbox),
             config_ready: std::sync::Condvar::new(),
             plugins: Mutex::new(Vec::new()),
+            commands: Mutex::default(),
             joined: Default::default(),
             journal: Mutex::default(),
         }
@@ -180,7 +207,8 @@ impl Ends {
             log.sync()?;
         }
         let ended = records.iter().filter(|record| matches!(record.event, Event::TurnEnd { .. })).count();
-        self.0.fetch_sub(ended, std::sync::atomic::Ordering::SeqCst);
+        // Copilot ends the turns it starts by itself, which nobody counted.
+        let _ = self.0.try_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |sent| Some(sent.saturating_sub(ended)));
         Ok(())
     }
 
@@ -218,6 +246,19 @@ impl Sessions {
         self.shown.lock().unwrap().values().any(|session| session == id)
     }
 
+    /// Runs `act` while no window shows session `id` and no agent or recorder of it runs, or not at all. The caller
+    /// holds the store's lock, under which one would start.
+    pub(crate) fn at_rest<T>(&self, id: &str, act: impl FnOnce() -> T) -> Option<T> {
+        let shown = self.shown.lock().unwrap();
+        let live = self.live.lock().unwrap();
+        (!live.contains_key(id) && !shown.values().any(|session| session == id)).then(act)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn show(&self, id: &str) {
+        self.shown.lock().unwrap().insert(("main".into(), id.into()), id.into());
+    }
+
     pub(crate) fn rewind_acp_files(&self, id: &str, root: &std::path::Path, paths: &[&str], commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         let agent = self.live.lock().unwrap().get(id).and_then(|live| live.agent.lock().unwrap().clone());
         let Some(Agent::Acp(acp)) = agent.as_deref() else {
@@ -243,11 +284,21 @@ impl Sessions {
                 statuses.insert(id.clone(), Status::NeedsYou);
             } else if session.agent.lock().unwrap().as_deref().is_some_and(|agent| agent.tui_working() == Some(true)) {
                 statuses.insert(id.clone(), Status::Working);
+            } else if !running.contains(id)
+                && let Some(hold) = session.hold()
+            {
+                statuses.insert(id.clone(), if hold == ade_core::waits::Hold::User { Status::NeedsYou } else { Status::Working });
             } else if !running.contains(id) && matches!(session.agent.lock().unwrap().as_deref(), Some(Agent::Attach(agent)) if agent.waiting_on_background()) {
                 statuses.insert(id.clone(), Status::Waiting);
             }
         }
         statuses
+    }
+
+    /// What each session that asks something here waits on the user for.
+    pub fn needs(&self) -> HashMap<String, ade_core::activity::Need> {
+        let live = self.live.lock().unwrap();
+        live.iter().filter_map(|(id, live)| Some((id.clone(), live.state.lock().unwrap().turn.need()?))).collect()
     }
 
     /// End only local SDK transports for this instance. Never close another
@@ -411,7 +462,7 @@ impl Sessions {
         let store = app.state::<Mutex<Store>>();
         let find = || {
             let store = store.lock().unwrap();
-            store.session(id).map(|meta| (meta, store.session_log(id))).ok_or("Session no longer available.")
+            store.session(id).map(|meta| (meta, store.session_log(id))).ok_or("Thread no longer available.")
         };
         let (meta, log) = find()?;
         let live = app.state::<Sessions>().live.lock().unwrap().get(id).cloned();
@@ -442,6 +493,17 @@ impl Sessions {
             return Ok(history.clone());
         }
         local_records(store, meta)
+    }
+
+    /// `records`, and for a turn the app's end cut off the end that `live` stores once something is done in the thread.
+    pub fn shown_records(&self, store: &Store, meta: &SessionMeta) -> Result<Vec<Record>, String> {
+        let mut records = self.records(store, meta)?;
+        let held = self.live.lock().unwrap().contains_key(&meta.id) || store.running().contains(&meta.id) || agents::attaches(&launch_of(store, meta).0);
+        let Some(last) = records.last().filter(|_| !held) else { return Ok(records) };
+        let (seq, at) = (last.seq + 1, last.at);
+        let ends = SessionState::new(records.clone(), false, String::new()).cut_off();
+        records.extend((seq..).zip(ends).map(|(seq, event)| Record { seq, at, event }));
+        Ok(records)
     }
 }
 
@@ -608,7 +670,7 @@ pub fn save_attachment(store: State<Mutex<Store>>, sessions: State<Sessions>, di
     }
     let (root, blobs) = {
         let store = store.lock().unwrap();
-        if !room && store.session(id).ok_or("The session is closed. Reopen it and attach the file again.")?.private {
+        if !room && store.session(id).ok_or("The thread is closed. Reopen it and attach the file again.")?.private {
             if chunks {
                 return Err("Private conversations keep files in memory. Choose a file up to 50 MB.".into());
             }
@@ -711,19 +773,19 @@ pub fn restart_provider(app: AppHandle, id: String, terminal: Option<String>, fr
 fn change_agent(app: AppHandle, id: String, replacement: Option<Vec<String>>, fresh: bool) -> Result<(), String> {
     let store = app.state::<Mutex<Store>>().inner();
     let mut store = store.lock().unwrap();
-    let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    let mut meta = store.session(&id).ok_or_else(|| format!("no thread {id}"))?;
     let old = command_of(&meta);
     let restart = replacement.is_none();
     let command = replacement.unwrap_or_else(|| old.clone());
     crate::providers::require_enabled(&store, &command, meta.project())?;
     if restart && (meta.private || meta.archived || agents::attaches(&old) || old.first().is_some_and(|s| s == "terminal") || transfer::stored(&meta).is_some()) {
-        return Err("Portable restart requires an active local ACP or Codex session.".into());
+        return Err("Portable restart requires an active local ACP or Codex thread.".into());
     }
     if store.running().contains(&id) {
         return Err("A turn is running".into());
     }
     if meta.private && old != command {
-        return Err("This private session cannot be copied to another agent. Use /model here or start a separate conversation. The current session is unchanged.".into());
+        return Err("This private thread cannot be copied to another agent. Use /model here or start a separate conversation. The current thread is unchanged.".into());
     }
     if old != command && transfer::stored(&meta).is_some() {
         return Err("Open the destination or finish the transfer before switching agents. A limited thread must first be reviewed on its host.".into());
@@ -735,7 +797,7 @@ fn change_agent(app: AppHandle, id: String, replacement: Option<Vec<String>>, fr
     let history = sessions.records(&store, &meta)?;
     let prompted = history.iter().any(|record| matches!(record.event, Event::User { .. }));
     if agents::attaches(&old) && !meta.agent_session.is_empty() && !history.iter().any(|record| matches!(record.event, Event::Started { .. })) {
-        return Err("The session is still connecting. Wait for its history, then switch agents.".into());
+        return Err("The thread is still connecting. Wait for its history, then switch agents.".into());
     }
     // A handoff is a deliberate, one-time copy of the conversation up to this point. It is
     // independent of further work in the previous CLI session.
@@ -834,7 +896,7 @@ pub(crate) fn unattended_mode(store: &Store, project: &str) -> Result<bool, Stri
 ///
 /// `workspace` is where it works when the caller chose; otherwise `worktree` says whether the project's default is a new
 /// one.
-pub(crate) async fn start_unattended(app: AppHandle, command: Vec<String>, project: String, worktree: bool, workspace: Option<Pick>, max_mode: String) -> Result<String, String> {
+pub(crate) async fn start_unattended(app: AppHandle, command: Vec<String>, project: String, worktree: bool, workspace: Option<Pick>, max_mode: String, starting: Starting) -> Result<String, String> {
     let pick = match workspace {
         // The project's own choice, for what the caller left open: the branch, and the repositories of a folder of several.
         Some(Pick::New { start_from, .. }) => {
@@ -848,9 +910,50 @@ pub(crate) async fn start_unattended(app: AppHandle, command: Vec<String>, proje
         }
         Some(pick) => pick,
         None if worktree => default_worktree(&app, &project).await?,
-        None => return create_session(app.state::<Mutex<Store>>().inner(), command, project, max_mode),
+        None => {
+            let store = app.state::<Mutex<Store>>().inner();
+            let id = create_session(store, command, project, max_mode)?;
+            let mut store = store.lock().unwrap();
+            if let Some(mut meta) = store.session(&id) {
+                start_with(&mut meta, &starting);
+                store.save_session(meta)?;
+            }
+            return Ok(id);
+        }
     };
-    new_workspace(&app, Some(WorkspaceSource::Unattended(command, max_mode)), project, new_id(), pick, None, false).await
+    new_workspace(&app, Some(WorkspaceSource::Unattended { command, max_mode, starting }), project, new_id(), pick, None, false).await
+}
+
+/// The model and the reasoning level a new session starts with, each empty for the agent's default.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Starting {
+    pub model: String,
+    pub effort: String,
+}
+
+const STARTING_MODEL: &str = "starting_model";
+const STARTING_EFFORT: &str = "starting_effort";
+
+fn start_with(meta: &mut SessionMeta, starting: &Starting) {
+    for (key, value) in [(STARTING_MODEL, &starting.model), (STARTING_EFFORT, &starting.effort)] {
+        if !value.is_empty() {
+            meta.extra.insert(key.into(), json!(value));
+        }
+    }
+}
+
+/// The model a new session starts with: its own, else the agent's default from the settings. A session server applies
+/// its own default.
+fn first_model(store: &Store, meta: &SessionMeta, served: bool) -> Option<String> {
+    let own = meta.extra.get(STARTING_MODEL).and_then(Value::as_str).map(str::to_owned);
+    if served {
+        return own;
+    }
+    own.or_else(|| Some(crate::providers::models::for_command(store, &command_of(meta)).default_model).filter(|model| !model.is_empty()))
+}
+
+fn refused_model(model: &str, error: &str) -> String {
+    format!("The thread could not start with {model}: {error} Your message was not sent. Choose a model and send it again, or send it with the model shown.")
 }
 
 async fn default_worktree(app: &AppHandle, project: &str) -> Result<Pick, String> {
@@ -862,7 +965,7 @@ async fn default_worktree(app: &AppHandle, project: &str) -> Result<Pick, String
     Ok(Pick::New { start_from: options.start_from, prefix: None, repositories })
 }
 
-fn pending_worktree(meta: &SessionMeta) -> bool {
+pub(crate) fn pending_worktree(meta: &SessionMeta) -> bool {
     meta.extra.get("worktree_on_prompt").and_then(Value::as_bool) == Some(true) && meta.project.is_empty() && !meta.private && agents::attach::host(&meta.command).is_none()
 }
 
@@ -975,8 +1078,7 @@ enum WorkspaceSource {
     Child(Box<SessionMeta>),
     Parallel(ParallelModel),
     Draft(String),
-    /// The agent and `SessionMeta::max_mode`.
-    Unattended(Vec<String>, String),
+    Unattended { command: Vec<String>, max_mode: String, starting: Starting },
     FirstPrompt(Vec<String>),
 }
 
@@ -984,7 +1086,8 @@ enum WorkspaceSource {
 /// from the start: preparing the worktree opens the session, and one opened for a session server keeps no log here.
 pub(crate) async fn worktree_session(app: &AppHandle, project: String, id: String, command: Vec<String>) -> Result<String, String> {
     let pick = Pick::New { start_from: String::new(), prefix: None, repositories: Vec::new() };
-    new_workspace(app, Some(WorkspaceSource::Unattended(command, String::new())), project, id, pick, None, false).await
+    let source = WorkspaceSource::Unattended { command, max_mode: String::new(), starting: Starting::default() };
+    new_workspace(app, Some(source), project, id, pick, None, false).await
 }
 
 async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project: String, id: String, pick: Pick, consent: Option<String>, review_only: bool) -> Result<String, String> {
@@ -1000,10 +1103,10 @@ async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project
             .session(&id)
             .filter(pending_worktree)
             .filter(|m| !m.archived && m.cwd == project && &m.command == command)
-            .ok_or("The session changed while reading the project. Review it before sending.")?;
+            .ok_or("The thread changed while reading the project. Review it before sending.")?;
         crate::providers::require_enabled(&store, &command_of(&current), current.project())?;
         if store.running().contains(&id) || app.state::<Sessions>().records(&store, &current)?.iter().any(|record| matches!(record.event, Event::User { .. })) {
-            return Err("The session has already been used. Review it before sending.".into());
+            return Err("The thread has already been used. Review it before sending.".into());
         }
         current.project = project.clone();
         current.cwd = prepared.path.clone();
@@ -1012,7 +1115,7 @@ async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project
         current
     } else {
         if store.session(&id).is_some() {
-            return Err("That session already exists. Open the saved session instead of creating it again.".into());
+            return Err("That thread already exists. Open the saved thread instead of creating it again.".into());
         }
         SessionMeta { id: id.clone(), cwd: prepared.path.clone(), project: project.clone(), command: crate::cli_sessions::default_command(), updated: store::now_ms(), ..SessionMeta::default() }
     };
@@ -1020,8 +1123,9 @@ async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project
         children::check_workspace(app, &store, child)?;
         meta = SessionMeta { cwd: prepared.path.clone(), project: project.clone(), ..(**child).clone() };
     }
-    if let Some(WorkspaceSource::Unattended(command, max_mode)) = &source {
+    if let Some(WorkspaceSource::Unattended { command, max_mode, starting }) = &source {
         meta.max_mode.clone_from(max_mode);
+        start_with(&mut meta, starting);
         if !command.is_empty() {
             meta.command = command.clone()
         }
@@ -1096,9 +1200,7 @@ async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project
     let session = id.clone();
     let handle = app.clone();
     std::thread::spawn(move || {
-        let mut lines = std::collections::VecDeque::new();
-        let mut bytes = 0;
-        let mut omitted = false;
+        let mut lines = SetupLog::default();
         let mut status = "interrupted";
         let mut gate = Some(done);
         let sessions = handle.state::<Sessions>();
@@ -1147,25 +1249,14 @@ async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project
                     format!("{} repositories prepared. {failed} setup scripts failed.", layout.repos.len())
                 }
             };
-            // Keep the tail including the exit status, even on an unbounded line of output.
-            let at = line.ceil_char_boundary(line.len().saturating_sub(8192));
-            omitted |= at > 0;
-            let line = ade_core::log::redact(&line[at..]);
-            bytes += line.len();
-            lines.push_back(line);
-            while lines.len() > 500 || bytes > 128 * 1024 {
-                bytes -= lines.pop_front().unwrap().len();
-                omitted = true;
-            }
+            lines.push(&line);
         }
-        if omitted {
-            lines.push_front("Earlier setup output omitted.".to_owned());
-        }
-        let mut message = lines.back().cloned().unwrap_or_else(|| "Worktree setup was interrupted.".into());
+        let lines = lines.into_lines();
+        let mut message = lines.last().cloned().unwrap_or_else(|| "Worktree setup was interrupted.".into());
         let saved = (|| -> Result<(), String> {
             let mut store = handle.state::<Mutex<Store>>().inner().lock().unwrap();
-            let mut meta = store.session(&session).ok_or("The session was closed during setup.")?;
-            meta.worktree_setup = lines.into();
+            let mut meta = store.session(&session).ok_or("The thread was closed during setup.")?;
+            meta.worktree_setup = lines;
             meta.extra.insert("setup_status".into(), json!(status));
             store.save_session(meta)
         })();
@@ -1184,6 +1275,36 @@ async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project
         drop(gate);
     });
     Ok(id)
+}
+
+/// What a worktree's setup said, cut to what a thread keeps.
+#[derive(Default)]
+struct SetupLog {
+    lines: std::collections::VecDeque<String>,
+    bytes: usize,
+    omitted: bool,
+}
+
+impl SetupLog {
+    fn push(&mut self, line: &str) {
+        // Keep the tail including the exit status, even on an unbounded line of output.
+        let at = line.ceil_char_boundary(line.len().saturating_sub(8192));
+        self.omitted |= at > 0;
+        let line = ade_core::log::redact(&line[at..]);
+        self.bytes += line.len();
+        self.lines.push_back(line);
+        while self.lines.len() > 500 || self.bytes > 128 * 1024 {
+            self.bytes -= self.lines.pop_front().unwrap().len();
+            self.omitted = true;
+        }
+    }
+
+    fn into_lines(mut self) -> Vec<String> {
+        if self.omitted {
+            self.lines.push_front("Earlier setup output omitted.".to_owned());
+        }
+        self.lines.into()
+    }
 }
 
 const SETUP_FAILED: &str = "Setup failed. Your draft is unchanged. Review the log and continue when the worktree is ready.";
@@ -1219,7 +1340,7 @@ fn verify_setup_folder(root: &Path, meta: &SessionMeta) -> Result<(), String> {
 #[tauri::command]
 pub fn continue_after_setup(store: State<Mutex<Store>>, sessions: State<Sessions>, id: String) -> Result<(), String> {
     let mut store = store.lock().unwrap();
-    let mut meta = store.session(&id).ok_or("This session is closed.")?;
+    let mut meta = store.session(&id).ok_or("This thread is closed.")?;
     let status = meta.extra.get("setup_status").and_then(Value::as_str);
     if !matches!(status, Some("failed" | "preparing" | "interrupted")) {
         return Err("There is no interrupted setup for this worktree.".into());
@@ -1242,7 +1363,7 @@ pub fn continue_after_setup(store: State<Mutex<Store>>, sessions: State<Sessions
 
 pub(crate) fn require_unarchived(meta: &SessionMeta) -> Result<(), String> {
     if meta.archived {
-        return Err("This session is archived and read-only. Unarchive it to continue.".into());
+        return Err("This thread is archived and read-only. Unarchive it to continue.".into());
     }
     Ok(())
 }
@@ -1272,10 +1393,18 @@ pub async fn claude_steer(app: AppHandle, id: String, text: String) -> Result<bo
     }
     let (meta, launch, live) = prepare(&app, &id)?;
     let bridge = launch.kiro || meta.command.get(1).is_some_and(|s| matches!(Path::new(s).file_name().and_then(|n| n.to_str()), Some("ade-grok.mjs" | "ade-opencode.mjs")));
-    if (!bridge && launch.claude_idle_compaction.is_none()) || meta.coordinator {
+    let copilot = agents::copilot::speaks(&meta.command);
+    if (!bridge && !copilot && launch.claude_idle_compaction.is_none()) || meta.coordinator {
         return Ok(false);
     }
     let adapter = live.agent.lock().unwrap().clone();
+    if let Some(Agent::Copilot(copilot)) = adapter.as_deref() {
+        if live.events.is_closed() || !live.state.lock().unwrap().turn.requests().is_empty() || !copilot.steer(&text).await? {
+            return Ok(false);
+        }
+        let _ = live.events.send(Event::User { text, attachments: Vec::new() }).await;
+        return Ok(true);
+    }
     let Some(Agent::Acp(acp)) = adapter.as_deref() else { return Ok(false) };
     let active = || live.cancel.lock().unwrap().as_ref().filter(|turn| turn.stop.is_empty() && !turn.stop.is_closed()).map(|turn| turn.id.clone());
     let Some(turn) = active() else { return Ok(false) };
@@ -1316,7 +1445,7 @@ pub async fn codex_goal(app: AppHandle, id: String, action: String, objective: S
     }
     let adapter = agent(&live, &meta, &launch).await?;
     let Agent::Codex(codex) = adapter.as_ref() else {
-        return Err("The session is no longer using Codex.".into());
+        return Err("The thread is no longer using Codex.".into());
     };
     let active = live.cancel.lock().unwrap().as_ref().map(|turn| (turn.id.clone(), turn.goal));
     let check = match action.as_str() {
@@ -1350,10 +1479,10 @@ pub async fn codex_upload_feedback(app: AppHandle, id: String, reason: String, c
     }
     let adapter = {
         let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
-        let meta = store.session(&id).ok_or("Session not found.")?;
+        let meta = store.session(&id).ok_or("Thread not found.")?;
         require_unarchived(&meta)?;
         if meta.private || store.running().contains(&id) || !agents::speaks_codex(&command_of(&meta)) {
-            return Err("Finish the turn in a local Codex session before sending feedback.".into());
+            return Err("Finish the turn in a local Codex thread before sending feedback.".into());
         }
         let sessions = app.state::<Sessions>();
         let live = sessions.live.lock().unwrap().get(&id).cloned().ok_or("Open the Codex thread before sending feedback.")?;
@@ -1413,15 +1542,26 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
     send_as(app, id, text, attachments, None).await
 }
 
-/// `send_prompt` for the scheduled run `run`: not sent once the run ended.
-pub(crate) async fn send_run(app: AppHandle, id: String, text: String, run: String) -> Result<String, String> {
-    send(app, id, text, Vec::new(), Sender { run, ..Sender::default() }).await
+/// `send_prompt` for the scheduled run `run`: not sent once the run ended, nor to an agent that runs looser than `limit`.
+pub(crate) async fn send_run(app: AppHandle, id: String, text: String, run: String, limit: String) -> Result<String, String> {
+    send(app, id, text, Vec::new(), Sender { run, limit, ..Sender::default() }).await
 }
 
 /// `send_prompt` for the user, or for the bot `author`: what a bot writes brings along only the sessions that bot may
 /// read, and the prompt of a job is not sent once the job ended.
 pub(crate) async fn send_as(app: AppHandle, id: String, text: String, attachments: Vec<String>, author: Option<crate::bots::Author>) -> Result<String, String> {
     send(app, id, text, attachments, Sender { author, ..Sender::default() }).await
+}
+
+/// `send_prompt` for a message that asks its turn for a result as data, which `output` tells the agent of.
+pub(crate) async fn send_asking(app: AppHandle, id: String, text: String, attachments: Vec<String>, output: Option<String>) -> Result<String, String> {
+    send(app, id, text, attachments, Sender { output, ..Sender::default() }).await
+}
+
+/// Whether the agent of a session is given Agent's own tools (`pull_requests::server`): a session server of another
+/// computer is not.
+pub(crate) fn takes_tools(meta: &SessionMeta) -> bool {
+    pull_requests::eligible(meta) && agents::attach::host(&meta.command).is_none()
 }
 
 async fn send_from(app: AppHandle, id: String, text: String, attachments: Vec<String>, peer: Option<Arc<Live>>) -> Result<String, String> {
@@ -1433,14 +1573,15 @@ pub(crate) async fn retry_limit(app: AppHandle, id: String, ticket: String) -> R
 }
 
 async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec<String>, sender: Sender) -> Result<String, String> {
-    let Sender { peer, ticket, goal, author, run } = sender;
+    let Sender { peer, ticket, goal, author, run, limit, output } = sender;
     if peer.is_none() && ticket.is_none() {
         place_first_prompt(&app, &id, &attachments).await?;
     }
+    worktree_move::settled(&app, &id).await?;
     let (cancel, stopped) = async_channel::bounded(1);
     let (meta, launch, live, cap, mentions, brief, local, instructions) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
-        let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        let meta = store.session(&id).ok_or_else(|| format!("no thread {id}"))?;
         require_unarchived(&meta)?;
         require_cloned(&store.root, meta.project())?;
         crate::providers::require_enabled(&store, &command_of(&meta), meta.project())?;
@@ -1448,7 +1589,7 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
             return Err("A turn is running. Your draft is unchanged.".into());
         }
         let sessions = app.state::<Sessions>();
-        let meta = crate::providers::follow_codex_login(&mut store, &sessions, meta)?;
+        let mut meta = crate::providers::follow_codex_login(&mut store, &sessions, meta)?;
         if let Some(ticket) = &ticket {
             let retry = crate::providers::recovery::claim(&store, &sessions, &meta, ticket)?;
             text = retry.text;
@@ -1461,7 +1602,7 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
         if let Some(expected) = &peer {
             peers::require_target(&meta)?;
             if !Arc::ptr_eq(&live, expected) {
-                return Err("The receiving session has changed.".into());
+                return Err("The receiving thread has changed.".into());
             }
         }
         let instructions = peers::instructions(&store, &meta)?;
@@ -1469,6 +1610,10 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
         let cap = store.settings(Some(meta.project())).handoff_budget();
         if goal.is_some() && (!agents::speaks_codex(&command) || agents::attaches(&command) || meta.coordinator) {
             return Err("The goal target has changed.".into());
+        }
+        if was_stopped(&meta) {
+            meta.extra.insert(STOPPED.into(), json!(false));
+            store.save_session(meta.clone())?;
         }
         {
             let mut active = live.cancel.lock().unwrap();
@@ -1478,6 +1623,7 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
             let work = author.as_ref().and_then(|author| author.job.clone()).unwrap_or_else(|| run.clone());
             *active = Some(ActiveTurn { id: new_id(), stop: cancel, goal: goal.is_some(), work });
             live.halted.store(false, std::sync::atomic::Ordering::SeqCst);
+            live.replaced.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         // A cancel either ended the job or the run before this look, or comes after it and finds the channel above.
         let ended = || (!run.is_empty() && app.state::<crate::automations::Automations>().run_ended(&run)).then(|| "The run ended before its message was sent.".to_string());
@@ -1494,7 +1640,9 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
         if local {
             store.set_running(&id, true);
         }
-        let mentions = if peer.is_some() || meta.private || !(text.contains("ade://session/") || text.contains("@thread:")) {
+        // The thread another agent's message links to is its sender, not one to read.
+        let from_agent = peer.is_some() || peers::is_told(&text);
+        let mentions = if from_agent || meta.private || !(text.contains("ade://session/") || text.contains("@thread:")) {
             Vec::new()
         } else {
             let known = author.as_ref().map(|author| author.known(&store.root));
@@ -1545,6 +1693,9 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
         if let Some((text, _)) = &brief {
             blocks.insert(0, json!({"type": "text", "text": text,"_meta":{"adeContext":true}}));
         }
+        if let Some(text) = output {
+            blocks.insert(0, json!({"type": "text", "text": text, "_meta": {"adeContext": true}}));
+        }
         let (before, window, has_prompt, wake_through) = {
             let state = live.state.lock().unwrap();
             (state.next_seq, state.window_size, state.has_prompt, state.wake_notes.prepend(&mut blocks))
@@ -1582,6 +1733,24 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
         if matches!(&*agent, Agent::Attach(attach) if attach.names_options()) {
             until_shown_for(&live, Duration::from_secs(8), |state| state.options.iter().any(|option| option.category == "model")).await?;
         }
+        let offered = live.state.lock().unwrap().options.iter().find(|option| option.category == "model").cloned();
+        if live.starting_model.lock().unwrap().is_some() && offered.is_none() {
+            return Err("The agent did not offer a model selector.".into());
+        }
+        // Taken before it is asked for: a model the server refuses must not stop every later message too.
+        let first = live.starting_model.lock().unwrap().take();
+        if let Some((model, offered)) = first.zip(offered) {
+            set_on(&app, &meta, &live, &agent, offered, model.clone(), None).await.map_err(|error| refused_model(&model, &error))?;
+        }
+        let effort = live.starting_effort.lock().unwrap().take();
+        if let Some(effort) = effort {
+            reason_at(&app, &meta, &live, &agent, &effort)
+                .await
+                .map_err(|error| format!("The thread could not start with the reasoning level {effort}: {error} Your message was not sent. Choose a level and send it again."))?;
+        }
+        if !limit.is_empty() {
+            keep_limit(&app, &meta, &live, &agent, &limit).await?;
+        }
         let cancelled = stopped.try_recv().is_ok();
         live.state.lock().unwrap().check_mode()?;
         if children::delegated(&meta) {
@@ -1589,18 +1758,26 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
             let mode = live.state.lock().unwrap().options.iter().find(|o| o.category == "mode").map(|o| o.current.clone()).unwrap_or_default();
             children::check_access(&app, &store, &meta, &mode)?;
         }
-        if matches!(&*agent, Agent::Attach(_)) {
+        if let Agent::Attach(attach) = &*agent {
             if cancelled {
                 return Err("Sending was cancelled. Your draft is unchanged.".to_string());
             }
             // The server emits User, TurnStart, errors and TurnEnd for every client. In particular a
             // rejected prompt must never appear in the conversation or retire the user's draft.
-            let (reason, _) = prompt_until_stopped(&agent, blocks, stopped).await?;
+            let (reason, _) = match prompt_until_stopped(&agent, blocks, stopped).await {
+                // The composer gives its draft back to the user, who can look first. Nobody looks before a message of
+                // another thread goes again.
+                Err(error) if peer.is_some() && attach.unconfirmed() => {
+                    let _ = live.events.send(Event::Error { text: format!("The agent may not have received a queued message: {error}") }).await;
+                    return Ok("error".into());
+                }
+                ended => ended?,
+            };
             live.state.lock().unwrap().wake_notes.delivered(wake_through);
             return Ok(reason);
         }
         if live.events.is_closed() {
-            return Err("The active agent changed. Check the session and send the draft again.".into());
+            return Err("The active agent changed. Check the thread and send the draft again.".into());
         }
         let events = &live.events;
         // Peer messages are never answers to a gate, even when they arrive first.
@@ -1610,6 +1787,7 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
         if !cancelled {
             live.state.lock().unwrap().wake_notes.delivered(wake_through);
         }
+        agent.begin_turn();
         let _ = events.send(Event::User { text, attachments: std::mem::take(&mut attachments) }).await;
         let _ = events.send(Event::TurnStart).await;
         let force_stop = stopped.clone();
@@ -1654,11 +1832,22 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
         };
         live.ends.sent();
         let _ = events.send(Event::TurnEnd { stop_reason: stop_reason.clone(), tokens }).await;
+        // A retry may have put another agent in its place.
+        let last = live.agent.lock().unwrap().clone();
+        if let Some(agent) = last {
+            agent.end_turn();
+        }
         Ok(stop_reason)
     }
     .await;
     if local {
-        app.state::<Mutex<Store>>().lock().unwrap().set_running(&id, false);
+        {
+            let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+            // A turn Copilot went on with by itself is running already.
+            if !live.agent.lock().unwrap().as_ref().is_some_and(|agent| agent.works_alone()) {
+                store.set_running(&id, false);
+            }
+        }
         if result.is_err() {
             let _ = app.emit("session-progress", &id);
         }
@@ -1811,7 +2000,7 @@ pub(crate) async fn caught_up(app: AppHandle, id: String) -> Result<bool, String
         until(&|| if let Agent::Attach(attach) = &*agent { attach.follows() } else { Ok(true) })?;
         // The recorder may still hold a part of the history. A record sent now comes after all of it.
         let next = live.state.lock().unwrap().next_seq;
-        live.events.send_blocking(Event::Link { up: true }).map_err(|_| "The session closed.".to_string())?;
+        live.events.send_blocking(Event::Link { up: true }).map_err(|_| "The thread closed.".to_string())?;
         let marked = |history: &Vec<Record>| {
             history.iter().rev().take_while(|record| record.seq >= next && !matches!(record.event, Event::Started { .. })).any(|record| matches!(record.event, Event::Link { up: true }))
         };
@@ -1854,7 +2043,7 @@ pub async fn set_option(app: AppHandle, id: String, option: ConfigOption, value:
 /// when it named none.
 async fn set_on(app: &AppHandle, meta: &SessionMeta, live: &Arc<Live>, agent: &Agent, option: ConfigOption, value: String, confirmed: Option<bool>) -> Result<Vec<ConfigOption>, String> {
     if live.events.is_closed() {
-        return Err("The active agent changed. Check the session and choose again.".into());
+        return Err("The active agent changed. Check the thread and choose again.".into());
     }
     let option = live.state.lock().unwrap().select_shown(&option, &value, confirmed.unwrap_or_default())?;
     if option.category == "mode" {
@@ -1873,9 +2062,44 @@ async fn set_on(app: &AppHandle, meta: &SessionMeta, live: &Arc<Live>, agent: &A
     Ok(options)
 }
 
+/// Brings the running agent within `limit` and its session's own limit, before a prompt nobody is there to pick a mode
+/// for: an agent may start, or start again, in a looser one.
+async fn keep_limit(app: &AppHandle, meta: &SessionMeta, live: &Arc<Live>, agent: &Agent, limit: &str) -> Result<(), String> {
+    let limit = ade_core::policy::tighter(&live.state.lock().unwrap().max_mode, limit);
+    until_shown_for(live, Duration::from_secs(8), |state| state.running_mode().is_some()).await?;
+    let Some((mode, value)) = live.state.lock().unwrap().mode_to_fit(&limit)? else { return Ok(()) };
+    set_on(app, meta, live, agent, mode, value, None).await?;
+    let wanted = limit.clone();
+    until_shown(live, move |state| matches!(state.mode_to_fit(&wanted), Ok(None))).await?;
+    let left = live.state.lock().unwrap().mode_to_fit(&limit)?;
+    left.map_or(Ok(()), |_| Err(format!("The agent did not change to a mode within {limit}, the task's limit. Nothing was sent.")))
+}
+
 /// Whether the agent stayed in another permission mode than the `wanted` one it was asked for.
 fn stayed(options: &[ConfigOption], wanted: &str) -> bool {
     options.iter().any(|option| option.category == "mode" && option.current != wanted)
+}
+
+/// The session's picker of `category`, once it offers `value`: a new model brings its own levels a moment after it was
+/// chosen. None when the agent has no such picker.
+async fn offers(live: &Live, category: &str, value: &str) -> Result<Option<ConfigOption>, String> {
+    let mut shown = None;
+    for _ in 0..20 {
+        shown = live.state.lock().unwrap().options.iter().find(|option| option.category == category).cloned();
+        if shown.as_ref().is_some_and(|option| option.choices.iter().any(|choice| choice.value == value)) {
+            break;
+        }
+        crate::shell::task::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(100))).await.map_err(|error| error.to_string())?;
+    }
+    Ok(shown)
+}
+
+async fn reason_at(app: &AppHandle, meta: &SessionMeta, live: &Arc<Live>, agent: &Agent, effort: &str) -> Result<(), String> {
+    let level = offers(live, "thought_level", effort).await?.ok_or("The agent offers no choice of reasoning.")?;
+    if level.current != effort {
+        set_on(app, meta, live, agent, level, effort.to_owned(), None).await?;
+    }
+    Ok(())
 }
 
 /// Puts the session's picker of `category` on `value`, named as the agent names it. Nothing changes when it is there
@@ -1884,7 +2108,7 @@ fn stayed(options: &[ConfigOption], wanted: &str) -> bool {
 pub(crate) async fn choose(app: AppHandle, id: String, bot: &str, category: &str, value: String) -> Result<(), String> {
     let (meta, launch, live) = prepare(&app, &id)?;
     if meta.bot != bot {
-        return Err("The session was given away meanwhile.".into());
+        return Err("The thread was given away meanwhile.".into());
     }
     let agent = agent(&live, &meta, &launch).await?;
     let word = match category {
@@ -1892,16 +2116,7 @@ pub(crate) async fn choose(app: AppHandle, id: String, bot: &str, category: &str
         "mode" => "permission mode",
         other => other,
     };
-    let mut shown = None;
-    // A new model brings its own levels a moment after it was chosen.
-    for _ in 0..20 {
-        shown = live.state.lock().unwrap().options.iter().find(|option| option.category == category).cloned();
-        if shown.as_ref().is_some_and(|option| option.choices.iter().any(|choice| choice.value == value)) {
-            break;
-        }
-        crate::shell::task::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(100))).await.map_err(|error| error.to_string())?;
-    }
-    let shown = shown.ok_or_else(|| format!("The agent offers no choice of {word}. Clear the bot's {word}."))?;
+    let shown = offers(&live, category, &value).await?.ok_or_else(|| format!("The agent offers no choice of {word}. Clear the bot's {word}."))?;
     if shown.current == value {
         return Ok(());
     }
@@ -2073,6 +2288,8 @@ pub struct SessionTask {
     pub kind: String,
     pub id: String,
     pub summary: String,
+    /// When a shell still running began, in ms. Another task's summary may tell its time instead; an older CLI sends none.
+    pub started: Option<u64>,
 }
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
@@ -2222,12 +2439,12 @@ pub async fn session_handoff_status(app: AppHandle, id: String, wait_for_idle: O
         return Err("Private conversations cannot move between computers.".into());
     }
     if !agents::attaches(&meta.command) {
-        return Err("Only a session hosted by Agent can continue on another machine. Your conversation is unchanged.".into());
+        return Err("Only a thread hosted by Agent can continue on another machine. Your conversation is unchanged.".into());
     }
     let adapter = agent(&live, &meta, &launch).await?;
-    let Agent::Attach(attach) = &*adapter else { return Err("The session is using another adapter.".into()) };
+    let Agent::Attach(attach) = &*adapter else { return Err("The thread is using another adapter.".into()) };
     if live.events.is_closed() {
-        return Err("The session changed. Reconnect and try again.".into());
+        return Err("The thread changed. Reconnect and try again.".into());
     }
     Ok(Some(attach.supports_handoff()))
 }
@@ -2266,13 +2483,13 @@ pub async fn session_shell(app: AppHandle, id: String, text: Option<String>, tic
         (None, Some(ticket)) => json!({"method":"shell_run","ticket":ticket}),
         _ => return Err("Review the command in the composer without including credentials.".into()),
     };
-    const CLOSED: &str = "Reconnect to the local Agent session and review the command again.";
+    const CLOSED: &str = "Reconnect to the local Agent thread and review the command again.";
     let live = app.state::<Sessions>().live.lock().unwrap().get(&id).cloned().ok_or(CLOSED)?;
     let adapter = live.agent.lock().unwrap().clone();
     let Some(Agent::Attach(attach)) = adapter.as_deref() else { return Err(CLOSED.into()) };
     let reply = attach.control(request).await.map_err(|error| ade_core::log::redact(&error))?;
     if live.events.is_closed() {
-        return Err("The session closed. Check the original session before trying again.".into());
+        return Err("The thread closed. Check the original thread before trying again.".into());
     }
     Ok(reply)
 }
@@ -2283,7 +2500,7 @@ pub async fn session_save_memory(app: AppHandle, id: String, ticket: u64, text: 
         return Err("The document may contain credentials. It was not saved.".into());
     }
     // Never start a new process to deliver a save meant for an old connection.
-    let live = app.state::<Sessions>().live.lock().unwrap().get(&id).cloned().ok_or("The session is closed. Your changes are still in the editor.")?;
+    let live = app.state::<Sessions>().live.lock().unwrap().get(&id).cloned().ok_or("The thread is closed. Your changes are still in the editor.")?;
     let adapter = live.agent.lock().unwrap().clone();
     let Some(Agent::Attach(attach)) = adapter.as_deref() else { return Err("The original connection is closed. Your changes are still in the editor.".into()) };
     let reply = attach.control(json!({"method":"save_memory","ticket":ticket,"text":text})).await.map_err(|error| ade_core::log::redact(&error))?;
@@ -2343,22 +2560,22 @@ pub(crate) async fn remote_files(app: &AppHandle, id: &str, cwd: &str, request: 
 pub async fn control(app: &AppHandle, id: &str, request: Value) -> Result<SessionReply, String> {
     let (meta, launch, live) = prepare(app, id)?;
     if !agents::attaches(&meta.command) {
-        return Err("This action requires an Agent session. Your conversation has not changed.".into());
+        return Err("This action requires an Agent thread. Your conversation has not changed.".into());
     }
     let adapter = agent(&live, &meta, &launch).await?;
-    let Agent::Attach(attach) = &*adapter else { return Err("The session is using another adapter.".into()) };
+    let Agent::Attach(attach) = &*adapter else { return Err("The thread is using another adapter.".into()) };
     let moving = request["method"] == "command" && request["text"].as_str().and_then(|text| text.split_whitespace().next()) == Some("/move");
     let fresh = previous::is_confirmation(&request);
     let defer_clear = request["method"] == "command" && request["text"].as_str().is_some_and(|line| line.trim() == "/clear") && !meta.private && attach.supports_previous();
     let value = attach.control(request).await.map_err(|error| ade_core::log::redact(&error))?;
     if live.events.is_closed() {
-        return Err("The session changed while waiting for an answer. Check the original session.".into());
+        return Err("The thread changed while waiting for an answer. Check the original thread.".into());
     }
     transfer::check_receipt(&value, moving)?;
     if fresh {
         app.state::<Sessions>().fresh.lock().unwrap().note(&meta, &value);
     }
-    let mut reply: SessionReply = serde_json::from_value(value).map_err(|_| "Agent returned an unreadable reply. Check the session before trying again.")?;
+    let mut reply: SessionReply = serde_json::from_value(value).map_err(|_| "Agent returned an unreadable reply. Check the thread before trying again.")?;
     reply.defer_clear = defer_clear.then_some(true);
     // A fork made on a remote server lives there. A move alone supplies a different destination.
     if reply.session.is_some() && reply.host.is_none() {
@@ -2370,7 +2587,7 @@ pub async fn control(app: &AppHandle, id: &str, request: Value) -> Result<Sessio
 /// The session, its agent's command line under the settings in effect, and its live state.
 fn prepare(app: &AppHandle, id: &str) -> Result<(SessionMeta, Launch, Arc<Live>), String> {
     let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
-    let meta = store.session(id).ok_or_else(|| format!("no session {id}"))?;
+    let meta = store.session(id).ok_or_else(|| format!("no thread {id}"))?;
     require_unarchived(&meta)?;
     let meta = crate::providers::follow_codex_login(&mut store, &app.state::<Sessions>(), meta)?;
     let live = live(app, &store, id)?;
@@ -2403,11 +2620,15 @@ fn can_offer_codex_visual(store: &Store, meta: &SessionMeta, command: &[String])
 }
 
 fn launch_for_session(app: &AppHandle, store: &Store, meta: &SessionMeta, live: &Live) -> Result<(Vec<String>, Launch), String> {
-    let (command, mut launch) = launch_of(store, meta);
+    let (mut command, mut launch) = launch_of(store, meta);
+    if agents::attaches(&command) {
+        let end = command.iter().position(|arg| arg == "--").unwrap_or(command.len());
+        command.splice(end..end, crate::tool_settings::thread_defaults::serve_options(store, meta));
+    }
     if meta.remote_host().is_none() && !agents::attaches(&command) {
         use crate::tool_settings::provider_skills;
         match agents::known(&command_of(meta)).map(|k| k.name) {
-            Some(name @ ("Codex" | "Claude Code")) => {
+            Some(name @ ("Codex" | "Claude Code" | "GitHub Copilot")) => {
                 launch.disabled_skills = provider_skills::disabled(store, meta.project())?;
                 crate::tool_settings::mcp_switches::apply(store, &mut launch, name == "Codex")?;
                 if !meta.private
@@ -2435,9 +2656,11 @@ fn launch_for_session(app: &AppHandle, store: &Store, meta: &SessionMeta, live: 
     }
     launch.prompt_suggestions =
         suggestions_enabled(store, meta) && command.iter().any(|arg| matches!(std::path::Path::new(arg).file_stem().and_then(|s| s.to_str()), Some("claude-agent-acp" | "claude-code-acp")));
+    launch.attachments = (!meta.private && agents::speaks_codex(&command)).then(|| store.blobs());
     if can_offer_codex_visual(store, meta, &command) {
         launch.codex_visual = agents::codex::visual::Policy::new(&store.root, meta.project(), &meta.account);
     }
+    codex_tools::apply(store, meta, &command, &mut launch);
     if !meta.private
         && !meta.side
         && !meta.archived
@@ -2483,6 +2706,10 @@ fn launch_for_session(app: &AppHandle, store: &Store, meta: &SessionMeta, live: 
         && let Err(error) = crate::providers::antigravity_auth::context::configure(store, meta, &mut launch)
     {
         launch.antigravity_auth = Some(Err(error));
+    }
+    if agents::attach::host(&command).is_none() {
+        let pages = crate::term::agent_environment(app, &store.root, meta, &launch.env);
+        launch.env.extend(pages);
     }
     Ok((command, launch))
 }
@@ -2584,6 +2811,13 @@ pub fn launch_of(store: &Store, meta: &SessionMeta) -> (Vec<String>, Launch) {
         crate::providers::antigravity::offer(store, &mut launch.env);
         crate::providers::antigravity_auth::sync(store);
     }
+    if agents::copilot::speaks(&original)
+        && !meta.handoff
+        && meta.agent_session.is_empty()
+        && let Some(boundary) = meta.extra.get("copilot_fork").filter(|v| v.is_object())
+    {
+        launch.copilot_fork = boundary["session"].as_str().zip(boundary["run"].as_str()).map(|(s, r)| (s.into(), r.into()));
+    }
     if let Some(known) = agents::known(&original) {
         crate::providers::profile::apply(store, known.name, &meta.account, &mut command, &mut launch.env);
         launch.codex_chatgpt = crate::providers::chatgpt::runs(store, meta);
@@ -2600,12 +2834,41 @@ pub fn launch_of(store: &Store, meta: &SessionMeta) -> (Vec<String>, Launch) {
 pub fn cancel_turn(app: AppHandle, id: String, replace: Option<bool>) -> Result<(), String> {
     if replace != Some(true) {
         stop_watches(&app, &id);
+        waits::stop(&app, &id);
     }
-    end_turn(&app.state::<Sessions>(), &id)
+    if let Some(live) = app.state::<Sessions>().live.lock().unwrap().get(&id) {
+        live.replaced.store(replace == Some(true), std::sync::atomic::Ordering::SeqCst);
+    }
+    stop_turn(&app, &id)
+}
+
+/// `end_turn` that a restart honors: a quit may come before the agent ends the turn, and the turn does not resume.
+pub(crate) fn stop_turn(app: &AppHandle, id: &str) -> Result<(), String> {
+    mark_stopped(&mut app.state::<Mutex<Store>>().lock().unwrap(), id);
+    end_turn(&app.state::<Sessions>(), id)
+}
+
+const STOPPED: &str = "turn_stopped";
+
+pub(crate) fn was_stopped(meta: &SessionMeta) -> bool {
+    meta.extra.get(STOPPED) == Some(&Value::Bool(true))
+}
+
+/// Marks the running turns of `id` and its children as stopped, until each session's next prompt.
+fn mark_stopped(store: &mut Store, id: &str) {
+    for mut meta in store.sessions().into_iter().filter(|meta| meta.id == id || (!id.is_empty() && meta.parent == id)) {
+        if !store.running().contains(&meta.id) {
+            continue;
+        }
+        meta.extra.insert(STOPPED.into(), json!(true));
+        if let Err(error) = store.save_session(meta) {
+            eprintln!("ade: a stopped turn was not marked: {}", ade_core::log::redact(&error));
+        }
+    }
 }
 
 /// Cancels session `id`'s turn; its open requests are answered as cancelled first, as ACP asks.
-pub(crate) fn end_turn(sessions: &Sessions, id: &str) -> Result<(), String> {
+fn end_turn(sessions: &Sessions, id: &str) -> Result<(), String> {
     let children = cancel_children(sessions, id);
     let parent = cancel_one(sessions, id);
     parent.and(children)
@@ -2656,6 +2919,12 @@ pub(crate) fn cancel_one(sessions: &Sessions, id: &str) -> Result<(), String> {
 }
 
 fn cancel_local(live: &Live) -> Result<(), String> {
+    let agent = live.agent.lock().unwrap().clone();
+    // No prompt waits for the end of such a turn, so the stop goes to Copilot itself, which takes back what it asked.
+    let alone = agent.as_deref().filter(|agent| agent.works_alone());
+    if let Some(agent) = alone {
+        agent.cancel()?;
+    }
     let open = live.state.lock().unwrap().turn.requests().to_vec();
     for request in open {
         let (request, answer) = match request {
@@ -2663,6 +2932,9 @@ fn cancel_local(live: &Live) -> Result<(), String> {
             Event::Question { request, .. } => (request, json!({"action": "cancel"})),
             _ => continue,
         };
+        if alone.is_some() && !app_approval::own(&request) {
+            continue;
+        }
         answer_with(live, request, answer)?;
     }
     if let Some(cancel) = live.cancel.lock().unwrap().as_ref() {
@@ -2683,6 +2955,7 @@ pub(crate) fn pressure_agents(app: &AppHandle) -> Vec<(u32, String, String)> {
     pressure_roots(&app.state::<Sessions>(), &app.state::<Mutex<Store>>(), |agent| match agent {
         Agent::Acp(a) => Some(a.pid()),
         Agent::Codex(a) => Some(a.pid()),
+        Agent::Copilot(a) => Some(a.pid()),
         _ => None,
     })
 }
@@ -2713,15 +2986,15 @@ fn pressure_roots(sessions: &Sessions, store: &Mutex<Store>, pid: impl Fn(&Agent
 /// An attached CLI server can be shared with other clients and has its own guarded stop protocol.
 #[tauri::command]
 pub fn force_stop_turn(app: AppHandle, sessions: State<Sessions>, id: String, expected: Option<String>) -> Result<String, String> {
-    let live = sessions.live.lock().unwrap().get(&id).cloned().ok_or("The session is not running.")?;
+    let live = sessions.live.lock().unwrap().get(&id).cloned().ok_or("The thread is not running.")?;
     if !live.state.lock().unwrap().turn.open {
         return Err("No active turn to stop.".into());
     }
     let active = live.cancel.lock().unwrap();
     let turn = active.as_ref().filter(|turn| !turn.stop.is_closed()).ok_or("This turn has already ended.")?;
     let agent = live.agent.lock().unwrap().clone().ok_or("The agent has already exited.")?;
-    if !matches!(agent.as_ref(), Agent::Acp(_) | Agent::Codex(_)) {
-        return Err("Only a local ACP or Codex process can be force stopped. This thread runs in a session server, which other windows may share: stop its turn instead.".into());
+    if !matches!(agent.as_ref(), Agent::Acp(_) | Agent::Codex(_) | Agent::Copilot(_)) {
+        return Err("Only a local ACP, Codex or Copilot process can be force stopped. This thread runs in a session server, which other windows may share: stop its turn instead.".into());
     }
     // A turn may finish and the next one start while the confirmation is open.
     let Some(expected) = expected else { return Ok(turn.id.clone()) };
@@ -2732,9 +3005,11 @@ pub fn force_stop_turn(app: AppHandle, sessions: State<Sessions>, id: String, ex
     let _reaper = match agent.as_ref() {
         Agent::Acp(acp) => acp.force_stop(),
         Agent::Codex(codex) => codex.close(),
+        Agent::Copilot(copilot) => copilot.close(),
         _ => unreachable!(),
     };
     drop(active);
+    mark_stopped(&mut app.state::<Mutex<Store>>().lock().unwrap(), &id);
     stop_watches(&app, &id);
     cancel_children(&sessions, &id)?;
     Ok(expected)
@@ -2791,9 +3066,9 @@ pub async fn reject_with_feedback(store: State<'_, Mutex<Store>>, sessions: Stat
 
 /// Cancels session `id`'s turn for the end of some work, unless this app sent the turn for something else: the user may
 /// have started their own there. `mine`: whether a job or a run, or the user by an empty id, is that work.
-pub(crate) fn cancel_work(sessions: State<Sessions>, id: &str, mine: impl Fn(&str) -> bool) -> Result<(), String> {
-    let other = sessions.live.lock().unwrap().get(id).is_some_and(|live| live.cancel.lock().unwrap().as_ref().is_some_and(|turn| !mine(&turn.work)));
-    if other { Ok(()) } else { end_turn(&sessions, id) }
+pub(crate) fn cancel_work(app: &AppHandle, id: &str, mine: impl Fn(&str) -> bool) -> Result<(), String> {
+    let other = app.state::<Sessions>().live.lock().unwrap().get(id).is_some_and(|live| live.cancel.lock().unwrap().as_ref().is_some_and(|turn| !mine(&turn.work)));
+    if other { Ok(()) } else { stop_turn(app, id) }
 }
 
 /// Answers the permission request or question `request` of an `Event::Permission` or `Event::Question`.
@@ -2845,13 +3120,13 @@ fn close_local(app: &AppHandle, owner: &str, id: &str) -> Result<(), String> {
         let _store = app.state::<Mutex<Store>>().inner().lock().unwrap();
         let views = sessions.shown.lock().unwrap();
         if views.iter().any(|((window, _), shown)| shown == id && window != owner) {
-            return Err("This session is still open in another window.".into());
+            return Err("This thread is still open in another window.".into());
         }
         let Some(live) = sessions.live.lock().unwrap().get(id).cloned() else {
             return Ok(());
         };
         let agent = live.agent.lock().unwrap().clone();
-        let Some(agent) = agent.filter(|agent| matches!(agent.as_ref(), Agent::Acp(_) | Agent::Codex(_))) else {
+        let Some(agent) = agent.filter(|agent| matches!(agent.as_ref(), Agent::Acp(_) | Agent::Codex(_) | Agent::Copilot(_))) else {
             // Dropping an attached client must never cancel its shared session.
             sessions.forget(id);
             return Ok(());
@@ -2888,7 +3163,7 @@ pub async fn close_session(window: Window, store: State<'_, Mutex<Store>>, sessi
     let stop = stop_if_alone.unwrap_or(false);
     let Some(view) = detach_view else {
         if stop {
-            return Err("Select the active session before closing it.".into());
+            return Err("Select the active thread before closing it.".into());
         }
         let owner = window.label().to_string();
         let app = window.app_handle().clone();
@@ -2898,28 +3173,28 @@ pub async fn close_session(window: Window, store: State<'_, Mutex<Store>>, sessi
     let owner = (window.label().to_string(), view);
     let mut views = sessions.shown.lock().unwrap();
     if views.get(&owner) != Some(&id) {
-        return Err("The conversation changed. Select the session again to detach.".into());
+        return Err("The conversation changed. Select the thread again to detach.".into());
     }
     if views.iter().any(|(key, shown)| *key != owner && shown == &id) {
         if stop {
-            return Err("This session is open in another view. Use /detach to leave it running.".into());
+            return Err("This thread is open in another view. Use /detach to leave it running.".into());
         }
         views.remove(&owner);
         return Ok(());
     }
     let mut all = sessions.live.lock().unwrap();
-    let live = all.get(&id).ok_or("This session is already disconnected. Reopen it from the sidebar.")?;
+    let live = all.get(&id).ok_or("This thread is already disconnected. Reopen it from the sidebar.")?;
     let adapter = live.agent.lock().unwrap().clone();
     let Some(Agent::Attach(attach)) = adapter.as_deref() else {
-        return Err("Only an attached Agent session can be detached. The current agent was left running.".into());
+        return Err("Only an attached Agent thread can be detached. The current agent was left running.".into());
     };
-    let meta = store.session(&id).ok_or("Session no longer available.")?;
+    let meta = store.session(&id).ok_or("Thread no longer available.")?;
     if meta.agent_session.is_empty() {
-        return Err("Agent is still connecting. Wait for the session to open and try again.".into());
+        return Err("Agent is still connecting. Wait for the thread to open and try again.".into());
     }
     if stop {
         if meta.remote_cwd().is_some() || agents::attach::host(&meta.command).is_some() {
-            return Err("This is a remote session. Use /detach to leave it running.".into());
+            return Err("This is a remote thread. Use /detach to leave it running.".into());
         }
         attach.stop_if_alone(&meta.agent_session)?;
     }
@@ -2952,7 +3227,7 @@ pub fn forge_answer_link(app: AppHandle, store: State<Mutex<Store>>, id: String,
         _ => return Err("Unknown link request.".into()),
     };
     let mut store = store.lock().unwrap();
-    let meta = store.session(&id).ok_or("Unknown session.")?;
+    let meta = store.session(&id).ok_or("Unknown thread.")?;
     require_unarchived(&meta)?;
     let live = live(&app, &store, &id)?;
     let mut state = live.state.lock().unwrap();
@@ -2963,7 +3238,7 @@ pub fn forge_answer_link(app: AppHandle, store: State<Mutex<Store>>, id: String,
     if linked {
         forge::link(&mut store, &id, item, number)?;
     }
-    live.events.try_send(Event::LinkAnswered { kind, number, linked }).map_err(|_| "The session has closed.".to_string())?;
+    live.events.try_send(Event::LinkAnswered { kind, number, linked }).map_err(|_| "The thread has closed.".to_string())?;
     state.link_requests.remove(&key);
     Ok(())
 }
@@ -3015,16 +3290,18 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
     if let Some(live) = all.get(id) {
         return Ok(live.clone());
     }
-    let meta = store.session(id).ok_or_else(|| format!("no session {id}"))?;
+    let meta = store.session(id).ok_or_else(|| format!("no thread {id}"))?;
     let served = agents::attaches(&launch_of(store, &meta).0);
-    let (log, records) = if served {
-        (None, local_records(store, &meta)?)
+    let (log, records, kept) = if served {
+        (None, local_records(store, &meta)?, Vec::new())
     } else {
         let (log, records) = store.open_session(id)?;
-        (Some(log), event::retire(records))
+        let kept = if meta.agent_session.is_empty() && !meta.private { last_picked(&records) } else { Vec::new() };
+        (Some(log), event::retire(records), kept)
     };
     let next = records.last().map_or(0, |record| record.seq + 1);
     let prefix = if served { records.clone() } else { Vec::new() };
+    let commands = command_list::CommandList::of(&records);
     let max_mode = ade_core::policy::tighter(&meta.max_mode, &store.policy.max_mode);
     let inbox = peers::Inbox::new(&meta, &records);
     let starting_mode = if !meta.parent.is_empty() && !meta.extra.contains_key("crew_task") && !meta.max_mode.is_empty() && records.is_empty() && !served {
@@ -3040,25 +3317,33 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
     };
     let starting_model = if children::delegated(&meta) && !served && !records.iter().any(|r| matches!(r.event, Event::User { .. })) {
         meta.extra.get("child_model").and_then(Value::as_str).map(str::to_owned)
-    } else if records.is_empty() && meta.agent_session.is_empty() && !served && !meta.private && meta.parent.is_empty() {
-        Some(crate::providers::models::for_command(store, &command_of(&meta)).default_model).filter(|s| !s.is_empty())
+    } else if records.is_empty() && meta.agent_session.is_empty() && !meta.private && meta.parent.is_empty() {
+        first_model(store, &meta, served)
     } else {
         None
     };
+    let starting_effort = meta.extra.get(STARTING_EFFORT).and_then(Value::as_str).filter(|_| records.is_empty() && meta.agent_session.is_empty()).map(str::to_owned);
     let state = SessionState::new(records, served, max_mode);
     let (events, received) = async_channel::unbounded();
     let ends = Ends::default();
     // A disconnected server may still be working. Only locally persisted adapter turns can be abandoned.
-    if !served && state.turn.open {
-        ends.sent();
-        let _ = events.send_blocking(Event::TurnEnd { stop_reason: "aborted".into(), tokens: None });
-    }
     if !served {
-        for id in &state.agent_calls {
-            let _ = events.send_blocking(Event::Agents { id: id.clone(), name: String::new(), task: String::new(), status: "stopped".into(), phases: Vec::new(), agents: Vec::new() });
+        if state.turn.open {
+            ends.sent();
+        }
+        for event in state.cut_off() {
+            let _ = events.send_blocking(event);
         }
     }
-    let live = Arc::new(Live { starting_mode: Mutex::new(starting_mode), starting_model: Mutex::new(starting_model), ends, ..Live::new(&store.root, &meta, events, state, inbox) });
+    let live = Arc::new(Live {
+        starting_mode: Mutex::new(starting_mode),
+        starting_model: Mutex::new(starting_model),
+        starting_effort: Mutex::new(starting_effort),
+        kept: Mutex::new(kept),
+        commands: Mutex::new(commands),
+        ends,
+        ..Live::new(&store.root, &meta, events, state, inbox)
+    });
     let (app, session, weak) = (app.clone(), id.to_string(), Arc::downgrade(&live));
     std::thread::spawn(move || record_events(&app, &session, log.as_ref(), next, &weak, &prefix, &received));
     all.insert(id.to_string(), live.clone());
@@ -3087,7 +3372,7 @@ async fn start_or_get(live: &Arc<Live>, meta: &SessionMeta, launch: &Launch, war
             let mut starting = live.starting.lock().unwrap();
             // Setup may finish after close_session has already detached this generation.
             if live.events.is_closed() {
-                return Err("The session closed during startup. No message was sent.".into());
+                return Err("The thread closed during startup. No message was sent.".into());
             }
             if let Some(reason) = live.refused.lock().unwrap().clone()
                 && !(warm_after_failure && reason == SETUP_FAILED)
@@ -3112,7 +3397,16 @@ async fn start_or_get(live: &Arc<Live>, meta: &SessionMeta, launch: &Launch, war
     }
     let mut started = async {
         // An earlier start may have advertised pickers already. Only this adapter's count.
-        let before = live.state.lock().unwrap().config_version;
+        let before = {
+            let mut state = live.state.lock().unwrap();
+            state.reported = false;
+            let mut kept = live.kept.lock().unwrap();
+            // Copilot resumes a conversation in the mode that asks.
+            if kept.is_empty() && agents::copilot::speaks(&meta.command) && !meta.agent_session.is_empty() {
+                *kept = picked(&state.options).into_iter().filter(|option| option.category == "mode").collect();
+            }
+            state.config_version
+        };
         let adapter = start_agent(live, meta, launch).await?;
         if let Agent::Codex(codex) = &adapter {
             codex.restore_app_context(live.state.lock().unwrap().app_notes.clone());
@@ -3123,19 +3417,21 @@ async fn start_or_get(live: &Arc<Live>, meta: &SessionMeta, launch: &Launch, war
             // never turn Autopilot on without the in-session confirmation.
             let mode = if launch.kiro && matches!(mode.as_str(), "auto" | "acceptEdits" | "accept-edits" | "default") { "ask".to_string() } else { mode };
             let mode = if launch.fx.is_some() && matches!(mode.as_str(), "acceptEdits" | "accept-edits" | "default") { "ask".to_string() } else { mode };
-            apply_picker(live, &adapter, before, "mode", mode).await?;
+            apply_picker(live, &adapter, before, "mode", mode, false).await?;
             live.starting_mode.lock().unwrap().take();
         }
-        let initial_model = live.starting_model.lock().unwrap().clone();
+        // A session server lists its models later: the first prompt picks there.
+        let initial_model = live.starting_model.lock().unwrap().clone().filter(|_| !matches!(adapter, Agent::Attach(_)));
         if let Some(model) = initial_model {
-            apply_picker(live, &adapter, before, "model", model).await?;
+            apply_picker(live, &adapter, before, "model", model, false).await?;
             live.starting_model.lock().unwrap().take();
         }
+        keep_picked(live, &adapter, before).await?;
         Ok(Arc::new(adapter))
     }
     .await;
     if live.events.is_closed() {
-        started = Err("The session closed during startup. No message was sent.".into());
+        started = Err("The thread closed during startup. No message was sent.".into());
     }
     *live.agent.lock().unwrap() = started.as_ref().ok().cloned();
     *live.starting.lock().unwrap() = None;
@@ -3144,18 +3440,73 @@ async fn start_or_get(live: &Arc<Live>, meta: &SessionMeta, launch: &Launch, war
 }
 
 pub(crate) async fn switch_fallback_model(app: &AppHandle, id: &str, model: String) -> Result<(), String> {
-    let live = app.state::<Sessions>().live.lock().unwrap().get(id).cloned().ok_or("The session is inactive.")?;
+    let live = app.state::<Sessions>().live.lock().unwrap().get(id).cloned().ok_or("The thread is inactive.")?;
     if live.cancel.lock().unwrap().is_some() {
         return Err("A turn is running.".into());
     }
     let agent = live.agent.lock().unwrap().clone().ok_or("The agent stopped. Choose a model before retrying.")?;
-    apply_picker(&live, &agent, 0, "model", model).await
+    apply_picker(&live, &agent, 0, "model", model, false).await
+}
+
+const PICKERS: [&str; 3] = ["mode", "model", "thought_level"];
+
+fn picked(options: &[ConfigOption]) -> Vec<ConfigOption> {
+    options.iter().filter(|option| PICKERS.contains(&option.category.as_str()) && !option.current.is_empty()).cloned().collect()
+}
+
+/// The pickers the last agent session of this log ran with, those set after a point the thread was rewound to included:
+/// an older mode may be looser. A fork's log is a copy, which names no session of its own.
+fn last_picked(records: &[Record]) -> Vec<ConfigOption> {
+    let (mut options, mut started, mut prompted) = (Vec::new(), false, false);
+    for record in records {
+        match &record.event {
+            Event::Started { .. } => started = true,
+            Event::User { .. } => prompted = true,
+            Event::Replay | Event::Handoff { .. } => options.clear(),
+            Event::Config { options: shown } => options.clone_from(shown),
+            Event::Mode { id } => options = event::with_mode(&options, id),
+            _ => {}
+        }
+    }
+    if started && prompted { picked(&options) } else { Vec::new() }
+}
+
+/// Puts a new agent session on what the thread ran with, or on a tighter mode when that one is gone.
+async fn keep_picked(live: &Arc<Live>, agent: &Agent, before: u64) -> Result<(), String> {
+    let kept = live.kept.lock().unwrap().clone();
+    if kept.is_empty() {
+        return Ok(());
+    }
+    until_shown_for(live, Duration::from_secs(10), move |state| state.config_version > before).await?;
+    if live.state.lock().unwrap().config_version <= before {
+        return Err("The agent did not name its settings, so the thread's mode and model could not be kept. No prompt was sent.".into());
+    }
+    for category in PICKERS {
+        let Some(was) = kept.iter().find(|option| option.category == category).map(|option| option.current.as_str()) else { continue };
+        let now = offers(live, category, was).await?.unwrap_or_default();
+        let choices: Vec<&str> = now.choices.iter().map(|choice| choice.value.as_str()).collect();
+        let value = if category == "mode" {
+            let limit = ade_core::policy::tighter(&live.state.lock().unwrap().max_mode, was);
+            if limit == was && choices.contains(&was) { Some(was) } else { crate::linked_hosts::access::loosest(&choices, &limit) }
+                .ok_or_else(|| format!("The thread ran in the mode {was}, and the agent no longer offers it or a tighter one. No prompt was sent."))?
+        } else {
+            // A model the agent refuses must not stop every later message too.
+            live.kept.lock().unwrap().retain(|option| option.category != category);
+            if !choices.contains(&was) || now.via_mode {
+                continue;
+            }
+            was
+        };
+        apply_picker(live, agent, before, category, value.to_owned(), true).await?;
+    }
+    live.kept.lock().unwrap().clear();
+    Ok(())
 }
 
 /// The recorder folds Config on another thread. Never send the first prompt
 /// until the adapter has advertised the picker and accepted the selection.
 /// The adapter's answer is on its way by now, so only a busy machine waits long.
-async fn apply_picker(live: &Arc<Live>, agent: &Agent, before: u64, category: &'static str, mode: String) -> Result<(), String> {
+async fn apply_picker(live: &Arc<Live>, agent: &Agent, before: u64, category: &'static str, mode: String, confirmed: bool) -> Result<(), String> {
     let ready = live.clone();
     let (shown, version) = crate::shell::task::spawn_blocking(move || {
         let state = ready.state.lock().unwrap();
@@ -3168,7 +3519,7 @@ async fn apply_picker(live: &Arc<Live>, agent: &Agent, before: u64, category: &'
     if category == "model" && option.via_mode {
         return Err("The agent did not offer a model selector.".into());
     }
-    let option = live.state.lock().unwrap().select_shown(&option, &mode, false)?;
+    let option = live.state.lock().unwrap().select_shown(&option, &mode, confirmed)?;
     if option.current == mode {
         return Ok(());
     }
@@ -3176,15 +3527,18 @@ async fn apply_picker(live: &Arc<Live>, agent: &Agent, before: u64, category: &'
     if options.is_empty() && option.via_mode {
         options = event::with_mode(&live.state.lock().unwrap().options, &mode);
     }
-    if !options.iter().any(|item| item.category == category && item.current == mode) {
+    let taken = options.iter().find(|item| item.category == category).map(|item| item.current.clone()).unwrap_or_default();
+    // Copilot stays on a tighter mode, and says so, where a company forbids the one asked for.
+    let tighter = category == "mode" && matches!(agent, Agent::Copilot(_)) && event::mode_within(&taken, &mode);
+    if taken != mode && !tighter {
         return Err(format!("The agent did not confirm the starting {category}. No prompt was sent."));
     }
-    live.events.send(Event::Config { options }).await.map_err(|_| "The session closed during setup.")?;
+    live.events.send(Event::Config { options }).await.map_err(|_| "The thread closed during setup.")?;
     let ready = live.clone();
     let applied = crate::shell::task::spawn_blocking(move || {
         let state = ready.state.lock().unwrap();
         let (state, _) = ready.config_ready.wait_timeout_while(state, Duration::from_secs(3), |state| state.config_version <= version).unwrap();
-        state.options.iter().any(|item| item.category == category && item.current == mode)
+        state.options.iter().any(|item| item.category == category && item.current == taken)
     })
     .await
     .map_err(|error| error.to_string())?;
@@ -3193,7 +3547,7 @@ async fn apply_picker(live: &Arc<Live>, agent: &Agent, before: u64, category: &'
 
 async fn start_agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result<Agent, String> {
     if meta.private && !agents::attach::private_command(&meta.command) {
-        return Err("The selected adapter cannot keep this session private. Restore Agent and retry. No prompt was sent.".into());
+        return Err("The selected adapter cannot keep this thread private. Restore Agent and retry. No prompt was sent.".into());
     }
     let events = live.events.clone();
     // Read a repository-specific GitHub login only for a trusted local project.
@@ -3233,7 +3587,7 @@ async fn start_agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result
             return Err(format!("This agent runs in its own terminal, where Agent cannot keep the {limit} permission limit. Choose another agent. No prompt was sent."));
         }
         if meta.private || meta.remote_host().is_some() {
-            return Err("Use a local session for a terminal agent.".into());
+            return Err("Use a local thread for a terminal agent.".into());
         }
         launch.env.retain(|(name, _)| !matches!(name.as_str(), "AGENT_SOCKET" | "AGENT_ACTIVITY_TOKEN" | "AGENT_TERMINAL_ID"));
         launch.env.push(("AGENT_SOCKET".into(), live.root.join("ade.sock").to_string_lossy().into_owned()));
@@ -3242,9 +3596,11 @@ async fn start_agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result
     if meta.extra.get("terminal_replay").and_then(Value::as_str) == Some(&meta.agent_session) && !meta.agent_session.is_empty() && agents::abilities(&meta.command).replays {
         return agents::load(&meta.command, &launch, &meta.cwd, &meta.agent_session, events).await;
     }
-    agents::start(&meta.command, &launch, &meta.cwd, &meta.agent_session, events).await.map_err(|error| {
-        if meta.agent_session.is_empty() { error } else { format!("Cannot resume this agent session ({error}). Your saved conversation is unchanged. Check the provider and try again.") }
-    })
+    agents::start(&meta.command, &launch, &meta.cwd, &meta.agent_session, events).await.map_err(|error| if meta.agent_session.is_empty() { error } else { cannot_resume(&error) })
+}
+
+fn cannot_resume(error: &str) -> String {
+    format!("Cannot resume this agent session ({}). Your saved conversation is unchanged. Check the provider and try again.", error.trim_end_matches('.'))
 }
 
 fn signal_plugins(app: &AppHandle, sessions: &Sessions, id: &str) {
@@ -3267,6 +3623,10 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
         let mut records = Vec::new();
         let mut plugins = None;
         for event in std::iter::once(first).chain(std::iter::from_fn(|| received.try_recv().ok()).take(511)) {
+            if let Event::Background { running } = event {
+                waits::changed(app, id, &live, running);
+                continue;
+            }
             if let Event::Push { text } = event {
                 if sessions.live.lock().unwrap().get(id).is_some_and(|active| Arc::ptr_eq(active, &live)) {
                     let labels: Vec<_> = sessions.shown.lock().unwrap().iter().filter(|(_, session)| session.as_str() == id).map(|((label, _), _)| label.clone()).collect();
@@ -3290,11 +3650,23 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
                 }
                 continue;
             }
+            if let Event::Permission { request, title, .. } = &event
+                && pull_requests::hands_in(title)
+                && app.state::<Mutex<Store>>().lock().unwrap().session(id).is_some_and(|meta| agents::known(&command_of(&meta)).is_some_and(|known| matches!(known.name, "agent" | "agent serve")))
+                && let Some(agent) = live.agent.lock().unwrap().clone()
+                && agent.answer(request, json!({"outcome": {"outcome": "selected", "optionId": "allow_once"}})).is_ok()
+            {
+                continue;
+            }
             let Some(event) = plugin_status::separate(event, &mut plugins) else { continue };
             // Before the event is cut to the log's size: an app's page is often larger.
             let event = if log.is_some() { crate::mcp_apps::keep(&live.root.join("blobs"), event) } else { event };
             let replay = matches!(event, Event::Replay);
-            records.push(Record { seq: next, at: store::now_ms(), event: event::bound(event) });
+            let event = event::bound(event);
+            if !live.commands.lock().unwrap().changes(&event) {
+                continue;
+            }
+            records.push(Record { seq: next, at: store::now_ms(), event });
             next += 1;
             if log.is_none()
                 && let Some(item) = records.last()
@@ -3357,6 +3729,7 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
             .any(|r| matches!(&r.event,Event::TurnEnd{stop_reason,..} if stop_reason=="end_turn"))
             .then(|| match live.agent.lock().unwrap().as_deref() {
                 Some(Agent::Acp(acp)) => acp.take_checkpoint(),
+                Some(Agent::Copilot(copilot)) => copilot.checkpoint(),
                 _ => None,
             })
             .flatten();
@@ -3386,10 +3759,14 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
             signal_plugins(app, &sessions, id);
         }
         if let Some(reason) = ended {
+            let replaced = live.replaced.swap(false, std::sync::atomic::Ordering::SeqCst);
+            if !replaced && matches!(reason.as_str(), "cancelled" | "canceled" | "aborted" | "interrupted" | "error") {
+                waits::stop(app, id);
+            }
             crate::client_access::turn_over(app, id, &reason);
         }
         if let Err(reason) = saved.and(indexed) {
-            let text = format!("Agent could not save this session ({reason}). Copy any unsaved text, check disk access and reopen the session.");
+            let text = format!("Agent could not save this thread ({reason}). Copy any unsaved text, check disk access and reopen the thread.");
             // Fail closed after a lost write. Do not silently build a new log past a gap.
             *live.refused.lock().unwrap() = Some(text.clone());
             records.push(Record { seq: next, at: store::now_ms(), event: Event::Error { text } });
@@ -3443,6 +3820,9 @@ fn update_meta(store: &mut Store, id: &str, records: &[Record], effects: &[Effec
                 if meta.extra.contains_key("pi_fork") {
                     meta.extra.insert("pi_fork".into(), Value::Null);
                 }
+                if meta.extra.contains_key("copilot_fork") {
+                    meta.extra.insert("copilot_fork".into(), Value::Null);
+                }
                 if meta.extra.contains_key("grok_restore") {
                     meta.extra.insert("grok_restore".into(), Value::Null);
                 }
@@ -3481,7 +3861,8 @@ fn update_meta(store: &mut Store, id: &str, records: &[Record], effects: &[Effec
     }
     let pi = meta.command == ["pi", "--mode", "rpc"] && meta.agent_session.starts_with("ade-pi:");
     let kiro = meta.command == agents::KIRO;
-    if (kiro || pi || meta.command == crate::providers::grok::COMMAND)
+    let copilot = agents::copilot::speaks(&meta.command);
+    if (kiro || pi || copilot || meta.command == crate::providers::grok::COMMAND)
         && let Some((session, run)) = checkpoint
         && session == meta.agent_session
         && let Some(record) = records.iter().rfind(|r| matches!(&r.event,Event::TurnEnd { stop_reason,.. } if stop_reason=="end_turn"))
@@ -3492,6 +3873,8 @@ fn update_meta(store: &mut Store, id: &str, records: &[Record], effects: &[Effec
                 "kiro_runs"
             } else if pi {
                 "pi_runs"
+            } else if copilot {
+                "copilot_runs"
             } else {
                 "grok_runs"
             })
@@ -3527,6 +3910,21 @@ fn coalesce(updates: &async_channel::Receiver<Update>, channel: &Channel<Vec<Upd
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_agent_session_takes_the_pickers_of_the_last_one_and_a_fork_or_another_agent_none() {
+        let mode = |current: &str| Event::Config { options: vec![ConfigOption { category: "mode".into(), current: current.into(), ..Default::default() }] };
+        let user = || Event::User { text: "Go".into(), attachments: Vec::new() };
+        let started = || Event::Started { private: false, agent_session: "a".into(), resumed: false, version: String::new() };
+        let kept = |events: Vec<Event>| {
+            let records: Vec<_> = (0..).zip(events).map(|(seq, event)| Record { seq, at: 0, event }).collect();
+            last_picked(&records).iter().map(|option| option.current.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(kept(vec![started(), mode("full-access"), user(), mode("ask"), user(), Event::Rewind { from: 3 }]), ["ask"], "not the looser one it was rewound to");
+        assert!(kept(vec![mode("full-access"), user()]).is_empty(), "a fork's copy");
+        assert!(kept(vec![started(), mode("full-access")]).is_empty(), "a thread nobody wrote in");
+        assert!(kept(vec![started(), mode("full-access"), user(), Event::Handoff { from: "a".into(), to: "b".into(), fresh: false }]).is_empty());
+    }
 
     /// A session whose log is a pipe, so a read of it waits until `meanwhile` is over and the log is written.
     #[cfg(unix)]
@@ -3573,6 +3971,50 @@ mod tests {
     }
 
     #[test]
+    fn a_running_shell_keeps_when_it_began_and_an_older_cli_sends_no_time() {
+        let task = |task: serde_json::Value| serde_json::from_value::<SessionTask>(task).unwrap().started;
+        assert_eq!(task(serde_json::json!({ "kind": "shell", "id": "bt-1", "summary": "dev", "started": 1_796_000_000_000_u64 })), Some(1_796_000_000_000));
+        assert_eq!(task(serde_json::json!({ "kind": "shell", "id": "bt-1", "summary": "dev" })), None);
+    }
+
+    #[test]
+    fn a_session_server_starts_with_the_model_its_task_names_and_otherwise_with_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let mut meta = SessionMeta { command: vec!["agent".into(), "serve".into()], ..Default::default() };
+        start_with(&mut meta, &Starting::default());
+        assert_eq!(first_model(&store, &meta, true), None);
+        start_with(&mut meta, &Starting { model: "gpt-5.5".into(), effort: "high".into() });
+        assert_eq!(first_model(&store, &meta, true).as_deref(), Some("gpt-5.5"));
+        assert_eq!(meta.extra[STARTING_EFFORT], "high");
+    }
+
+    #[test]
+    fn a_reason_that_is_a_sentence_keeps_one_full_stop_in_the_note_about_resuming() {
+        for reason in ["The agent ended before it answered.", "The agent ended before it answered"] {
+            assert!(cannot_resume(reason).starts_with("Cannot resume this agent session (The agent ended before it answered). Your saved"));
+        }
+    }
+
+    #[test]
+    fn a_turn_the_apps_end_cut_off_is_shown_as_ended_until_the_thread_stores_its_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let meta = SessionMeta { id: "s1".into(), ..Default::default() };
+        store.save_session(meta.clone()).unwrap();
+        let agent = Event::Agents { id: "call".into(), name: String::new(), task: String::new(), status: "running".into(), phases: Vec::new(), agents: Vec::new() };
+        let events = [Event::User { text: "Go".into(), attachments: Vec::new() }, Event::TurnStart, agent];
+        let written: Vec<_> = (0..).zip(events).map(|(seq, event)| Record { seq, at: 7, event }).collect();
+        store.open_session("s1").unwrap().0.append(&written).unwrap();
+        let sessions = Sessions::default();
+        let shown = sessions.shown_records(&store, &meta).unwrap();
+        assert!(matches!(&shown[3], Record { seq: 3, at: 7, event: Event::TurnEnd { stop_reason, .. } } if stop_reason == "aborted"));
+        assert!(matches!(&shown[4], Record { seq: 4, event: Event::Agents { id, status, .. }, .. } if id == "call" && status == "stopped"));
+        store.set_running("s1", true);
+        assert_eq!(sessions.shown_records(&store, &meta).unwrap().len(), 3, "a turn that runs stays open");
+    }
+
+    #[test]
     fn a_failed_turn_leaves_its_reason_in_the_sessions_row_until_the_next_turn() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::open(dir.path()).unwrap();
@@ -3590,6 +4032,39 @@ mod tests {
         assert_eq!(row_after(vec![Event::TurnStart, Event::Error { text: "Usage limit reached".into() }, end("error")]), row("Usage limit reached"));
         assert_eq!(row_after(vec![Event::TurnStart, end("error")]), row("Failed"), "an older reason does not stay");
         assert_eq!(row_after(vec![Event::TurnStart, Event::AgentText { text: "Hello".into() }, end("end_turn")]), row("Idle"));
+    }
+
+    #[test]
+    fn a_copilot_thread_keeps_where_each_turn_ended_in_the_session_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let command = agents::copilot::COMMAND.map(str::to_string).to_vec();
+        let mut meta = SessionMeta { id: "s1".into(), command, agent_session: "one".into(), ..Default::default() };
+        meta.extra.insert("copilot_fork".into(), json!({"session": "one", "run": "r"}));
+        store.save_session(meta).unwrap();
+        let record = |seq, event| [Record { seq, at: 0, event }];
+        let end = || Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None };
+        update_meta(&mut store, "s1", &record(1, end()), &[], true, Some(("one".into(), "run-1".into()))).unwrap();
+        update_meta(&mut store, "s1", &record(2, end()), &[], true, Some(("another".into(), "run-2".into()))).unwrap();
+        update_meta(&mut store, "s1", &record(3, Event::Started { private: false, agent_session: "two".into(), resumed: true, version: String::new() }), &[], true, None).unwrap();
+        let meta = store.session("s1").unwrap();
+        assert_eq!(meta.extra["copilot_runs"], json!([{"seq": 1, "session": "one", "run": "run-1"}]));
+        assert_eq!((meta.agent_session.as_str(), &meta.extra["copilot_fork"]), ("two", &Value::Null));
+    }
+
+    #[test]
+    fn a_stop_marks_the_running_turns_of_a_session_and_its_children_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        for (id, parent) in [("s1", ""), ("child", "s1"), ("idle", "s1"), ("other", "")] {
+            store.save_session(store::SessionMeta { id: id.into(), parent: parent.into(), working: id != "idle", ..Default::default() }).unwrap();
+            store.set_running(id, id != "idle");
+        }
+        mark_stopped(&mut store, "s1");
+        drop(store);
+        let store = Store::open(dir.path()).unwrap();
+        let stopped = |id| was_stopped(&store.session(id).unwrap());
+        assert_eq!([stopped("s1"), stopped("child"), stopped("idle"), stopped("other")], [true, true, false, false]);
     }
 
     const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/bindings.ts");
@@ -3624,6 +4099,7 @@ mod tests {
                 .register::<crate::cli_sessions::CliSession>()
                 .register::<crate::themes::Themes>()
                 .register::<crate::os::Opened>()
+                .register::<crate::os::Happened>()
                 .register::<ade_core::layout::Layout>()
                 .register::<crate::window::SessionInfo>()
                 .register::<crate::sidebar::Listing>()
@@ -3641,6 +4117,7 @@ mod tests {
                 .register::<crate::review::commands::ReviewCommitResponse>()
                 .register::<crate::files::FileListing>()
                 .register::<ade_core::files::Found>()
+                .register::<ade_core::files::Matching>()
                 .register::<ade_core::files::Blame>()
                 .register::<crate::files::EditorDraft>()
                 .register::<crate::branches::BranchKind>()
@@ -3689,6 +4166,8 @@ mod tests {
                 .register::<crate::tool_settings::AccountUsage>()
                 .register::<crate::tool_settings::account_login::AccountLoginPage>()
                 .register::<crate::tool_settings::RoutingEdit>()
+                .register::<crate::tool_settings::thread_defaults::ProjectThreadDefaults>()
+                .register::<crate::tool_settings::thread_defaults::ProjectThreadDefault>()
                 .register::<crate::tool_settings::McpSaveInput>()
                 .register::<crate::tool_settings::SkillChange>()
                 .register::<crate::tool_settings::documents::AgentDocuments>()
@@ -3744,6 +4223,8 @@ mod tests {
                 .register::<crate::usage::UsageSummaryInput>()
                 .register::<crate::usage::UsageSummary>()
                 .register::<crate::usage::UsageLimits>()
+                .register::<crate::usage::wrapped::WrappedInput>()
+                .register::<crate::usage::wrapped::WrappedHistory>()
                 .register::<crate::usage::quota::QuotaSource>()
                 .register::<crate::usage::quota::QuotaAccount>()
                 .register::<ade_core::workspace::plan::Options>()
@@ -3778,6 +4259,7 @@ mod tests {
                 .register::<crate::forge::ForgeAction>()
                 .register::<ade_core::forge::Stop>()
                 .register::<crate::projects::ProjectEntry>()
+                .register::<crate::projects::ProjectThreads>()
                 .register::<ade_core::projects::Form>()
                 .register::<ade_core::activity::Entry>()
                 .register::<ade_core::ghostty::GhosttyLook>()

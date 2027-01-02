@@ -47,6 +47,7 @@ pub(super) fn retryable(agent: &Agent) -> bool {
     match agent {
         Agent::Acp(acp) => acp.can_retry_prompt(),
         Agent::Codex(codex) => codex.can_retry_prompt(),
+        Agent::Copilot(copilot) => copilot.can_retry_prompt(),
         _ => false,
     }
 }
@@ -114,5 +115,6 @@ pub(super) async fn retry(
         return Ok(("cancelled".into(), None));
     }
     prepend(&mut blocks, history);
+    next.begin_turn();
     prompt_until_stopped(&next, blocks, stopped).await.map_err(|error| if overflow(&error) { TOO_LARGE.into() } else { error })
 }

@@ -98,7 +98,7 @@ impl Gone {
             Gone::Expired => "This terminal ended after two hours without this device.",
             Gone::Stopped => "Client access was turned off on the computer, and its terminals ended with it.",
             Gone::Policy => "Terminals for paired devices were turned off on the computer, and this one ended with it.",
-            Gone::Session => "This session no longer has a terminal for a paired device, and the one it had ended.",
+            Gone::Session => "This thread no longer has a terminal for a paired device, and the one it had ended.",
         }
     }
 }
@@ -158,10 +158,10 @@ impl Refusal {
             Refusal::Ungranted => "This device was paired without the permission \"Use terminals\". Pair it again from Agent with that permission.".into(),
             Refusal::Unsealed => "Terminals need an encrypted connection. Open this computer through an https:// address, then open the terminal again.".into(),
             // The app's own words for a session that is not there, so a private one reads as a missing one.
-            Refusal::NoSession(id) => format!("no session {id}"),
-            Refusal::Limited(mode) => format!("This session is limited to {mode} mode on the computer. A terminal has no such limit, so a paired device cannot open one here."),
+            Refusal::NoSession(id) => format!("no thread {id}"),
+            Refusal::Limited(mode) => format!("This thread is limited to {mode} mode on the computer. A terminal has no such limit, so a paired device cannot open one here."),
             Refusal::Untrusted => "This project is not trusted on the computer. Trust it in Agent there, then open the terminal again.".into(),
-            Refusal::NoFolder => "The session's folder is missing on the computer. Restore it, then open the terminal again.".into(),
+            Refusal::NoFolder => "The thread's folder is missing on the computer. Restore it, then open the terminal again.".into(),
             Refusal::NoTerminal => "This terminal is not open on the computer any more.".into(),
             Refusal::Over => "The shell of this terminal has ended. Open a new terminal.".into(),
             Refusal::TooMany(Limit::Device) => format!("This device has {MAX_PER_CLIENT} terminals running, the most a device may have. Close one, then open another."),

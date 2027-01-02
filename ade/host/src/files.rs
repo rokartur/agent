@@ -80,11 +80,11 @@ pub async fn session_listing(store: State<'_, Mutex<Store>>, listings: State<'_,
     Ok(listing)
 }
 
-/// The lines of session `id`'s files that hold `query`, case aside, through `git grep`.
+/// The lines of session `id`'s files that hold `query`.
 #[tauri::command]
-pub async fn search_files(store: State<'_, Mutex<Store>>, id: String, query: String) -> Result<Vec<ade_core::files::Found>, String> {
+pub async fn search_files(store: State<'_, Mutex<Store>>, id: String, query: String, matching: ade_core::files::Matching) -> Result<Vec<ade_core::files::Found>, String> {
     let cwd = cwd_of(&store, &id)?;
-    crate::shell::task::spawn_blocking(move || ade_core::files::grep(&cwd, &query)).await.map_err(|error| error.to_string())?
+    crate::shell::task::spawn_blocking(move || ade_core::files::grep(&cwd, &query, matching)).await.map_err(|error| error.to_string())?
 }
 
 /// A session whose prompts or replies hold the searched words, with the first line that does.
@@ -92,6 +92,10 @@ pub async fn search_files(store: State<'_, Mutex<Store>>, id: String, query: Str
 pub struct SessionHit {
     pub id: String,
     pub line: String,
+    /// The user wrote the line, not the agent.
+    pub user: bool,
+    /// When its message began, in milliseconds since the Unix epoch; 0 when unknown.
+    pub at: u64,
 }
 
 /// The sessions whose prompts or replies hold `query`, case aside; a scan of every session log, and of the CLI's
@@ -103,7 +107,7 @@ pub async fn search_sessions(store: State<'_, Mutex<Store>>, query: String) -> R
         (store.search.clone(), ade_core::cli_journal::all(&store.sessions()))
     };
     let hits = crate::shell::task::spawn_blocking(move || search.sessions(&journals, &query)).await.map_err(|error| error.to_string())?;
-    Ok(hits.into_iter().map(|(id, line)| SessionHit { id, line }).collect())
+    Ok(hits.into_iter().map(|(id, said)| SessionHit { id, line: said.line, user: said.user, at: said.at }).collect())
 }
 
 #[tauri::command]
@@ -275,7 +279,7 @@ fn copy_new(from: &Path, to: &Path) -> std::io::Result<bool> {
 pub async fn format_file(store: State<'_, Mutex<Store>>, id: String, path: String) -> Result<bool, String> {
     let (cwd, root, layers) = {
         let store = store.lock().unwrap();
-        let session = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        let session = store.session(&id).ok_or_else(|| format!("no thread {id}"))?;
         (local_folder(&session)?, store.root.clone(), store.layers(&session.project))
     };
     crate::shell::task::spawn_blocking(move || {
@@ -411,10 +415,10 @@ impl Drafts {
 
 fn draft_location(store: &Mutex<Store>, id: &str) -> Result<(PathBuf, DraftLocation), String> {
     if id.is_empty() || id.contains(['/', '\\']) || matches!(id, "." | "..") {
-        return Err("Invalid session id".to_string());
+        return Err("Invalid thread id".to_string());
     }
     let mut store = store.lock().unwrap();
-    let session = store.session(id).ok_or_else(|| format!("no session {id}"))?;
+    let session = store.session(id).ok_or_else(|| format!("no thread {id}"))?;
     let cwd = local_folder(&session)?;
     let drafts = if session.private { DraftLocation::Memory(store.private_editor_drafts(id)?) } else { DraftLocation::Disk(store.root.join("editor-drafts").join(format!("{id}.json"))) };
     Ok((cwd, drafts))
@@ -434,13 +438,13 @@ pub async fn save_editor_draft(store: State<'_, Mutex<Store>>, id: String, path:
 }
 
 fn cwd_of(store: &State<'_, Mutex<Store>>, id: &str) -> Result<PathBuf, String> {
-    local_folder(&store.lock().unwrap().session(id).ok_or_else(|| format!("no session {id}"))?)
+    local_folder(&store.lock().unwrap().session(id).ok_or_else(|| format!("no thread {id}"))?)
 }
 
 /// A session's remote path has no relationship to any local file with the same spelling.
 pub(crate) fn local_folder(session: &store::SessionMeta) -> Result<PathBuf, String> {
     if session.remote_host().is_some() {
-        return Err("remote-workspace: Open this file through the remote session. Local files are unavailable here.".into());
+        return Err("remote-workspace: Open this file through the remote thread. Local files are unavailable here.".into());
     }
     Ok(PathBuf::from(&session.cwd))
 }
@@ -448,7 +452,7 @@ pub(crate) fn local_folder(session: &store::SessionMeta) -> Result<PathBuf, Stri
 /// `path` under `cwd`, refused when it leaves the folder (`..`, an absolute path, a symlink out).
 pub(crate) fn inside(cwd: &Path, path: &str) -> Result<PathBuf, String> {
     if path.is_empty() || !Path::new(path).components().all(|part| matches!(part, std::path::Component::Normal(_))) {
-        return Err(format!("{path} must be a relative file path inside the session's folder."));
+        return Err(format!("{path} must be a relative file path inside the thread's folder."));
     }
     let root = ade_core::workspace::canonicalize(cwd).map_err(|error| format!("Cannot read {}: {error}", cwd.display()))?;
     let file = root.join(path);
@@ -459,7 +463,7 @@ pub(crate) fn inside(cwd: &Path, path: &str) -> Result<PathBuf, String> {
         Err(error) => return Err(format!("Cannot resolve {path}: {error}")),
     };
     if !resolved.starts_with(&root) {
-        return Err(format!("{path} is outside the session's folder."));
+        return Err(format!("{path} is outside the thread's folder."));
     }
     Ok(resolved)
 }

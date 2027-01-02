@@ -145,7 +145,7 @@ pub fn browser_forward(
     } else if let Some(host) = host {
         environments::editor_destination(&environments, &root, &host)
     } else {
-        Err("Open a session on a computer with an SSH route first.".into())
+        Err("Open a thread on a computer with an SSH route first.".into())
     };
     forwards.retain(|entry| !owns(entry) || (route.as_ref().ok() == Some(&entry.target) && entry.task.as_ref().is_some_and(|task| !task.is_finished())));
     if action == "start" {

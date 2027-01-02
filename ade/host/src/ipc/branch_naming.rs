@@ -1,4 +1,4 @@
-//! Automatic branch names are opt-in. Repository files cannot enable a side
+//! Automatic branch names. A model names one only when asked to in the settings: repository files cannot enable a side
 //! turn or supply model instructions. Private and remote threads never participate.
 use super::{Live, Sessions, command_of, launch_of};
 use crate::shell::AppHandle;
@@ -74,7 +74,10 @@ pub(super) fn schedule(app: &AppHandle, store: &Store, sessions: &Sessions, live
         return;
     }
     let Some(text) = history.iter().find_map(|r| match &r.event {
-        Event::User { text, .. } => Some(text.lines().next().unwrap_or_default().chars().take(2048).collect::<String>()),
+        Event::User { text, .. } => {
+            let said = super::sender_of(text).map_or(text.as_str(), |(_, message)| message);
+            Some(said.lines().next().unwrap_or_default().chars().take(2048).collect::<String>())
+        }
         _ => None,
     }) else {
         return;

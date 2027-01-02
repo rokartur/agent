@@ -87,7 +87,7 @@ pub fn create(root: &Path, selection: Selection<'_>, layers: &Layers, control: &
     let repos = selected_repositories(&known, selected, project).map_err(|err| failed(Stage::Validate, err))?;
     let folder = layout_path(root, project, id);
     if folder.symlink_metadata().is_ok() {
-        return Err(failed(Stage::Validate, format!("{} already exists; Agent does not share a worktree between sessions.", folder.display())));
+        return Err(failed(Stage::Validate, format!("{} already exists; Agent does not share a worktree between threads.", folder.display())));
     }
     if let Some(text) = custom::checked(root, project, layers, custom::CREATE).map_err(|why| failed(Stage::Validate, why))? {
         return custom_create(project, &folder, &repos, base, id, &text, control).map_err(|why| failed(Stage::Worktree, why));
@@ -107,7 +107,7 @@ pub fn create(root: &Path, selection: Selection<'_>, layers: &Layers, control: &
         let rel = layout_relative(project, repo).map_err(|error| failed(Stage::Validate, error))?.to_string_lossy().into_owned();
         let start = super::plan::preferred_base(repo, base_ref(repo, base).map_err(|error| failed(Stage::Validate, error))?, layers);
         emit(Event::Step { text: format!("{rel}: starting from {start}") });
-        let creation = Creation { repo: repo.clone(), path: folder.join(&rel), name: id.to_string(), start_from: start };
+        let creation = Creation { repo: repo.clone(), path: folder.join(&rel), name: id.to_string(), start_from: start, branch: None };
         let external = control.for_review();
         let control = if repo.starts_with(project) { control } else { &external };
         match job::run(&creation, root, layers, None, control, log, emit) {

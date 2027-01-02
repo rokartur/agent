@@ -19,7 +19,7 @@ pub enum Skip {
     /// `resume_on_start` is off.
     Disabled,
     Archived,
-    /// Its last turn ended before the window closed.
+    /// Its last turn ended, or was stopped by a person, before the window closed.
     Finished,
     /// It waits on a permission request.
     Approval,
@@ -61,6 +61,8 @@ pub struct Candidate<'a> {
     /// `resume_on_start` for the session's project.
     pub enabled: bool,
     pub archived: bool,
+    /// A person stopped the turn, and the agent had not ended it yet.
+    pub stopped: bool,
     pub served: bool,
     pub agent_session: bool,
     /// The session's log as JSON, each `{seq, at, event: {type, ...}}`.
@@ -78,7 +80,7 @@ pub fn decide(candidate: &Candidate) -> Result<(), Skip> {
         return Err(Skip::Disabled);
     }
     let log = Log::of(candidate.records);
-    if !log.open {
+    if !log.open || candidate.stopped {
         return Err(Skip::Finished);
     }
     if let Some((_, waits)) = log.requests.first() {
@@ -183,7 +185,7 @@ mod tests {
     }
 
     fn judged(records: &[Value]) -> Result<(), Skip> {
-        decide(&Candidate { enabled: true, archived: false, served: false, agent_session: true, records })
+        decide(&Candidate { enabled: true, archived: false, stopped: false, served: false, agent_session: true, records })
     }
 
     /// A turn cut off, then `count` recoveries that were each cut off as well, the last still open.
@@ -199,12 +201,14 @@ mod tests {
     fn only_a_cut_off_turn_resumes_and_never_one_that_waits_on_a_person() {
         let cut = crashed(0);
         assert_eq!(judged(&cut), Ok(()));
-        let with = |enabled, archived, served, agent_session| decide(&Candidate { enabled, archived, served, agent_session, records: &cut });
+        let with = |enabled, archived, served, agent_session| decide(&Candidate { enabled, archived, stopped: false, served, agent_session, records: &cut });
         assert_eq!(with(false, false, false, true), Err(Skip::Disabled));
         assert_eq!(with(true, true, false, true), Err(Skip::Archived));
         assert_eq!(with(true, false, true, true), Err(Skip::Served), "a session server decides about its own turns");
         assert_eq!(with(true, false, false, false), Err(Skip::NoAgentSession));
         assert_eq!(with(false, true, true, false), Err(Skip::Served));
+        let stopped = Candidate { enabled: true, archived: false, stopped: true, served: false, agent_session: true, records: &cut };
+        assert_eq!(decide(&stopped), Err(Skip::Finished), "a person stopped it, the quit only came first");
 
         // A turn that ended, however it ended, and a session that never ran one.
         for reason in ["end_turn", "cancelled", "error", "aborted"] {

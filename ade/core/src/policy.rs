@@ -2,9 +2,13 @@
 //! permission mode of every session.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::Deserialize;
 use serde_json::Value;
+
+mod remote;
+pub use remote::sign;
 
 #[cfg(target_os = "macos")]
 pub const PATH: &str = "/Library/Application Support/Agent/policy.json";
@@ -51,6 +55,9 @@ pub struct Policy {
     /// A managed denial prevents receiving and running webhook tasks, including queued deliveries.
     #[serde(rename = "webhookTasks")]
     pub webhook_tasks: Option<bool>,
+    /// A managed denial turns the gateway off here and in the CLI, whatever the user chose before.
+    #[serde(rename = "mcpGateway")]
+    pub mcp_gateway: Option<bool>,
     /// Settings in the shape of `settings.json`; each key set here wins over every other layer and cannot be changed.
     pub settings: Value,
 }
@@ -103,6 +110,7 @@ struct Limits {
     clients: Option<Vec<String>>,
     webhook_tasks: Option<bool>,
     preview_tunnel: Option<bool>,
+    mcp_gateway: Option<bool>,
     worktree_layout_commands: Option<bool>,
     linked_environments: Option<bool>,
     telemetry: Option<bool>,
@@ -184,6 +192,7 @@ fn managed(doc: Managed) -> Result<Policy, String> {
         },
         webhook_tasks: limits.webhook_tasks,
         preview_tunnel: limits.preview_tunnel,
+        mcp_gateway: limits.mcp_gateway,
         worktree_layout_commands: limits.worktree_layout_commands,
         ..Default::default()
     };
@@ -203,7 +212,11 @@ fn managed(doc: Managed) -> Result<Policy, String> {
     Ok(policy)
 }
 
-pub fn parse(value: Value) -> Result<Policy, String> {
+pub fn parse(mut value: Value) -> Result<Policy, String> {
+    // A pointer restricts nothing itself; `installed` reads the policy it points at.
+    if remote::pointer(&value)?.is_some() {
+        value.as_object_mut().expect("a policy with a key").remove("remote");
+    }
     let policy: Policy =
         if value.get("schemaVersion").is_some() { managed(serde_json::from_value(value).map_err(|e| e.to_string())?)? } else { serde_json::from_value(value).map_err(|e| e.to_string())? };
     if !policy.max_mode.is_empty() && !crate::event::mode_within(&policy.max_mode, "full-access") {
@@ -342,12 +355,36 @@ fn select(file: Option<Value>, native: Option<Value>) -> Result<Option<(String, 
         _ => Ok(None),
     }
 }
+
+type Found = Result<(String, Value), String>;
+
+/// A policy kept on a web server is downloaded once per process: every check needs the same answer.
 pub fn installed() -> Result<Option<(String, Value)>, String> {
-    select(read_document(&file())?, native()?)
+    static APPLIED: Mutex<Option<(Value, Found)>> = Mutex::new(None);
+    let Some((source, doc)) = select(read_document(&file())?, native()?)? else { return Ok(None) };
+    if doc.get("remote").is_none() {
+        return Ok(Some((source, doc)));
+    }
+    let mut applied = APPLIED.lock().unwrap();
+    if let Some((pointer, found)) = applied.as_ref()
+        && *pointer == doc
+    {
+        return found.clone().map(Some);
+    }
+    let found = remote::resolve(source, doc.clone(), Some(&remote::saved()), remote::download);
+    *applied = Some((doc, found.clone()));
+    found.map(Some)
 }
+
+/// The policy a file that is not installed comes to, and where it was read. Uses and saves no copy of a remote one.
+pub fn draft(path: &Path) -> Result<Option<(String, Value)>, String> {
+    let Some(doc) = read_document(path)? else { return Ok(None) };
+    remote::resolve(path.display().to_string(), doc, None, remote::download).map(Some)
+}
+
 pub fn read(path: &Path) -> Result<Policy, String> {
-    let doc = if path == file() { installed()?.map(|(_, doc)| doc) } else { read_document(path)? };
-    doc.map(parse).transpose().map(Option::unwrap_or_default).map_err(|e| format!("{}: {e}", path.display()))
+    let found = if path == file() { installed() } else { draft(path) };
+    found?.map(|(_, doc)| doc).map(parse).transpose().map(Option::unwrap_or_default).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// The tighter of two limits, either empty for none.
@@ -363,6 +400,15 @@ pub fn tighter(first: &str, second: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_policy_can_turn_the_mcp_gateway_off_in_either_shape() {
+        let managed = serde_json::json!({"schemaVersion": 1, "organization": "Org", "limits": {"mcpGateway": false}});
+        assert_eq!(parse(managed).unwrap().mcp_gateway, Some(false));
+        assert_eq!(parse(serde_json::json!({"mcpGateway": false})).unwrap().mcp_gateway, Some(false));
+        assert_eq!(parse(serde_json::json!({"schemaVersion": 1, "organization": "Org"})).unwrap().mcp_gateway, None);
+        assert!(parse(serde_json::json!({"schemaVersion": 1, "organization": "Org", "limits": {"mcpGateway": "off"}})).is_err());
+    }
 
     #[test]
     fn ambiguous_json_and_unreadable_sources_never_become_defaults() {

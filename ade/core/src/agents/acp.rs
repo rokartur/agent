@@ -72,6 +72,8 @@ pub struct Acp {
     kiro: Option<Arc<kiro::Kiro>>,
     checkpoint: Mutex<Option<String>>,
     steering: bool,
+    /// Claude Code's bridge, which says what runs in the background.
+    names_background: bool,
     foreground: Arc<Mutex<claude::Foreground>>,
     policy: Arc<claude::Policy>,
     suggestions: Option<Arc<Mutex<Suggestions>>>,
@@ -147,7 +149,11 @@ async fn open(command: &[String], launch: &Launch, cwd: &str, method: &str, sess
                 return None;
             }
             if message["method"] == tasks::METHOD {
-                return tasks.event(&message["params"]["message"]);
+                let message = &message["params"]["message"];
+                if let Some(running) = tasks.running(message) {
+                    let _ = sender.send_blocking(Event::Background { running });
+                }
+                return tasks.event(message);
             }
             if message["params"]["update"]["sessionUpdate"] == "user_message_chunk" && !replayed.load(Ordering::Relaxed) {
                 return None;
@@ -180,7 +186,10 @@ async fn open(command: &[String], launch: &Launch, cwd: &str, method: &str, sess
                 }
                 Some(updates.event(event))
             })
-        })
+        });
+        if tasks.any_running() {
+            let _ = sender.send_blocking(Event::Background { running: Vec::new() });
+        }
     });
 
     let opened = initialize_and_open(&rpc, cwd, method, session, launch, &events, &policy).await;
@@ -212,8 +221,13 @@ async fn open(command: &[String], launch: &Launch, cwd: &str, method: &str, sess
         let _ = events.send(Event::Commands { commands: profile.commands.clone(), transcript: None }).await;
     }
     let steering = launch.claude_idle_compaction.is_some() && info["_meta"]["steering"]["supported"] == true;
-    Ok(Acp { journal, fx, kiro, checkpoint: Mutex::default(), steering, foreground, policy, suggestions, rpc, session, produced, capabilities: info["agentCapabilities"].clone() })
+    let names_background = launch.claude_idle_compaction.is_some();
+    Ok(Acp { journal, fx, kiro, checkpoint: Mutex::default(), steering, names_background, foreground, policy, suggestions, rpc, session, produced, capabilities: info["agentCapabilities"].clone() })
 }
+
+/// The tool a turn hands its result in with, as Claude Code names it. A program waits for that result, so nobody is there
+/// to approve the call, and the call reaches nothing but the result.
+const SUBMIT_OUTPUT: &str = "mcp__ade-pull-requests__agent_submit_output";
 
 fn session_servers(templates: &[Value], runtime: &[Value], capabilities: &Value) -> Value {
     // A stdio server every agent takes; http and sse only one whose `mcpCapabilities` name them.
@@ -276,7 +290,7 @@ async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, 
     if let Some(enabled) = launch.claude_idle_compaction {
         // The adapter owns the cache TTL, cancellation and pending-input checks.
         let precompute = launch.claude_precompute && !policy.precompute_blocked;
-        params["_meta"] = json!({"claudeCode":{"emitRawSDKMessages":tasks::wanted(),"options":{"settings":{"idleCompaction":enabled, "precomputeCompactionEnabled":precompute}}}});
+        params["_meta"] = json!({"claudeCode":{"emitRawSDKMessages":tasks::wanted(),"options":{"settings":{"idleCompaction":enabled, "precomputeCompactionEnabled":precompute, "permissions":{"allow":[SUBMIT_OUTPUT]}}}}});
     }
     if launch.claude_idle_compaction.is_some() && !launch.disabled_agent_mcp.is_empty() {
         let denied: Vec<_> =
@@ -367,6 +381,10 @@ pub struct Stored {
 }
 
 impl Acp {
+    pub fn names_background(&self) -> bool {
+        self.names_background
+    }
+
     pub fn rewind_files(&self, root: &Path, paths: &[&str], commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         self.journal.lock().unwrap().restore(root, paths, commit)
     }
@@ -420,7 +438,7 @@ impl Acp {
             }
         }
         if self.fx.as_ref().is_some_and(|f| f.unsafe_mode.load(Ordering::Acquire)) {
-            return Err("The fx permission change did not complete. Reopen the session before continuing.".into());
+            return Err("The fx permission change did not complete. Reopen the thread before continuing.".into());
         }
         self.policy.require_allowed_mode()?;
         *self.foreground.lock().unwrap() = claude::Foreground::default();
@@ -533,7 +551,7 @@ impl Acp {
     }
 
     /// The agent's stored sessions in `cwd`, newest first as the agent sends them.
-    #[allow(dead_code, reason = "the session history browser of M12 lists them")]
+    #[allow(dead_code, reason = "the thread history browser of M12 lists them")]
     pub async fn list(&self, cwd: &str) -> Result<Vec<Stored>, String> {
         if !supports(&self.capabilities, "session/list") {
             return Err("The agent does not offer session/list.".into());

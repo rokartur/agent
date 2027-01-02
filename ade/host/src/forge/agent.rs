@@ -197,7 +197,7 @@ pub(super) struct Desk {
 pub(super) fn desk(app: &AppHandle, meta: &SessionMeta) -> Result<Desk, String> {
     let place = place(&app.state::<Mutex<Store>>(), &ForgeScope::Session(meta.id.clone()))?;
     if place.dir != std::path::Path::new(&meta.cwd) {
-        return Err("The session moved to a different folder.".into());
+        return Err("The thread moved to a different folder.".into());
     }
     desk_at(place)
 }
@@ -214,7 +214,7 @@ pub(crate) fn call(app: &AppHandle, meta: &SessionMeta, tool: &str, input: Value
     let desk = desk(app, meta)?;
     match tool {
         "link_pull_request" | "unlink_pull_request" => {
-            let (number, url) = parse::<WatchTarget>(input)?.resolve(&meta.id, &desk.reach.repo, desk.reach.provider)?;
+            let (number, url) = parse::<WatchTarget>(input)?.resolve(&meta.id, &desk.reach)?;
             let mut result = desk.identity(number, &url);
             let linking = tool == "link_pull_request";
             let changed = !set_link(app, &meta.id, &[number], linking)?.is_empty();
@@ -230,7 +230,7 @@ pub(crate) fn call(app: &AppHandle, meta: &SessionMeta, tool: &str, input: Value
             own_thread(&input.thread_id, meta)?;
             let (mut numbers, mut invalid) = (Vec::new(), Vec::new());
             for url in input.urls {
-                match (WatchTarget { url: Some(url.clone()), ..WatchTarget::default() }).resolve(&meta.id, &desk.reach.repo, desk.reach.provider) {
+                match (WatchTarget { url: Some(url.clone()), ..WatchTarget::default() }).resolve(&meta.id, &desk.reach) {
                     Ok((number, _)) if !numbers.contains(&number) => numbers.push(number),
                     Ok(_) => {}
                     Err(_) => invalid.push(url),
@@ -291,7 +291,7 @@ fn set_link(app: &AppHandle, id: &str, numbers: &[u64], linking: bool) -> Result
     let mut changed = Vec::new();
     for number in numbers {
         let key = ("pr".to_string(), *number);
-        let was = state.lock().unwrap().session(id).ok_or("The session closed.")?.links.contains(&key);
+        let was = state.lock().unwrap().session(id).ok_or("The thread closed.")?.links.contains(&key);
         if was == linking {
             continue;
         }
@@ -517,7 +517,7 @@ impl Desk {
     }
 
     fn url(&self, number: u64) -> Result<String, String> {
-        WatchTarget { number: Some(number), ..WatchTarget::default() }.resolve("", &self.reach.repo, self.reach.provider).map(|(_, url)| url)
+        WatchTarget { number: Some(number), ..WatchTarget::default() }.resolve("", &self.reach).map(|(_, url)| url)
     }
 
     fn cli(&self) -> &Cli {
@@ -623,6 +623,9 @@ impl Desk {
             .unwrap()
             .clone(),
         );
+        if let Some(error) = item["checksError"].as_str() {
+            fields.insert("checksError".into(), json!(error));
+        }
         // The host is asked for the first hundred.
         if threads.len() >= 100 {
             fields.insert("unresolvedThreadsTruncated".into(), json!(true));
@@ -855,7 +858,7 @@ impl Desk {
             return Err("Approving needs expectedHeadSha: headSha in pull_request_read.".into());
         }
         // Bitbucket takes a request for changes alone, as one that failed after its comments were posted.
-        let alone = input.verdict == "approve" || (input.verdict == "request-changes" && self.reach.provider == Provider::Bitbucket);
+        let alone = input.verdict == "approve" || (input.verdict == "request-changes" && matches!(self.reach.provider, Provider::Bitbucket | Provider::BitbucketDataCenter));
         if !alone && input.body.trim().is_empty() && input.comments.is_empty() {
             return Err("Write the review's body or a line comment.".into());
         }
@@ -1036,7 +1039,7 @@ impl Desk {
         if input.pull_requests.is_empty() || input.pull_requests.len() > 20 {
             return Err("Name 1 to 20 pull requests.".into());
         }
-        let targets = input.pull_requests.iter().map(|target| target.resolve(thread, &self.reach.repo, self.reach.provider)).collect::<Result<Vec<_>, _>>()?;
+        let targets = input.pull_requests.iter().map(|target| target.resolve(thread, &self.reach)).collect::<Result<Vec<_>, _>>()?;
         let (mut rows, mut started) = (Vec::new(), Vec::new());
         for (number, url) in targets {
             let mut row = self.identity(number, &url);
@@ -1072,7 +1075,7 @@ impl Desk {
     }
 
     fn read_guide(&self, thread: &str, target: &WatchTarget) -> Result<Value, String> {
-        let (number, url) = target.resolve(thread, &self.reach.repo, self.reach.provider)?;
+        let (number, url) = target.resolve(thread, &self.reach)?;
         let head = self.head(number).ok();
         let all = guides().lock().unwrap();
         let guide = all.get(&self.guide_key(number));
@@ -1097,7 +1100,7 @@ fn conversation(item: &Value, threads: &[Value], (with_threads, with_comments, r
             let said = thread["comments"]["nodes"].as_array().cloned().unwrap_or_default();
             entries.push((
                 true,
-                json!({"id": thread["id"], "path": thread["path"], "line": thread["line"], "isResolved": thread["isResolved"] == true, "isOutdated": thread["isOutdated"] == true || thread["line"].is_null(),
+                json!({"id": thread["id"], "path": thread["path"], "line": thread["line"], "isResolved": thread["isResolved"] == true, "isOutdated": thread["isOutdated"] == true || (thread["line"].is_null() && thread["path"] != ""),
                     "comments": said.iter().map(comment).collect::<Vec<_>>(), "moreComments": said.len() >= 50}),
             ));
         }

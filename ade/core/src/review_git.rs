@@ -71,6 +71,9 @@ pub struct TurnSummary {
     pub prompt: String,
     pub started_seq: u64,
     pub ended_seq: Option<u64>,
+    /// When it ended, or began while it has not, in milliseconds since the Unix epoch; 0 from a host that does not say.
+    #[serde(default)]
+    pub at: u64,
     pub files: Vec<String>,
 }
 
@@ -125,6 +128,8 @@ pub struct ReviewSnapshot {
     pub scope: DiffScope,
     pub repo_root: String,
     pub checkout_path: String,
+    /// The checkout's folder in its repository, `packages/app/`, which the patch's paths start with; empty at the root.
+    pub path_prefix: String,
     pub branch: String,
     pub detached: bool,
     pub protected_branch: bool,
@@ -224,12 +229,12 @@ fn extract_turn_buckets(records: &[Record], root: &Path) -> Vec<TurnBucket> {
             Event::TurnStart => {
                 let index = buckets.len() as u32;
                 let prompt = std::mem::take(&mut pending_prompt);
-                buckets.push(TurnBucket { summary: TurnSummary { index, prompt, started_seq: record.seq, ended_seq: None, files: Vec::new() }, wrote_records: Vec::new() });
+                buckets.push(TurnBucket { summary: TurnSummary { index, prompt, started_seq: record.seq, ended_seq: None, at: record.at, files: Vec::new() }, wrote_records: Vec::new() });
             }
             Event::Wrote { path, .. } => {
                 if buckets.is_empty() {
                     let prompt = std::mem::take(&mut pending_prompt);
-                    buckets.push(TurnBucket { summary: TurnSummary { index: 0, prompt, started_seq: record.seq, ended_seq: None, files: Vec::new() }, wrote_records: Vec::new() });
+                    buckets.push(TurnBucket { summary: TurnSummary { index: 0, prompt, started_seq: record.seq, ended_seq: None, at: record.at, files: Vec::new() }, wrote_records: Vec::new() });
                 }
                 if let Some(bucket) = buckets.last_mut() {
                     if let Some(rel) = relative_to_root(path, root, canonical_root.as_deref())
@@ -243,6 +248,7 @@ fn extract_turn_buckets(records: &[Record], root: &Path) -> Vec<TurnBucket> {
             Event::TurnEnd { .. } => {
                 if let Some(bucket) = buckets.last_mut() {
                     bucket.summary.ended_seq = Some(record.seq);
+                    bucket.summary.at = record.at;
                 }
             }
             _ => {}
@@ -365,7 +371,7 @@ pub fn list_checkouts(cwd: &Path) -> Vec<CheckoutInfo> {
         let entries = if listed.is_empty() { vec![(root.clone(), current_branch_name(&root).unwrap_or_default(), is_detached(&root))] } else { listed };
 
         for (index, (wt_path, branch, detached)) in entries.into_iter().enumerate() {
-            if !wt_path.is_dir() {
+            if !wt_path.is_dir() || crate::workspace::ahead::waiting(&wt_path) {
                 continue;
             }
             let canon = crate::workspace::canonicalize(&wt_path).unwrap_or_else(|_| wt_path.clone());
@@ -883,12 +889,14 @@ pub fn snapshot(dir: &Path, scope: &DiffScope, records: &[Record], ignore_whites
     };
 
     let truncated = review::cut_patch(&mut patch)?;
-    let agent_lines = agent_lines_raw.into_iter().map(|(k, v)| (k, v.into_iter().map(|n| n as u32).collect())).collect();
+    let path_prefix = git(&checkout_canon, &["rev-parse", "--show-prefix"])?;
+    let agent_lines = agent_lines_raw.into_iter().map(|(k, v)| (format!("{path_prefix}{k}"), v.into_iter().map(|n| n as u32).collect())).collect();
 
     Ok(ReviewSnapshot {
         mode: scope.mode(),
         scope: scope.clone(),
         repo_root: repo_root_path.to_string_lossy().into_owned(),
+        path_prefix,
         checkout_path: workspace::plain_path(checkout_canon).to_string_lossy().into_owned(),
         branch,
         detached,
@@ -1147,6 +1155,12 @@ fn diff_for_paths(dir: &Path, base: &str, paths: &[String], ignore_whitespace: b
 
 pub(super) fn append_untracked_diffs(dir: &Path, patch: &mut String, only: Option<&HashSet<&str>>) -> Result<usize, String> {
     let untracked = guarded_git(dir, &["ls-files", "-z", "--others", "--exclude-standard"])?;
+    if untracked.is_empty() {
+        return Ok(0);
+    }
+    // `git diff --no-index` names a file by the path it was given, and the other diffs name theirs from the root.
+    let prefix = git(dir, &["rev-parse", "--show-prefix"])?;
+    let root = PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"])?);
     let names: Vec<&str> = untracked.split('\0').filter(|name| !name.is_empty() && *name != crate::files::CANARY && only.is_none_or(|allowed| allowed.contains(*name))).collect();
     let shown = &names[..names.len().min(UNTRACKED_LIMIT)];
     let mut omitted = names.len() - shown.len();
@@ -1157,7 +1171,8 @@ pub(super) fn append_untracked_diffs(dir: &Path, patch: &mut String, only: Optio
             let mut diffs = Vec::new();
             for &name in batch {
                 let size = std::fs::metadata(dir.join(name)).map_or(0, |meta| meta.len());
-                diffs.push((size, fits(size, patch).then(|| scope.spawn(move || diff_with_options(dir, &["--no-index", "--", "/dev/null", name], false)))));
+                let (root, path) = (&root, format!("{prefix}{name}"));
+                diffs.push((size, fits(size, patch).then(|| scope.spawn(move || diff_with_options(root, &["--no-index", "--", "/dev/null", &path], false)))));
             }
             for (size, diff) in diffs {
                 match diff {
@@ -1224,6 +1239,14 @@ fn current_branch_name(dir: &Path) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::workspace::test_support;
+
+    #[test]
+    fn a_turn_has_the_time_it_ended_and_one_still_open_the_time_it_began() {
+        let end = Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None };
+        let records: Vec<Record> = [(Event::TurnStart, 100), (end, 250), (Event::TurnStart, 300)].into_iter().zip(0..).map(|((event, at), seq)| Record { seq, at, event }).collect();
+        let times: Vec<u64> = extract_turns(&records, Path::new("/code/app")).iter().map(|turn| turn.at).collect();
+        assert_eq!(times, [250, 300]);
+    }
 
     #[test]
     fn commit_confirmation_guards_and_hook_error_recovery_preserve_state() {
@@ -1298,6 +1321,32 @@ mod tests {
     }
 
     #[test]
+    fn a_checkout_in_a_subfolder_says_what_the_patchs_paths_start_with() {
+        let repo = test_support::repo("ade-review-subfolder");
+        let app = repo.join("packages/app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("a.ts"), "one\n").unwrap();
+        test_support::commit_all(&repo, "app");
+        std::fs::write(app.join("a.ts"), "two\n").unwrap();
+        let seen = |dir: &Path| snapshot(dir, &DiffScope::Uncommitted, &[], false).unwrap();
+        assert!(seen(&app).patch.contains("+++ b/packages/app/a.ts"));
+        assert_eq!([seen(&app).path_prefix, seen(&repo).path_prefix], ["packages/app/", ""]);
+    }
+
+    #[test]
+    fn a_new_file_and_the_agents_lines_of_a_thread_in_a_subfolder_are_named_from_the_root() {
+        let repo = test_support::repo("ade-review-subfolder-new");
+        let app = repo.join("packages/app");
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::write(app.join("src/new.ts"), "one\n").unwrap();
+        let wrote = [Event::TurnStart, review::wrote(&app.join("src/new.ts"), "", "one\n")].into_iter().zip(1..).map(|(event, seq)| Record { seq, at: 0, event }).collect::<Vec<_>>();
+        let seen = snapshot(&app, &DiffScope::Session, &wrote, false).unwrap();
+        let paths: Vec<&str> = seen.patch.lines().filter(|line| line.starts_with("diff --git") || line.starts_with("+++")).collect();
+        assert_eq!(paths, ["diff --git a/packages/app/src/new.ts b/packages/app/src/new.ts", "+++ b/packages/app/src/new.ts"]);
+        assert_eq!(seen.agent_lines["packages/app/src/new.ts"], [1]);
+    }
+
+    #[test]
     fn a_checkout_counts_its_changes_by_state() {
         let repo = test_support::repo("ade-review-checkout-counts");
         for name in ["long name", "both", "clash"] {
@@ -1320,6 +1369,19 @@ mod tests {
         let checkouts = discover_checkouts(&repo);
         let counts: Vec<_> = checkouts.iter().map(|c| (c.changed_count, c.staged_count, c.unstaged_count, c.conflicted_count)).collect();
         assert_eq!(counts, [(4, 2, 2, 1)]);
+    }
+
+    #[test]
+    fn a_worktree_made_ahead_of_its_thread_is_no_checkout_to_review() {
+        let repo = test_support::repo("ade-review-early");
+        for name in ["early", "taken"] {
+            git(&repo, &["worktree", "add", "--quiet", "--detach", &repo.with_file_name(name).to_string_lossy()]).unwrap();
+        }
+        assert_eq!(list_checkouts(&repo).len(), 3);
+        std::fs::write(repo.join(".git/worktrees/early/ade-early"), "").unwrap();
+        let listed: Vec<String> = list_checkouts(&repo).into_iter().map(|checkout| checkout.path).collect();
+        assert_eq!(listed.len(), 2);
+        assert!(!listed.iter().any(|path| path.ends_with("early")));
     }
 
     #[test]

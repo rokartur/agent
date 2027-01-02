@@ -134,9 +134,9 @@ impl Editors {
 
 fn folder_of(store: &State<'_, Mutex<Store>>, id: &str) -> Result<PathBuf, String> {
     if id.is_empty() || id.contains(['/', '\\']) || matches!(id, "." | "..") {
-        return Err("Invalid session id".to_string());
+        return Err("Invalid thread id".to_string());
     }
-    crate::files::local_folder(&store.lock().unwrap().session(id).ok_or_else(|| format!("no session {id}"))?)
+    crate::files::local_folder(&store.lock().unwrap().session(id).ok_or_else(|| format!("no thread {id}"))?)
 }
 
 fn stat(root: &Path, path: &str) -> Result<PreviewStat, String> {
@@ -249,6 +249,18 @@ pub async fn preview_save(store: State<'_, Mutex<Store>>, id: String, path: Stri
     .map_err(|error| error.to_string())?
 }
 
+/// The regular file `path` of the session's folder, for the system's clipboard.
+pub async fn file_to_copy(store: &State<'_, Mutex<Store>>, id: &str, path: String) -> Result<PathBuf, String> {
+    let root = folder_of(store, id)?;
+    crate::shell::task::spawn_blocking(move || regular_file(&root, &path)).await.map_err(|error| error.to_string())?
+}
+
+fn regular_file(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let file = paths::locate(root, path)?.absolute;
+    let metadata = std::fs::metadata(&file).map_err(|error| format!("Cannot read {path}: {error}"))?;
+    if metadata.is_file() { Ok(file) } else { Err("Only a regular file can be copied.".into()) }
+}
+
 #[tauri::command]
 pub async fn external_editors(editors: State<'_, Editors>, refresh: bool) -> Result<EditorsInfo, String> {
     Ok(editors.get(refresh).await?.info.clone())
@@ -283,7 +295,7 @@ fn plan(root: &Path, detected: &Detected, env: &editors::Env, target: &OpenTarge
         return Err("unsupported-target: Choose a path without line breaks or double quotes.".into());
     }
     let located = paths::locate(root, &target.path)
-        .map_err(|error| if error.contains("outside the session's folder") { format!("outside-folder: {error}") } else { format!("reveal-target-missing: {error}") })?;
+        .map_err(|error| if error.contains("outside the thread's folder") { format!("outside-folder: {error}") } else { format!("reveal-target-missing: {error}") })?;
     let metadata = std::fs::metadata(&located.absolute).map_err(|error| format!("reveal-target-missing: {error}"))?;
     let is_dir = metadata.is_dir();
     let text = located.absolute.to_string_lossy().into_owned();
@@ -371,7 +383,7 @@ pub async fn open_in_editor(app: crate::shell::AppHandle, store: State<'_, Mutex
             let host = crate::environments::editor_destination(&app.state::<crate::environments::Environments>(), &root, &workspace.host)?;
             let url = remote::editor_url(&workspace, &host, &target, file)?;
             if remote::Workspace::for_session(&app.state::<Mutex<Store>>(), &id)?.as_ref() != Some(&workspace) {
-                return Err("remote-unavailable: The session changed. Choose the remote file again.".to_string());
+                return Err("remote-unavailable: The thread changed. Choose the remote file again.".to_string());
             }
             if editors::Env::current().fake.is_some() {
                 return run(&editors::Launch { command: program, args: vec![url], raw: false, wait: true });
@@ -475,6 +487,20 @@ mod tests {
         std::fs::write(dir.join("run.command"), "echo hi").unwrap();
         std::fs::write(dir.join("blob.bin"), [0u8, 1, 2, 3]).unwrap();
         ade_core::workspace::canonicalize(&dir).unwrap()
+    }
+
+    #[test]
+    fn only_a_regular_file_of_the_folder_is_copied() {
+        let root = scratch();
+        assert_eq!(regular_file(&root, "src/a.rs").unwrap(), root.join("src").join("a.rs"));
+        for refused in ["src", "missing.txt", "../outside", "/etc/hosts", ""] {
+            assert!(regular_file(&root, refused).is_err(), "{refused}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc/hosts", root.join("way-out")).unwrap();
+            assert!(regular_file(&root, "way-out").is_err());
+        }
     }
 
     #[test]

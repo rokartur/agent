@@ -278,7 +278,7 @@ fn after_stop_returns_no_wake_starts() {
     assert!(fake.standing(0));
     assert!(registry::stop(root, "s1", 8).unwrap());
     assert!(!fake.standing(0), "the wake sees that the user stopped the watch");
-    fake.answer(0, Err("The watch was stopped before it woke the session.".to_string()));
+    fake.answer(0, Err("The watch was stopped before it woke the thread.".to_string()));
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(fake.wake_texts().len(), 1, "and nothing is sent again");
 }
@@ -296,7 +296,7 @@ fn a_record_resumes_only_while_everything_the_user_chose_still_stands() {
         decide(&record, &facts, now, false)
     };
     // Forgotten: the user's choice does not stand any more.
-    assert!(matches!(case(|facts| facts.meta = None), Verdict::Drop(_)), "the session was deleted");
+    assert!(matches!(case(|facts| facts.meta = None), Verdict::Drop(_)), "the thread was deleted");
     assert!(matches!(case(|facts| facts.meta.as_mut().unwrap().archived = true), Verdict::Drop(_)), "archived");
     assert!(matches!(case(|facts| facts.meta.as_mut().unwrap().section = Section::Settled), Verdict::Drop(_)), "settled");
     assert!(matches!(case(|facts| facts.meta.as_mut().unwrap().private = true), Verdict::Drop(_)), "private");

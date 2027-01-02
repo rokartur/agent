@@ -150,10 +150,10 @@ pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {
     sessions
 }
 
-/// Whether a turn runs: quitting then waits for a held key.
+/// Whether a turn or awaited background work runs: quitting then waits for a held key.
 #[tauri::command]
 pub fn working(store: State<Mutex<Store>>) -> bool {
-    !store.lock().unwrap().running().is_empty()
+    store.lock().unwrap().working() > 0
 }
 
 /// Set once the app exits: its pop-out windows close then, and give no tab back to a main window going away too.

@@ -42,6 +42,26 @@ impl Matrix {
         }
         path
     }
+
+    /// The code as lines of half blocks, two rows of modules each, black on white where the terminal takes colors.
+    #[cfg(unix)]
+    pub fn blocks(&self, colors: bool) -> String {
+        let side = self.size + 2 * QUIET;
+        let dark = |x: usize, y: usize| (QUIET..QUIET + self.size).contains(&x) && (QUIET..QUIET + self.size).contains(&y) && self.dark(x - QUIET, y - QUIET);
+        let mut text = String::new();
+        for y in (0..side).step_by(2) {
+            let row: String = (0..side)
+                .map(|x| match (dark(x, y), dark(x, y + 1)) {
+                    (true, true) => '\u{2588}',
+                    (true, false) => '\u{2580}',
+                    (false, true) => '\u{2584}',
+                    (false, false) => ' ',
+                })
+                .collect();
+            text.push_str(&if colors { format!("\x1b[38;5;16;48;5;231m{row}\x1b[0m\n") } else { format!("{}\n", row.trim_end()) });
+        }
+        text
+    }
 }
 
 fn data_codewords(version: usize) -> usize {

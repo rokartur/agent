@@ -19,17 +19,21 @@
 //! commands the settings and the approval page call, and the wiring of the app's feedback tool.
 
 mod access;
+pub(crate) mod background;
 mod events;
 mod gate;
+pub(crate) mod mcp_servers;
 mod oauth;
 mod page;
 mod routes;
 mod rpc;
 mod state;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod tools;
 pub mod webhooks;
+pub(crate) mod worktree;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

@@ -12,12 +12,13 @@ use super::confirm::{ForgeOutcome, ask};
 use super::host::Provider;
 use super::run::{Cli, Program, READ, WRITE};
 use super::settings::ForgeSettings;
-use super::{ForgeAction, ForgeKind, Reach, gitlab};
+use super::{ForgeAction, ForgeKind, Reach, gitlab, history};
 
-const PR_LIST: &str = "createdAt,number,title,author,headRefName,baseRefName,headRefOid,isDraft,state,url,labels,reviewDecision,statusCheckRollup,mergeStateStatus,additions,deletions,updatedAt";
-const ISSUE_LIST: &str = "createdAt,number,title,author,labels,updatedAt,state,url,assignees";
+const PR_LIST: &str = "createdAt,number,title,author,headRefName,baseRefName,headRefOid,isDraft,state,url,labels,reviewDecision,statusCheckRollup,mergeStateStatus,mergeable,reviewRequests,additions,deletions,updatedAt";
+const ISSUE_LIST: &str = "id,createdAt,number,title,author,labels,updatedAt,state,url,assignees";
 const PR_DETAIL: &str = "id,number,title,body,url,author,state,isDraft,headRefName,baseRefName,headRefOid,isCrossRepository,maintainerCanModify,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,reviews,comments,commits,labels,reviewRequests,assignees,files,additions,deletions,autoMergeRequest,createdAt,updatedAt,mergedAt,closedAt";
-const LINKED_PR: &str = "number,title,state,url,isDraft,headRefName,baseRefName,headRefOid,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,additions,deletions,changedFiles,files";
+const LINKED_PR: &str =
+    "number,title,author,updatedAt,state,url,isDraft,headRefName,baseRefName,headRefOid,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,additions,deletions,changedFiles,files";
 const ISSUE_DETAIL: &str = "id,number,title,body,url,author,state,stateReason,labels,assignees,comments,createdAt,updatedAt,closedAt";
 
 /// What the list asks for. Every field is optional: empty means any.
@@ -65,9 +66,17 @@ pub fn list(cli: &Cli, dir: &Path, provider: Provider, kind: ForgeKind, query: &
                 ForgeKind::Issues => ("issue", ISSUE_LIST),
             };
             let limit = limit.to_string();
-            let mut args = vec![noun, "list", "--state", state, "--limit", &limit, "--json", fields];
-            args.extend(filters.iter().map(String::as_str));
-            Ok(cli.json(Program::Gh, dir, &args)?.as_array().cloned().unwrap_or_default())
+            let ask = |fields: &str| {
+                let mut args = vec![noun, "list", "--state", state, "--limit", &limit, "--json", fields];
+                args.extend(filters.iter().map(String::as_str));
+                cli.json(Program::Gh, dir, &args)
+            };
+            let listed = match ask(fields) {
+                // GitHub refuses the whole list to a classic token without `read:org`, as a requested team names its organization.
+                Err(error) if error.contains("read:org") => ask(&fields.replace("reviewRequests,", ""))?,
+                listed => listed?,
+            };
+            Ok(listed.as_array().cloned().unwrap_or_default())
         }
         Provider::Gitlab => {
             let noun = match kind {
@@ -105,7 +114,7 @@ pub fn list(cli: &Cli, dir: &Path, provider: Provider, kind: ForgeKind, query: &
 /// A GitLab merge request or issue with its notes, in `gh`'s field names.
 pub fn from_gitlab(item: &Value, notes: &Value) -> Value {
     let text = |value: &Value| value.as_str().unwrap_or("").to_string();
-    let login = |user: &Value| json!({"login": text(&user["username"])});
+    let login = |user: &Value| json!({"login": text(&user["username"]), "name": text(&user["name"]), "avatarUrl": user["avatar_url"]});
     let state = match item["state"].as_str().unwrap_or("") {
         "opened" => "OPEN",
         "merged" => "MERGED",
@@ -151,7 +160,7 @@ pub fn from_gitlab(item: &Value, notes: &Value) -> Value {
         "labels": item["labels"].as_array().into_iter().flatten().map(|label| json!({"name": label.as_str().unwrap_or("")})).collect::<Vec<_>>(),
         "reviewRequests": item["reviewers"].as_array().into_iter().flatten().map(login).collect::<Vec<_>>(),
         "assignees": item["assignees"].as_array().into_iter().flatten().map(login).collect::<Vec<_>>(),
-        "comments": comments, "reviews": [], "commits": [],
+        "comments": comments, "commentCount": item["user_notes_count"], "reviews": [], "commits": [], "mergeable": if merge == "DIRTY" { "CONFLICTING" } else { "UNKNOWN" },
         "createdAt": text(&item["created_at"]), "updatedAt": text(&item["updated_at"]), "mergedAt": text(&item["merged_at"]), "closedAt": text(&item["closed_at"]),
         "autoMergeRequest": if item["merge_when_pipeline_succeeds"] == true { json!({}) } else { Value::Null },
         "isCrossRepository": item["source_project_id"] != item["target_project_id"], "maintainerCanModify": item["allow_collaboration"] == true,
@@ -161,7 +170,7 @@ pub fn from_gitlab(item: &Value, notes: &Value) -> Value {
 /// What `gh pr view` leaves out: the review threads, the files marked viewed, the merge queue, and what the viewer may
 /// do with each comment.
 const PR_MORE: &str = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){isInMergeQueue comments(last:100){nodes{id author{__typename} viewerCanUpdate reactionGroups{content viewerHasReacted users{totalCount}}}} reviewThreads(first:100){nodes{id isResolved path line comments(first:50){nodes{id author{login __typename} body createdAt viewerCanUpdate reactionGroups{content viewerHasReacted users{totalCount}}}}}} files(first:100){nodes{path viewerViewedState}}}}}";
-const ISSUE_MORE: &str = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){comments(last:100){nodes{id viewerCanUpdate reactionGroups{content viewerHasReacted users{totalCount}}}}}}}";
+const ISSUE_MORE: &str = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){comments(last:100){nodes{id author{__typename} viewerCanUpdate reactionGroups{content viewerHasReacted users{totalCount}}}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{number title url state isDraft repository{nameWithOwner}}} timelineItems(last:100,itemTypes:[CLOSED_EVENT,REOPENED_EVENT,LABELED_EVENT,UNLABELED_EVENT,ASSIGNED_EVENT,UNASSIGNED_EVENT,RENAMED_TITLE_EVENT,CROSS_REFERENCED_EVENT]){nodes{__typename ...on ClosedEvent{id createdAt stateReason actor{__typename login}} ...on ReopenedEvent{id createdAt actor{__typename login}} ...on LabeledEvent{id createdAt actor{__typename login} label{name}} ...on UnlabeledEvent{id createdAt actor{__typename login} label{name}} ...on AssignedEvent{id createdAt actor{__typename login} assignee{...on User{login} ...on Bot{login}}} ...on UnassignedEvent{id createdAt actor{__typename login} assignee{...on User{login} ...on Bot{login}}} ...on RenamedTitleEvent{id createdAt actor{__typename login} currentTitle} ...on CrossReferencedEvent{id createdAt actor{__typename login} source{__typename ...on PullRequest{number title url state isDraft repository{nameWithOwner}} ...on Issue{number title url state repository{nameWithOwner}}}}}}}}}";
 const QUEUED: &str = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){id isInMergeQueue}}}";
 
 /// `query` about item `number` of the checkout's repository; null when the host did not answer it.
@@ -210,13 +219,15 @@ pub fn read(cli: &Cli, dir: &Path, provider: Provider, kind: ForgeKind, number: 
         }
         (Provider::Github, ForgeKind::Issues) => {
             let mut issue = cli.json(Program::Gh, dir, &["issue", "view", &n, "--json", ISSUE_DETAIL])?;
-            add_viewer(&mut issue, &more_of(cli, dir, number, ISSUE_MORE)["issue"]["comments"]);
+            let more = &more_of(cli, dir, number, ISSUE_MORE)["issue"];
+            add_viewer(&mut issue, &more["comments"]);
+            history::add_history(&mut issue, more);
             Ok((issue, String::new()))
         }
         (Provider::Gitlab, kind) => {
             let noun = if matches!(kind, ForgeKind::PullRequests) { "merge_requests" } else { "issues" };
             let item = cli.json(Program::Glab, dir, &["api", &format!("projects/:id/{noun}/{number}")])?;
-            let notes = cli.json(Program::Glab, dir, &["api", &format!("projects/:id/{noun}/{number}/notes?sort=asc&per_page=100")]).unwrap_or_default();
+            let notes = history::gitlab_notes(cli, dir, &format!("projects/:id/{noun}/{number}"));
             let mut read = from_gitlab(&item, &notes);
             let patch = if matches!(kind, ForgeKind::PullRequests) { cli.text(Program::Glab, dir, &["mr", "diff", &n], READ).unwrap_or_default() } else { String::new() };
             read["files"] = patch_files(&patch);
@@ -252,7 +263,7 @@ pub fn link_item(cli: &Cli, dir: &Path, provider: Provider, kind: ForgeKind, num
     let n = number.to_string();
     match kind {
         ForgeKind::PullRequests => cli.json(Program::Gh, dir, &["pr", "view", &n, "--json", LINKED_PR]),
-        ForgeKind::Issues => cli.json(Program::Gh, dir, &["issue", "view", &n, "--json", "number,title,state,url,assignees,comments"]),
+        ForgeKind::Issues => cli.json(Program::Gh, dir, &["issue", "view", &n, "--json", "number,title,author,updatedAt,state,url,assignees,comments"]),
     }
 }
 
@@ -878,6 +889,8 @@ pub enum ForgeCiAction {
     Rerun { url: String, failed_only: bool },
     /// A Markdown or HTML file of the pull request at its head, for the Artifacts tab.
     Artifact { path: String },
+    /// The diff of one commit, for the Code tab.
+    Commit { oid: String },
 }
 
 /// The run and job a GitHub Actions page is of: `.../actions/runs/<run>/job/<job>`.
@@ -892,8 +905,10 @@ pub fn run_of(url: &str) -> Option<(String, Option<String>)> {
 const LOG_LIMIT: usize = 120_000;
 
 pub fn ci(reach: &Reach, dir: &Path, number: u64, action: ForgeCiAction) -> Result<String, String> {
-    if let ForgeCiAction::Artifact { path } = action {
-        return artifact(reach, dir, number, &path);
+    match &action {
+        ForgeCiAction::Artifact { path } => return artifact(reach, dir, number, path),
+        ForgeCiAction::Commit { oid } => return history::commit_diff(reach, dir, oid),
+        _ => {}
     }
     reach.runs_checks()?;
     // The page names a check by its link, which is taken only when it is one of this pull request's checks.
@@ -928,7 +943,7 @@ pub fn ci(reach: &Reach, dir: &Path, number: u64, action: ForgeCiAction) -> Resu
             };
             Ok(said.to_string())
         }
-        ForgeCiAction::Artifact { .. } => unreachable!("read above"),
+        ForgeCiAction::Artifact { .. } | ForgeCiAction::Commit { .. } => unreachable!("read above"),
     }
 }
 

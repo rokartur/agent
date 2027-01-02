@@ -19,6 +19,7 @@ use std::time::Duration;
 use crate::shell::AppHandle;
 use ade_core::agents;
 use ade_core::event::Record;
+use ade_core::review::git::DiffScope;
 use ade_core::sidebar::{Kind, Status, View};
 use ade_core::store::{Section, Store, read_json, write_json};
 use ade_core::workspace::plan::Pick;
@@ -43,6 +44,8 @@ pub enum Failure {
     Refused(String),
     /// A turn runs in the session: the same call works once it ends.
     Busy(String),
+    /// The thread moves to a worktree, which no turn has to follow: the same call works after a moment.
+    Moving(String),
     Forbidden(String),
     Missing(String),
     Limit(String),
@@ -60,8 +63,17 @@ pub trait Backend: Send + Sync + 'static {
     /// Runs `method` with `params`. Only a method of `api::METHODS` gets here, for a client whose scopes allow it and
     /// about sessions `private` did not refuse.
     fn call(&self, method: &str, params: Value) -> Result<Reply, Failure>;
-    /// Sends a prompt. Returns once the app took it or refused it; `done` hears how the turn ended.
-    fn send_prompt(&self, id: String, text: String, attachments: Vec<String>, done: Done) -> Result<(), Failure>;
+    /// Sends a prompt. Returns once the app took it or refused it; `done` hears how the turn ended. `output` is what
+    /// the agent alone is told about the result the turn hands in.
+    fn send_prompt(&self, id: String, text: String, attachments: Vec<String>, output: Option<String>, done: Done) -> Result<(), Failure>;
+    /// `text` as a message of the thread `from`, which its agent and its transcript then tell from the user's own.
+    fn told(&self, _from: &str, text: &str) -> String {
+        text.to_string()
+    }
+    /// Whether the agent of `session` is given Agent's own tools.
+    fn takes_tools(&self, _session: &str) -> bool {
+        true
+    }
     /// Whether `session` is one no client may see: a private one, or none at all.
     fn private(&self, session: &str) -> bool;
     /// Whether a turn runs in `session`.
@@ -153,6 +165,32 @@ struct Listed {
 #[serde(deny_unknown_fields)]
 struct OfSession {
     id: String,
+}
+
+/// No `checkout`: another worktree of the repository may be a private session's.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Diff {
+    id: String,
+    scope: DiffScope,
+    #[serde(default)]
+    ignore_whitespace: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct DiffImage {
+    id: String,
+    scope: DiffScope,
+    path: String,
+    #[serde(default)]
+    old_path: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Comments {
+    comments: Vec<crate::review::ReviewComment>,
 }
 
 #[derive(Deserialize)]
@@ -538,6 +576,7 @@ pub fn unfolded(store: &Store, view: &View) -> View {
 pub fn shared_listing(mut listing: Listing, private: &HashSet<String>, added: &HashSet<String>, view: &View) -> Listing {
     let filtered = view.filter() != ade_core::store::Filter::default() || !view.query.is_empty();
     listing.notices.retain(|notice| !private.contains(&notice.id));
+    listing.awaiting.retain(|id| !private.contains(id));
     listing.groups.retain_mut(|group| {
         let had_rows = !group.rows.is_empty();
         let mut rows: Vec<ade_core::sidebar::Row> = Vec::with_capacity(group.rows.len());
@@ -587,7 +626,7 @@ pub fn shared_listing(mut listing: Listing, private: &HashSet<String>, added: &H
 }
 
 /// The known agents on `PATH` by name, as `ipc::agents_on_path` lists them.
-fn known_agents() -> Vec<(String, Vec<String>)> {
+pub(super) fn known_agents() -> Vec<(String, Vec<String>)> {
     agents::on_path().into_iter().map(|known| (known.name.to_string(), known.command_line())).collect()
 }
 
@@ -611,13 +650,13 @@ pub fn known_folder(store: &Store, cwd: &str) -> Result<(), String> {
     if cwd.is_empty() || open_projects(store).iter().any(|(_, path)| path == cwd) {
         return Ok(());
     }
-    Err("That folder is not a project in Agent on this computer. No session was started.".into())
+    Err("That folder is not a project in Agent on this computer. No thread was started.".into())
 }
 
 /// Whether `path` is a file of session `id`'s draft that a client may read back, by the checks
 /// `thread::draft_attachment` makes for the app's window.
 pub fn draft_allowed(store: &Store, id: &str, path: &str) -> Result<(), String> {
-    let meta = store.session(id).ok_or("This session is closed.")?;
+    let meta = store.session(id).ok_or("This thread is closed.")?;
     if meta.private || !meta.draft_attachments.iter().any(|kept| kept == path) {
         return Err("This file is no longer in the draft.".into());
     }
@@ -944,6 +983,18 @@ impl Backend for App {
                 let OfSession { id } = read(params)?;
                 written(wait(LIMIT, async move { crate::thread::session_files(app.state(), id).await }))
             }
+            "review_snapshot" => {
+                let Diff { id, scope, ignore_whitespace } = read(params)?;
+                written(wait(LIMIT, async move { crate::review::commands::device_snapshot(app.state(), app.state(), id, scope, ignore_whitespace).await }))
+            }
+            "review_image" => {
+                let DiffImage { id, scope, path, old_path } = read(params)?;
+                written(wait(LIMIT, async move { crate::review::commands::device_image(app.state(), id, scope, path, old_path).await }))
+            }
+            "review_prompt" => {
+                let Comments { comments } = read(params)?;
+                written(Ok(crate::review::review_prompt(comments)))
+            }
             "start_session" => {
                 let NewSession { command, cwd, max_mode, worktree, request, title, workspace } = asked_session(params, &known_agents(), &self.store().lock().unwrap())?;
                 if let Some(started) = started_by(&self.store().lock().unwrap(), &request) {
@@ -954,7 +1005,7 @@ impl Backend for App {
                     Workspace::Existing { path } => Pick::Existing { path },
                     Workspace::New { start_from } => Pick::New { start_from: start_from.unwrap_or_default(), prefix: None, repositories: Vec::new() },
                 });
-                let id = wait(LIMIT, crate::ipc::start_unattended(app, command, cwd, worktree, workspace, max_mode)).map_err(Failure::Refused)?;
+                let id = wait(LIMIT, crate::ipc::start_unattended(app, command, cwd, worktree, workspace, max_mode, crate::ipc::Starting::default())).map_err(Failure::Refused)?;
                 if !request.is_empty() || !title.is_empty() {
                     let store = self.store();
                     let mut store = store.lock().unwrap();
@@ -1052,13 +1103,24 @@ impl Backend for App {
         }
     }
 
-    fn send_prompt(&self, id: String, text: String, attachments: Vec<String>, done: Done) -> Result<(), Failure> {
+    fn told(&self, from: &str, text: &str) -> String {
+        crate::ipc::told_by(&self.store().lock().unwrap(), from, text)
+    }
+
+    fn takes_tools(&self, session: &str) -> bool {
+        self.store().lock().unwrap().session(session).is_some_and(|meta| crate::ipc::takes_tools(&meta))
+    }
+
+    fn send_prompt(&self, id: String, text: String, attachments: Vec<String>, output: Option<String>, done: Done) -> Result<(), Failure> {
         // Said apart from the other refusals: a client keeps the message and sends it when the turn ends.
         if self.store().lock().unwrap().running().contains(&id) {
             return Err(Failure::Busy("A turn is running. Your draft is unchanged.".into()));
         }
+        if self.sessions().moving(&id) {
+            return Err(Failure::Moving("The thread moves to a worktree. Your draft is unchanged.".into()));
+        }
         let session = id.clone();
-        let mut turn = Box::pin(crate::ipc::send_prompt(self.app.clone(), id, text, attachments));
+        let mut turn = Box::pin(crate::ipc::send_asking(self.app.clone(), id, text, attachments, output));
         // The command refuses a prompt before it first waits: a running turn, a missing session, a file outside the
         // blobs. One poll tells a refusal from a turn that started, and the turn then runs on the app's runtime.
         let first = crate::shell::task::block_on(std::future::poll_fn(|context| Poll::Ready(turn.as_mut().poll(context))));
@@ -1140,6 +1202,20 @@ mod tests {
         command.iter().map(|word| word.to_string()).collect()
     }
 
+    #[test]
+    fn a_device_cannot_name_another_worktree_for_a_diff() {
+        let own = json!({"id": "open", "scope": {"kind": "branch", "against": null}, "ignoreWhitespace": true});
+        assert_eq!(read::<Diff>(own.clone()).unwrap().ignore_whitespace, Some(true));
+        let mut other = own;
+        other["checkout"] = json!("/worktrees/secret");
+        assert!(read::<Diff>(other).is_err());
+        let image = json!({"id": "open", "scope": {"kind": "staged"}, "path": "a.png", "oldPath": "b.png"});
+        assert_eq!(read::<DiffImage>(image.clone()).unwrap().old_path.as_deref(), Some("b.png"));
+        let mut other = image;
+        other["checkout"] = json!("/worktrees/secret");
+        assert!(read::<DiffImage>(other).is_err());
+    }
+
     /// A store with two projects and four sessions: `open` and `child` a client may see, `secret` and `hidden-child`
     /// are private. `secret` works alone in its own folder.
     fn store(root: &std::path::Path) -> (Store, String, String) {
@@ -1157,6 +1233,13 @@ mod tests {
         store.save_session(SessionMeta { private: true, ..session("hidden-child", &project, "open", 20) }).unwrap();
         store.save_session(SessionMeta { command: words(&["agent", "serve", "--no-session"]), ..session("secret", &private_project, "", 10) }).unwrap();
         (store, project, private_project)
+    }
+
+    #[test]
+    fn a_private_session_that_waits_is_in_no_clients_list() {
+        let listing = Listing { groups: Vec::new(), notices: Vec::new(), awaiting: vec!["open".into(), "secret".into()] };
+        let shown = shared_listing(listing, &HashSet::from(["secret".to_owned()]), &HashSet::new(), &View::default());
+        assert_eq!(shown.awaiting, ["open"]);
     }
 
     #[test]
@@ -1184,7 +1267,7 @@ mod tests {
             meta.private = true;
             store.save_session(meta).unwrap();
         }
-        assert_eq!(client.call("search_sessions", json!({"query":"project"})), Ok(Reply::Json(json!([{"id":"child","line":"Project of child"}]))));
+        assert_eq!(client.call("search_sessions", json!({"query":"project"})), Ok(Reply::Json(json!([{"id":"child","line":"Project of child","user":false,"at":2}]))));
     }
 
     #[test]

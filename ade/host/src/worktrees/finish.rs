@@ -61,8 +61,8 @@ impl Drop for Reservation<'_> {
 }
 
 fn current(store: &Store, id: &str, deleting: bool) -> Result<SessionMeta, String> {
-    let meta = store.session(id).filter(|m| local(m) && (deleting || !m.archived)).ok_or("Select a local, unarchived worktree session.")?;
-    if store.running().contains(id) {
+    let meta = store.session(id).filter(|m| local(m) && (deleting || !m.archived)).ok_or("Select a local, unarchived worktree thread.")?;
+    if store.is_busy(id) {
         return Err("Wait for this turn to finish.".into());
     }
     Ok(meta)
@@ -193,10 +193,10 @@ async fn finish(app: AppHandle, id: String, merge: bool, confirmed: Option<Confi
             let store = state.lock().unwrap();
             let now = current(&store, &id, deleting.is_some())?;
             if now.cwd != meta.cwd || now.project != meta.project {
-                return Err("The session moved. Review its changes again.".into());
+                return Err("The thread moved. Review its changes again.".into());
             }
             let sessions = store.sessions();
-            let busy: Vec<_> = sessions.iter().filter(|m| local(m) && store.running().contains(&m.id)).map(|m| PathBuf::from(&m.cwd)).collect();
+            let busy: Vec<_> = sessions.iter().filter(|m| local(m) && store.is_busy(&m.id)).map(|m| PathBuf::from(&m.cwd)).collect();
             workspace::check_occupancy(&paths, &busy)?;
             let affected: Vec<_> = sessions.into_iter().filter(|m| local(m) && ade_core::workspace::canonicalize(&m.cwd).is_ok_and(|dir| dir.starts_with(&checkout))).collect();
             if let Some(selected) = &deleting
@@ -265,7 +265,7 @@ async fn finish(app: AppHandle, id: String, merge: bool, confirmed: Option<Confi
                 item.archived = true;
                 item.working = false;
                 if let Err(error) = store.save_session(item) {
-                    result.notice = Some(format!("{} Worktree removed, but the session could not be archived: {error}", result.notice.unwrap_or_default()));
+                    result.notice = Some(format!("{} Worktree removed, but the thread could not be archived: {error}", result.notice.unwrap_or_default()));
                 }
             }
         }
@@ -297,7 +297,7 @@ pub async fn worktree_add_repository(app: AppHandle, id: String, project: String
                 return Err("Choose an existing local multi-repository workspace.".to_string());
             }
             let guard = if repository.is_some() {
-                let busy: Vec<_> = store.sessions().iter().filter(|m| local(m) && store.running().contains(&m.id)).map(|m| PathBuf::from(&m.cwd)).collect();
+                let busy: Vec<_> = store.sessions().iter().filter(|m| local(m) && store.is_busy(&m.id)).map(|m| PathBuf::from(&m.cwd)).collect();
                 workspace::check_occupancy(std::slice::from_ref(&folder), &busy)?;
                 let mut active = jobs.finishing.lock().unwrap();
                 if !active.is_empty() {
@@ -346,7 +346,7 @@ pub async fn worktree_add_repository(app: AppHandle, id: String, project: String
         let repo = locations.remove(&rel).ok_or("The selected repository was detached.")?;
         let start = existing.repos.first().map(|repo| repo.worktree.start_from.as_str()).unwrap_or("HEAD");
         let start_from = if plan::check_start_ref(&repo, start).is_ok() { start.to_owned() } else { "HEAD".to_owned() };
-        let creation = workspace::Creation { repo, path: folder.join(&rel), name: id.clone(), start_from };
+        let creation = workspace::Creation { repo, path: folder.join(&rel), name: id.clone(), start_from, branch: None };
         let mut log = job::Log::in_dir(&root.join(job::LOG_DIR), &id);
         // An extra checkout cannot silently opt a running session into another repository's scripts or links.
         job::run(&creation, &root, &layers, None, &job::Control::default().for_review(), &mut log, &mut |_| {}).map_err(|why| match why {

@@ -93,7 +93,7 @@ impl Fx {
     }
     pub(super) async fn set(&self, rpc: &Rpc, session: &str, id: &str, value: &str, capabilities: &Value) -> Result<Vec<ConfigOption>, String> {
         let previous = self.options.lock().unwrap().clone();
-        let option = |id: &str| previous.iter().find(|o| o.id == id).ok_or("fx settings changed. Refresh the session.");
+        let option = |id: &str| previous.iter().find(|o| o.id == id).ok_or("fx settings changed. Refresh the thread.");
         let write = |id: &str, value: &str| rpc::result(rpc.request("session/set_config_option", json!({"sessionId":session,"configId":id,"value":value})));
         let result = match id {
             "ade.fx.model" => {

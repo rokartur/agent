@@ -27,6 +27,7 @@ pub(crate) fn start(app: &AppHandle) {
                 let answer = if let Agent::Attach(attach) = &*asked.agent { attach.stop_if_idle(&asked.session) } else { Ok(None) };
                 settle(&app.state::<Mutex<Store>>(), &app.state::<Sessions>(), asked, answer);
             }
+            super::waits::refresh(&app);
         }
     }) {
         eprintln!("ade: agent hibernation timer could not start: {error}");
@@ -94,7 +95,7 @@ fn sweep(store: &mut Store, sessions: &Sessions, project: Option<&str>, on_devic
     if all.is_empty() && project.is_none() {
         return Ok(());
     }
-    let mut active = store.running().clone();
+    let mut active = store.busy();
     for (id, live) in all.iter() {
         let state = live.state.lock().unwrap();
         let background = matches!(live.agent.lock().unwrap().as_deref(), Some(Agent::Attach(attach)) if attach.waiting_on_background());
@@ -115,7 +116,7 @@ fn sweep(store: &mut Store, sessions: &Sessions, project: Option<&str>, on_devic
             if let Some(live) = all.get(&meta.id)
                 && (live.starting.lock().unwrap().is_some() || live.cancel.lock().unwrap().is_some() || !live.events.is_empty())
             {
-                return Err("A session is still busy. Try again when it finishes.".into());
+                return Err("A thread is still busy. Try again when it finishes.".into());
             }
         }
     }
@@ -144,7 +145,7 @@ fn sweep(store: &mut Store, sessions: &Sessions, project: Option<&str>, on_devic
         if Arc::strong_count(agent) != 1
             || !match agent.as_ref() {
                 Agent::Acp(acp) => acp.can_resume(),
-                Agent::Codex(_) => true,
+                Agent::Codex(_) | Agent::Copilot(_) => true,
                 // Its server answers for the rest.
                 Agent::Attach(attach) => project.is_none() && ask.is_none() && !attach.closed(),
                 Agent::Terminal(_) => false,
@@ -283,10 +284,13 @@ mod tests {
             meta("above"),
             SessionMeta { parent: "busy".into(), ..meta("below") },
         ];
-        let (store, sessions) = idle(root.path(), &metas);
-        sessions.shown.lock().unwrap().insert(("main".into(), "view".into()), "shown".into());
-        store.lock().unwrap().set_running("busy", true);
-        assert!(next(&store, &sessions).is_none());
+        let work: [fn(&mut Store); 2] = [|store| store.set_running("busy", true), |store| _ = store.set_awaiting(["busy".to_owned()].into())];
+        for (n, works) in work.into_iter().enumerate() {
+            let (store, sessions) = idle(&root.path().join(n.to_string()), &metas);
+            sessions.shown.lock().unwrap().insert(("main".into(), "view".into()), "shown".into());
+            works(&mut store.lock().unwrap());
+            assert!(next(&store, &sessions).is_none());
+        }
     }
 
     #[test]

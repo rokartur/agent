@@ -35,7 +35,7 @@ fn validate_mode(mode: &str, limit: &str) -> Result<(), String> {
         return Ok(());
     }
     if !MODES.contains(&mode) {
-        return Err("Choose an available starting mode. Full access requires confirmation in the session.".into());
+        return Err("Choose an available starting mode. Full access requires confirmation in the thread.".into());
     }
     if !limit.is_empty() && !event::mode_within(mode, limit) {
         return Err(format!("This device limits permission modes to {limit}."));

@@ -501,7 +501,8 @@ impl Monitor {
                     };
                     let before = previous.and_then(|previous| previous.find(identity)).filter(|_| elapsed_ms >= MIN_DELTA_MS);
                     let cpu_percent = before.map_or(row.cpu_percent, |before| row.cpu_time_ms.saturating_sub(before.cpu_time_ms) as f64 * 100.0 / elapsed_ms as f64);
-                    let rate = |now: Option<u64>, then: Option<u64>| Some(now?.saturating_sub(then?) as f64 * 1000.0 / elapsed_ms as f64);
+                    // 0 before a second sample, as in T3 Code: None is for a system that tells no counters at all.
+                    let rate = |now: Option<u64>, then: Option<u64>| now.map(|now| then.map_or(0.0, |then| now.saturating_sub(then) as f64 * 1000.0 / elapsed_ms as f64));
                     let before_io = before.and_then(|before| before.io);
                     let category = categorize(&row.command, depth);
                     known.push((identity, category, row.resident_bytes));
@@ -1055,6 +1056,19 @@ mod tests {
 
     fn monitor(fake: &Fake) -> Monitor {
         Monitor::new(fake.probe(), 100)
+    }
+
+    #[test]
+    fn disk_rates_are_numbers_from_the_first_sample_where_the_system_counts() {
+        let fake = Fake::default();
+        fake.set(vec![row(100, 1, "Agent")]);
+        let monitor = monitor(&fake);
+        let all = |at| monitor.sample(at).groups.all.io_read_per_second;
+        assert_eq!(all(1_000), None, "no counters");
+        fake.io.lock().unwrap().insert(100, IoRead::Bytes(500, 0));
+        assert_eq!(all(2_000), Some(0.0), "nothing to compare with yet");
+        fake.io.lock().unwrap().insert(100, IoRead::Bytes(2_500, 0));
+        assert_eq!(all(3_000), Some(2_000.0));
     }
 
     #[test]

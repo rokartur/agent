@@ -213,11 +213,11 @@ mod tests {
     fn a_device_lists_what_it_may_see_with_window_links_and_every_place() {
         let path = store_at("device-list");
         let listed = call(&path, "widgets_list", &json!({}), &DEVICE, &links, 1).unwrap();
-        assert_eq!(ids(&listed), ["home-widget:shared", "home-widget:gone", "home-widget:app"], "newest first, without the private session's");
+        assert_eq!(ids(&listed), ["home-widget:shared", "home-widget:gone", "home-widget:app"], "newest first, without the private thread's");
         let widgets = listed["widgets"].as_array().unwrap();
         assert_eq!(widgets[0]["threadId"], "window-1", "the window's id, not the CLI's");
         assert_eq!(widgets[0]["elements"][0], json!({"type": "unknown"}), "indices match the file");
-        assert!(widgets[1].get("threadId").is_none(), "a session the window does not have is no link");
+        assert!(widgets[1].get("threadId").is_none(), "a thread the window does not have is no link");
         assert!(widgets.iter().all(|widget| widget.get("clientId").is_none()), "who set a widget is not shown");
         assert!(!listed.to_string().contains("cli-"), "no CLI session id reaches a device");
     }

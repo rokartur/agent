@@ -9,9 +9,7 @@
 //! only (ADR 0002).
 
 mod workflow_cli;
-#[cfg(unix)]
-pub(crate) use workflow_cli::workflow_request;
-pub(crate) use workflow_cli::{TOOL as WORKFLOW_TOOL, call as workflow_call, tool as workflow_tool};
+pub(crate) use workflow_cli::{TOOL as WORKFLOW_TOOL, call as workflow_call, tool as workflow_tool, workflow_request};
 pub(crate) mod crypto;
 mod durable;
 pub(crate) mod engine;
@@ -23,6 +21,7 @@ mod store;
 mod webhook;
 mod workflows;
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
@@ -119,6 +118,11 @@ impl Automations {
         }
     }
 
+    /// The sessions of the runs the last launch of the app left open. `start` closes those runs.
+    pub(crate) fn left_open(&self) -> &HashSet<String> {
+        self.inner.engine.left_open()
+    }
+
     /// Whether the run was handed to a session and has not ended.
     pub(crate) fn run_open(&self, run: &str) -> bool {
         self.inner.engine.run_open(run)
@@ -174,9 +178,43 @@ impl Automations {
     }
 
     pub(crate) fn delete(&self, app: &AppHandle, task: &str) -> Result<(), String> {
-        let deleted = self.inner.engine.delete_task(self.inner.host()?, task, now_ms());
+        self.delete_for(app, task, "")
+    }
+
+    /// The tasks with what Settings shows beside them.
+    pub(crate) fn view(&self) -> Result<View, String> {
+        view(&self.inner)
+    }
+
+    /// Pauses or resumes a task for an agent.
+    pub(crate) fn enable(&self, app: &AppHandle, task: &str, enabled: bool) -> Result<(), String> {
+        let set = self.inner.engine.set_enabled(task, enabled, now_ms());
+        self.changed(app);
+        set
+    }
+
+    /// Starts a run of a task for an agent.
+    pub(crate) fn run_now(&self, app: &AppHandle, task: &str) -> Result<Run, String> {
+        let run = self.inner.engine.run_now(task, now_ms());
+        self.changed(app);
+        run
+    }
+
+    /// Deletes a task for an agent, whose session `asker` may be one of its runs.
+    pub(crate) fn delete_for(&self, app: &AppHandle, task: &str, asker: &str) -> Result<(), String> {
+        let deleted = self.inner.engine.delete_task(self.inner.host()?, task, asker, now_ms());
         self.changed(app);
         deleted
+    }
+
+    /// The runs of a task, newest first.
+    pub(crate) fn runs(&self, task: &str) -> Vec<Run> {
+        self.inner.engine.runs(Some(task), false)
+    }
+
+    /// The whole address of a webhook task, while the listener runs.
+    pub(crate) fn webhook_url(&self, task: &str) -> Option<String> {
+        self.inner.engine.webhook_address(task, self.inner.listener_view().origin.as_deref()).ok()?.url
     }
 
     /// After a change: the timer looks again and the windows read again.
@@ -290,7 +328,11 @@ pub async fn automations_upcoming(app: AppHandle, until: u64) -> Result<Vec<Upco
 
 /// Makes a task, or changes the one `draft.id` names. A webhook task gets its address here.
 #[tauri::command]
-pub async fn automation_task_save(app: AppHandle, draft: TaskDraft) -> Result<View, String> {
+pub async fn automation_task_save(app: AppHandle, mut draft: TaskDraft) -> Result<View, String> {
+    // The form holds the switch as it was when it opened.
+    if draft.id.is_some() {
+        draft.enabled = None;
+    }
     change(app, move |inner| inner.engine.save_task(draft, now_ms()).and_then(|_| view(inner))).await
 }
 
@@ -314,7 +356,7 @@ pub async fn automation_task_skip(app: AppHandle, task: String) -> Result<View, 
 /// Removes the task, its webhook address and its deliveries, and stops its runs. Their sessions stay.
 #[tauri::command]
 pub async fn automation_task_delete(app: AppHandle, task: String) -> Result<View, String> {
-    change(app, move |inner| inner.engine.delete_task(inner.host()?, &task, now_ms()).and_then(|()| view(inner))).await
+    change(app, move |inner| inner.engine.delete_task(inner.host()?, &task, "", now_ms()).and_then(|()| view(inner))).await
 }
 
 #[tauri::command]

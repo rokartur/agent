@@ -16,6 +16,17 @@ const DAY: u64 = 24 * 60 * 60 * 1000;
 const ALL: [Scope; 5] = Scope::ALL;
 
 #[test]
+fn a_thread_that_moves_is_asked_again_by_the_clock_and_one_in_a_turn_when_it_ends() {
+    let retry = |failure| {
+        let response = refused(failure);
+        let after = response.headers.iter().find(|(name, _)| *name == "Retry-After").map(|(_, value)| value.clone());
+        (response.status, serde_json::from_slice::<Value>(&response.body).unwrap()["error"]["code"].clone(), after)
+    };
+    assert_eq!(retry(Failure::Moving("It moves.".into())), (409, json!("busy"), Some("5".into())));
+    assert_eq!(retry(Failure::Busy("A turn is running.".into())), (409, json!("busy"), None));
+}
+
+#[test]
 fn the_bundle_keeps_one_compressed_copy_of_each_distinct_body() {
     let lab = Lab::new();
     *lab.context.assets.write().unwrap() = Some(Box::new(|path| {
@@ -37,6 +48,7 @@ fn the_bundle_keeps_one_compressed_copy_of_each_distinct_body() {
 pub(crate) struct Turn {
     id: String,
     text: String,
+    output: Option<String>,
     done: Option<Done>,
 }
 
@@ -73,12 +85,20 @@ impl Backend for Fake {
         }
     }
 
-    fn send_prompt(&self, id: String, text: String, _attachments: Vec<String>, done: Done) -> Result<(), Failure> {
+    fn send_prompt(&self, id: String, text: String, _attachments: Vec<String>, output: Option<String>, done: Done) -> Result<(), Failure> {
         if let Some(failure) = self.refuse.lock().unwrap().take() {
             return Err(failure);
         }
-        self.turns.lock().unwrap().push(Turn { id, text, done: Some(done) });
+        self.turns.lock().unwrap().push(Turn { id, text, output, done: Some(done) });
         Ok(())
+    }
+
+    fn told(&self, from: &str, text: &str) -> String {
+        format!("From {from}: {text}")
+    }
+
+    fn takes_tools(&self, session: &str) -> bool {
+        session != "other"
     }
 
     fn private(&self, session: &str) -> bool {
@@ -566,7 +586,7 @@ fn a_private_session_does_not_exist_for_a_client() {
         let (status, secret) = lab.call(&token, method.name, params_for(method, "secret"));
         let (_, missing) = lab.call(&token, method.name, params_for(method, "nosuch"));
         assert_eq!((status, code_of(&secret)), (404, "not_found"), "{}", method.name);
-        assert_eq!(secret["error"]["message"], "no session secret", "{}", method.name);
+        assert_eq!(secret["error"]["message"], "no thread secret", "{}", method.name);
         assert_eq!(secret.to_string().replace("secret", "nosuch"), missing.to_string(), "{}", method.name);
     }
     for id in ["", "../open", "open/../secret", "o pen", &"a".repeat(65), "open\u{0}"] {
@@ -615,4 +635,27 @@ fn a_private_session_does_not_exist_for_a_client() {
     let (status, body, _) = lab.send(request("POST", "uploads").bearer(&token).json(json!({"name": "a.txt", "size": 4, "session": "secret"})));
     assert_eq!((status, code_of(&body)), (404, "not_found"));
     assert!(lab.files().iter().all(|path| path.ends_with(model::FILE)), "nothing of it was stored: {:?}", lab.files());
+}
+
+#[test]
+fn a_device_paired_while_the_permission_named_files_alone_reads_no_changes() {
+    let lab = Lab::new();
+    let token = lab.paired(&[Scope::Read, Scope::Files]);
+    let changes = ["review_snapshot", "review_image"];
+    let offered = || {
+        let (_, me, _) = lab.send(request("GET", "me").bearer(&token));
+        let methods = me["result"]["methods"].as_array().unwrap().clone();
+        ["session_files", changes[0], changes[1]].map(|name| methods.contains(&json!(name)))
+    };
+    let call = |method: &str| lab.call(&token, method, json!({"id": "open", "scope": {"kind": "uncommitted"}, "path": "a.png"})).0;
+    assert_eq!(offered(), [true, true, true]);
+    assert_eq!(changes.map(call), [200, 200]);
+
+    let path = lab.root.path().join(super::super::model::FILE);
+    let mut saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved["clients"][0].as_object_mut().unwrap().remove("changes_grant"), Some(json!(true)));
+    std::fs::write(&path, saved.to_string()).unwrap();
+    *lab.context.access.lock().unwrap() = Access::open(lab.root.path(), lab.context.now());
+    assert_eq!(offered(), [true, false, false]);
+    assert_eq!(changes.map(call), [403, 403]);
 }

@@ -238,7 +238,7 @@ fn native_oauth_never_shares_a_secret_or_auth_headers() {
 // login URL from model output, repository files, or a remote host.
 fn requests(app: &crate::shell::AppHandle, id: &str) -> Result<Value, String> {
     let home = super::home()?;
-    let (cwd, settings, agent) = {
+    let (cwd, settings, denied, agent) = {
         let state = app.state::<Mutex<ade_core::store::Store>>();
         let store = state.lock().unwrap();
         let Some(meta) = store.session(id) else {
@@ -250,7 +250,7 @@ fn requests(app: &crate::shell::AppHandle, id: &str) -> Result<Value, String> {
         let Some(known) = ade_core::agents::known(&crate::ipc::command_of(&meta)) else {
             return Ok(json!([]));
         };
-        (std::path::PathBuf::from(&meta.cwd), store.layers("").user, matches!(known.name, "agent" | "agent serve"))
+        (std::path::PathBuf::from(&meta.cwd), store.layers("").user, super::gateway::denied(&store), matches!(known.name, "agent" | "agent serve"))
     };
     if !cwd.is_absolute() || !super::trusted(&home, &cwd) {
         return Ok(json!([]));
@@ -267,7 +267,7 @@ fn requests(app: &crate::shell::AppHandle, id: &str) -> Result<Value, String> {
             continue;
         }
         let Some(url) = server.entry.get("url").and_then(Value::as_str) else { continue };
-        let gateway = settings["mcpGatewayEnabled"] == true && settings["mcpGatewayServers"][&server.name] == url;
+        let gateway = !denied && settings["mcpGatewayEnabled"] == true && settings["mcpGatewayServers"][&server.name] == url;
         if !(agent || gateway)
             || (!logins.contains_key(url) && !server.entry.get("oauth").is_some_and(Value::is_object))
             || settings[DISMISSED][json!([server.name, url]).to_string()] == true

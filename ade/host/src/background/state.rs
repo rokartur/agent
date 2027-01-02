@@ -22,7 +22,7 @@ pub struct Awake {
 /// The resume switch and what this start of the window did with it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 pub struct Resume {
-    /// `resume_on_start`, off unless the user turns it on.
+    /// `resume_on_start`, on unless the user turns it off.
     pub enabled: bool,
     /// `policy.json` sets `resume_on_start`, so it cannot be changed here.
     pub locked: bool,

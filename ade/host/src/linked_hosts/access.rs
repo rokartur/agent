@@ -47,11 +47,11 @@ impl Access {
 
     pub fn description(self) -> &'static str {
         match self {
-            Access::ReadOnly => "See its sessions and read them. Start or change nothing.",
-            Access::Ask => "Start sessions there and message them. Ask before commands and file changes.",
-            Access::AcceptEdits => "Start sessions there; file changes need no approval, commands do.",
-            Access::Auto => "Start sessions there that work without asking, within the agent's own safety checks.",
-            Access::Full => "Start sessions there with full access, and message or stop its other sessions too.",
+            Access::ReadOnly => "See its threads and read them. Start or change nothing.",
+            Access::Ask => "Start threads there and message them. Ask before commands and file changes.",
+            Access::AcceptEdits => "Start threads there; file changes need no approval, commands do.",
+            Access::Auto => "Start threads there that work without asking, within the agent's own safety checks.",
+            Access::Full => "Start threads there with full access, and message or stop its other threads too.",
         }
     }
 

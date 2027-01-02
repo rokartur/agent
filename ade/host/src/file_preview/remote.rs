@@ -29,7 +29,7 @@ pub(super) struct Workspace {
 impl Workspace {
     pub(super) fn for_session(store: &Mutex<Store>, id: &str) -> Result<Option<Self>, String> {
         if id.is_empty() || id.contains(['/', '\\']) || matches!(id, "." | "..") {
-            return Err("Invalid session id".into());
+            return Err("Invalid thread id".into());
         }
         let meta = store.lock().unwrap().session(id).ok_or(UNAVAILABLE)?;
         let Some(host) = meta.remote_host() else { return Ok(None) };

@@ -47,6 +47,11 @@ fn platform() -> Result<(String, String), String> {
     Ok((format!("{os}_{cpu}{suffix}"), format!("{os}-{folder}{variant}/cli_{file}_{arch}{suffix}.{ext}")))
 }
 
+/// The page that names the newest release for this computer.
+pub(super) fn feed() -> Result<String, String> {
+    Ok(format!("{MANIFEST}/{}.json", platform()?.0))
+}
+
 fn valid_version(v: &str) -> bool {
     let numbers: Vec<_> = v.split('.').filter_map(|s| s.parse::<u32>().ok()).collect();
     v.len() < 48 && v.split('.').count() == 3 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.') && numbers.len() == 3 && numbers.as_slice() >= &[1, 5, 1][..]
@@ -183,7 +188,7 @@ fn stage(root: &Path, stopped: &dyn Fn() -> bool) -> Result<tempfile::TempDir, S
 fn stage_release(root: &Path, fetch: impl Fn(&str, &Path, u64) -> Result<(), String>) -> Result<tempfile::TempDir, String> {
     let dir = tempfile::Builder::new().prefix(".agy-").tempdir_in(root).map_err(|e| e.to_string())?;
     let meta = dir.path().join("manifest.json");
-    fetch(&format!("{MANIFEST}/{}.json", platform()?.0), &meta, 65536)?;
+    fetch(&feed()?, &meta, 65536)?;
     let release: Release = serde_json::from_slice(&fs::read(&meta).map_err(|e| e.to_string())?).map_err(|_| "Invalid Antigravity manifest.")?;
     release.validate()?;
     let archive = dir.path().join("download");

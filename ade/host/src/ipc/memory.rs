@@ -10,8 +10,8 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 const MISSING: &str = "This attachment is no longer in the private draft. Attach it again. The rest of your draft is unchanged.";
-const UNSUPPORTED: &str = "Private sessions accept text and images only. Remove this file and attach a supported format. Your other attachments are unchanged.";
-const FULL: &str = "Private attachments use up to 100 MiB per session. Remove a file or attach a smaller one. Your draft is unchanged.";
+const UNSUPPORTED: &str = "Private threads accept text and images only. Remove this file and attach a supported format. Your other attachments are unchanged.";
+const FULL: &str = "Private attachments use up to 100 MiB per thread. Remove a file or attach a smaller one. Your draft is unchanged.";
 const LIMIT: usize = 100 << 20;
 
 // A file can be removed while it is still uploading, before the draft writer has

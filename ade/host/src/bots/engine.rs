@@ -157,7 +157,7 @@ fn open(app: &AppHandle, file: &File, job: &Job) -> Result<String, String> {
         if !known(&id) {
             let beside = match job.about.as_str() {
                 "" => None,
-                about => Some(app.state::<Mutex<Store>>().lock().unwrap().session(about).ok_or("The session it is about was deleted.")?),
+                about => Some(app.state::<Mutex<Store>>().lock().unwrap().session(about).ok_or("The thread it is about was deleted.")?),
             };
             // A look changes nothing, so it makes no worktree either.
             let bot = &Bot { worktree: bot.worktree && !job.look, ..bot.clone() };
@@ -168,8 +168,8 @@ fn open(app: &AppHandle, file: &File, job: &Job) -> Result<String, String> {
         match owner(&job.session) {
             Some(owner) if owner == bot.id => job.session.clone(),
             // The tools a session gets are its own bot's: a job there would work with another one's rights.
-            Some(_) => return Err(format!("The session it was to go on in does not belong to {}. Give it to the bot first, or choose a new session.", bot.name)),
-            None => return Err("Its session was deleted.".into()),
+            Some(_) => return Err(format!("The thread it was to go on in does not belong to {}. Give it to the bot first, or choose a new thread.", bot.name)),
+            None => return Err("Its thread was deleted.".into()),
         }
     };
     let seq = next_seq(app, &session);
@@ -218,7 +218,7 @@ pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, place: Place, title: &
             return Err("A worktree needs a project. Choose one for the bot or for this job.".into());
         }
         crate::shell::task::block_on(ipc::worktree_session(app, project.to_string(), id.to_string(), command.clone()))?;
-        app.state::<Mutex<Store>>().lock().unwrap().session(id).ok_or("The worktree's session was not kept.")?
+        app.state::<Mutex<Store>>().lock().unwrap().session(id).ok_or("The worktree's thread was not kept.")?
     } else if project.is_empty() {
         let root = app.state::<Mutex<Store>>().lock().unwrap().root.clone();
         let home = root.join("bots").join("home").join(&bot.id);
@@ -334,7 +334,7 @@ fn follow(app: &AppHandle, bots: &Bots, tails: &mut Tails, file: &File, job: &Jo
         (from, seen, used(records, from.unwrap_or(job.seq)), after(records))
     });
     let Ok((from, seen, spent, seq)) = looked else {
-        return finish(app, bots, &job.id, JobState::Failed, "Its session was deleted.", Used::default());
+        return finish(app, bots, &job.id, JobState::Failed, "Its thread was deleted.", Used::default());
     };
     tail.drop_first(unneeded(&tail.records, job.seq));
     // The turn's last records arrive a moment after it stopped: only a few looks in a row say it was cut off.

@@ -8,10 +8,12 @@
 //! only, so a start never lists one, and what a start did is kept in memory as well.
 
 mod activity;
+pub mod old_tool_calls;
 mod power;
 mod resume;
 mod state;
 pub mod stay;
+use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -25,7 +27,7 @@ pub use resume::{Report, Skip};
 pub use state::{Awake, BackgroundState, Resume};
 
 /// Carries the state after every change, so each window's settings page and footer follow the others'.
-const EVENT: &str = "background-state";
+pub const EVENT: &str = "background-state";
 
 #[derive(Default)]
 pub struct Background {
@@ -62,7 +64,7 @@ fn state(store: &Store, report: resume::Report) -> BackgroundState {
     let settings = store.settings(None);
     BackgroundState {
         activity: activity::view(&stored(store), store.locked(&[activity::KEY])),
-        awake: Awake { enabled: settings.keep_awake, held: store.awake(), running: u32::try_from(store.running().len()).unwrap_or(u32::MAX), locked: store.locked(&["keep_awake"]) },
+        awake: Awake { enabled: settings.keep_awake, held: store.awake(), running: u32::try_from(store.working()).unwrap_or(u32::MAX), locked: store.locked(&["keep_awake"]) },
         resume: Resume { enabled: settings.resume_on_start, locked: store.locked(&["resume_on_start"]), limit: resume::LIMIT as u32, report },
         stay: stay::state(store),
     }
@@ -181,8 +183,9 @@ pub fn start(app: &AppHandle) {
         return;
     }
     crate::ipc::hibernate::start(app);
+    old_tool_calls::start(app);
     let _ = std::thread::Builder::new().name("ade-login-item".into()).spawn(stay::refresh);
-    let (resumed, served, report) = plan(&mut app.state::<Mutex<Store>>().lock().unwrap());
+    let (resumed, served, report) = plan(&mut app.state::<Mutex<Store>>().lock().unwrap(), app.state::<crate::automations::Automations>().left_open());
     *background.report.lock().unwrap() = report;
     // A turn of a session server went on while the app was closed. Attached to it, the lists say how it stands, the
     // question it may have open can be answered, and a message left for it goes when it ends.
@@ -193,7 +196,7 @@ pub fn start(app: &AppHandle) {
                 Ok(true) => {}
                 // Its server is gone, and the turn with it.
                 Ok(false) => settle_idle(&app, &id),
-                Err(error) => eprintln!("ade: a running session was not attached: {}", ade_core::log::redact(&error)),
+                Err(error) => eprintln!("ade: a running thread was not attached: {}", ade_core::log::redact(&error)),
             }
         });
     }
@@ -202,7 +205,7 @@ pub fn start(app: &AppHandle) {
         crate::shell::task::spawn(async move {
             // A turn that started is the session's own from here on. Only a prompt that never went is this start's.
             if let Err(error) = crate::ipc::send_prompt(app.clone(), id.clone(), resume::PROMPT.to_string(), Vec::new()).await {
-                eprintln!("ade: a session was not resumed: {}", ade_core::log::redact(&error));
+                eprintln!("ade: a thread was not resumed: {}", ade_core::log::redact(&error));
                 failed(&app, &id);
             }
         });
@@ -211,8 +214,9 @@ pub fn start(app: &AppHandle) {
 
 /// The sessions to resume, those whose turn a session server on this computer has, and what became of every session
 /// whose index record says a turn ran. One that does not resume stops reading as working, since nothing runs after a
-/// start; a session server's session is the server's.
-fn plan(store: &mut Store) -> (Vec<String>, Vec<String>, resume::Report) {
+/// start; a session server's session is the server's. `ended`: the sessions whose automation run ended with the last
+/// launch. Prompted here, such a session would work on for a run that says it failed.
+fn plan(store: &mut Store, ended: &HashSet<String>) -> (Vec<String>, Vec<String>, resume::Report) {
     let (mut resumed, mut running, mut report) = (Vec::new(), Vec::new(), resume::Report::default());
     // A private session is kept in memory only, so a start finds none; the filter says so to whoever reads this.
     // The bots' engine carries its jobs on itself; prompted here too, a session would do its work twice.
@@ -221,8 +225,14 @@ fn plan(store: &mut Store) -> (Vec<String>, Vec<String>, resume::Report) {
         let command = crate::ipc::launch_of(store, &meta).0;
         let served = ade_core::agents::attaches(&command);
         let records = if served { Vec::new() } else { records(store, &meta.id) };
-        let candidate =
-            resume::Candidate { enabled: store.settings(Some(meta.project())).resume_on_start, archived: meta.archived, served, agent_session: !meta.agent_session.is_empty(), records: &records };
+        let candidate = resume::Candidate {
+            enabled: store.settings(Some(meta.project())).resume_on_start,
+            archived: meta.archived,
+            stopped: crate::ipc::was_stopped(&meta) || ended.contains(&meta.id),
+            served,
+            agent_session: !meta.agent_session.is_empty(),
+            records: &records,
+        };
         match resume::decide(&candidate) {
             Ok(()) => {
                 report.resumed.push(resume::Entry { session: meta.id.clone(), title: meta.title.clone() });
@@ -277,5 +287,26 @@ fn settle_idle(app: &AppHandle, id: &str) {
         && let Some(meta) = store.session(id).filter(|meta| meta.working)
     {
         settle(&mut store, meta);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ade_core::event::{Event, Record};
+
+    use super::*;
+
+    #[test]
+    fn a_session_of_a_run_the_last_launch_left_open_is_not_resumed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("app")).unwrap();
+        for id in ["mine", "task"] {
+            store.save_session(SessionMeta { id: id.into(), command: vec!["claude".into()], agent_session: "a1".into(), working: true, ..SessionMeta::default() }).unwrap();
+            store.open_session(id).unwrap().0.append(&[Record { seq: 0, at: 0, event: Event::TurnStart }]).unwrap();
+        }
+        let (resumed, _, report) = plan(&mut store, &HashSet::from(["task".to_string()]));
+        assert_eq!(resumed, ["mine"]);
+        assert_eq!((report.skipped[0].session.as_str(), report.skipped[0].reason), ("task", Skip::Finished));
+        assert!(!store.session("task").unwrap().working, "nothing runs in it");
     }
 }

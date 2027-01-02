@@ -9,6 +9,7 @@
 
 mod act;
 pub mod mcp;
+pub mod pages;
 pub mod tools;
 
 use std::collections::VecDeque;
@@ -34,7 +35,7 @@ const SHOW_EVENT: &str = "agent-browser-show";
 /// The window starts or ends a recording of a tab.
 const RECORD_EVENT: &str = "agent-browser-record";
 
-const DENIED: &str = "This session cannot use the shared browser. Start a new one with Agent browser access on in Settings → Browser.";
+const DENIED: &str = "This thread cannot use the shared browser. Start a new one with Agent browser access on in Settings → Browser.";
 const HUMAN: &str = "A human controls this browser tab. Wait until they release control.";
 const DIALOG: &str = "A browser dialog is pending. Read preview_status and resolve it with preview_dialog.";
 const INTERRUPTED: &str = "Browser control changed. Take a fresh snapshot before trying again.";
@@ -618,11 +619,11 @@ mod tests {
     fn a_token_is_one_sessions_and_outlives_the_app() {
         let dir = tempfile::tempdir().unwrap();
         let secret = key(dir.path()).unwrap();
-        assert_eq!(key(dir.path()).unwrap(), secret, "a second start of the app knows the sessions of the first");
+        assert_eq!(key(dir.path()).unwrap(), secret, "a second start of the app knows the threads of the first");
         let mine = token(&secret, "one.two");
         assert_eq!(session_of(&secret, &mine).as_deref(), Some("one.two"));
         let proof = mine.rsplit_once('.').unwrap().1;
-        assert_eq!(session_of(&secret, &format!("other.{proof}")), None, "a proof names its session");
+        assert_eq!(session_of(&secret, &format!("other.{proof}")), None, "a proof names its thread");
         assert_eq!(session_of("another key", &mine), None);
         assert_eq!(session_of(&secret, ""), None);
         #[cfg(unix)]

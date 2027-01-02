@@ -45,8 +45,8 @@ pub fn title(id: RepairId) -> &'static str {
     match id {
         RepairId::Permissions => "Restricting permissions",
         RepairId::RecoverIndex => "Repairing index.log",
-        RepairId::RecoverSessions => "Repairing session transcripts",
-        RepairId::RestoreSessions => "Restoring sessions",
+        RepairId::RecoverSessions => "Repairing thread transcripts",
+        RepairId::RestoreSessions => "Restoring threads",
         RepairId::Reclaim => "Reclaiming index space",
         RepairId::DeleteCopies => "Deleting copies",
     }
@@ -200,7 +200,7 @@ fn hold_log(path: &Path, seen: &Seen, crc: u32) -> Result<(Lock, Vec<u8>), Strin
         .write(true)
         .open(path)
         .map_err(|error| if error.kind() == io::ErrorKind::NotFound { CHANGED.into() } else { format!("Cannot open {} for repair: {error}", path.display()) })?;
-    let file = Lock::take(file).map_err(|_| format!("{} is in use: close its session, then try again.", path.display()))?;
+    let file = Lock::take(file).map_err(|_| format!("{} is in use: close its thread, then try again.", path.display()))?;
     let bytes = read_all(&file).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
     let now = file.metadata().map(|meta| Seen::of(&meta)).map_err(|error| error.to_string())?;
     let current = ade_core::store::current_file_len(&file, path).map_err(|error| format!("Cannot check {}: {error}", path.display()))?;
@@ -405,7 +405,7 @@ fn restore_alone(inspection: &Inspection, held: Option<&mut Held>) -> Result<Vec
     let held = held.ok_or(CHANGED)?;
     let current = index::read(&held.bytes);
     if current.scan.tail != Tail::Clean {
-        return Err("index.log has damaged records: Repair index.log first, then restore the sessions.".into());
+        return Err("index.log has damaged records: Repair index.log first, then restore the threads.".into());
     }
     let (named, _) = current.named();
     let sessions: Vec<_> = restorable(inspection).into_iter().filter(|(id, _, _)| !named.contains(*id)).collect();
@@ -659,7 +659,11 @@ mod tests {
         let repairs = report::repairs(&found);
         let delete = repairs.iter().find(|repair| repair.id == RepairId::DeleteCopies).unwrap();
         assert!(!delete.recommended && !delete.needs_closed);
-        assert!(report::findings(&found).iter().any(|finding| finding.kind == FindingKind::CopyKeeps && finding.message.contains("index.log.corrupt: the current index is missing records. Sessions missing: 1. Projects missing: 0.")));
+        assert!(
+            report::findings(&found)
+                .iter()
+                .any(|finding| finding.kind == FindingKind::CopyKeeps && finding.message.contains("index.log.corrupt: the current index is missing records. Threads missing: 1. Projects missing: 0."))
+        );
         let (ran, lines) = repair(&paths, &[RepairId::DeleteCopies]);
         assert_eq!(ran, done(&[RepairId::DeleteCopies]));
         assert_eq!(lines, ["Deleted 2 copies, freeing 1 KiB."]);

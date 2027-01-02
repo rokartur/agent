@@ -92,7 +92,7 @@ fn login(person: &Value) -> &str {
 }
 
 pub(super) fn person(raw: &Value) -> Value {
-    json!({"login": login(raw)})
+    json!({"login": login(raw), "name": raw["displayName"]})
 }
 
 /// The pull request's page: the link `az` gives, or one made from its repository, or from the address of its API.

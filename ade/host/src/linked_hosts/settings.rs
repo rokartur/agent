@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::providers::defaults;
 use crate::settings::{self as page, FieldKind, McpEntry, SettingField, SettingsGroup};
+use crate::tool_settings;
 
 use super::access::Access;
 
@@ -97,6 +98,9 @@ enum Needs {
     Mode,
 }
 
+/// The model new Agent threads start with: a key of the CLI's settings, not of `settings.json`.
+const MODEL: &[&str] = &["agent", "model"];
+
 /// The closed list. None is not on it.
 fn needs(path: &[&str]) -> Option<Needs> {
     Some(match path {
@@ -104,6 +108,7 @@ fn needs(path: &[&str]) -> Option<Needs> {
             Needs::Any
         }
         ["notifications", "notificationMode" | "inAppNotificationsEnabled" | "finished" | "needsYou"] => Needs::Any,
+        MODEL => Needs::Any,
         ["worktree", "branchPrefix" | "branchNamingMode" | "branchNamePrefix" | "branchNameInstructions" | "startFrom" | "sparse" | "submodules" | "repositories"] => Needs::Any,
         ["wake", "checks" | "review" | "merge" | "conflict" | "command"] => Needs::Any,
         ["enableAgentBrowserAccess" | "enablePreviewTunnel"] => Needs::FullToTurnOn,
@@ -284,9 +289,12 @@ pub fn read(store: &Store, project: Option<&str>) -> Result<HostSettings, String
     }
     pages.retain(|page| !page.fields.is_empty());
     if project.is_none() {
+        if let Some(general) = pages.iter_mut().find(|page| page.title == "General") {
+            general.fields.extend(tool_settings::model_field(store));
+        }
         let fields = modes(store);
         if !fields.is_empty() {
-            pages.push(SettingsGroup { title: "Agents".into(), note: Some("The permission mode a new session of each agent starts in.".into()), fields });
+            pages.push(SettingsGroup { title: "Agents".into(), note: Some("The permission mode a new thread of each agent starts in.".into()), fields });
         }
     }
     Ok(HostSettings {
@@ -388,6 +396,7 @@ pub fn apply(store: &mut Store, change: &Change) -> Result<(), String> {
             let value = Some(value.clone()).filter(|value| !value.is_null());
             match path.iter().map(String::as_str).collect::<Vec<_>>()[..] {
                 ["agents", name, "mode"] => defaults::save_mode(store, name, value),
+                ["agent", "model"] if project.is_none() => tool_settings::set_model(store, value.as_ref().and_then(Value::as_str).unwrap_or_default()),
                 _ => page::write_value(store, project, path, value),
             }
         }

@@ -98,6 +98,6 @@ pub fn choose(candidates: &[Candidate]) -> Placement {
     });
     match best {
         Some(best) => Placement { id: best.id.clone(), reason: format!("{} has the least load for its weight: {} working.", best.name, best.busy), considered },
-        None => Placement { id: HERE.into(), reason: "No linked computer can take the session, so it starts here.".into(), considered },
+        None => Placement { id: HERE.into(), reason: "No linked computer can take the thread, so it starts here.".into(), considered },
     }
 }

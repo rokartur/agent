@@ -35,7 +35,7 @@ ade-core = { path = "core" }
 ade-host = { path = "host" }
 # "devtools" is for the browser tab's pages; the app's own windows turn it off outside a debug build (src/window.rs).
 # Not "unstable": with it the interface's view is one child of the window among others, and Cmd keys no longer reach it.
-tauri = { version = "=3.0.0-alpha.7", features = ["devtools"] }
+tauri = { version = "=3.0.0-alpha.7", features = ["devtools", "tray-icon"] }
 tauri-runtime-wry = "=3.0.0-alpha.7"
 # The browser tab's pages (src/pages.rs), in the version the runtime has.
 wry = "0.58"
@@ -76,7 +76,7 @@ ashpd = { version = "0.14", default-features = false, features = ["async-io", "f
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 ade-core = { path = "core", features = ["test-support"] }

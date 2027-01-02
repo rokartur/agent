@@ -62,7 +62,7 @@ pub fn choose(candidates: &[Candidate]) -> (String, String, Vec<Considered>) {
         } else if !candidate.reachable {
             "did not answer"
         } else if !candidate.has_project {
-            "has no session in this folder yet"
+            "has no thread in this folder yet"
         } else {
             ""
         }
@@ -87,6 +87,6 @@ pub fn choose(candidates: &[Candidate]) -> (String, String, Vec<Considered>) {
     });
     match best {
         Some(best) => (best.name.clone(), format!("{} has the least load for its weight: {} working.", best.name, best.busy), considered),
-        None => (super::config::LOCAL.to_string(), "No computer can take the session, so it starts here.".to_string(), considered),
+        None => (super::config::LOCAL.to_string(), "No computer can take the thread, so it starts here.".to_string(), considered),
     }
 }

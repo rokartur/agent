@@ -21,7 +21,7 @@ pub const TOKEN_ENV: &str = "ADE_LINKS_TOKEN";
 /// The MCP versions this server speaks, newest first.
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-pub const UNREACHABLE: &str = "Agent is not running, or it restarted after this session started. Ask the user to start a new session to use linked environments.";
+pub const UNREACHABLE: &str = "Agent is not running, or it restarted after this thread started. Ask the user to start a new thread to use linked environments.";
 
 /// A request is one line of JSON; a prompt for another computer is the longest thing in one.
 const MAX_REQUEST: u64 = 256 << 10;
@@ -110,13 +110,13 @@ fn listed() -> Vec<Value> {
                 "environment_links" => "List linked environments",
                 "environment_link" => "Ask to link an environment",
                 "environment_unlink" => "Unlink an environment",
-                "environment_sessions" => "List sessions there",
+                "environment_sessions" => "List threads there",
                 "environment_projects" => "List projects there",
-                "environment_start" => "Start a session there",
-                "environment_send" => "Message a session there",
-                "environment_session_read" => "Read a session there",
-                "environment_wait" => "Wait for a session there",
-                _ => "Stop a session there",
+                "environment_start" => "Start a thread there",
+                "environment_send" => "Message a thread there",
+                "environment_session_read" => "Read a thread there",
+                "environment_wait" => "Wait for a thread there",
+                _ => "Stop a thread there",
             };
             let read_only = matches!(name.as_str(), "environment_links" | "environment_sessions" | "environment_projects" | "environment_session_read" | "environment_wait");
             let destructive = matches!(name.as_str(), "environment_unlink" | "environment_stop");
@@ -234,9 +234,9 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let socket = socket_path(dir.path());
-        listen(&socket, |token, tool, input| if token == "right" { Ok(json!({"tool": tool, "input": input})) } else { Err("This session may not use linked environments.".into()) }).unwrap();
+        listen(&socket, |token, tool, input| if token == "right" { Ok(json!({"tool": tool, "input": input})) } else { Err("This thread may not use linked environments.".into()) }).unwrap();
         assert_eq!(std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(forward(Some(&socket), "right", "environment_links", &json!({"a": 1})).unwrap(), json!({"tool": "environment_links", "input": {"a": 1}}));
-        assert_eq!(forward(Some(&socket), "wrong", "environment_links", &json!({})).unwrap_err(), "This session may not use linked environments.");
+        assert_eq!(forward(Some(&socket), "wrong", "environment_links", &json!({})).unwrap_err(), "This thread may not use linked environments.");
     }
 }

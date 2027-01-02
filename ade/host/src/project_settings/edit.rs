@@ -549,13 +549,13 @@ fn role_effects(ctx: &Context, after: &[Entry], before: &[Entry], edit: &Edit, e
         }
     }
     if input.run_on_settle && (current.is_none_or(|action| !action.run_on_settle) || command_changed) {
-        effects.push(info("Runs in a session's worktree when the session settles, never in the main checkout. It does not run until you approve this exact text.".into()));
+        effects.push(info("Runs in a thread's worktree when the thread settles, never in the main checkout. It does not run until you approve this exact text.".into()));
         if is_approved(ctx, &input.command) {
-            effects.push(warn("This exact text is already approved: it will run when a session settles.".into()));
+            effects.push(warn("This exact text is already approved: it will run when a thread settles.".into()));
         }
     }
     if input.stop_on_settle && current.is_none_or(|action| !action.stop_on_settle) {
-        effects.push(info("Stops this action's terminal when its session settles.".into()));
+        effects.push(info("Stops this action's terminal when its thread settles.".into()));
     }
     if let Some(action) = current
         && command_changed

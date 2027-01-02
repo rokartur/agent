@@ -59,6 +59,8 @@ pub(super) struct SessionState {
     pub next_seq: u64,
     pub has_prompt: bool,
     pub config_version: u64,
+    /// The agent that runs now has named its options. Until then they are an earlier one's, read from the log.
+    pub reported: bool,
     /// For agent serve only. Its history lives on the server. No second conversation file is written.
     pub mirror: Option<Vec<Record>>,
     pub options: Vec<ConfigOption>,
@@ -76,6 +78,13 @@ pub(super) struct SessionState {
 }
 
 impl SessionState {
+    /// What ends the turn and the agents that the app's own end cut off.
+    pub fn cut_off(&self) -> Vec<Event> {
+        let turn = self.turn.open.then(|| Event::TurnEnd { stop_reason: "aborted".into(), tokens: None });
+        let stopped = |id: &String| Event::Agents { id: id.clone(), name: String::new(), task: String::new(), status: "stopped".into(), phases: Vec::new(), agents: Vec::new() };
+        turn.into_iter().chain(self.agent_calls.iter().map(stopped)).collect()
+    }
+
     pub fn new(records: Vec<Record>, served: bool, max_mode: String) -> Self {
         let turn = Turn::of(&records);
         let mut state = Self { turn, max_mode, wake_notes: super::command_wake::Notes::restore(&records), ..Default::default() };
@@ -83,6 +92,7 @@ impl SessionState {
             state.next_seq = record.seq + 1;
             state.pick(&record.event);
         }
+        state.reported = false;
         if served {
             state.mirror = Some(records);
         }
@@ -108,7 +118,10 @@ impl SessionState {
             Event::LinkAnswered { kind, number, .. } => {
                 self.link_requests.remove(&(kind.clone(), *number));
             }
-            Event::Started { .. } => self.agent_calls.clear(),
+            Event::Started { .. } => {
+                self.agent_calls.clear();
+                self.reported = false;
+            }
             Event::Agents { id, status, .. } if status == "running" => {
                 self.agent_calls.insert(id.clone());
             }
@@ -125,6 +138,7 @@ impl SessionState {
             Event::Usage { size, .. } if *size > 0 => self.window_size = *size,
             Event::Config { options } => {
                 self.config_version += 1;
+                self.reported = true;
                 self.options.clone_from(options);
             }
             Event::Mode { id } => self.options = event::with_mode(&self.options, id),
@@ -233,9 +247,9 @@ impl SessionState {
     }
 
     fn select(&self, id: &str, value: &str, confirmed: bool) -> Result<ConfigOption, String> {
-        let option = self.options.iter().find(|option| option.id == id).ok_or("This setting is no longer available. Reopen the session to refresh its options.")?;
+        let option = self.options.iter().find(|option| option.id == id).ok_or("This setting is no longer available. Reopen the thread to refresh its options.")?;
         if option.category == "mode" && !self.max_mode.is_empty() && !event::mode_within(value, &self.max_mode) {
-            return Err(format!("This session is limited to {}. Its permissions have not changed.", self.max_mode));
+            return Err(format!("This thread is limited to {}. Its permissions have not changed.", self.max_mode));
         }
         if !option.choices.iter().any(|choice| choice.value == value) {
             return Err("The agent did not offer this value. Select one of the current options.".into());
@@ -249,6 +263,22 @@ impl SessionState {
             }
         }
         Ok(option.clone())
+    }
+
+    /// The permission mode of the agent that runs now, once it has named it.
+    pub fn running_mode(&self) -> Option<&ConfigOption> {
+        self.options.iter().find(|option| option.category == "mode").filter(|_| self.reported)
+    }
+
+    /// The mode option and the value that bring the running agent within `limit`. None when it is there already.
+    pub fn mode_to_fit(&self, limit: &str) -> Result<Option<(ConfigOption, String)>, String> {
+        let mode = self.running_mode().ok_or_else(|| format!("The agent does not say which permission mode it runs in, and the task may run no looser than {limit}. Nothing was sent."))?;
+        if event::mode_within(&mode.current, limit) {
+            return Ok(None);
+        }
+        let choices: Vec<&str> = mode.choices.iter().map(|choice| choice.value.as_str()).collect();
+        let value = crate::linked_hosts::access::loosest(&choices, limit).ok_or_else(|| format!("The agent offers no permission mode within {limit}, the task's limit. Nothing was sent."))?;
+        Ok(Some((mode.clone(), value.to_string())))
     }
 
     pub fn check_mode(&self) -> Result<(), String> {
@@ -271,6 +301,26 @@ mod tests {
 
     fn records(events: Vec<Event>) -> Vec<Record> {
         events.into_iter().enumerate().map(|(seq, event)| Record { seq: seq as u64, at: 0, event }).collect()
+    }
+
+    #[test]
+    fn a_tasks_limit_is_held_against_the_agent_that_runs_and_not_the_one_in_the_log() {
+        let choice = |value: &str| Choice { value: value.into(), ..Default::default() };
+        let config = |current: &str| {
+            let choices = ["plan", "default", "acceptEdits", "bypassPermissions"].into_iter().map(choice).collect();
+            Event::Config { options: vec![ConfigOption { id: "mode".into(), category: "mode".into(), current: current.into(), choices, ..Default::default() }] }
+        };
+        let started = || Event::Started { private: false, agent_session: "s".into(), resumed: true, version: String::new() };
+        let fit = |state: &SessionState| state.mode_to_fit("accept-edits").map(|change| change.map(|(_, value)| value));
+        let mut state = SessionState::new(records(vec![started(), config("plan")]), false, String::new());
+        assert!(fit(&state).is_err(), "plan was the mode of an earlier agent");
+        state.apply(&mut records(vec![started(), config("bypassPermissions")]), true);
+        assert_eq!(fit(&state).unwrap().as_deref(), Some("acceptEdits"));
+        state.apply(&mut records(vec![Event::Mode { id: "acceptEdits".into() }]), true);
+        assert_eq!(fit(&state).unwrap(), None);
+        assert!(state.mode_to_fit("nonsense").is_err(), "a limit no mode is within sends nothing");
+        state.apply(&mut records(vec![started()]), true);
+        assert!(fit(&state).is_err(), "an agent that started again has not said");
     }
 
     #[test]

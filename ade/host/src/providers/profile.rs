@@ -57,6 +57,12 @@ fn get(store: &Store, id: &str, account: &str) -> Result<Profile, String> {
     validate(&profile, id)?;
     Ok(profile)
 }
+
+/// Takes the profile of the agent's own login away; an account's stays with the account.
+pub(super) fn reset(store: &mut Store, id: &str) -> Result<(), String> {
+    store.set_key(None, &["providers", "profiles", id, &key("")], None)
+}
+
 const BACKGROUND: &str = "backgroundCompactionEnabled";
 fn background(store: &Store) -> bool {
     if store.locked(&[BACKGROUND]) { store.policy.settings[BACKGROUND] == true } else { store.layers("").user[BACKGROUND] == true }

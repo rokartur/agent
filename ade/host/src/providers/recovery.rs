@@ -116,7 +116,7 @@ fn deadline(now: u64, reset: u64, attempt: usize) -> Option<u64> {
 
 fn eligible(meta: &SessionMeta, records: &[Record], seq: u64) -> Result<Resend, String> {
     if meta.private || meta.archived || meta.coordinator || meta.side || meta.handoff || agents::attaches(&ipc::command_of(meta)) {
-        return Err("Resume this conversation in its original session.".into());
+        return Err("Resume this conversation in its original thread.".into());
     }
     let Some((latest, _, limit)) = failover::current_limits(meta, records) else { return Err("No current limit.".into()) };
     if latest != seq || !limit.reached {
@@ -222,7 +222,7 @@ pub async fn session_limit_recovery(app: AppHandle, id: String, seq: u64, action
     let sessions = app.state::<Sessions>();
     let ticket = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
-        let meta = store.session(&id).ok_or("Session not found.")?;
+        let meta = store.session(&id).ok_or("Thread not found.")?;
         let records = sessions.records(&store, &meta)?;
         let now = store::now_ms();
         let reset = failover::current_limits(&meta, &records)

@@ -4,7 +4,7 @@ use ade_core::{policy, store};
 use serde_json::Value;
 use std::{fs, path::Path};
 
-const USAGE: &str = "Usage: Agent policy check <file> | show | settings | templates <dir> [--policy <file>]";
+const USAGE: &str = "Usage: Agent policy check <file> | show | settings | templates <dir> [--policy <file>] | sign <file> --key <private key file> --url <https address>";
 const ADMX: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <policyDefinitions revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
 <policyNamespaces><target prefix="agent" namespace="Rokartur.Agent"/></policyNamespaces>
@@ -44,10 +44,25 @@ fn profile(json: &str) -> String {
     )
 }
 
-fn check(file: &str) -> Result<String, String> {
+/// The policy in `file` as it is written. What a pointer to a remote policy points at is not read.
+fn document(file: &str) -> Result<Value, String> {
     let doc: Value = policy::read_document(Path::new(file))?.ok_or_else(|| format!("{file}: file not found"))?;
     policy::parse(doc.clone()).map_err(|error| format!("{file}: {error}"))?;
-    Ok(doc.to_string())
+    Ok(doc)
+}
+fn check(file: &str) -> Result<String, String> {
+    document(file)?;
+    let (source, doc) = policy::draft(Path::new(file))?.ok_or_else(|| format!("{file}: file not found"))?;
+    let place = if source == file { String::new() } else { format!(" at {source}") };
+    Ok(format!("Valid policy{place}. SHA-256 {}", hex(&sha256(doc.to_string().as_bytes()))))
+}
+fn sign(file: &str, key: &str, url: &str) -> Result<String, String> {
+    let doc = document(file)?;
+    if doc.get("remote").is_some() {
+        return Err(format!("{file} points at a remote policy. Sign the policy to publish there instead."));
+    }
+    let private_key = fs::read_to_string(key).map_err(|error| format!("{key}: {error}"))?;
+    policy::sign(&doc, url, &private_key)
 }
 fn templates(dir: &str, json: Option<String>) -> Result<String, String> {
     let root = Path::new(dir);
@@ -65,7 +80,7 @@ fn templates(dir: &str, json: Option<String>) -> Result<String, String> {
 }
 fn execute(args: &[&str]) -> Result<String, String> {
     match args {
-        ["check", file] => Ok(format!("Valid policy. SHA-256 {}", hex(&sha256(check(file)?.as_bytes())))),
+        ["check", file] => check(file),
         ["show"] => match policy::installed()? {
             None => Ok(format!("No managed policy. File location: {}", policy::file().display())),
             Some((source, doc)) => {
@@ -76,7 +91,8 @@ fn execute(args: &[&str]) -> Result<String, String> {
         },
         ["settings"] => serde_json::to_string_pretty(&store::Settings::default()).map_err(|e| e.to_string()),
         ["templates", dir] => templates(dir, None),
-        ["templates", dir, "--policy", file] => templates(dir, Some(check(file)?)),
+        ["templates", dir, "--policy", file] => templates(dir, Some(document(file)?.to_string())),
+        ["sign", file, "--key", key, "--url", url] | ["sign", file, "--url", url, "--key", key] => sign(file, key, url),
         ["--help"] | ["-h"] => Ok(USAGE.to_owned()),
         _ => Err(USAGE.to_owned()),
     }
@@ -95,4 +111,51 @@ pub fn run(args: &[String]) -> Option<i32> {
             1
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The test key of RFC 8032, test 1, in the PKCS#8 openssl writes. Its public half is `PUBLIC`.
+    const SEED: [u8; 32] = [
+        0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60, 0xba, 0x84, 0x4a, 0xf4, 0x92, 0xec, 0x2c, 0xc4, 0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19, 0x70, 0x3b, 0xac, 0x03, 0x1c, 0xae, 0x7f, 0x60,
+    ];
+    const PUBLIC: &str = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n-----END PUBLIC KEY-----\n";
+
+    #[test]
+    fn a_policy_is_signed_for_an_address_and_a_pointer_is_checked_at_its_own() {
+        use base64::Engine as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let save = |name: &str, text: String| {
+            let path = dir.path().join(name);
+            fs::write(&path, text).unwrap();
+            path.display().to_string()
+        };
+        let der = [b"\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20", &SEED[..]].concat();
+        let kind = "PRIVATE KEY";
+        let key = save("key.pem", format!("-----BEGIN {kind}-----\n{}\n-----END {kind}-----\n", base64::engine::general_purpose::STANDARD.encode(der)));
+        let policy = save("policy.json", json!({"schemaVersion": 1, "organization": "Orchard", "limits": {"mcpGateway": false}}).to_string());
+        // Nothing listens on port 9, so the check of the pointer fails at the download.
+        let pointer =
+            save("pointer.json", json!({"schemaVersion": 1, "organization": "Orchard", "remote": {"url": "https://127.0.0.1:9/agent.jwt", "publicKeys": [PUBLIC], "required": false}}).to_string());
+
+        let url = "https://it.example.org/agent.jwt";
+        let token = execute(&["sign", &policy, "--key", &key, "--url", url]).unwrap();
+        assert_eq!(token, execute(&["sign", &policy, "--url", url, "--key", &key]).unwrap());
+        assert_eq!(token.split('.').count(), 3);
+        assert!(execute(&["sign", &pointer, "--key", &key, "--url", url]).unwrap_err().ends_with("points at a remote policy. Sign the policy to publish there instead."));
+        assert!(execute(&["sign", &policy, "--key", &policy, "--url", url]).is_err());
+        assert!(execute(&["sign", &policy, "--key", &key, "--url", "http://it.example.org/"]).is_err());
+
+        assert!(execute(&["check", &policy]).unwrap().starts_with("Valid policy. SHA-256 "));
+        assert!(execute(&["check", &pointer]).unwrap_err().ends_with("https://127.0.0.1:9/agent.jwt: it cannot be downloaded"));
+
+        // A pointer goes into the profile as it is, without a download.
+        let out = dir.path().join("templates");
+        execute(&["templates", out.to_str().unwrap(), "--policy", &pointer]).unwrap();
+        assert!(fs::read_to_string(out.join("macos/agent.mobileconfig")).unwrap().contains("https://127.0.0.1:9/agent.jwt"));
+    }
 }

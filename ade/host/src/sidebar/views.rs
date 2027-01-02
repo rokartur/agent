@@ -40,6 +40,9 @@ pub struct SessionView {
     pub updated: u64,
     /// When the session was made, read from its id; `updated` for an id that does not hold it.
     pub created: u64,
+    /// When the session was archived; None while it is not, and for one archived before the time was kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<u64>,
     pub order: Option<i64>,
     pub unread: bool,
     /// The session has a title of its own: it has had a prompt.
@@ -87,6 +90,7 @@ fn view(meta: &SessionMeta) -> SessionView {
         id: meta.id.clone(),
         updated: meta.updated,
         created: created(&meta.id, meta.updated),
+        archived_at: (meta.archived_at > 0).then_some(meta.archived_at),
         order: meta.order,
         unread: meta.unread,
         titled: !meta.title.is_empty(),
@@ -317,12 +321,16 @@ pub fn delete(store: &mut Store, ids: &[String]) -> Result<Vec<String>, String> 
     for id in children.iter().rev().map(|child| &child.id).chain(ids) {
         let Some(meta) = store.session(id) else { continue };
         store.delete_session(id)?;
-        for path in &meta.draft_attachments {
-            remove_blob(&blobs, Path::new(path));
-        }
+        remove_attachments(&blobs, &meta);
         deleted.push(id.clone());
     }
     Ok(deleted)
+}
+
+pub(crate) fn remove_attachments(blobs: &Path, meta: &SessionMeta) {
+    for path in &meta.draft_attachments {
+        remove_blob(blobs, Path::new(path));
+    }
 }
 
 fn is_scratch(store: &Store, meta: &SessionMeta) -> bool {
@@ -331,9 +339,9 @@ fn is_scratch(store: &Store, meta: &SessionMeta) -> bool {
 
 /// A live thread can be showing a stale path, so check the saved session again before changing its folder.
 fn recover_folder(store: &mut Store, id: &str, expected: &str, replacement: Option<&str>, scratch: bool, project: bool) -> Result<(bool, Vec<String>), String> {
-    let meta = store.session(id).ok_or("Session is no longer available.")?;
+    let meta = store.session(id).ok_or("Thread is no longer available.")?;
     if meta.cwd != expected || meta.archived || meta.remote_host().is_some() || !Path::new(expected).is_absolute() {
-        return Err("The session or working folder changed. Reopen this session.".into());
+        return Err("The thread or working folder changed. Reopen this thread.".into());
     }
     if meta.extra.get("setup_status").and_then(Value::as_str) == Some("preparing") {
         return Err("Wait for worktree setup to finish.".into());
@@ -341,7 +349,7 @@ fn recover_folder(store: &mut Store, id: &str, expected: &str, replacement: Opti
     let missing = match std::fs::metadata(expected) {
         Ok(info) => !info.is_dir(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
-        Err(error) => return Err(format!("Could not check the session folder: {error}")),
+        Err(error) => return Err(format!("Could not check the thread folder: {error}")),
     };
     if replacement.is_none() && !scratch {
         return Ok((!missing, Vec::new()));
@@ -350,16 +358,16 @@ fn recover_folder(store: &mut Store, id: &str, expected: &str, replacement: Opti
         return Err("The original folder is available again. Check it again before moving.".into());
     }
     if project && (scratch || meta.project() != expected) {
-        return Err("Choose a folder for this session only.".into());
+        return Err("Choose a folder for this thread only.".into());
     }
     let affected = store.sessions().into_iter().filter(|m| m.id == id || (project && m.cwd == expected && m.project() == expected && m.remote_host().is_none()));
     let mut ids = Vec::new();
     for item in affected {
         if store.running().contains(&item.id) || item.private || crate::ipc::transfer::stored(&item).is_some() || item.extra.get("setup_status").and_then(Value::as_str) == Some("preparing") {
-            return Err("A session in this folder is busy, private or transferred. Its folder cannot be changed.".into());
+            return Err("A thread in this folder is busy, private or transferred. Its folder cannot be changed.".into());
         }
         if agents::attaches(&item.command) && !item.agent_session.is_empty() {
-            return Err("This session is managed by a CLI server. Restore its folder before continuing.".into());
+            return Err("This thread is managed by a CLI server. Restore its folder before continuing.".into());
         }
         ids.push(item.id);
     }
@@ -408,40 +416,14 @@ pub fn sidebar_views_recover_folder(
     Ok(found)
 }
 
-/// Moves an idle session to project folder `project`: the next turn runs there with the whole history. Its files do
-/// not move. A session on another machine, or in a worktree made for another repository, stays where it is.
-pub fn move_to(store: &mut Store, id: &str, project: &str) -> Result<(), String> {
-    let folder = Path::new(project.trim());
-    if !folder.is_absolute() || !folder.is_dir() {
-        return Err(format!("{} is not a folder's full path", folder.display()));
-    }
-    let Some(mut meta) = store.session(id) else { return Err(format!("No session {id}. Nothing was moved.")) };
-    if store.running().contains(id) {
-        return Err("A turn runs in this session. Move it when the turn ends.".into());
-    }
-    if agents::attach::host(&meta.command).is_some() {
-        return Err("This session runs on another machine. Continue it there instead.".into());
-    }
-    let target = folder.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
-    let worktree = !meta.project.is_empty() && meta.project != meta.cwd && !is_scratch(store, &meta);
-    if worktree && meta.project != target {
-        return Err(format!("This session works in a worktree of {}. Its branch and changes would not follow it to {target}.", meta.project));
-    }
-    if meta.cwd == target && meta.project.is_empty() {
-        return Ok(());
-    }
-    (meta.cwd, meta.project) = (target, String::new());
-    store.save_session(meta)
-}
-
 /// What turning a scratch session into a project needs: its folder, once checked.
 fn promotable(store: &Store, id: &str) -> Result<PathBuf, String> {
-    let meta = store.session(id).ok_or_else(|| format!("No session {id}."))?;
+    let meta = store.session(id).ok_or_else(|| format!("No thread {id}."))?;
     if !is_scratch(store, &meta) {
-        return Err("Only a session without a project can become a project.".into());
+        return Err("Only a thread without a project can become a project.".into());
     }
     if store.running().contains(id) {
-        return Err("A turn runs in this session. Turn it into a project when the turn ends.".into());
+        return Err("A turn runs in this thread. Turn it into a project when the turn ends.".into());
     }
     let folder = PathBuf::from(&meta.cwd);
     if !folder.is_dir() {
@@ -464,9 +446,9 @@ pub fn adopt(store: &mut Store, folder: &Path) -> Result<String, String> {
 
 /// Adds files the store keeps to the session's unsent draft, as a drop on its row does.
 pub fn attach(store: &mut Store, id: &str, paths: &[String]) -> Result<(), String> {
-    let Some(mut meta) = store.session(id) else { return Err(format!("No session {id}.")) };
+    let Some(mut meta) = store.session(id) else { return Err(format!("No thread {id}.")) };
     if meta.archived {
-        return Err("This session is archived and read-only. Unarchive it to add files.".into());
+        return Err("This thread is archived and read-only. Unarchive it to add files.".into());
     }
     for path in paths {
         if !meta.draft_attachments.contains(path) {
@@ -603,16 +585,18 @@ pub async fn sidebar_views_delete(app: AppHandle, ids: Vec<String>, confirmed: O
     delete(&mut store, &ids)
 }
 
-/// Moves an idle session to another project; its agent starts there with the next prompt.
+/// Moves an idle session to another project, or to none when `project` is empty; its agent starts there with the next prompt.
 #[tauri::command]
-pub fn sidebar_views_move(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, id: String, project: String) -> Result<(), String> {
-    move_to(&mut store.lock().unwrap(), &id, &project)?;
-    sessions.forget(&id);
-    Ok(())
+pub async fn sidebar_views_move(app: AppHandle, id: String, project: String) -> Result<(), String> {
+    crate::shell::task::spawn_blocking(move || {
+        crate::ipc::move_thread::run(&app, &id, &project)?;
+        super::listed(&app);
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
-/// Turns a scratch session's folder into a project: a git repository, listed under its own name, as ADE's native
-/// sidebar does. T3 Code promotes without `git init`; ADE keeps its own, so the folder shows as a repository at once.
 #[tauri::command]
 pub async fn sidebar_views_turn_into_project(store: State<'_, Mutex<Store>>, id: String) -> Result<String, String> {
     let folder = promotable(&store.lock().unwrap(), &id)?;
@@ -678,6 +662,8 @@ mod tests {
         let undo = update(&mut store, &ids, &patch(json!({})), None, Some(true), None).unwrap();
         assert!(store.session("child").unwrap().archived);
         assert!(!store.session("fork").unwrap().archived);
+        let archived_at = |id: &str| state(&store).sessions.into_iter().find(|view| view.id == id).unwrap().archived_at;
+        assert!(archived_at("parent").is_some() && archived_at("fork").is_none());
         restore(&mut store, &undo).unwrap();
         assert!(!store.session("child").unwrap().archived);
         delete(&mut store, &ids).unwrap();

@@ -179,6 +179,8 @@ jobs:
       - *node
       - *bun
       - *npm_token
+      # The page lists the licenses of the crates cargo has on disk.
+      - run: cargo fetch --locked
       - run: bun install --frozen-lockfile && bun run build
         working-directory: ade/web
       # custom-protocol puts the page built above into the binary; without it the window asks for Vite's dev server.

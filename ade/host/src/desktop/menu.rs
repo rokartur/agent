@@ -30,8 +30,6 @@ pub enum Action {
     ReloadNow,
     ForceReloadNow,
     ToggleDevTools,
-    CustomFrontend,
-    RestoreFrontend,
     ZoomReset,
     ZoomIn,
     ZoomOut,
@@ -40,7 +38,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 25] = [
+    pub const ALL: [Action; 23] = [
         Action::Settings,
         Action::CheckForUpdates,
         Action::CloseWindow,
@@ -59,8 +57,6 @@ impl Action {
         Action::ReloadNow,
         Action::ForceReloadNow,
         Action::ToggleDevTools,
-        Action::CustomFrontend,
-        Action::RestoreFrontend,
         Action::ZoomReset,
         Action::ZoomIn,
         Action::ZoomOut,
@@ -89,8 +85,6 @@ impl Action {
             Action::ReloadNow => "reload-now",
             Action::ForceReloadNow => "force-reload-now",
             Action::ToggleDevTools => "toggle-dev-tools",
-            Action::CustomFrontend => "custom-frontend",
-            Action::RestoreFrontend => "restore-frontend",
             Action::ZoomReset => "zoom-reset",
             Action::ZoomIn => "zoom-in",
             Action::ZoomOut => "zoom-out",
@@ -159,21 +153,9 @@ pub enum Native {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Separator,
-    /// A row that only says something.
-    Label(String),
-    Native {
-        role: Native,
-        text: String,
-    },
-    Action {
-        action: Action,
-        text: String,
-        accelerator: Option<&'static str>,
-    },
-    Submenu {
-        text: String,
-        items: Vec<Item>,
-    },
+    Native { role: Native, text: String },
+    Action { action: Action, text: String, accelerator: Option<&'static str> },
+    Submenu { text: String, items: Vec<Item> },
 }
 
 /// One menu of the menu bar.
@@ -186,8 +168,6 @@ pub struct Top {
 /// What the menu depends on besides the platform.
 pub struct Shown<'a> {
     pub app: &'a str,
-    /// The saved custom frontend's folder or address, and whether the window uses it now.
-    pub frontend: Option<(&'a str, bool)>,
     /// Whether this build can open developer tools.
     pub devtools: bool,
 }
@@ -199,8 +179,6 @@ fn action(action: Action, text: &str, accelerator: Option<&'static str>) -> Item
 fn native(role: Native, text: impl Into<String>) -> Item {
     Item::Native { role, text: text.into() }
 }
-
-const UNAVAILABLE: &str = "Saved frontend unavailable";
 
 /// The menu bar for `platform`.
 pub fn template(platform: Platform, shown: &Shown) -> Vec<Top> {
@@ -266,14 +244,6 @@ pub fn template(platform: Platform, shown: &Shown) -> Vec<Top> {
     if shown.devtools {
         view.push(action(Action::ToggleDevTools, "Toggle Developer Tools", Some(if mac { "Alt+Command+I" } else { "Ctrl+Shift+I" })));
     }
-    view.push(action(Action::CustomFrontend, "Use Custom Frontend…", None));
-    if let Some((source, active)) = shown.frontend {
-        view.push(Item::Label(source.into()));
-        if !active {
-            view.push(Item::Label(UNAVAILABLE.into()));
-        }
-        view.push(action(Action::RestoreFrontend, "Restore Bundled Frontend", None));
-    }
     view.extend([
         Item::Separator,
         action(Action::ZoomReset, "Actual Size", Some("CmdOrCtrl+0")),
@@ -305,7 +275,6 @@ fn lines(menus: &[Top], keys: bool) -> Vec<String> {
         for item in items {
             match item {
                 Item::Separator => lines.push(format!("{path} › ---")),
-                Item::Label(text) => lines.push(format!("{path} › {text} (disabled)")),
                 Item::Native { text, .. } => lines.push(format!("{path} › {text}")),
                 Item::Action { text, accelerator: Some(accelerator), .. } if keys => lines.push(format!("{path} › {text} [{accelerator}]")),
                 Item::Action { text, .. } => lines.push(format!("{path} › {text}")),
@@ -334,7 +303,6 @@ pub fn has_locale(locale: &str) -> bool {
 }
 
 /// `text` in `locale`, or as it is when the catalogs have no such text.
-#[cfg(any(windows, test))]
 pub fn translated(locale: &str, text: &str) -> String {
     Labels { locale, app: "" }.get(text).into()
 }
@@ -366,8 +334,7 @@ fn labelled_item(item: Item, labels: &Labels) -> Item {
         Item::Native { role, text } => Item::Native { role, text: labels.native(role, &text) },
         Item::Action { action, text, accelerator } => Item::Action { action, text: labels.get(&text).into(), accelerator },
         Item::Submenu { text, items } => Item::Submenu { text: labels.get(&text).into(), items: items.into_iter().map(|item| labelled_item(item, labels)).collect() },
-        Item::Label(text) if text == UNAVAILABLE => Item::Label(labels.get(&text).into()),
-        item => item,
+        Item::Separator => Item::Separator,
     }
 }
 

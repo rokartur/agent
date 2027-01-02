@@ -342,7 +342,7 @@ fn sessions(host: Option<&str>) -> Result<Vec<Value>, String> {
     if !output.status.success() {
         return Err(ade_core::log::redact(String::from_utf8_lossy(&output.stderr).trim()));
     }
-    serde_json::from_slice(&output.stdout).map_err(|_| "Agent CLI did not return a session list. Update Agent CLI.".to_string())
+    serde_json::from_slice(&output.stdout).map_err(|_| "Agent CLI did not return a thread list. Update Agent CLI.".to_string())
 }
 
 fn listener_of(rows: &Result<Vec<Value>, String>) -> Listener {
@@ -402,7 +402,7 @@ fn view(home: &Path, root: &Path, probed: Option<&Probed>) -> EnvironmentsView {
         Device::default()
     });
     if probed.is_some_and(|probed| probed.agent.is_empty()) {
-        notices.push("Agent CLI is not on PATH. Install it (https://agent.rokartur.com), then refresh. Until then no other computer is listed and this one accepts no session.".into());
+        notices.push("Agent CLI is not on PATH. Install it (https://agent.rokartur.com), then refresh. Until then no other computer is listed and this one accepts no thread.".into());
     }
     let mut ids: BTreeSet<String> = settings.environments.iter().cloned().collect();
     ids.extend(probed.into_iter().flat_map(|probed| probed.hosts.keys().cloned()));
@@ -587,7 +587,7 @@ fn describe(home: &Path, root: &Path, probed: Option<&Probed>, action: &Action) 
             let login = probed.map(|probed| probed.tailscale.login.as_str()).filter(|login| !login.is_empty()).unwrap_or("your Tailscale login");
             let admitted = probed.map(|probed| probed.tailscale.devices.iter().filter(|device| device.admitted).count());
             (
-                "Accept sessions on this computer".into(),
+                "Accept threads on this computer".into(),
                 vec![
                     "Turns on \"serve_tailnet\" in ~/.agents/settings.json.".into(),
                     format!("Starts the listener now and at every login. It listens on this computer's Tailscale addresses only, port {}, and on no other network.", settings.port),
@@ -595,7 +595,7 @@ fn describe(home: &Path, root: &Path, probed: Option<&Probed>, action: &Action) 
                         Some(count) => format!("Lets in only untagged devices signed in to Tailscale as {login}: {count} now. Tagged devices and other users of a shared tailnet are refused."),
                         None => format!("Lets in only untagged devices signed in to Tailscale as {login}. Tagged devices and other users of a shared tailnet are refused."),
                     },
-                    "A session they start runs with this computer's files, shell, accounts and permission mode.".into(),
+                    "A thread they start runs with this computer's files, shell, accounts and permission mode.".into(),
                 ],
                 true,
                 false,
@@ -607,14 +607,14 @@ fn describe(home: &Path, root: &Path, probed: Option<&Probed>, action: &Action) 
                 reach,
                 format!("Installs agent there from {} when it is missing.", ssh::INSTALLER),
                 "Turns on its listener, now and at every login there: it listens on that computer's Tailscale addresses only and lets in only your own untagged devices.".into(),
-                "Sessions there use that computer's accounts. Sign in to your providers on it afterwards.".into(),
+                "Threads there use that computer's accounts. Sign in to your providers on it afterwards.".into(),
             ],
             true,
             false,
         ),
         Action::ServiceRestart { .. } => (
             if local { "Restart this computer's listener".into() } else { format!("Restart the listener on {label}") },
-            vec![reach, "Restarts the listener. Terminals and windows attached through it reconnect once. Sessions keep running.".into()].into_iter().filter(|line| !line.is_empty()).collect(),
+            vec![reach, "Restarts the listener. Terminals and windows attached through it reconnect once. Threads keep running.".into()].into_iter().filter(|line| !line.is_empty()).collect(),
             true,
             false,
         ),
@@ -624,18 +624,18 @@ fn describe(home: &Path, root: &Path, probed: Option<&Probed>, action: &Action) 
             vec![
                 reach,
                 "Downloads the newest release of the channel that computer follows, checks it against its published SHA-256 and replaces agent there. It never installs an older one.".into(),
-                "Restarts its listener: terminals and windows attached through it reconnect once. Sessions keep running, on the release they started with.".into(),
-                "Changes nothing when the sessions saved there are too large to convert over this connection, and names the command to run on that computer.".into(),
+                "Restarts its listener: terminals and windows attached through it reconnect once. Threads keep running, on the release they started with.".into(),
+                "Changes nothing when the threads saved there are too large to convert over this connection, and names the command to run on that computer.".into(),
             ],
             true,
             false,
         ),
         Action::ServiceUninstall { .. } if local => (
-            "Stop accepting sessions on this computer".into(),
+            "Stop accepting threads on this computer".into(),
             vec![
                 "Stops the listener and removes it from startup.".into(),
                 "Turns off \"serve_tailnet\", so a listener started by hand refuses to run too.".into(),
-                "Your other computers can no longer start, open or message sessions here. Sessions that run keep running; `agent attach` on this computer reaches them.".into(),
+                "Your other computers can no longer start, open or message threads here. Threads that run keep running; `agent attach` on this computer reaches them.".into(),
             ],
             true,
             true,
@@ -644,7 +644,7 @@ fn describe(home: &Path, root: &Path, probed: Option<&Probed>, action: &Action) 
             format!("Stop the listener on {label}"),
             vec![
                 reach,
-                "Stops the listener there and removes it from startup. No computer can start or open a session on it until it is set up again. Sessions that run there keep running.".into(),
+                "Stops the listener there and removes it from startup. No computer can start or open a thread on it until it is set up again. Threads that run there keep running.".into(),
                 "Its \"serve_tailnet\" setting stays on: to refuse a listener started by hand there too, turn it off in that computer's settings.".into(),
             ],
             true,
@@ -710,7 +710,7 @@ fn read(job: &jobs::Job, home: &Path, root: &Path, id: &str, via: &Via) -> Resul
     let agent = if facts.agent.is_empty() { "agent is not installed".to_string() } else { facts.agent.clone() };
     let listener = if facts.service.is_empty() { "no listener".to_string() } else { format!("listener: {}", facts.service.trim_end_matches('.')) };
     let name = if facts.tailscale.is_empty() {
-        "Tailscale is not running there, so sessions cannot reach it yet".to_string()
+        "Tailscale is not running there, so threads cannot reach it yet".to_string()
     } else if bound != id {
         format!("it is {} on your tailnet and is now listed under that name", facts.tailscale)
     } else {
@@ -729,7 +729,7 @@ fn perform(job: &jobs::Job, home: &Path, root: &Path, action: &Action) -> Result
         (Action::Check { .. }, _) => check(job, home, root, id, &via),
         (Action::ServiceInstall { .. }, Via::Local) => {
             ran_ok(job.run(agent(&["service", "install"]), None, false, SERVICE_LIMIT)?, "agent service install", "Fix what it names, then retry.")?;
-            Ok("This computer accepts sessions from your other computers now, and after every login.".into())
+            Ok("This computer accepts threads from your other computers now, and after every login.".into())
         }
         (Action::ServiceInstall { .. }, _) => {
             ran_ok(remote(job, home, &via, &ssh::install_script(), INSTALL_LIMIT)?, "The setup", "What it finished stays on the host. Fix what it names, then retry.")?;
@@ -754,7 +754,7 @@ fn perform(job: &jobs::Job, home: &Path, root: &Path, action: &Action) -> Result
             let before = ssh::facts(&ran.out).remove("before").unwrap_or_default();
             Ok(match now {
                 Ok(now) if now == before => format!("{now} there is up to date."),
-                Ok(now) => format!("Updated from {before} to {now}. Sessions there keep the release they started with until they are opened again."),
+                Ok(now) => format!("Updated from {before} to {now}. Threads there keep the release they started with until they are opened again."),
                 Err(error) => format!("The update ran. It could not be read afterwards: {error}"),
             })
         }
@@ -772,7 +772,7 @@ fn perform(job: &jobs::Job, home: &Path, root: &Path, action: &Action) -> Result
                     settings.port
                 ));
             }
-            Ok("This computer accepts no sessions from other computers now. Sessions that run keep running.".into())
+            Ok("This computer accepts no threads from other computers now. Threads that run keep running.".into())
         }
         (Action::ServiceUninstall { .. }, _) => {
             ran_ok(remote(job, home, &via, &ssh::service_script("uninstall"), SERVICE_LIMIT)?, "Stopping the listener", "The listener there may still run. Check the host, then retry.")?;
@@ -956,7 +956,7 @@ pub fn environment_remote_only(state: State<Environments>, store: State<Mutex<St
     }
     let local = state.view(&home, &root).local;
     if config::host_settings(&home)?.serve_tailnet || local.listening || matches!(local.service, Service::Running { .. }) || state.jobs.busy(LOCAL) {
-        return Err("Stop accepting sessions on this computer before turning on Remote only.".into());
+        return Err("Stop accepting threads on this computer before turning on Remote only.".into());
     }
     access.with_listener_off(save)
 }
@@ -1027,7 +1027,7 @@ fn launch_command(id: &str, offered: &[String]) -> Result<Vec<String>, String> {
     }
     config::valid_name(id)?;
     if !offered.iter().any(|name| name == id) {
-        return Err(format!("{id} is not one of your environments. Refresh the list. No session was started."));
+        return Err(format!("{id} is not one of your environments. Refresh the list. No thread was started."));
     }
     Ok(attach::on_host(&crate::cli_sessions::default_command(), Some(id)))
 }
@@ -1072,13 +1072,13 @@ pub async fn environment_place(store: State<'_, Mutex<Store>>, cwd: String) -> R
                 return Ok(Placement {
                     name: LOCAL.into(),
                     command: launch_command(LOCAL, &offered)?,
-                    reason: format!("The default environment {name} is offline, so the session starts here."),
+                    reason: format!("The default environment {name} is offline, so the thread starts here."),
                     considered: Vec::new(),
                 });
             }
             return Ok(Placement {
                 command: launch_command(&name, &offered)?,
-                reason: if name == LOCAL { "New sessions start on this computer.".into() } else { format!("{name} is the default environment.") },
+                reason: if name == LOCAL { "New threads start on this computer.".into() } else { format!("{name} is the default environment.") },
                 name,
                 considered: Vec::new(),
             });
@@ -1114,17 +1114,17 @@ pub async fn environment_place(store: State<'_, Mutex<Store>>, cwd: String) -> R
 }
 
 fn handoff(view: &EnvironmentsView, session: Option<&store::SessionMeta>, running: bool) -> HandoffView {
-    let Some(meta) = session else { return HandoffView { source: LOCAL.into(), blocked: "This session no longer exists.".into(), targets: Vec::new() } };
+    let Some(meta) = session else { return HandoffView { source: LOCAL.into(), blocked: "This thread no longer exists.".into(), targets: Vec::new() } };
     let source = attach::host(&meta.command).unwrap_or(LOCAL).to_string();
     let blocked = if !agents::attaches(&meta.command) {
-        "Only an Agent session moves to another computer: it carries the conversation and the checkout. This session runs another agent and stays here."
+        "Only an Agent thread moves to another computer: it carries the conversation and the checkout. This thread runs another agent and stays here."
     } else if meta.private {
         "Private conversations cannot move between computers."
     } else if meta.agent_session.is_empty() || (meta.worked == 0 && meta.title.is_empty()) {
         // The agent names its session as it starts. A turn sets `worked`, and a session opened from the CLI has a title.
-        "This session has no saved conversation yet. Send a message first, then move it."
+        "This thread has no saved conversation yet. Send a message first, then move it."
     } else if running || meta.working {
-        "The session is working. Wait for the turn to end or stop it, then move it."
+        "The thread is working. Wait for the turn to end or stop it, then move it."
     } else {
         ""
     };

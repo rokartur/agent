@@ -50,14 +50,14 @@ pub(crate) fn wake_up(app: &AppHandle, store: &Store, id: &str, kind: &str, text
     if reaction == Reaction::Ignore {
         return Ok(());
     }
-    let meta = store.session(id).ok_or("The session is no longer available.")?;
+    let meta = store.session(id).ok_or("The thread is no longer available.")?;
     peers::require_target(&meta)?;
     if transfer::stored(&meta).is_some() {
-        return Err("The session has moved.".into());
+        return Err("The thread has moved.".into());
     }
     let live = live(app, store, id)?;
     let context = reaction == Reaction::Context;
-    live.events.try_send(Event::Woke { kind: kind.into(), text: text.clone(), context }).map_err(|_| "Session closed")?;
+    live.events.try_send(Event::Woke { kind: kind.into(), text: text.clone(), context }).map_err(|_| "Thread closed")?;
     if context {
         // Publish to the next prompt before releasing the store lock, even if
         // the recorder has not yet drained the event above.

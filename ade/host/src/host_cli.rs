@@ -1,5 +1,6 @@
-//! `thread start|send|show|configure|list` and `project add|remove|rename` from this computer's own command line
-//! (EXT-04 in `plans/ade-t3-parity.md`), after T3 Code's `apps/server/src/cli/thread.ts` and `project.ts` at 3f4e5a2.
+//! `thread start|send|show|configure|settle|unsettle|list`, `project add|remove|rename` and, in `environment`,
+//! `environment link|list|unlink|name` from this computer's own command line (EXT-04 in `plans/ade-t3-parity.md`), after
+//! T3 Code's `apps/server/src/cli/thread.ts`, `project.ts` and `environment.ts`.
 //!
 //! The command asks the running app over the owner's local socket (`desktop::owner_tool`), which only this user can
 //! reach, and it asks for the tools an outside app gets (`external_mcp::tools`): there is one set of rules for what a
@@ -15,11 +16,15 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+mod environment;
+
 const HELP: &str = "\
-thread start PROJECT MESSAGE|- [--title TITLE] [--provider AGENT] [--model MODEL] [--option ID=VALUE]... [--worktree BASE] [--wait] [--json]
-thread send THREAD MESSAGE|- [--wait] [--json]
+thread start PROJECT MESSAGE|- [--title TITLE] [--provider AGENT] [--model MODEL] [--option ID=VALUE]... [--local | --worktree BASE] [--output-schema FILE] [--wait] [--json]
+thread send THREAD MESSAGE|- [--output-schema FILE] [--wait] [--json]
 thread show THREAD [--messages N] [--json]
 thread configure THREAD [--provider AGENT] [--model MODEL] [--option ID=VALUE]... [--json]
+thread settle THREAD [--json]
+thread unsettle THREAD [--json]
 thread list [--project PROJECT] [--json]
 project add PATH [--title TITLE] [--json]
 project remove PROJECT [--force] [--json]
@@ -27,6 +32,8 @@ project rename PROJECT TITLE [--json]
 
 PROJECT is a project's id or a path inside its folder. MESSAGE - reads the message from stdin.
 send answers the question a thread waits on; otherwise the message starts a turn, or waits for the one that runs.
+--local works in the project's folder, whatever new threads do by default.
+--output-schema names a file holding a JSON Schema. The agent must return data matching it: --wait prints that data, with --json as `output`, and fails when the turn ends without it.
 --wait ends with the turn. Exit codes: 0 done, 1 failed, 2 the thread waits for an answer.";
 
 const TITLE_CHARS: usize = 80;
@@ -58,7 +65,7 @@ fn usage<T>(message: impl Into<String>) -> Result<T, Failure> {
 }
 
 /// The tools of the running app, by name.
-trait Tools {
+pub(crate) trait Tools {
     fn call(&self, name: &str, arguments: Value) -> Result<Value, Failure>;
     /// Waits before a step the app refused is asked again.
     fn pause(&self) {
@@ -76,10 +83,10 @@ impl Tools for App {
 
 /// What a command prints, and how it ends.
 #[derive(Debug, Default, PartialEq)]
-struct Said {
-    out: String,
-    err: String,
-    code: i32,
+pub(crate) struct Said {
+    pub out: String,
+    pub err: String,
+    pub code: i32,
 }
 
 impl Said {
@@ -165,6 +172,16 @@ impl Given {
             setup["options"] = json!(options);
         }
         Ok(setup)
+    }
+}
+
+/// The JSON Schema in the file `--output-schema` names. What in it is of no use, the app says.
+fn schema_of(given: &Given, cwd: &Path) -> Result<Option<Value>, Failure> {
+    let Some(path) = given.value("output-schema") else { return Ok(None) };
+    let schema = std::fs::read_to_string(absolute(path, cwd)).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).filter(Value::is_object);
+    match schema {
+        Some(schema) => Ok(Some(schema)),
+        None => usage(format!("{path} does not hold a JSON Schema object.")),
     }
 }
 
@@ -257,6 +274,8 @@ fn project_of(tools: &dyn Tools, name: &str, cwd: &Path, exactly: bool) -> Resul
 struct Outcome {
     status: &'static str,
     error: String,
+    /// The result the message asked for as data.
+    output: Option<Value>,
 }
 
 /// Waits until `run`, or the turn that runs, ends or needs the person.
@@ -265,7 +284,7 @@ fn wait(tools: &dyn Tools, thread: &str, run: &Value) -> Result<Outcome, Failure
     if run.is_string() {
         asked["runId"] = run.clone();
     }
-    let outcome = |status, error: &str| Ok(Outcome { status, error: error.into() });
+    let outcome = |status, error: &str| Ok(Outcome { status, error: error.into(), output: None });
     let mut refused = 0;
     loop {
         let step = match tools.call("agent_thread_wait", asked.clone()) {
@@ -285,7 +304,9 @@ fn wait(tools: &dyn Tools, thread: &str, run: &Value) -> Result<Outcome, Failure
             ("queued", _) => return outcome("queued", "The turn before it did not end, so the message waits in the thread's queue. Send it on from there."),
             ("idle", "cancelled" | "canceled" | "interrupted") => return outcome("interrupted", ""),
             ("idle", "aborted" | "error" | "refusal") => return outcome("failed", ""),
-            ("idle", _) => return outcome("completed", ""),
+            // The turn was asked for a result and ended without it.
+            ("idle", _) if step["message"].is_string() => return outcome("failed", words(&step["message"])),
+            ("idle", _) => return Ok(Outcome { status: "completed", error: String::new(), output: step.get("output").cloned() }),
             _ => {}
         }
     }
@@ -311,9 +332,9 @@ fn reply_of(tools: &dyn Tools, thread: &str) -> Result<Option<String>, Failure> 
     }
 }
 
-/// Ends a command that waits: the reply alone, or how it went as JSON, with the exit code that says so.
+/// Ends a command that waits: the result asked for or else the reply alone, or how it went as JSON, with the exit code that says so.
 fn waited(tools: &dyn Tools, thread: &str, run: &Value, json: bool) -> Result<Said, Failure> {
-    let Outcome { status, error } = wait(tools, thread, run)?;
+    let Outcome { status, error, output } = wait(tools, thread, run)?;
     let reply = if status == "completed" { reply_of(tools, thread)? } else { None };
     let (code, err) = match status {
         "completed" => (0, String::new()),
@@ -323,9 +344,13 @@ fn waited(tools: &dyn Tools, thread: &str, run: &Value, json: bool) -> Result<Sa
     };
     let out = if json {
         let error = if error.is_empty() { Value::Null } else { json!(error) };
-        json!({"threadId": thread, "runId": run, "status": status, "reply": reply, "error": error}).to_string()
+        let mut said = json!({"threadId": thread, "runId": run, "status": status, "reply": reply, "error": error});
+        if let Some(output) = output {
+            said["output"] = output;
+        }
+        said.to_string()
     } else {
-        reply.unwrap_or_default()
+        output.map_or_else(|| reply.unwrap_or_default(), |output| output.to_string())
     };
     Ok(Said { out, err, code })
 }
@@ -337,9 +362,15 @@ fn title_from(message: &str) -> String {
 }
 
 fn start(tools: &dyn Tools, args: &[String], cwd: &Path, stdin: &mut dyn Read, notice: &mut dyn FnMut(&str)) -> Result<Said, Failure> {
-    let given = Given::read(args, &["title", "provider", "model", "option", "worktree"], &["wait", "json"])?;
+    let given = Given::read(args, &["title", "provider", "model", "option", "worktree", "output-schema"], &["local", "wait", "json"])?;
     let [project, message] = given.words()?;
+    if given.has("local") && given.value("worktree").is_some() {
+        return usage("--local can't be combined with --worktree.");
+    }
     let mut launch = given.setup()?;
+    if let Some(schema) = schema_of(&given, cwd)? {
+        launch["outputSchema"] = schema;
+    }
     let message = message_of(message, stdin)?;
     let project = project_of(tools, project, cwd, false)?;
     launch["projectId"] = project["projectId"].clone();
@@ -347,6 +378,9 @@ fn start(tools: &dyn Tools, args: &[String], cwd: &Path, stdin: &mut dyn Read, n
     launch["message"] = json!(message);
     if let Some(base) = given.value("worktree") {
         launch["workspaceStrategy"] = json!({"type": "create_worktree", "baseRef": base});
+    }
+    if given.has("local") {
+        launch["workspaceStrategy"] = json!({"type": "root"});
     }
     let launched = tools.call("agent_thread_launch", launch)?;
     let thread = words(&launched["threadId"]).to_string();
@@ -402,17 +436,23 @@ fn answer_to(schema: &Value, text: &str) -> Result<Value, Failure> {
     }
 }
 
-fn send(tools: &dyn Tools, args: &[String], stdin: &mut dyn Read, notice: &mut dyn FnMut(&str)) -> Result<Said, Failure> {
-    let given = Given::read(args, &[], &["wait", "json"])?;
+fn send(tools: &dyn Tools, args: &[String], cwd: &Path, stdin: &mut dyn Read, notice: &mut dyn FnMut(&str)) -> Result<Said, Failure> {
+    let given = Given::read(args, &["output-schema"], &["wait", "json"])?;
     let [thread, message] = given.words()?;
+    let schema = schema_of(&given, cwd)?;
     let message = message_of(message, stdin)?;
     let open: Vec<Value> = list(&tools.call("agent_pending_request", json!({"threadId": thread, "action": "list"}))?["requestIds"]).cloned().collect();
     let (sent, told) = match open.as_slice() {
         [] => {
-            let sent = tools.call("agent_thread_send", json!({"threadId": thread, "message": message, "mode": "queue"}))?;
+            let mut asked = json!({"threadId": thread, "message": message, "mode": "queue"});
+            if let Some(schema) = schema {
+                asked["outputSchema"] = schema;
+            }
+            let sent = tools.call("agent_thread_send", asked)?;
             let told = if sent["delivery"] == "queued" { "Queued." } else { "Sent." };
             (sent, told)
         }
+        [_] if schema.is_some() => return usage("The thread waits for an answer to its question, and an answer takes no --output-schema. Answer it first."),
         [request] => {
             let question = tools.call("agent_pending_request", json!({"threadId": thread, "action": "read", "requestId": request}))?;
             let answers = answer_to(&question["schema"], &message)?;
@@ -475,7 +515,12 @@ fn show(tools: &dyn Tools, args: &[String]) -> Result<Said, Failure> {
     }
     let mut text = format!("{}\n{}  {}  {}", words(&about["title"]), status_of(&about), words(&about["agent"]), words(&about["projectId"]));
     for message in &messages {
-        let who = if message["type"] == "user" { "You" } else { "Agent" };
+        let who = match (words(&message["type"]), message["createdBy"] == "agent", message["senderThreadId"].as_str()) {
+            ("user", true, Some(sender)) => format!("Thread {sender}"),
+            ("user", true, None) => "Another agent".into(),
+            ("user", ..) => "You".into(),
+            _ => "Agent".into(),
+        };
         text.push_str(&format!("\n\n{who}:\n{}", words(&message["text"]).trim_end()));
     }
     Ok(Said::out(text))
@@ -503,6 +548,17 @@ fn configure(tools: &dyn Tools, args: &[String]) -> Result<Said, Failure> {
     }
     // Without options only the agent's name is known: say why.
     Ok(Said { out: text, err: words(&read["unavailable"]).into(), code: 0 })
+}
+
+/// Files a thread as settled, or back among the active ones.
+fn settle(tools: &dyn Tools, args: &[String], settled: bool) -> Result<Said, Failure> {
+    let given = Given::read(args, &[], &["json"])?;
+    let [thread] = given.words()?;
+    tools.call("agent_thread_organize", json!({"threadId": thread, "action": if settled { "settle" } else { "unsettle" }}))?;
+    if given.has("json") {
+        return Ok(Said::out(json!({"threadId": thread, "settled": settled}).to_string()));
+    }
+    Ok(Said::out(if settled { "Settled." } else { "Unsettled." }))
 }
 
 fn threads(tools: &dyn Tools, args: &[String], cwd: &Path) -> Result<Said, Failure> {
@@ -553,7 +609,7 @@ fn project(tools: &dyn Tools, args: &[String], cwd: &Path) -> Result<Said, Failu
     Ok(Said::out(if json { done.to_string() } else { line }))
 }
 
-fn run(tools: &dyn Tools, args: &[String], cwd: &Path, stdin: &mut dyn Read, notice: &mut dyn FnMut(&str)) -> Result<Said, Failure> {
+pub(crate) fn run(tools: &dyn Tools, args: &[String], cwd: &Path, stdin: &mut dyn Read, notice: &mut dyn FnMut(&str)) -> Result<Said, Failure> {
     let [area, rest @ ..] = args else { return usage(HELP) };
     if rest.is_empty() || rest.iter().take_while(|arg| *arg != "--").any(|arg| matches!(arg.as_str(), "--help" | "-h")) {
         return Ok(Said::out(HELP));
@@ -564,21 +620,26 @@ fn run(tools: &dyn Tools, args: &[String], cwd: &Path, stdin: &mut dyn Read, not
     let (command, args) = (rest[0].as_str(), &rest[1..]);
     match command {
         "start" => start(tools, args, cwd, stdin, notice),
-        "send" => send(tools, args, stdin, notice),
+        "send" => send(tools, args, cwd, stdin, notice),
         "show" => show(tools, args),
         "configure" => configure(tools, args),
+        "settle" => settle(tools, args, true),
+        "unsettle" => settle(tools, args, false),
         "list" => threads(tools, args, cwd),
         _ => usage(HELP),
     }
 }
 
-/// Runs `thread …` or `project …`; None for any other command.
+/// Runs `thread …`, `project …` or `environment …`; None for any other command.
 pub fn cli(args: &[String]) -> Option<i32> {
-    if !args.get(1).is_some_and(|area| matches!(area.as_str(), "thread" | "project")) {
-        return None;
-    }
+    let area = args.get(1).filter(|area| matches!(area.as_str(), "thread" | "project" | "environment"))?;
     let cwd = std::env::current_dir().unwrap_or_default();
-    let said = run(&App, &args[1..], &cwd, &mut std::io::stdin().lock(), &mut |line| eprintln!("{line}")).unwrap_or_else(|failure| Said { err: failure.message, code: 1, ..Said::default() });
+    let (stdin, notice) = (&mut std::io::stdin().lock(), &mut |line: &str| eprintln!("{line}"));
+    let said = match area.as_str() {
+        "environment" => environment::run(&crate::desktop::owner_environment, &args[2..], &crate::root(), &cwd, stdin, notice),
+        _ => run(&App, &args[1..], &cwd, stdin, notice),
+    };
+    let said = said.unwrap_or_else(|failure| Said { err: failure.message, code: 1, ..Said::default() });
     if !said.out.is_empty() {
         println!("{}", said.out);
     }
@@ -587,3 +648,6 @@ pub fn cli(args: &[String]) -> Option<i32> {
     }
     Some(said.code)
 }
+
+#[cfg(test)]
+mod tests;

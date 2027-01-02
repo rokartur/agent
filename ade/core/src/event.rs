@@ -40,6 +40,10 @@ pub enum Event {
     Push {
         text: String,
     },
+    /// The ids of all the background work the agent runs now, as its model knows them. Kept out of the log.
+    Background {
+        running: Vec<String>,
+    },
     /// Active time reported by the CLI, including earlier turns restored from disk.
     TurnTiming {
         elapsed_ms: u64,
@@ -676,7 +680,7 @@ pub fn retire(mut records: Vec<Record>) -> Vec<Record> {
         })
         .collect();
     records.retain(|record| {
-        !matches!(record.event, Event::PluginStatus { .. } | Event::Push { .. } | Event::MoveProposal { .. } | Event::OpenPage { .. })
+        !matches!(record.event, Event::PluginStatus { .. } | Event::Push { .. } | Event::MoveProposal { .. } | Event::OpenPage { .. } | Event::Background { .. })
             && !ranges.iter().any(|(from, to)| (*from..*to).contains(&record.seq))
     });
     records

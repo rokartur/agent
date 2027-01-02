@@ -33,6 +33,8 @@ use serde_json::Value;
 
 use crate::store::{Layers, Scripts, Submodules, WorktreeDefaults, read_json, repo_file};
 
+/// A draft's worktree, checked out while its first message is typed.
+pub mod ahead;
 pub mod custom;
 pub mod fast;
 #[cfg(unix)]
@@ -571,12 +573,6 @@ pub fn start_points(repo: &Path) -> Result<Vec<String>, String> {
     Ok(names.map(short).collect())
 }
 
-/// The linked worktrees of `repo`, the main checkout left out.
-pub fn worktrees(repo: &Path) -> Result<Vec<PathBuf>, String> {
-    let list = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
-    Ok(list.split('\0').filter_map(|field| field.strip_prefix("worktree ")).map(git_path).filter(|path| !same_dir(path, repo)).collect())
-}
-
 impl Worktree {
     /// The worktree `dir` is in, with the base its session started from.
     pub fn of(dir: &Path) -> Result<Worktree, String> {
@@ -709,6 +705,8 @@ pub struct Creation {
     /// The branch name after the project's prefix: the session id.
     pub name: String,
     pub start_from: String,
+    /// The whole branch name, when it is not the prefix and `name`.
+    pub branch: Option<String>,
 }
 
 /// `create` on its own thread; the receiver hears each step and the result, and closes when the thread ends.
@@ -1117,7 +1115,7 @@ pub fn removal_paths(worktree: &Worktree, merging: bool) -> Result<Vec<PathBuf>,
 pub fn check_occupancy(used: &[PathBuf], busy: &[PathBuf]) -> Result<(), String> {
     let canonical = |path: &Path| canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     match used.iter().find(|path| busy.iter().any(|dir| canonical(dir).starts_with(canonical(path)))) {
-        Some(path) => Err(format!("Another session's turn runs in {}; wait until it ends.", path.display())),
+        Some(path) => Err(format!("Another thread's turn runs in {}; wait until it ends.", path.display())),
         None => Ok(()),
     }
 }
@@ -1530,7 +1528,7 @@ pub mod test_support {
 
     impl Creation {
         pub fn new(repo: &Path, path: &Path, name: &str, start_from: &str) -> Creation {
-            Creation { repo: repo.to_path_buf(), path: path.to_path_buf(), name: name.into(), start_from: start_from.into() }
+            Creation { repo: repo.to_path_buf(), path: path.to_path_buf(), name: name.into(), start_from: start_from.into(), branch: None }
         }
     }
 

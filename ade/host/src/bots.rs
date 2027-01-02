@@ -132,7 +132,7 @@ fn report(error: &str) {
 pub fn start(app: &AppHandle) -> Result<(), String> {
     let handle = app.clone();
     crate::linked_hosts::mcp::listen(&mcp::socket_path(&state(app).root), move |token, tool, input| {
-        let session = state(&handle).session_of(&token).ok_or("This session does not belong to a bot any more. Start a new one.")?;
+        let session = state(&handle).session_of(&token).ok_or("This thread does not belong to a bot any more. Start a new one.")?;
         tools::for_session(&handle, &session, &tool, &input)
     })
     .map_err(|error| format!("bot tools unavailable: {error}"))?;
@@ -187,7 +187,7 @@ impl Author {
     /// `owner` is the bot the session belongs to.
     pub fn refused(&self, root: &Path, owner: &str) -> Option<String> {
         if owner != self.owner {
-            return Some("The session was given away before the bot's message was sent.".into());
+            return Some("The thread was given away before the bot's message was sent.".into());
         }
         let job = self.job.as_ref()?;
         let ended = core::load(root).is_ok_and(|bots| bots.job(job).is_ok_and(|job| job.state.ended()));
@@ -536,12 +536,12 @@ fn apply(app: &AppHandle, change: BotChange, account: &mut Option<String>) -> Re
             if !job.about.is_empty() {
                 let store = app.state::<Mutex<Store>>();
                 let store = store.lock().unwrap();
-                let about = store.session(&job.about).ok_or("The session no longer exists.")?;
+                let about = store.session(&job.about).ok_or("The thread no longer exists.")?;
                 if about.private {
                     return Err("A private conversation is not kept, so no bot can read it.".into());
                 }
                 if about.bot == job.bot {
-                    return Err("This is the bot's own session. Write to it here.".into());
+                    return Err("This is the bot's own thread. Write to it here.".into());
                 }
                 // It goes on in the conversation it had about this session.
                 let before = bots.load()?.jobs.into_iter().rev().find(|other| other.about == job.about && other.bot == job.bot && !other.session.is_empty());
@@ -643,7 +643,7 @@ fn can_have_bot(meta: &SessionMeta) -> Result<(), String> {
         return Err("A private conversation is not kept, so no bot can have it.".into());
     }
     check_command(&Bot { command: ipc::command_of(meta), ..Bot::default() })
-        .map_err(|_| "This session's agent cannot take the bots' tools. Start a session with \"agent acp\" for the bot instead.".to_string())
+        .map_err(|_| "This thread's agent cannot take the bots' tools. Start a thread with \"agent acp\" for the bot instead.".to_string())
 }
 
 /// The last handoff of a session, which `hand_back` can undo: its id, the bot and account before it, and the account it
@@ -681,7 +681,7 @@ fn hand_back(meta: &mut SessionMeta, handoff: &str, allowed: impl Fn(&str, &Sess
     let last = meta.extra.get(HANDOFF).cloned().unwrap_or_default();
     let of = |key: &str| last.get(key).and_then(Value::as_str).unwrap_or_default();
     if handoff.is_empty() || of("id") != handoff {
-        return Err("The session has changed hands since. Nothing was undone.".into());
+        return Err("The thread has changed hands since. Nothing was undone.".into());
     }
     if !of("bot").is_empty() {
         allowed(of("bot"), meta)?;
@@ -717,12 +717,12 @@ fn move_held(bots: &core::Bots, store: &mut Store, sessions: &Sessions, session:
     if bots.job_of(session).is_some() {
         return Err("A job of a bot still runs here. Cancel it or wait for it first.".into());
     }
-    let mut meta = store.session(session).ok_or("The session no longer exists.")?;
+    let mut meta = store.session(session).ok_or("The thread no longer exists.")?;
     if store.running().contains(session) {
         return Err("Wait for the turn to end first.".into());
     }
     if sessions.writes(session) {
-        return Err("The last turn is not saved yet. Try again in a moment. If this stays, copy what you need and reopen the session.".into());
+        return Err("The last turn is not saved yet. Try again in a moment. If this stays, copy what you need and reopen the thread.".into());
     }
     let before = meta.account.clone();
     change(bots, &mut meta)?;
@@ -738,7 +738,7 @@ fn move_held(bots: &core::Bots, store: &mut Store, sessions: &Sessions, session:
 /// Stops the turns of jobs in `sessions`. One the user started there meanwhile goes on.
 fn stop(app: &AppHandle, sessions: &[String]) {
     for session in sessions.iter().filter(|session| !session.is_empty()) {
-        if let Err(error) = ipc::cancel_work(app.state::<Sessions>(), session, |work| !work.is_empty()) {
+        if let Err(error) = ipc::cancel_work(app, session, |work| !work.is_empty()) {
             report(&error);
         }
     }
@@ -958,7 +958,7 @@ mod tests {
         let mut store = Store::open(folder.path()).unwrap();
         let mut meta = SessionMeta { id: "s".into(), account: "mine".into(), agent_session: "of mine".into(), ..SessionMeta::default() };
         hand(&mut meta, &Bot { id: "a".into(), account: "work".into(), ..Bot::default() }, "1");
-        assert!(meta.agent_session.is_empty() && meta.handoff, "the other account does not know the agent's session");
+        assert!(meta.agent_session.is_empty() && meta.handoff, "the other account does not know the agent's thread");
         (meta.agent_session, meta.handoff) = ("of work".into(), false);
         store.save_session(meta).unwrap();
         let mut meta = store.session("s").unwrap();

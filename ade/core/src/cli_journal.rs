@@ -68,6 +68,55 @@ pub(crate) fn said_in(bytes: &[u8]) -> Vec<Record> {
     records
 }
 
+/// A prompt of the journal at `path`, and what answered it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Asked {
+    pub text: String,
+    pub provider: String,
+    pub model: String,
+    /// A message has no time of its own, so this is the first one written after it: 0 when nothing answered it yet.
+    pub at: u64,
+    /// The last time written before the next prompt.
+    pub until: u64,
+}
+
+/// The prompts in the journal at `path`, in order and without the ones a rewind took back.
+pub fn asked(path: &Path) -> std::io::Result<Vec<Asked>> {
+    let bytes = std::fs::read(path)?;
+    let mut messages: Vec<Vec<Asked>> = Vec::new();
+    for line in bytes.split_inclusive(|byte| *byte == b'\n').filter(|line| line.ends_with(b"\n")) {
+        let Ok(mut entry) = serde_json::from_slice::<Value>(line) else { continue };
+        match entry["type"].as_str() {
+            Some("message") => {
+                let prompts = spoken(&mut entry).into_iter().filter_map(|event| match event {
+                    Event::User { text, .. } => Some(Asked { text, ..Asked::default() }),
+                    _ => None,
+                });
+                messages.push(prompts.collect());
+            }
+            Some("rewind") => {
+                if let Some(index) = entry["index"].as_u64().and_then(|index| usize::try_from(index).ok()) {
+                    messages.truncate(index);
+                }
+            }
+            kind => {
+                let Some(at) = entry["timestamp"].as_u64() else { continue };
+                for prompt in messages.iter_mut().rev().find(|prompts| !prompts.is_empty()).into_iter().flatten() {
+                    if prompt.at == 0 {
+                        prompt.at = at;
+                    }
+                    prompt.until = at;
+                    if kind == Some("usage") && prompt.model.is_empty() {
+                        prompt.provider = entry["provider"].as_str().unwrap_or_default().into();
+                        prompt.model = entry["model"].as_str().unwrap_or_default().into();
+                    }
+                }
+            }
+        }
+    }
+    Ok(messages.into_iter().flatten().collect())
+}
+
 /// What a person or the agent said in one message. The rest of a user's message is what the CLI added for the model.
 fn spoken(entry: &mut Value) -> Vec<Event> {
     let display = entry["display"]["text"].as_str().map(str::to_string);
@@ -114,6 +163,30 @@ mod tests {
                 other => format!("{other:?}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_prompt_has_the_time_and_the_model_of_what_answered_it() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("abc.jsonl");
+        let used = |model: &str, at: u64| json!({"type": "usage", "provider": "anthropic", "model": model, "timestamp": at});
+        let lines = [
+            json!({"type": "session", "id": "abc", "timestamp": 7}),
+            user("build it"),
+            reply("on it"),
+            used("opus", 10),
+            json!({"type": "tool_time", "ms": 3, "timestamp": 14}),
+            user("wrong turn"),
+            used("opus", 20),
+            json!({"type": "rewind", "index": 2}),
+            user("go on"),
+            used("sonnet", 30),
+            user("nobody answered"),
+        ];
+        std::fs::write(&path, lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+        let found: Vec<_> = asked(&path).unwrap().into_iter().map(|prompt| (prompt.text, prompt.model, prompt.at, prompt.until)).collect();
+        let prompt = |text: &str, model: &str, at, until| (text.to_string(), model.to_string(), at, until);
+        assert_eq!(found, [prompt("build it", "opus", 10, 14), prompt("go on", "sonnet", 30, 30), prompt("nobody answered", "", 0, 0)]);
     }
 
     #[test]

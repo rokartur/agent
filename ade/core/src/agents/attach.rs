@@ -23,7 +23,7 @@ const EXPIRED_EDIT: &str = "The connection or document changed.";
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 /// The server pings after 5 s without another line; three missed pings mean the connection is gone.
 const SILENCE: Duration = Duration::from_secs(15);
-const OFFLINE: &str = "The session is offline. Reconnect and try again.";
+const OFFLINE: &str = "The thread is offline. Reconnect and try again.";
 const STILL_STOPPING: &str = "The session server is still stopping. Try again in a moment.";
 // An answer accepted by the writer may have reached the server even when its resolution never reaches the window.
 const LOST_ANSWER_ACK: &str = "The connection was lost before the agent confirmed your answer. Check whether the question is still open before trying again.";
@@ -62,6 +62,8 @@ struct State {
     /// Which client sent this prompt. A reconnect assigns a new client id before the missing lines arrive.
     prompted_by: Option<u64>,
     prompt_id: Option<u64>,
+    /// The last prompt failed after it was sent, so the server may have taken it.
+    unconfirmed: bool,
     waiting_since: Option<Instant>,
     own_turn: bool,
     /// The window follows the server even for its own prompts. The window of 0.1.138 drew them optimistically.
@@ -184,7 +186,7 @@ fn start_in(home: PathBuf, command: &[String], cwd: &str, resume: &str, events: 
         None => {
             let pid = match running(&home, resume) {
                 Some(pid) => pid,
-                None if private_command(command) && !resume.is_empty() => return Err("The private session is no longer running. Start a new session. No conversation was saved.".into()),
+                None if private_command(command) && !resume.is_empty() => return Err("The private thread is no longer running. Start a new thread. No conversation was saved.".into()),
                 None => launch(&home, command, cwd, resume, client.env)?,
             };
             let connected = connect(&home, pid, client.journal.map(|journal| json!({"journal": journal})), client.max_mode, client.mirror, client.tools)?;
@@ -222,18 +224,18 @@ fn handshake(reader: &mut Reader, resume: &str, max_mode: &str, private: bool) -
         || greeting["client"].as_u64().is_none()
         || greeting["server"].as_u64().is_none_or(|pid| pid == 0 || pid > u64::from(u32::MAX))
     {
-        return Err("This server cannot send session events. Update Agent CLI and reopen this session.".into());
+        return Err("This server cannot send thread events. Update Agent CLI and reopen this thread.".into());
     }
     if !max_mode.is_empty() && !greeting["capabilities"].as_array().is_some_and(|caps| caps.iter().any(|cap| cap == "mode_limit")) {
         return Err(format!("This server cannot enforce the {max_mode} permission limit. Update Agent CLI on the host. No prompt was sent."));
     }
     let session = next()?;
     if private && session["private"] != true {
-        return Err("The host did not confirm a private session. Update Agent CLI on the host and reconnect. No prompt was sent.".into());
+        return Err("The host did not confirm a private thread. Update Agent CLI on the host and reconnect. No prompt was sent.".into());
     }
-    let id = session["session"].as_str().filter(|id| !id.is_empty()).ok_or("The server did not identify its session.")?;
+    let id = session["session"].as_str().filter(|id| !id.is_empty()).ok_or("The server did not identify its thread.")?;
     if !resume.is_empty() && id != resume {
-        return Err(format!("The server opened {id} instead of {resume}. The original session is unchanged. Check it in Agent CLI and try again."));
+        return Err(format!("The server opened {id} instead of {resume}. The original thread is unchanged. Check it in Agent CLI and try again."));
     }
     Ok((greeting, session))
 }
@@ -333,6 +335,7 @@ impl Attach {
         let mut message = json!({"prompt": blocks});
         {
             let mut state = self.state.lock().unwrap();
+            state.unconfirmed = false;
             if state.offline || state.closed {
                 return Err(OFFLINE.into());
             }
@@ -353,6 +356,11 @@ impl Attach {
         }
         let stop_reason = end.recv().await.map_err(|_| "The session server stopped.".to_string())??;
         Ok((stop_reason, None))
+    }
+
+    /// Whether the last prompt failed after it was sent: sent again, its work could be done twice.
+    pub fn unconfirmed(&self) -> bool {
+        self.state.lock().unwrap().unconfirmed
     }
 
     /// Work a live CLI is still monitoring after a successful turn.
@@ -402,7 +410,7 @@ impl Attach {
     pub async fn control(&self, control: Value) -> Result<Value, String> {
         let (reply, result) = async_channel::bounded(1);
         self.dispatch(control, reply)?;
-        result.recv().await.map_err(|_| "Connection lost before confirmation. Check the session before trying again.".to_string())?
+        result.recv().await.map_err(|_| "Connection lost before confirmation. Check the thread before trying again.".to_string())?
     }
 
     /// The next prompt the session's own small model guesses. None while its `prompt_suggestions` setting is off and from
@@ -457,7 +465,10 @@ impl Attach {
     }
 
     pub fn cancel(&self) -> Result<(), String> {
-        self.send(&json!({"cancel": true}))
+        self.send(&json!({"cancel": true})).inspect_err(|_| {
+            let mut state = self.state.lock().unwrap();
+            state.unconfirmed = state.prompt.is_some();
+        })
     }
 
     pub async fn answer_confirmed(&self, request: &Value, answer: Value) -> Result<(), String> {
@@ -467,9 +478,9 @@ impl Attach {
             if state.offline || state.closed {
                 return Err(OFFLINE.into());
             }
-            let id = request.as_str().ok_or("Unknown session request.")?;
+            let id = request.as_str().ok_or("Unknown thread request.")?;
             if state.answers.contains_key(id) {
-                return Err("Waiting for the session to confirm this answer.".into());
+                return Err("Waiting for the thread to confirm this answer.".into());
             }
             self.send(&json!({"answer": {"id": id, "result": answer}}))?;
             state.answers.insert(id.into(), ack.into());
@@ -507,7 +518,7 @@ impl Attach {
         let journal = {
             let mut state = self.state.lock().unwrap();
             if state.server != u64::from(pid) || state.session != session || state.prompt.is_some() || !state.pending.is_empty() {
-                return Err("The session was used while its server stopped.".into());
+                return Err("The thread was used while its server stopped.".into());
             }
             state.closed = true;
             resume["journal"].as_str().filter(|_| state.seq.is_some() && state.seq == resume["seq"].as_u64()).map(String::from)
@@ -524,6 +535,22 @@ impl Attach {
         Ok(journal)
     }
 
+    /// Attached to `session` of a server that stops once it has read a prompt.
+    #[cfg(all(unix, any(test, feature = "test-support")))]
+    pub fn stops_at_a_prompt(session: &str, events: async_channel::Sender<Event>) -> Attach {
+        let (window, server) = local_socket::pair();
+        let reader: Reader = BufReader::new(Box::new(window.try_clone().unwrap()));
+        let state = State { mirror: true, server: u64::from(u32::MAX / 2), session: session.into(), ..State::default() };
+        let attach = Attach { writer: Arc::new(Mutex::new(Connection::Socket(window))), state: Arc::new(Mutex::new(state)) };
+        let (writer, state) = (attach.writer.clone(), attach.state.clone());
+        std::thread::spawn(move || {
+            let gone = Server { link: Link::Here(PathBuf::from("/nonexistent")), panels: false, max_mode: String::new(), tools: Vec::new() };
+            read(&gone, reader, &writer, &state, &events);
+        });
+        std::thread::spawn(move || BufReader::new(server).read_line(&mut String::new()));
+        attach
+    }
+
     /// Attached to `session` of a server that does not run.
     #[cfg(all(unix, any(test, feature = "test-support")))]
     pub fn unanswered(session: &str) -> Attach {
@@ -532,7 +559,7 @@ impl Attach {
     }
 
     fn ask_to_stop(&self, home: &Path, hello: &str, session: &str) -> Result<(u32, Value), String> {
-        const REFUSED: &str = "Cannot confirm exclusive access to this local session. Update Agent CLI or use /detach to leave it running.";
+        const REFUSED: &str = "Cannot confirm exclusive access to this local thread. Update Agent CLI or use /detach to leave it running.";
         let (pid, client, generation) = {
             let state = self.state.lock().unwrap();
             if !state.panels || !state.controls || state.managed || state.closed || state.offline || state.replaying || session.is_empty() || state.session != session {
@@ -581,7 +608,7 @@ impl State {
         }
         if matches!(control["method"].as_str(), Some("shell_preview" | "shell_run")) {
             if !self.local_shell {
-                return Err("Shell commands require an unrestricted local session with an up-to-date Agent CLI.".into());
+                return Err("Shell commands require an unrestricted local thread with an up-to-date Agent CLI.".into());
             }
             if self.offline || self.closed || self.replaying {
                 return Err(OFFLINE.into());
@@ -599,14 +626,14 @@ impl State {
             return Err("Update Agent CLI on the host for directory suggestions. You can still type the full path.".into());
         }
         if control["method"] == "workspace_files" && control["operation"] == "write" && (!self.workspace_write || self.private) {
-            return Err("This session does not allow filesystem:write. Your draft is still here. Ask the host to enable editing and reopen the file.".into());
+            return Err("This thread does not allow filesystem:write. Your draft is still here. Ask the host to enable editing and reopen the file.".into());
         }
         if control["method"] == "workspace_files" && !(self.mirror && self.workspace_files) {
             return Err("Update Agent CLI on the remote host and reconnect to browse its files.".into());
         }
         if control["method"] == "previous" {
             if self.private {
-                return Err("Private sessions do not have a saved history.".into());
+                return Err("Private threads do not have a saved history.".into());
             }
             if !self.previous_history {
                 return Err("Update Agent CLI on the host and reconnect to view the earlier conversation.".into());
@@ -645,6 +672,12 @@ impl State {
         for (_, ack) in self.answers.drain() {
             let _ = ack.reply.try_send(Err(LOST_ANSWER_ACK.into()));
         }
+    }
+
+    /// Ends the wait for a prompt the server may have taken.
+    fn lose_prompt(&mut self, error: String) {
+        self.unconfirmed = self.prompt.is_some();
+        self.finish_prompt(Err(error));
     }
 
     fn finish_prompt(&mut self, result: Result<String, String>) {
@@ -964,14 +997,14 @@ fn read(server: &Server, mut reader: Reader, writer: &Mutex<Connection>, state: 
             if state.private {
                 "The private session server stopped. This view stays available until you quit. Copy anything you need before closing the window.".into()
             } else {
-                "The session server stopped. Your saved conversation is available. Reopen the session to reconnect.".into()
+                "The session server stopped. Your saved conversation is available. Reopen the thread to reconnect.".into()
             }
         });
         let _ = events.send_blocking(Event::Error { text });
     }
     state.closed = true;
     state.pending.clear();
-    state.finish_prompt(Err(failure.unwrap_or_else(|| "The session server stopped.".into())));
+    state.lose_prompt(failure.unwrap_or_else(|| "The session server stopped.".into()));
 }
 
 /// The server that took over from `pid`: Windows has no exec, so /reload starts one under a pid of its own, which the
@@ -1033,7 +1066,7 @@ fn page_address(url: &str, local: bool) -> bool {
 fn apply(state: &mut State, line: &Value) -> Vec<Event> {
     // Pings at least every five seconds bound the wait even on an otherwise idle connection.
     if state.waiting_since.is_some_and(|sent| sent.elapsed() >= START_TIMEOUT) {
-        state.finish_prompt(Err("Agent did not confirm the prompt. Check the conversation before sending it again.".into()));
+        state.lose_prompt("Agent did not confirm the prompt. Check the conversation before sending it again.".into());
     }
     state.answers.retain(|_, pending| {
         if pending.sent.elapsed() < START_TIMEOUT {
@@ -1046,7 +1079,7 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
         if pending.waits_for_model || pending.sent.elapsed() < START_TIMEOUT {
             return true;
         }
-        let _ = pending.reply.try_send(Err("Agent did not confirm the action in time. Check the session before trying again.".into()));
+        let _ = pending.reply.try_send(Err("Agent did not confirm the action in time. Check the thread before trying again.".into()));
         false
     });
     if line["reloading"] == true {
@@ -1183,8 +1216,8 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
         // An in-band replacement needs the same guarantee as a fresh handshake.
         if state.private && line["private"] != true {
             state.closed = true;
-            let text = "The host did not confirm private storage for the new session. The connection was closed. Reconnect to a private session.".to_string();
-            state.finish_prompt(Err(text.clone()));
+            let text = "The host did not confirm private storage for the new thread. The connection was closed. Reconnect to a private thread.".to_string();
+            state.lose_prompt(text.clone());
             return vec![Event::Error { text }];
         }
         if state.session != session || line["replay"] == true {
@@ -1201,7 +1234,7 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
             state.user.clear();
             state.answered.clear();
             if state.prompt.is_some() {
-                state.finish_prompt(Err("The server replaced the history. Check the replay before sending again.".into()));
+                state.lose_prompt("The server replaced the history. Check the replay before sending again.".into());
             }
         }
         state.private |= line["private"] == true;
@@ -1254,6 +1287,9 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
     }
     if line["background"] == false {
         state.background = false;
+    }
+    if let Some(shells) = line["shells"].as_array() {
+        return vec![Event::Background { running: shells.iter().take(256).filter_map(Value::as_str).map(str::to_owned).collect() }];
     }
     match line["turn"].as_str() {
         Some("start") => {
@@ -1674,6 +1710,34 @@ mod tests {
     }
 
     #[test]
+    fn only_a_prompt_that_was_sent_and_got_no_answer_is_unconfirmed() {
+        let prompted = |ends: &dyn Fn(&mut State)| {
+            let (window, _server) = local_socket::pair();
+            let state = State { mirror: true, controls: true, server: 1, session: "s1".into(), ..State::default() };
+            let attach = Attach { writer: Arc::new(Mutex::new(Connection::Socket(window))), state: Arc::new(Mutex::new(state)) };
+            let mut prompt = std::pin::pin!(attach.prompt(vec![json!({"type": "text", "text": "hi"})]));
+            let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(prompt.as_mut().poll(&mut context).is_pending());
+            ends(&mut attach.state.lock().unwrap());
+            let ended = prompt.as_mut().poll(&mut context);
+            assert!(matches!(ended, std::task::Poll::Ready(Err(_))), "{ended:?}");
+            attach.unconfirmed()
+        };
+        assert!(!prompted(&|state| _ = apply(state, &json!({"control": {"id": 1, "error": "No model is ready."}}))), "the server refused it");
+        assert!(prompted(&|state| _ = apply(state, &json!({"session": "s1", "replay": true}))), "the history was replaced");
+        assert!(prompted(&|state| {
+            state.waiting_since = Instant::now().checked_sub(START_TIMEOUT);
+            apply(state, &json!({"live": true}));
+        }));
+
+        let (events, received) = async_channel::unbounded();
+        let attach = Attach::stops_at_a_prompt("s1", events);
+        assert!(crate::agents::tests::block_on(attach.prompt(Vec::new())).is_err() && attach.unconfirmed());
+        assert!(matches!(received.recv_blocking(), Ok(Event::Link { up: false })));
+        assert!(crate::agents::tests::block_on(attach.prompt(Vec::new())).is_err() && !attach.unconfirmed(), "never sent");
+    }
+
+    #[test]
     fn a_folder_in_which_others_run_a_session_is_not_vacated() {
         let home = tempfile::tempdir().unwrap();
         let folder = home.path().join("tree");
@@ -1694,6 +1758,14 @@ mod tests {
         card("4.json", json!({"pid": std::process::id(), "session": "s4", "title": "", "cwd": folder.join("sub"), "busy": false}));
         let refused = servers(&["s1"]).unwrap_err();
         assert!(refused.contains("\"s4\" is open in this folder, and this app does not end it") && refused.contains("Nothing was removed"), "{refused}");
+    }
+
+    #[test]
+    fn running_shells_are_told_by_id_and_do_not_end_the_wait_of_a_background_turn() {
+        let mut state = State { mirror: true, background: true, ..State::default() };
+        assert_eq!(apply(&mut state, &json!({"shells": ["bt-1", 2, "bt-3"]})), [Event::Background { running: vec!["bt-1".into(), "bt-3".into()] }]);
+        assert!(state.background);
+        assert_eq!(apply(&mut state, &json!({"shells": []})), [Event::Background { running: Vec::new() }]);
     }
 
     #[test]

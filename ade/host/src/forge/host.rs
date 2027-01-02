@@ -1,13 +1,13 @@
-//! The eight hosts (T3-123): which one a remote is on, what is signed in on this machine, and whose token a call uses.
+//! The nine hosts (T3-123): which one a remote is on, what is signed in on this machine, and whose token a call uses.
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::ForgeKind;
 use super::run::{Cli, Program, READ, git_ok};
 use super::settings::{ForgeSettings, secret};
+use super::{ForgeKind, bitbucket_data_center};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
@@ -17,14 +17,24 @@ pub enum Provider {
     Gitlab,
     Forgejo,
     Bitbucket,
+    BitbucketDataCenter,
     AzureDevops,
     Gitcafe,
     CursorOrigin,
     TanstackSource,
 }
 
-pub const PROVIDERS: [Provider; 8] =
-    [Provider::Github, Provider::Gitlab, Provider::Forgejo, Provider::Bitbucket, Provider::AzureDevops, Provider::Gitcafe, Provider::CursorOrigin, Provider::TanstackSource];
+pub const PROVIDERS: [Provider; 9] = [
+    Provider::Github,
+    Provider::Gitlab,
+    Provider::Forgejo,
+    Provider::Bitbucket,
+    Provider::BitbucketDataCenter,
+    Provider::AzureDevops,
+    Provider::Gitcafe,
+    Provider::CursorOrigin,
+    Provider::TanstackSource,
+];
 
 impl Provider {
     pub fn label(self) -> &'static str {
@@ -33,6 +43,7 @@ impl Provider {
             Provider::Gitlab => "GitLab",
             Provider::Forgejo => "Forgejo / Gitea",
             Provider::Bitbucket => "Bitbucket",
+            Provider::BitbucketDataCenter => "Bitbucket Data Center",
             Provider::AzureDevops => "Azure DevOps",
             Provider::Gitcafe => "GitCafe",
             Provider::CursorOrigin => "Cursor Origin",
@@ -46,6 +57,7 @@ impl Provider {
             Provider::Gitlab => "gitlab",
             Provider::Forgejo => "forgejo",
             Provider::Bitbucket => "bitbucket",
+            Provider::BitbucketDataCenter => "bitbucket-data-center",
             Provider::AzureDevops => "azure-devops",
             Provider::Gitcafe => "gitcafe",
             Provider::CursorOrigin => "cursor-origin",
@@ -96,6 +108,7 @@ impl Provider {
                 "issue_write",
                 "publish",
                 "create",
+                "commit_diff",
             ],
             Provider::Gitlab => vec![
                 "list",
@@ -152,6 +165,7 @@ impl Provider {
                 "issues",
                 "issue_write",
                 "create",
+                "commit_diff",
             ],
             // A declined pull request does not open again there.
             Provider::Bitbucket => {
@@ -174,8 +188,34 @@ impl Provider {
                     "ci_logs",
                     "ci_rerun",
                     "create",
+                    "commit_diff",
                 ]
             }
+            Provider::BitbucketDataCenter => vec![
+                "list",
+                "read",
+                "merge",
+                "squash",
+                "merge_commit",
+                "rebase",
+                "auto_merge",
+                "update_branch",
+                "close",
+                "reopen",
+                "draft",
+                "edit",
+                "reviewers",
+                "comment",
+                "edit_comment",
+                "review",
+                "line_comments",
+                "reactions",
+                "reply",
+                "resolve",
+                "delete_branch",
+                "create",
+                "commit_diff",
+            ],
             // `az` writes no comments: the page leads to the host for them.
             Provider::AzureDevops => vec!["list", "read", "merge", "squash", "merge_commit", "auto_merge", "close", "reopen", "draft", "edit", "reviewers", "create", "issues", "issue_write"],
             _ => Vec::new(),
@@ -201,6 +241,8 @@ impl Provider {
             Provider::Gitlab => "gitlab.com",
             Provider::Forgejo => "codeberg.org",
             Provider::Bitbucket => "bitbucket.org",
+            // Each company runs its own.
+            Provider::BitbucketDataCenter => "",
             Provider::AzureDevops => "dev.azure.com",
             Provider::Gitcafe => "git.cafe",
             Provider::CursorOrigin => "origin.cursor.com",
@@ -276,6 +318,8 @@ pub fn provider_of(host: &str, settings: &ForgeSettings) -> Option<Provider> {
         Some(Provider::Gitlab)
     } else if is("bitbucket.org") {
         Some(Provider::Bitbucket)
+    } else if host.split('.').any(|label| label == "bitbucket") {
+        Some(Provider::BitbucketDataCenter)
     } else if is("dev.azure.com") || is("visualstudio.com") {
         Some(Provider::AzureDevops)
     } else if is("codeberg.org") || host.starts_with("gitea.") || host.starts_with("forgejo.") {
@@ -302,6 +346,12 @@ pub fn remote_of(cli: &Cli, dir: &Path) -> Option<Remote> {
     parse_remote(&url)
 }
 
+/// `remote_of` with the owner and name the host itself uses: a clone address of Bitbucket Data Center holds more.
+pub fn repository_of(cli: &Cli, dir: &Path, settings: &ForgeSettings) -> Option<Remote> {
+    let remote = remote_of(cli, dir)?;
+    Some(if provider_of(&remote.host, settings) == Some(Provider::BitbucketDataCenter) { bitbucket_data_center::remote(remote) } else { remote })
+}
+
 /// The repository of a folder and how Agent talks to it.
 #[derive(Clone, Debug, Serialize, specta::Type)]
 pub struct ForgeRepo {
@@ -309,6 +359,8 @@ pub struct ForgeRepo {
     /// "GitHub", or the host's name when Agent does not know it.
     pub label: String,
     pub remote: Option<Remote>,
+    /// The repository's page where that is not `https://host/owner/name`; empty otherwise.
+    pub page: String,
     /// "pull request" or "merge request".
     pub term: String,
     pub can: Vec<String>,
@@ -319,7 +371,7 @@ pub struct ForgeRepo {
 }
 
 pub fn repo(cli: &Cli, dir: &Path, settings: &ForgeSettings) -> ForgeRepo {
-    let remote = remote_of(cli, dir);
+    let remote = repository_of(cli, dir, settings);
     let provider = remote.as_ref().and_then(|remote| provider_of(&remote.host, settings));
     let disabled = remote.as_ref().is_some_and(|remote| settings.hosts.iter().any(|host| host.disabled && host.host.eq_ignore_ascii_case(&remote.host)));
     let blocked = match (&remote, provider) {
@@ -338,7 +390,13 @@ pub fn repo(cli: &Cli, dir: &Path, settings: &ForgeSettings) -> ForgeRepo {
         },
         _ => String::new(),
     };
+    let page = match (&remote, provider) {
+        (Some(remote), Some(Provider::BitbucketDataCenter)) => bitbucket_data_center::page(settings, &format!("{}/{}", remote.host, remote.slug())),
+        _ => Ok(String::new()),
+    };
+    let blocked = if blocked.is_empty() { page.as_ref().err().cloned().unwrap_or_default() } else { blocked };
     ForgeRepo {
+        page: page.unwrap_or_default(),
         provider,
         label: provider.map_or_else(|| remote.as_ref().map(|remote| remote.host.clone()).unwrap_or_default(), |provider| provider.label().to_string()),
         term: provider.map_or("pull request", Provider::review_term).to_string(),
@@ -565,6 +623,17 @@ fn status(cli: &Cli, dir: &Path, settings: &ForgeSettings, provider: Provider) -
             } else {
                 String::new()
             };
+        }
+        Provider::BitbucketDataCenter => {
+            let server = settings.hosts.iter().find(|host| host.provider == provider && !host.disabled && !host.url.is_empty() && !host.token.is_empty());
+            match server.map(|server| (server, bitbucket_data_center::account(cli, server))) {
+                Some((server, said)) => {
+                    status.auth = "saved".to_string();
+                    let (login, error) = said.map_or_else(|error| (String::new(), error), |login| (login, String::new()));
+                    status.accounts.push(ForgeAccount { host: server.host.clone(), login, active: true, error });
+                }
+                None => status.hint = "Add your Bitbucket server URL and an HTTP access token.".to_string(),
+            }
         }
         Provider::AzureDevops => {
             let signed_in = tool(Program::Az, &mut status) && cli.run(Program::Az, dir, &["account", "show"], None, READ).is_ok_and(|output| output.status.success());

@@ -161,6 +161,9 @@ fn draft(title: &str, trigger: Trigger) -> TaskDraft {
         trigger,
         project: String::new(),
         command: Vec::new(),
+        workspace: None,
+        model: String::new(),
+        effort: String::new(),
         thread: None,
         thread_mode: ThreadMode::NewThread,
         send_mode: SendMode::Queue,
@@ -172,6 +175,7 @@ fn draft(title: &str, trigger: Trigger) -> TaskDraft {
         skip_missed: false,
         enabled: None,
         secret: None,
+        max_mode: String::new(),
     }
 }
 
@@ -216,10 +220,8 @@ fn a_due_task_runs_once_for_every_time_it_missed_and_is_marked_before_it_starts(
     lab.tick(T0 + 180 * MINUTE);
     let runs = lab.runs();
     assert_eq!((runs.len(), runs[0].status, runs[0].cause, runs[0].session.as_deref()), (1, RunStatus::Running, Cause::Schedule, Some("s1")));
-    assert_eq!(
-        lab.host.launches(),
-        [Launch { run: runs[0].id.clone(), target: Target::New { project: String::new(), command: Vec::new(), title: "Build watch".into() }, prompt: "Check the build".into(), bot: String::new() }]
-    );
+    let target = Target::New { project: String::new(), command: Vec::new(), workspace: None, starting: Starting::default(), title: "Build watch".into() };
+    assert_eq!(lab.host.launches(), [Launch { run: runs[0].id.clone(), target, prompt: "Check the build".into(), bot: String::new(), max_mode: String::new() }]);
     let view = lab.task(&task.id).unwrap();
     assert_eq!((view.task.last_status, view.task.run_count, view.next_run_at, view.active_runs), (TaskStatus::Running, 1, Some(T0 + 190 * MINUTE), 1));
     // A restart at the same minute finds the run already made and its time already moved.
@@ -229,14 +231,95 @@ fn a_due_task_runs_once_for_every_time_it_missed_and_is_marked_before_it_starts(
 }
 
 #[test]
+fn a_new_session_starts_in_the_workspace_and_with_the_model_and_reasoning_its_task_names() {
+    let mut lab = Lab::new("workspace");
+    let project = lab.root.to_string_lossy().into_owned();
+    let pick = Pick::New { start_from: "origin/main".into(), prefix: None, repositories: Vec::new() };
+    lab.save(TaskDraft { project: project.clone(), workspace: Some(pick.clone()), model: "gpt-5.5".into(), effort: "high".into(), ..draft("Build watch", every(10)) }, T0);
+    lab.reopen();
+    lab.tick(T0 + 10 * MINUTE);
+    assert_eq!(
+        lab.host.launches()[0].target,
+        Target::New { project, command: Vec::new(), workspace: Some(pick), starting: Starting { model: "gpt-5.5".into(), effort: "high".into() }, title: "Build watch".into() }
+    );
+}
+
+#[test]
+fn the_limit_of_the_agent_that_made_a_task_goes_with_every_run_and_survives_an_edit() {
+    let mut lab = Lab::new("limit");
+    let task = lab.save(TaskDraft { max_mode: "accept-edits".into(), ..draft("Build watch", every(10)) }, T0);
+    lab.save(TaskDraft { id: Some(task.id.clone()), prompt: "Check it again".into(), ..draft("Build watch", every(10)) }, T0);
+    lab.reopen();
+    lab.engine.run_now(&task.id, T0).unwrap();
+    lab.tick(T0);
+    let launches = lab.host.launches();
+    assert_eq!((launches[0].max_mode.as_str(), launches[0].prompt.as_str()), ("accept-edits", "Check it again"));
+}
+
+#[test]
+fn a_run_with_a_limit_is_not_queued_behind_a_turn_and_a_fresh_one_waits_for_background_work() {
+    let lab = Lab::new("queue");
+    let bound = |title: &str, max_mode: &str, thread_mode| TaskDraft { thread: Some(title.into()), thread_mode, max_mode: max_mode.into(), ..draft(title, every(10)) };
+    for (thread, limit, thread_mode, first) in [
+        ("free", "", ThreadMode::Continue, SessionState::Busy { serve: true }),
+        ("limited", "ask", ThreadMode::Continue, SessionState::Busy { serve: true }),
+        ("fresh", "", ThreadMode::FreshSession, SessionState::Awaiting),
+        ("awaiting", "", ThreadMode::Continue, SessionState::Awaiting),
+    ] {
+        lab.host.set(thread, first);
+        let task = lab.save(bound(thread, limit, thread_mode), T0);
+        lab.engine.run_now(&task.id, T0).unwrap();
+    }
+    let started = || -> HashSet<(String, Via)> {
+        let launches = lab.host.launches();
+        launches.into_iter().filter_map(|launch| if let Target::Session { id, via, .. } = launch.target { Some((id, via)) } else { None }).collect()
+    };
+    lab.tick(T0);
+    assert_eq!(started(), HashSet::from([("free".into(), Via::Queue), ("awaiting".into(), Via::Start)]));
+    lab.host.set("limited", SessionState::Idle);
+    lab.host.set("fresh", SessionState::Idle);
+    lab.tick(T0 + 1);
+    assert!(started().contains(&("limited".into(), Via::Start)) && started().contains(&("fresh".into(), Via::Start)));
+}
+
+#[test]
+fn a_request_cannot_turn_a_limited_tasks_prompt_into_a_command() {
+    let lab = Lab::new("command");
+    receiving(&lab);
+    let hook = Trigger::Webhook { signature: None, replay_key: None, coalesce_key: None, coalesce_window_seconds: None, filters: Vec::new() };
+    for (limit, launched) in [("ask", 0), ("", 1)] {
+        let task = lab.save(TaskDraft { max_mode: limit.into(), prompt: "{{ body.missing }}!ls".into(), ..draft("Hook", hook.clone()) }, T0);
+        assert_eq!(lab.engine.deliver(&token(&lab, &task.id), &post("{}"), T0).status, 202);
+        lab.tick(T0);
+        assert_eq!(lab.host.launches().len(), launched);
+    }
+    assert!(lab.runs()[0].error.as_deref().unwrap().starts_with("The message became a command"));
+}
+
+#[test]
+fn a_run_that_deletes_its_own_task_goes_on_and_the_others_stop() {
+    let lab = Lab::new("own");
+    for asker in ["s1", ""] {
+        let task = lab.save(draft("Build watch", every(10)), T0);
+        lab.engine.run_now(&task.id, T0).unwrap();
+        lab.tick(T0);
+        let session = lab.host.launches().len();
+        lab.engine.delete_task(&lab.host, &task.id, asker, T0).unwrap();
+        assert!(lab.task(&task.id).is_none());
+        assert_eq!(lab.host.stopped.lock().unwrap().len(), session - 1, "only the second run, which the user deleted, is stopped");
+    }
+}
+
+#[test]
 fn a_run_left_running_by_a_closed_app_fails_with_what_happened() {
     let mut lab = Lab::new("closed");
     let task = lab.save(draft("Build watch", every(10)), T0);
     lab.tick(T0 + 10 * MINUTE);
     lab.reopen();
     lab.tick(T0 + 11 * MINUTE);
+    assert_eq!(lab.engine.left_open(), &HashSet::from(["s1".to_string()]), "still known once the run is closed");
     let run = &lab.runs()[0];
-    assert_eq!((run.status, run.error.as_deref()), (RunStatus::Failed, Some("Agent was closed before the run ended. Its session keeps what was done.")));
+    assert_eq!((run.status, run.error.as_deref()), (RunStatus::Failed, Some("Agent was closed before the run ended. Its thread keeps what was done.")));
     assert_eq!(lab.task(&task.id).unwrap().task.last_status, TaskStatus::Failed);
     // A session whose turn still runs, as a session server's does, keeps its run.
     lab.tick(T0 + 20 * MINUTE);
@@ -337,7 +420,15 @@ fn a_sleep_ends_by_the_clock_alone_also_after_a_restart() {
     lab.tick(T0);
     assert_eq!((run(&lab, &id).status, lab.engine.next_wake(T0)), (RunStatus::Waiting, Some(T0 + MINUTE)));
     assert!(lab.engine.workflow_wake(&id, "nap", json!(1)).is_err(), "nothing wakes a sleep");
+    lab.host.set("s1", SessionState::Idle);
+    lab.engine
+        .write(|data| {
+            data.runs[0].session = Some("s1".into());
+            Ok(())
+        })
+        .unwrap();
     lab.reopen();
+    assert!(lab.engine.left_open().is_empty(), "the turn of its last step had ended, so the thread is the user's");
     lab.tick(T0 + MINUTE - 1);
     assert_eq!(run(&lab, &id).status, RunStatus::Waiting);
     plays(&lab, "1", json!({"history":{"nap":{"@expired":true}},"done":true,"result":1}));

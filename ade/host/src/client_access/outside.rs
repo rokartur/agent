@@ -7,6 +7,8 @@ use ade_core::store::Store;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::external_mcp::mcp_servers;
+
 use super::backend::{AGENT_LIMIT, App, Failure, LIMIT, Reply, is_private, private_ids, read, shared_projects, wait};
 
 #[derive(Deserialize)]
@@ -76,6 +78,14 @@ struct Fork {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Grouped {
+    id: String,
+    /// None takes the thread out of its group.
+    group: Option<crate::sidebar::groups::Pick>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct OfSession {
     id: String,
 }
@@ -130,7 +140,7 @@ fn preferences(app: &crate::shell::AppHandle) -> Result<Value, String> {
     let key = |key: &str| [&layers.policy, &layers.user, &layers.defaults].into_iter().find_map(|layer| layer.get(key).filter(|value| !value.is_null()).cloned());
     Ok(json!({
         "default_thread_env_mode": key("defaultThreadEnvMode").unwrap_or_else(|| json!("local")),
-        "new_worktrees_start_from_origin": key("newWorktreesStartFromOrigin").unwrap_or(json!(false)),
+        "new_worktrees_start_from_origin": key("newWorktreesStartFromOrigin").unwrap_or(json!(true)),
         "background_activity": key("background_activity").map_or_else(|| json!("balanced"), |value| value["profile"].clone()),
         "writing_style": writing,
     }))
@@ -253,6 +263,31 @@ impl App {
                     store.save_session(meta).map_err(Failure::Refused)?;
                 }
                 answered(json!({"id": fork.id, "title": title.unwrap_or(fork.title), "worktree": fork.worktree, "turns": fork.turns, "note": fork.note}))
+            }
+            "thread_groups" => {
+                let store = store.lock().unwrap();
+                let hidden = private_ids(&store);
+                answered(crate::sidebar::groups::listed(&store, |id| !hidden.contains(id)))
+            }
+            "group_session" => {
+                let Grouped { id, group } = read(params)?;
+                let group = crate::sidebar::groups::assign(&mut store.lock().unwrap(), &id, group).map_err(Failure::Refused)?;
+                crate::sidebar::listed(&app);
+                answered(json!({"group": group}))
+            }
+            "tasks" => answered(self.tasks(read(params)?)?),
+            "task_save" => answered(self.save_task(read(params)?)?),
+            "task_delete" => answered(self.delete_task(&read(params)?)?),
+            "task_run" => answered(self.run_task(&read(params)?)?),
+            "mcp_servers_read" => {
+                let asked: mcp_servers::Read = read(params)?;
+                asked.project_id.as_deref().map_or(Ok(()), |path| known(&store.lock().unwrap(), path))?;
+                answered(mcp_servers::read(&asked).map_err(Failure::Refused)?)
+            }
+            "mcp_server_update" => {
+                let asked: mcp_servers::Update = read(params)?;
+                asked.project_id.as_deref().map_or(Ok(()), |path| known(&store.lock().unwrap(), path))?;
+                answered(mcp_servers::update(&app, asked).map_err(Failure::Refused)?)
             }
             "session_relations" => {
                 let OfSession { id } = read(params)?;

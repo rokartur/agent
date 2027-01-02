@@ -26,6 +26,7 @@ mod interfaces;
 mod last_turns;
 mod model;
 mod network;
+mod outputs;
 mod outside;
 mod page;
 mod qr;
@@ -34,6 +35,7 @@ mod scope;
 pub(crate) mod secret;
 mod sent;
 mod server;
+mod tasks;
 pub(crate) mod uploads;
 
 use std::path::Path;
@@ -44,7 +46,7 @@ use serde::Serialize;
 
 // What a module that mounts routes is written against.
 #[allow(unused_imports)]
-pub use api::{FULL, Gate, Names, OUTSIDE, Outcome, Routes};
+pub use api::{FULL, Gate, Names, OUTSIDE, Outcome, Routes, asks_first};
 #[allow(unused_imports)]
 pub use backend::{Failure, Reply};
 pub use extensions::{Caller, Kinds, Lost, Methods, Row};
@@ -54,6 +56,9 @@ pub use http::{Head, Response, write_event};
 pub use hub::{End, Follow, Item, Stream};
 #[allow(unused_imports)]
 pub use model::Client;
+#[cfg(unix)]
+pub use model::PAIRING_LIFE_MS;
+pub use outputs::{SUBMIT, tool as submit_tool};
 pub use scope::{Scope, ScopeOption};
 
 /// For the tests of a module that mounts routes: client access turned on over an app that is not there, a pairing in
@@ -524,7 +529,87 @@ pub fn as_thread<T>(app: &AppHandle, session: &str, ask: impl FnOnce(&Gate<'_>, 
     Ok(ask(&gate, &client))
 }
 
-/// Connects client access to the app, and starts the listener when the owner had it on. Called once, at setup.
+/// Refuses to send a scheduled run's prompt into the turn of a session that runs looser than `limit`.
+pub fn within_limit(app: &AppHandle, session: &str, limit: &str) -> Result<(), String> {
+    api::within_limit(&backend::App::new(app), session, limit)
+}
+
+/// Takes the result the agent of `session` hands in for its turn, whose message asked for one as data.
+pub fn submit_output(app: &AppHandle, session: &str, input: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let text = input["json"].as_str().ok_or("`json` is the result as JSON text.")?;
+    app.state::<ClientAccess>().context.outputs.submit(session, text)
+}
+
+/// What `serve` opens for as long as it runs. The window's own settings stay as they are.
+#[cfg(unix)]
+#[derive(Debug, PartialEq)]
+pub struct Opening {
+    /// The listener's port; the one kept from before when none is given.
+    pub port: Option<u16>,
+    /// Lets a local network in: that of this address of the computer, or its only one when the text is empty.
+    pub lan: Option<String>,
+    /// The address of a route the owner made, such as Tailscale HTTPS.
+    pub address: Option<String>,
+    pub terminals: bool,
+}
+
+/// Starts the listener for `serve`. The address its pairing links open; None for this computer's own.
+#[cfg(unix)]
+pub fn serve(app: &AppHandle, opening: &Opening) -> Result<Option<String>, String> {
+    let state = app.state::<ClientAccess>();
+    if state.context.asset("mobile.html").is_none() {
+        return Err("This build carries no page for a browser. Run `bun run build` in ade/web first.".into());
+    }
+    let mut address = None;
+    {
+        let mut access = state.context.access.lock().unwrap();
+        access.lend(opening.port, opening.terminals)?;
+        if let Some(url) = &opening.address {
+            address = Some(access.add_address(url)?);
+        }
+    }
+    state.listen(app)?;
+    if let Some(asked) = &opening.lan {
+        let found = local_network((state.interfaces)(), asked)?;
+        state.set_networks(&[found.network()])?;
+        let port = state.context.access.lock().unwrap().port();
+        address.get_or_insert_with(|| network::origin(found.lan.ip, port));
+    }
+    Ok(address)
+}
+
+/// The interface whose network `--lan` lets in. One is picked only where there is nothing to choose from, as in the
+/// window's question.
+#[cfg(unix)]
+fn local_network(found: Vec<interfaces::Interface>, asked: &str) -> Result<interfaces::Interface, String> {
+    if !asked.is_empty() {
+        return found.into_iter().find(|one| one.lan.ip.to_string() == asked).ok_or_else(|| format!("{asked} is not an address of this computer on a private network."));
+    }
+    let hardware = found.iter().any(|one| !one.software);
+    let picked: Vec<_> = found.into_iter().filter(|one| !(hardware && one.software)).collect();
+    let Some(first) = picked.first() else { return Err("This computer has no address on a private network.".into()) };
+    if picked.iter().any(|one| one.network() != first.network()) {
+        let choices: Vec<String> = picked.iter().map(|one| format!("--lan={} ({})", one.lan.ip, one.name)).collect();
+        return Err(format!("This computer is on more than one local network. Choose one: {}.", choices.join(", ")));
+    }
+    Ok(first.clone())
+}
+
+/// A pairing for the terminal that runs `serve`, and its link as a QR code in text.
+#[cfg(unix)]
+pub fn invite(app: &AppHandle, address: Option<&str>, colors: bool) -> Result<(PairingTicket, String), String> {
+    let ticket = issue(app, |access, now| access.pair_served(address, now))?;
+    let qr = qr::encode(ticket.link.as_bytes()).map(|matrix| matrix.blocks(colors)).unwrap_or_default();
+    Ok((ticket, qr))
+}
+
+/// The listener's port; 0 before the first start.
+pub fn port(app: &AppHandle) -> u16 {
+    app.state::<ClientAccess>().context.access.lock().unwrap().port()
+}
+
+/// Connects client access to the app, and starts the listener when the owner had it on. Called once, at setup. For
+/// `serve` the listener starts with what its command line says (`serve`), after everything else.
 pub fn start(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<ClientAccess>();
     let window = app.clone();
@@ -537,7 +622,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     );
     let hub = state.context.hub.clone();
     app.state::<Mutex<ade_core::store::Store>>().lock().unwrap().on_list_change(move || hub.sessions_changed());
-    if !state.context.access.lock().unwrap().enabled() {
+    if app.state::<crate::Launch>().served || !state.context.access.lock().unwrap().enabled() {
         return Ok(());
     }
     state.listen(app)
@@ -744,7 +829,6 @@ pub async fn client_access_rename(app: AppHandle, state: State<'_, ClientAccess>
 }
 
 /// Local commands can request review, list or remove access. Only the window can grant it.
-#[cfg(unix)]
 #[derive(serde::Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PairReview {
@@ -753,7 +837,6 @@ pub(crate) struct PairReview {
     address: Option<String>,
 }
 
-#[cfg(unix)]
 impl PairReview {
     fn parse(args: &[String]) -> Result<Self, String> {
         let mut label = None;
@@ -783,6 +866,9 @@ impl PairReview {
     }
     fn show(self, app: &AppHandle, state: &ClientAccess) -> Result<serde_json::Value, String> {
         let scopes = self.validate()?;
+        if app.state::<crate::Launch>().served {
+            return Err("Agent runs without a window here. Press Ctrl-C and start `serve` again for a new code, or send its process SIGUSR1.".into());
+        }
         let view = state.view();
         if !view.running || view.locked {
             return Err("Turn on client access in Sharing & access first.".into());
@@ -798,7 +884,6 @@ impl PairReview {
     }
 }
 
-#[cfg(unix)]
 #[derive(serde::Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum OwnerRequest {
@@ -810,7 +895,6 @@ pub(crate) enum OwnerRequest {
     Revoke(String),
 }
 
-#[cfg(unix)]
 impl OwnerRequest {
     fn valid(id: &str) -> bool {
         id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -831,7 +915,6 @@ impl OwnerRequest {
     }
 }
 
-#[cfg(unix)]
 pub(crate) fn owner_request(app: &AppHandle, command: OwnerRequest) -> Result<serde_json::Value, String> {
     use serde_json::json;
     let state = app.state::<ClientAccess>();
@@ -894,6 +977,18 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn serve_picks_a_network_only_where_there_is_one() {
+        let on = |name: &str, ip: [u8; 4], software: bool| interfaces::Interface { name: name.into(), lan: address::Lan { ip: ip.into(), prefix: 24 }, router: None, software };
+        let (home, work, docker) = (on("en0", [192, 168, 1, 5], false), on("en1", [10, 0, 0, 5], false), on("docker0", [172, 17, 0, 1], true));
+        let pick = |found: &[&interfaces::Interface], asked: &str| local_network(found.iter().map(|one| (*one).clone()).collect(), asked).map(|one| one.name);
+        assert_eq!(pick(&[&docker, &home], "").as_deref(), Ok("en0"));
+        assert_eq!(pick(&[&docker], "").as_deref(), Ok("docker0"));
+        assert_eq!(pick(&[&home, &work], "10.0.0.5").as_deref(), Ok("en1"));
+        assert!(pick(&[&home, &work], "").unwrap_err().contains("--lan=10.0.0.5"));
+        assert!(pick(&[&home], "0.0.0.0").is_err() && pick(&[&home], "203.0.113.7").is_err() && pick(&[], "").is_err());
+    }
+
     #[test]
     fn cli_pairing_defaults_to_read_only_and_refuses_terminal_access() {
         let review = PairReview::parse(&[]).unwrap();

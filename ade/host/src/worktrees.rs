@@ -7,8 +7,10 @@
 
 use std::path::{Path, PathBuf};
 
+pub(crate) mod ahead;
 mod cleanup;
 pub mod finish;
+pub(crate) mod handoff;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -123,7 +125,7 @@ struct Context {
     sessions: Vec<SessionMeta>,
     /// The folders of every session.
     known: Vec<PathBuf>,
-    /// The folders a turn is running in.
+    /// The folders of the threads at work.
     busy: Vec<PathBuf>,
 }
 
@@ -132,7 +134,7 @@ fn context(app: &AppHandle, project: &str) -> Context {
     let store = store.lock().unwrap();
     let sessions = store.sessions();
     let known = sessions.iter().map(|session| PathBuf::from(&session.cwd)).collect();
-    let busy = sessions.iter().filter(|session| store.running().contains(&session.id)).map(|session| PathBuf::from(&session.cwd)).collect();
+    let busy = sessions.iter().filter(|session| store.is_busy(&session.id)).map(|session| PathBuf::from(&session.cwd)).collect();
     Context { root: store.root.clone(), layers: store.layers(project), sessions, known, busy }
 }
 
@@ -148,7 +150,7 @@ fn project_dir(project: &str) -> Result<PathBuf, String> {
 /// A session or job id: it becomes a branch name, a folder and a log file, so only these characters.
 fn valid_id(id: &str) -> Result<(), String> {
     if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err(format!("{id:?} is not a valid session id: use letters, digits, - and _ (at most 64)."));
+        return Err(format!("{id:?} is not a valid thread id: use letters, digits, - and _ (at most 64)."));
     }
     Ok(())
 }
@@ -233,7 +235,7 @@ pub async fn worktree_action_command(app: AppHandle, id: String, cwd: String, ac
         .unwrap()
         .session(&id)
         .filter(|m| !m.archived && m.cwd == cwd && ade_core::agents::attach::host(&m.command).is_none())
-        .ok_or("The session or working folder changed. Nothing ran. Reopen the session.")?;
+        .ok_or("The thread or working folder changed. Nothing ran. Reopen the thread.")?;
     project_dir(&cwd)?;
     let actions = worktree_actions(app, source.project().to_owned()).await?.actions;
     if action.run_on_worktree_create || action.run_on_settle || !actions.contains(&action) {
@@ -321,7 +323,7 @@ pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str
                 }
             }));
         } else {
-            let creation = Creation { repo: PathBuf::from(view.repo), path, name: id, start_from: view.start_from };
+            let creation = Creation { repo: PathBuf::from(view.repo), path, name: id, start_from: view.start_from, branch: None };
             prepared.work = Some(Box::new(move |control, log, emit| {
                 let review;
                 let control = if review_only {
@@ -560,7 +562,9 @@ pub fn vacating(app: &AppHandle, folder: &Path) -> Result<(Vec<SessionMeta>, ade
         let local: Vec<_> = store.sessions().into_iter().filter(|meta| meta.remote_host().is_none()).collect();
         let known: std::collections::HashSet<_> = local.iter().map(|meta| meta.agent_session.clone()).filter(|session| !session.is_empty()).collect();
         let here: Vec<_> = local.into_iter().filter(|meta| workspace::inside(&meta.cwd, folder)).collect();
-        if here.iter().any(|meta| store.running().contains(&meta.id)) {
+        // A thread that moves here still has its agent in its old folder.
+        let sessions = app.state::<crate::ipc::Sessions>();
+        if here.iter().any(|meta| store.is_busy(&meta.id) && !sessions.moving(&meta.id)) {
             return Err("A turn runs in this folder. Nothing was removed. Wait for it to end.".into());
         }
         (here, known)
@@ -628,15 +632,17 @@ pub async fn fast_worktree_checkout(app: AppHandle, enabled: Option<bool>) -> Re
     let (active, locked, root) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
         if let Some(on) = enabled {
-            if on && !cfg!(target_os = "macos") {
-                return Err("Fast worktree checkout requires macOS and APFS.".into());
-            }
             store.set_key(None, &["fastWorktreeCheckout"], Some(serde_json::json!(on)))?;
         }
         (workspace::fast::enabled(&store.layers("")), store.locked(&["fastWorktreeCheckout"]), store.root.clone())
     };
     if enabled == Some(false) {
-        crate::shell::task::spawn_blocking(move || workspace::fast::clear(&root)).await.map_err(|error| error.to_string())??;
+        crate::shell::task::spawn_blocking(move || {
+            workspace::ahead::clear();
+            workspace::fast::clear(&root)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
     }
     Ok(serde_json::json!({"enabled":active,"locked":locked}))
 }
@@ -692,13 +698,13 @@ pub async fn worktree_sweep(app: AppHandle, project: String, rules: Rules, apply
             let mut row = SweepEntry {
                 path: if path.is_empty() { entry.branch.clone() } else { path.clone() },
                 status: "kept".into(),
-                verdict: Verdict::Keep { reason: "Not an Agent checkout with a session.".into() },
+                verdict: Verdict::Keep { reason: "Not an Agent checkout with a thread.".into() },
                 confirmation: None,
             };
             let deleted = entry.kind == Kind::Orphan && triggers.as_ref().is_some_and(|t| t.worktree_on_delete) && ade_core::store::checkout_was_deleted(&initial.root, Path::new(path));
             if entry.kind == Kind::Orphan && !deleted {
                 row.status = "orphan".into();
-                row.verdict = Verdict::Keep { reason: "No linked session. Review separately.".into() };
+                row.verdict = Verdict::Keep { reason: "No linked thread. Review separately.".into() };
             } else if entry.kind == Kind::Active || deleted {
                 let result = (|| -> Result<(), String> {
                     let tree = workspace::Worktree::of(Path::new(path))?;
@@ -808,7 +814,7 @@ fn candidate(entry: &Entry, sessions: &[SessionMeta]) -> Candidate {
 pub async fn worktree_settle(app: AppHandle, project: String, cwd: String) -> Result<Settled, String> {
     let context = context(&app, &project);
     if !context.sessions.iter().any(|session| session.cwd == cwd && session.project() == project && session.remote_host().is_none() && session.section == Section::Settled && !session.archived) {
-        return Err(format!("{cwd} is not a session's folder."));
+        return Err(format!("{cwd} is not a thread's folder."));
     }
     let mut log = Log::in_dir(&context.root.join(job::LOG_DIR), &format!("settle-{}", now_ms()));
     blocking(move || job::run_settle(&context.root, Path::new(&cwd), &context.layers, &Control::with_limit(Duration::from_secs(600)), &mut log)).await?

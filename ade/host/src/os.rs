@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use crate::shell::AppHandle;
 use ade_core::store::{NotificationMode, Notifications, Store};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::notice::{self, About};
 
@@ -82,13 +82,40 @@ struct Delivery<'a> {
     toast: bool,
 }
 
-fn delivery<'a>(prefs: &'a Notifications, project: &str, needs_you: bool) -> Option<Delivery<'a>> {
-    let (enabled, sound) = if needs_you { (prefs.needs_you, &prefs.needs_you_sound) } else { (prefs.finished, &prefs.finished_sound) };
-    if !enabled || prefs.muted_projects.iter().any(|muted| muted == project) {
+/// What a thread's notice tells of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Happened {
+    Finished,
+    Failed,
+    Approval,
+    Question,
+    Limit,
+}
+
+impl Happened {
+    /// T3 Code's titles, `ThreadNotificationCoordinator.tsx` at 3f4e5a2; `menu-locales.json` has them in each language.
+    fn title(self) -> &'static str {
+        match self {
+            Happened::Finished => "Thread completed",
+            Happened::Failed => "Thread failed",
+            Happened::Approval => "Approval needed",
+            Happened::Question => "Input needed",
+            Happened::Limit => "Usage limit reached",
+        }
+    }
+}
+
+fn delivery<'a>(prefs: &'a Notifications, project: &str, happened: Happened) -> Option<Delivery<'a>> {
+    let finished = happened == Happened::Finished;
+    if !finished && !prefs.needs_you || prefs.muted_projects.iter().any(|muted| muted == project) {
         return None;
     }
-    let system = matches!(prefs.notification_mode, NotificationMode::Notifications | NotificationMode::NotificationsAndSound);
-    let audible = matches!(prefs.notification_mode, NotificationMode::Sound | NotificationMode::NotificationsAndSound);
+    let sound = if finished { &prefs.finished_sound } else { &prefs.needs_you_sound };
+    // Without `finished` only a thread that needs the user alerts. Toasts have a setting of their own, as in T3 Code.
+    let alerts = !finished || prefs.finished;
+    let system = alerts && matches!(prefs.notification_mode, NotificationMode::Notifications | NotificationMode::NotificationsAndSound);
+    let audible = alerts && matches!(prefs.notification_mode, NotificationMode::Sound | NotificationMode::NotificationsAndSound);
     Some(Delivery { system, sound: (audible && !sound.is_empty()).then_some(sound.as_str()), toast: prefs.in_app_notifications_enabled })
 }
 
@@ -100,7 +127,7 @@ pub(crate) fn push_notification(app: &AppHandle, id: &str, text: &str) {
         let store = store.lock().unwrap();
         let Some(meta) = store.session(id).filter(|m| !m.archived && !m.private && m.remote_host().is_none()) else { return };
         let preferences = store.settings(Some(meta.project())).notifications;
-        if !delivery(&preferences, meta.project(), false).is_some_and(|plan| plan.system) {
+        if !delivery(&preferences, meta.project(), Happened::Finished).is_some_and(|plan| plan.system) {
             return;
         }
         ade_core::sidebar::title(&meta)
@@ -112,7 +139,7 @@ pub(crate) fn push_notification(app: &AppHandle, id: &str, text: &str) {
 
 /// The renderer supplies only the session and category. Resolve its current title, project and sound here.
 #[tauri::command]
-pub fn notify(app: AppHandle, session: String, needs_you: bool) -> Result<bool, String> {
+pub fn notify(app: AppHandle, session: String, happened: Happened) -> Result<bool, String> {
     let sessions = app.state::<crate::ipc::Sessions>();
     if sessions.is_shown(&session) {
         return Ok(false);
@@ -124,21 +151,15 @@ pub fn notify(app: AppHandle, session: String, needs_you: bool) -> Result<bool, 
         let prefs = store.settings(Some(meta.project())).notifications;
         (meta, prefs)
     };
-    let Some(plan) = delivery(&preferences, meta.project(), needs_you) else { return Ok(false) };
+    let Some(plan) = delivery(&preferences, meta.project(), happened) else { return Ok(false) };
     if let Some(sound) = plan.sound {
         ade_core::sound::play(sound);
     }
     if plan.system {
-        let body = if needs_you {
-            "Needs you"
-        } else if meta.failed {
-            "Failed"
-        } else {
-            "Finished"
-        };
-        let title = ade_core::sidebar::title(&meta);
-        if let Err(error) = notice::show(&app, &Opened::Session { session }, About::State, &title, body) {
-            eprintln!("Could not post a session notification: {error}");
+        let title = crate::desktop::translated(&app, happened.title());
+        let thread = ade_core::sidebar::title(&meta);
+        if let Err(error) = notice::show(&app, &Opened::Session { session }, About::State, &title, &thread) {
+            eprintln!("Could not post a thread notification: {error}");
         }
     }
     Ok(plan.toast)
@@ -163,4 +184,38 @@ pub fn set_badge(app: AppHandle, count: u32) -> Result<(), String> {
         ade_core::badge::allow();
     }
     app.request(crate::shell::Request::Badge((count > 0).then_some(count))).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_finished_turn_stays_quiet_when_a_thread_must_need_the_user() {
+        let prefs = Notifications {
+            notification_mode: NotificationMode::NotificationsAndSound,
+            in_app_notifications_enabled: true,
+            finished: false,
+            finished_sound: "Glass".into(),
+            needs_you_sound: "Funk".into(),
+            muted_projects: vec!["/muted".into()],
+            ..Notifications::default()
+        };
+        assert_eq!(delivery(&prefs, "/app", Happened::Finished), Some(Delivery { system: false, sound: None, toast: true }));
+        for happened in [Happened::Failed, Happened::Approval, Happened::Question, Happened::Limit] {
+            assert_eq!(delivery(&prefs, "/app", happened), Some(Delivery { system: true, sound: Some("Funk"), toast: true }));
+            assert_eq!(delivery(&prefs, "/muted", happened), None);
+        }
+        let every = Notifications { finished: true, ..prefs };
+        assert_eq!(delivery(&every, "/app", Happened::Finished), Some(Delivery { system: true, sound: Some("Glass"), toast: true }));
+    }
+
+    #[test]
+    fn a_notice_has_its_title_in_every_language() {
+        for happened in [Happened::Finished, Happened::Failed, Happened::Approval, Happened::Question, Happened::Limit] {
+            for locale in ["de", "es", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv", "zh"] {
+                assert_ne!(crate::desktop::menu::translated(locale, happened.title()), happened.title(), "{locale}");
+            }
+        }
+    }
 }

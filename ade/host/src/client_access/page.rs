@@ -126,7 +126,7 @@ mod tests {
         fn call(&self, _: &str, _: serde_json::Value) -> Result<Reply, Failure> {
             Err(Failure::Refused("not here".into()))
         }
-        fn send_prompt(&self, _: String, _: String, _: Vec<String>, _: Done) -> Result<(), Failure> {
+        fn send_prompt(&self, _: String, _: String, _: Vec<String>, _: Option<String>, _: Done) -> Result<(), Failure> {
             Err(Failure::Refused("not here".into()))
         }
         fn private(&self, _: &str) -> bool {

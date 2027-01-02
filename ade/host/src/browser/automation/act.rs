@@ -30,8 +30,8 @@ const POLL: Duration = Duration::from_millis(100);
 const SAVE: Duration = Duration::from_secs(120);
 
 const STALE: &str = "This element ref is stale. Navigation, handoffs, and new snapshots replace refs; take a fresh snapshot and use its refs.";
-const NO_TAB: &str = "No browser tab is open in this session. Call preview_open.";
-const REQUIRED: &str = "Multiple browser tabs belong to this session. Pass a tabId from preview_open or from the tabs listed by preview_status.";
+const NO_TAB: &str = "No browser tab is open in this thread. Call preview_open.";
+const REQUIRED: &str = "Multiple browser tabs belong to this thread. Pass a tabId from preview_open or from the tabs listed by preview_status.";
 const MISMATCH: &str = "This browser tab belongs to another agent session. Open your own tab.";
 const UNCLAIMED: &str = "This tab has no agent owner. Ask the user to close it in the browser panel.";
 const LIMIT: &str = "Too many browser tabs are open. Close one with agent_preview_close, or reuse a tabId from preview_status tabs.";
@@ -219,7 +219,7 @@ fn status(app: &AppHandle, tab: &AgentTab) -> Value {
         "defaultProfileId": default,
     });
     if !inner.shown {
-        status["notVisibleReason"] = json!("The tab is in the background. The user can open it in the right panel of this session.");
+        status["notVisibleReason"] = json!("The tab is in the background. The user can open it in the right panel of this thread.");
     }
     if let Some(size) = size {
         status["viewport"] = json!({ "width": size["width"], "height": size["height"] });

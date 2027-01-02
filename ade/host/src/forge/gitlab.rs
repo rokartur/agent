@@ -89,7 +89,8 @@ pub(super) fn converse(cli: &Cli, dir: &Path, kind: ForgeKind, number: u64, item
                     .map(|note| {
                         let id = note["id"].to_string();
                         inline.push(id.clone());
-                        let mut comment = json!({"id": id, "author": {"login": note["author"]["username"]}, "body": note["body"], "createdAt": note["created_at"]});
+                        let mut comment =
+                            json!({"id": id, "author": {"login": note["author"]["username"], "avatarUrl": note["author"]["avatar_url"]}, "body": note["body"], "createdAt": note["created_at"]});
                         add(&mut comment);
                         comment
                     })

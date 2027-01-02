@@ -157,12 +157,12 @@ impl Backend for Forge {
     fn gate(&self, key: &Key) -> Gate {
         let state = self.app.state::<Mutex<Store>>();
         let store = state.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(meta) = store.session(&key.session) else { return Gate::Revoked("The session no longer exists.".to_string()) };
+        let Some(meta) = store.session(&key.session) else { return Gate::Revoked("The thread no longer exists.".to_string()) };
         if let Some(why) = revoked(&meta, &self.place.dir.to_string_lossy()) {
             return Gate::Revoked(why);
         }
         if meta.pushed_ref.is_some() && later_pusher(&meta, &store.sessions(), &self.repo, &self.branch.lock().unwrap(), |session| registry::runs(&Key { session: session.into(), ..key.clone() })) {
-            return Gate::Revoked("A session that pushed this branch later is watching the pull request.".into());
+            return Gate::Revoked("A thread that pushed this branch later is watching the pull request.".into());
         }
         Gate::Open { reactions: store.settings(Some(meta.project())).wake, busy: store.running().contains(&key.session) }
     }
@@ -170,7 +170,7 @@ impl Backend for Forge {
     fn note(&self, key: &Key, kind: ade_core::wake::Kind, text: String) -> Result<(), String> {
         let state = self.app.state::<Mutex<Store>>();
         let store = state.lock().unwrap_or_else(PoisonError::into_inner);
-        let meta = store.session(&key.session).ok_or("Session closed.")?;
+        let meta = store.session(&key.session).ok_or("Thread closed.")?;
         if let Some(why) = revoked(&meta, &self.place.dir.to_string_lossy()) {
             return Err(why);
         }
@@ -186,7 +186,7 @@ impl Backend for Forge {
         // `send_prompt` answers when the turn ends, so it runs on the async runtime and the watch's thread goes on.
         crate::shell::task::spawn(async move {
             if !ticket.live() {
-                ticket.done(Err("The watch was stopped before it woke the session.".to_string()));
+                ticket.done(Err("The watch was stopped before it woke the thread.".to_string()));
                 return;
             }
             let sent = crate::ipc::send_prompt(app, session, text, Vec::new()).await;
@@ -208,10 +208,10 @@ pub fn start(app: AppHandle, place: Place, id: &str, number: u64, agent: Option<
     let meta = {
         let state = app.state::<Mutex<Store>>();
         let store = state.lock().unwrap_or_else(PoisonError::into_inner);
-        store.session(id).ok_or_else(|| format!("no session {id}"))?
+        store.session(id).ok_or_else(|| format!("no thread {id}"))?
     };
     if let Some(why) = revoked(&meta, &place.dir.to_string_lossy()) {
-        return Err(format!("{why} A watch needs a session that is open. Nothing was started."));
+        return Err(format!("{why} A watch needs a thread that is open. Nothing was started."));
     }
     let reach = place.reach().map_err(Blocked::message)?;
     if agent.is_some_and(|expected| expected != reach.repo) {
@@ -243,7 +243,7 @@ pub fn start(app: AppHandle, place: Place, id: &str, number: u64, agent: Option<
         timing,
     };
     let halted =
-        || (agent.is_some() && crate::ipc::halted(&app.state::<crate::ipc::Sessions>(), id)).then(|| "The user stopped this session, so nothing is watched for it. Nothing was started.".to_string());
+        || (agent.is_some() && crate::ipc::halted(&app.state::<crate::ipc::Sessions>(), id)).then(|| "The user stopped this thread, so nothing is watched for it. Nothing was started.".to_string());
     registry::start_unless(spec, Arc::new(forge), &halted)
 }
 
@@ -277,9 +277,9 @@ pub(super) fn decide(record: &Record, facts: &Facts, wall: u64, stopped: bool) -
     if stopped {
         return Verdict::Drop("The user stopped it.".to_string());
     }
-    let Some(meta) = &facts.meta else { return Verdict::Drop("The session no longer exists.".to_string()) };
+    let Some(meta) = &facts.meta else { return Verdict::Drop("The thread no longer exists.".to_string()) };
     if meta.private {
-        return Verdict::Drop("A private session keeps no watch on disk.".to_string());
+        return Verdict::Drop("A private thread keeps no watch on disk.".to_string());
     }
     if let Some(why) = revoked(meta, &record.dir) {
         return Verdict::Drop(why);
@@ -400,13 +400,13 @@ fn pass_over(app: &AppHandle, first: bool) -> usize {
                 };
                 if let Err(error) = registry::start(spec, Arc::new(Forge::new(app.clone(), place, facts.repo.clone()))) {
                     later += 1;
-                    eprintln!("ade: could not bring back the watch of #{} of session {}: {error}", record.number, record.session);
+                    eprintln!("ade: could not bring back the watch of #{} of thread {}: {error}", record.number, record.session);
                 }
             }
             Verdict::Later(why) => {
                 later += 1;
                 if first {
-                    eprintln!("ade: the watch of #{} of session {} waits: {why}", record.number, record.session);
+                    eprintln!("ade: the watch of #{} of thread {} waits: {why}", record.number, record.session);
                 }
             }
             Verdict::Drop(why) => {
@@ -414,7 +414,7 @@ fn pass_over(app: &AppHandle, first: bool) -> usize {
                     Ok(_) => registry::forgotten(&key),
                     Err(error) => eprintln!("ade: {error}"),
                 }
-                eprintln!("ade: the watch of #{} of session {} was not brought back: {why}", record.number, record.session);
+                eprintln!("ade: the watch of #{} of thread {} was not brought back: {why}", record.number, record.session);
             }
         }
     }

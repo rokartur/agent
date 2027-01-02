@@ -54,7 +54,7 @@ pub(super) async fn run(app: &AppHandle, id: &str, seq: u64, requested: Option<&
         Suggestion::SwitchModel { model } => {
             crate::ipc::switch_fallback_model(app, id, model.clone()).await?;
             let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
-            let mut meta = store.session(id).ok_or("The session was closed.")?;
+            let mut meta = store.session(id).ok_or("The thread was closed.")?;
             remember_prior_limit(&mut meta, &records);
             store.save_session(meta)?;
             Done::SwitchedModel { model: model.clone() }
@@ -67,7 +67,7 @@ pub(super) async fn run(app: &AppHandle, id: &str, seq: u64, requested: Option<&
             crate::ipc::switch_agent(app.clone(), id.to_string(), command.clone())?;
             Done::SwitchedAgent { name: name.clone() }
         }
-        Suggestion::Wait { .. } => return nothing("Every account is limited: the session waits for the earliest reset.", now),
+        Suggestion::Wait { .. } => return nothing("Every account is limited: the thread waits for the earliest reset.", now),
         Suggestion::Stop => return nothing("Every account is limited: the failover stops here.", now),
         Suggestion::None => return nothing("There is nothing to switch to.", now),
     };
@@ -90,7 +90,7 @@ pub(super) fn switch_account(app: &AppHandle, id: &str, account: &str) -> Result
 pub(super) fn switch_checked(app: &AppHandle, id: &str, account: &str, grok_from: Option<&str>) -> Result<(), String> {
     let store = app.state::<Mutex<Store>>();
     let mut store = store.lock().unwrap();
-    let mut meta = store.session(id).ok_or_else(|| format!("There is no session {id}."))?;
+    let mut meta = store.session(id).ok_or_else(|| format!("There is no thread {id}."))?;
     if let Some(expected) = grok_from {
         super::grok::check_switch(&store, &meta, expected, account)?;
     }
@@ -99,7 +99,7 @@ pub(super) fn switch_checked(app: &AppHandle, id: &str, account: &str, grok_from
     }
     let command = crate::ipc::command_of(&meta);
     if agents::attaches(&command) {
-        return Err("Agent switches its accounts itself: pick one with /account in the session.".into());
+        return Err("Agent switches its accounts itself: pick one with /account in the thread.".into());
     }
     let known = agents::known(&command).filter(|known| !known.home.is_empty());
     let known = known.ok_or_else(|| format!("{} keeps one login of its own, so it has no accounts here.", agents::name(&command)))?;
@@ -119,7 +119,7 @@ pub(super) fn switch_checked(app: &AppHandle, id: &str, account: &str, grok_from
     let chatgpt = super::chatgpt::runs(&store, &target);
     let shared = !chatgpt && !on_chatgpt(&store, &meta) && super::profile::same_history(&store, known.name, &meta.account, account)?;
     if known.name == "Claude Code" && !shared && (prompted || !meta.agent_session.is_empty()) {
-        return Err("This Claude session belongs to another CLAUDE_CONFIG_DIR. Choose an account with the same home or start a new session.".into());
+        return Err("This Claude session belongs to another CLAUDE_CONFIG_DIR. Choose an account with the same home or start a new thread.".into());
     }
     let name = |account: &str| if account.is_empty() { "the default account".to_string() } else { account.to_string() };
     let (from, to) = (name(&meta.account), name(account));
@@ -198,7 +198,7 @@ fn answered_since(records: &[Record], seq: u64) -> bool {
 fn state(app: &AppHandle, id: &str) -> Result<(SessionLimits, Vec<Record>, Draft), String> {
     let store = app.state::<Mutex<Store>>();
     let store = store.lock().unwrap();
-    let meta = store.session(id).ok_or_else(|| format!("There is no session {id}."))?;
+    let meta = store.session(id).ok_or_else(|| format!("There is no thread {id}."))?;
     let records = app.state::<crate::ipc::Sessions>().records(&store, &meta)?;
     let limits = read(&store, &app.state::<Probes>(), &meta, &records, store::now_ms());
     Ok((limits, records, Draft { text: meta.draft, attachments: meta.draft_attachments }))
@@ -387,7 +387,7 @@ fn action(event: &Event) -> Option<String> {
         Event::ToolCall { kind, title, .. } if !LOOKS.contains(&kind.as_str()) => title.clone(),
         Event::Wrote { path, .. } => format!("Changed {path}"),
         Event::Task { name, .. } => format!("Started the task {name}"),
-        Event::Dispatched { task, .. } => format!("Started a session for the task {task}"),
+        Event::Dispatched { task, .. } => format!("Started a thread for the task {task}"),
         _ => return None,
     };
     let shown = redact(&said);

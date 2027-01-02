@@ -2,6 +2,7 @@
 //! `sessions/<id>.log` holds one session's records; `index.log` holds last-write-wins session metadata.
 
 mod coordinator;
+pub mod prune;
 mod search;
 pub mod tail;
 mod thread_groups;
@@ -19,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::event::Record;
-pub use search::SessionSearch;
+pub use search::{Said, SessionSearch};
 
 /// Logs, settings and their backups may hold prompts and local credentials.
 pub(crate) fn private_file() -> OpenOptions {
@@ -141,7 +142,7 @@ impl LogFile {
     fn check_current(&self) -> Result<(), String> {
         // A second instance may already have appended or replaced the index. In the
         // latter case the old descriptor would still accept writes to the unlinked file.
-        let inspect = |error| format!("Cannot check {}: {error}. Reopen the session before saving.", self.path.display());
+        let inspect = |error| format!("Cannot check {}: {error}. Reopen the thread before saving.", self.path.display());
         if current_file_len(&self.file, &self.path).map_err(inspect)? != Some(self.length.load(Ordering::Relaxed)) {
             return Err(format!("{} changed elsewhere. Reopen Agent to load the latest data before saving.", self.path.display()));
         }
@@ -411,6 +412,9 @@ pub struct SessionMeta {
     /// When it was last moved by hand. `order` also shifts when another session lands beside it.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub placed: u64,
+    /// When it was archived; 0 for a session archived before this was kept.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub archived_at: u64,
     /// Place in its sidebar section after a drag; sessions without one sort by `updated`.
     #[serde(default)]
     pub order: Option<i64>,
@@ -534,14 +538,20 @@ pub enum ToolCalls {
 pub struct Settings {
     #[serde(default, rename = "defaultThreadEnvMode")]
     pub default_thread_env_mode: ThreadEnvMode,
-    #[serde(default, rename = "newWorktreesStartFromOrigin")]
+    #[serde(default = "default_true", rename = "newWorktreesStartFromOrigin")]
     pub new_worktrees_start_from_origin: bool,
     #[serde(default, rename = "worktreesDirectory")]
     pub worktrees_directory: String,
     #[serde(default, rename = "previousWorktreesDirectories")]
     pub previous_worktrees_directories: Vec<String>,
+    /// The folder Add project opens in and clones go under; empty is the home folder.
+    #[serde(default, rename = "addProjectBaseDirectory")]
+    pub add_project_base_directory: String,
+    /// A clone goes to `host/owner/repo` under that folder, as ghq keeps them.
+    #[serde(default, rename = "ghqCloneLayout")]
+    pub ghq_clone_layout: bool,
     /// Mechanic 8: reopen the sessions a quit cut off mid-turn and tell each to resume.
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub resume_on_start: bool,
     /// Allow owner-requested previews of a remote session's loopback web server.
     #[serde(default = "default_true", rename = "enablePreviewTunnel")]
@@ -778,13 +788,13 @@ impl Default for WorktreeDefaults {
         WorktreeDefaults {
             shared: Vec::new(),
             branch_prefix: "ade/".into(),
-            branch_naming_mode: BranchNamingMode::Manual,
-            branch_name_prefix: "t3".into(),
+            branch_naming_mode: BranchNamingMode::Static,
+            branch_name_prefix: "ade".into(),
             branch_name_instructions: String::new(),
             start_from: None,
             sparse: Vec::new(),
             repositories: None,
-            submodules: Submodules::None,
+            submodules: Submodules::Recursive,
         }
     }
 }
@@ -1231,7 +1241,7 @@ impl TryFrom<Value> for IndexRecord {
             Some(kind) if kind == "layout" => serde_json::from_value(value).map(Self::Layout),
             // This build never persists private sessions. Preserve a foreign privacy marker as
             // an unreadable record so an older public revision cannot surface or overwrite it.
-            None if value.get("private").is_some_and(|flag| flag != false) => return Err("Unsupported private session".into()),
+            None if value.get("private").is_some_and(|flag| flag != false) => return Err("Unsupported private thread".into()),
             None if value["id"].as_str().is_some_and(valid_session_id) => serde_json::from_value(value).map(Self::Session),
             _ => return Err("Unknown index record".into()),
         }
@@ -1269,10 +1279,10 @@ impl Incompatible {
 
     fn check_session(&self, id: &str) -> Result<(), String> {
         if !valid_session_id(id) {
-            return Err("Invalid session id".into());
+            return Err("Invalid thread id".into());
         }
         if self.sessions.contains(id) {
-            return Err("A newer version of Agent saved this session. Reopen it with that version. The session is unchanged.".into());
+            return Err("A newer version of Agent saved this thread. Reopen it with that version. The thread is unchanged.".into());
         }
         Ok(())
     }
@@ -1317,6 +1327,8 @@ pub struct Store {
     reported: RefCell<HashSet<String>>,
     /// The sessions whose turn runs in this process now: unlike `working` in the index, never left set by a crash.
     running: HashSet<String>,
+    /// Between turns, waiting on background work the agent named.
+    awaiting: HashSet<String>,
     /// The sessions on another computer whose connection dropped and did not come back.
     unreachable: HashSet<String>,
     /// Held while any turn runs: the computer does not idle-sleep under a working agent.
@@ -1412,6 +1424,7 @@ impl Store {
             index_limit: index_limit(0),
             reported: RefCell::default(),
             running: HashSet::new(),
+            awaiting: HashSet::new(),
             unreachable: HashSet::new(),
             awake: None,
             peer_card: None,
@@ -1525,6 +1538,9 @@ impl Store {
         }
         if project && matches!(path.first(), Some(&"worktreesDirectory" | &"previousWorktreesDirectories")) {
             return Err("Manage worktree locations in device settings.".into());
+        }
+        if project && matches!(path.first(), Some(&"addProjectBaseDirectory" | &"ghqCloneLayout")) {
+            return Err("Manage where projects are added in device settings.".into());
         }
         if !self.policy.max_mode.is_empty()
             && matches!(
@@ -1698,6 +1714,75 @@ impl Store {
         self.compact_when_grown()
     }
 
+    /// Remove the project and its threads from the index before unlinking their logs. Its folder stays.
+    pub fn delete_project(&mut self, path: &str, threads: &[String]) -> Result<(), String> {
+        self.incompatible.check_project(path)?;
+        let current = self.index.file.clone();
+        let index = current.lock()?;
+        let mut logs = Vec::new();
+        for id in threads {
+            self.incompatible.check_session(id)?;
+            if let Some(log) = self.deletable_log(id)? {
+                logs.push((self.session_log(id), log));
+            }
+        }
+        // Keep every writer out until all the logs have been unlinked, as delete_session does for one.
+        let _guards = logs.iter().map(|(path, file)| writing(file, path)).collect::<Result<Vec<_>, _>>()?;
+        let original = self.settings(None);
+        self.change_settings(None, |settings| {
+            settings.pinned_projects.retain(|listed| listed != path);
+            settings.hidden_projects.retain(|listed| listed != path);
+        })?;
+        let gone: HashSet<&str> = threads.iter().map(String::as_str).collect();
+        let (before, projects) = (self.sessions.clone(), self.projects.clone());
+        self.sessions.retain(|session| !gone.contains(session.id.as_str()));
+        self.projects.retain(|project| project.path != path);
+        if let Err(error) = self.live_records().and_then(|bytes| self.replace_index(bytes, &index)) {
+            (self.sessions, self.projects) = (before, projects);
+            self.change_settings(None, |settings| {
+                settings.pinned_projects = original.pinned_projects;
+                settings.hidden_projects = original.hidden_projects;
+            })
+            .map_err(|rollback| format!("{error} Could not restore the project lists: {rollback}"))?;
+            return Err(error);
+        }
+        for id in threads {
+            if self.temporary.remove(id).is_some() {
+                self.private_editor_drafts.remove(id);
+            }
+            self.set_running(id, false);
+            self.set_unreachable(id, false);
+        }
+        let mut checkouts = HashSet::new();
+        for removed in before.iter().filter(|session| gone.contains(session.id.as_str()) && checkouts.insert(session.cwd.clone())) {
+            self.note_deleted_checkout(removed);
+        }
+        self.write_peer_card();
+        self.list_changed();
+        let mut kept = Vec::new();
+        for (log, _) in &logs {
+            if let Err(error) = fs::remove_file(log)
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                kept.push(format!("{}: {error}", log.display()));
+            }
+        }
+        if !kept.is_empty() {
+            return Err(format!("The project is removed, but these files of its threads could not be deleted: {}", kept.join("; ")));
+        }
+        Ok(())
+    }
+
+    /// The log of thread `id`, opened as deleting it needs; None when it has none.
+    fn deletable_log(&self, id: &str) -> Result<Option<File>, String> {
+        let path = self.session_log(id);
+        match OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(file) => Ok(Some(file)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("Cannot open {} for deletion: {error}. The thread is unchanged.", path.display())),
+        }
+    }
+
     pub fn layout(&self) -> Option<Value> {
         self.layout.as_ref().map(|record| record.dock.clone())
     }
@@ -1757,7 +1842,7 @@ impl Store {
     /// deletion can only update its old map, even if the id gets reused.
     pub fn private_editor_drafts(&mut self, id: &str) -> Result<PrivateEditorDrafts, String> {
         if !self.temporary.contains_key(id) {
-            return Err("The private session is no longer available.".into());
+            return Err("The private thread is no longer available.".into());
         }
         Ok(self.private_editor_drafts.entry(id.to_owned()).or_default().clone())
     }
@@ -1782,13 +1867,9 @@ impl Store {
             return Ok(());
         }
         self.incompatible.check_session(id)?;
-        let position = self.sessions.iter().position(|session| session.id == id).ok_or_else(|| format!("No session {id}. Its files are unchanged."))?;
+        let position = self.sessions.iter().position(|session| session.id == id).ok_or_else(|| format!("No thread {id}. Its files are unchanged."))?;
         let path = self.session_log(id);
-        let transcript = match OpenOptions::new().read(true).write(true).open(&path) {
-            Ok(file) => Some(file),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(format!("Cannot open {} for deletion: {error}. The session is unchanged.", path.display())),
-        };
+        let transcript = self.deletable_log(id)?;
         let _guard = transcript.as_ref().map(|file| writing(file, &path)).transpose()?;
         let removed = self.sessions.remove(position);
         if let Err(error) = self.compact() {
@@ -1801,9 +1882,10 @@ impl Store {
         {
             self.sessions.insert(position, removed);
             self.compact().map_err(|rollback| format!("Cannot delete {}: {error}. Failed to restore its index entry: {rollback}", path.display()))?;
-            return Err(format!("Cannot delete {}: {error}. The session is still available.", path.display()));
+            return Err(format!("Cannot delete {}: {error}. The thread is still available.", path.display()));
         }
         self.note_deleted_checkout(&removed);
+        crate::workspace::ahead::abandon(id);
         self.write_peer_card();
         self.list_changed();
         Ok(())
@@ -1902,9 +1984,33 @@ impl Store {
         self.keep_awake();
     }
 
-    /// Holds or lets go of the computer's wake as the running turns and the `keep_awake` setting say.
+    /// The sessions that wait on background work now. Whether that changed.
+    pub fn set_awaiting(&mut self, awaiting: HashSet<String>) -> bool {
+        if self.awaiting == awaiting {
+            return false;
+        }
+        self.awaiting = awaiting;
+        self.list_changed();
+        self.keep_awake();
+        true
+    }
+
+    /// The sessions at work: a turn runs, or they wait between two turns on background work that ends with their agent.
+    pub fn busy(&self) -> HashSet<String> {
+        self.running.union(&self.awaiting).cloned().collect()
+    }
+
+    pub fn is_busy(&self, id: &str) -> bool {
+        self.running.contains(id) || self.awaiting.contains(id)
+    }
+
+    pub fn working(&self) -> usize {
+        self.running.union(&self.awaiting).count()
+    }
+
+    /// Holds or lets go of the computer's wake as the working sessions and the `keep_awake` setting say.
     pub fn keep_awake(&mut self) {
-        if self.running.is_empty() || !self.settings(None).keep_awake {
+        if self.working() == 0 || !self.settings(None).keep_awake {
             self.awake = None;
         } else if self.awake.is_none() {
             self.awake = crate::awake::hold().map_err(|error| eprintln!("ade: {error}")).ok();
@@ -1963,7 +2069,7 @@ impl Store {
         if meta.private || self.temporary.contains_key(&meta.id) || crate::agents::attach::private_command(&meta.command) {
             meta.private = true;
             crate::agents::attach::require_private(&mut meta.command);
-            meta.title = "Private session".into();
+            meta.title = "Private thread".into();
             if let Some(saved) = self.temporary.get(&meta.id) {
                 keep_extensions(&mut meta.extra, &saved.extra);
             }
@@ -1978,12 +2084,17 @@ impl Store {
         if let Some(saved) = previous {
             keep_extensions(&mut meta.extra, &saved.extra);
             self.return_from_working(saved, &mut meta);
+            meta.archived_at = match (saved.archived, meta.archived) {
+                (_, false) => 0,
+                (true, true) => saved.archived_at,
+                (false, true) => now_ms(),
+            };
         }
         let listed = previous.is_none_or(|saved| as_listed(saved) != as_listed(&meta));
         let card_changed = previous.is_none_or(|saved| on_card(saved) != on_card(&meta));
         if let Some((parent, groups)) = self.group_new_thread(&mut meta, previous) {
             self.incompatible.check_session(&parent.id)?;
-            let index = self.sessions.iter().position(|session| session.id == parent.id).ok_or("The source session is no longer available.")?;
+            let index = self.sessions.iter().position(|session| session.id == parent.id).ok_or("The source thread is no longer available.")?;
             let records = framed(&payloads(&[&parent, &meta])?);
             self.index.file.clone().append_with(&records, || self.set_key(None, &["sidebar", "threadGroups"], Some(groups)))?;
             self.sessions[index] = parent;
@@ -2006,7 +2117,7 @@ impl Store {
         for id in ids {
             self.incompatible.check_session(id)?;
             if self.running.contains(id) || self.session(id).is_none_or(|m| m.cwd != old || m.private) {
-                return Err("A session changed or is private. Reopen the folder before continuing.".into());
+                return Err("A thread changed or is private. Reopen the folder before continuing.".into());
             }
         }
         let replacing = project && self.projects.iter().any(|p| p.path == old);
@@ -2066,7 +2177,11 @@ impl Store {
     /// Replaces the index with `bytes`: a temporary file, then a rename.
     fn rewrite_index(&mut self, bytes: Vec<u8>) -> Result<(), String> {
         let current = self.index.file.clone();
-        let _guard = current.lock()?;
+        let guard = current.lock()?;
+        self.replace_index(bytes, &guard)
+    }
+
+    fn replace_index(&mut self, bytes: Vec<u8>, _guard: &Exclusive<'_>) -> Result<(), String> {
         let path = self.root.join("index.log");
         let file = replace(&path, |file| file.write_all(&bytes))?;
         self.index.file = Arc::new(LogFile { file, path, length: AtomicU64::new(bytes.len() as u64), failure: OnceLock::new() });
@@ -2077,7 +2192,7 @@ impl Store {
     /// The session's log and its records.
     pub fn open_session(&self, id: &str) -> Result<(Log, Vec<Record>), String> {
         if self.temporary.contains_key(id) {
-            return Err("This session is private. No transcript was written. Use /export with a Markdown path to save a copy.".into());
+            return Err("This thread is private. No transcript was written. Use /export with a Markdown path to save a copy.".into());
         }
         self.incompatible.check_session(id)?;
         // Never recreate a disconnected store under the former mount point.
@@ -2172,7 +2287,7 @@ pub fn read_records(path: &Path, from: u64, to: u64) -> io::Result<(Vec<Record>,
 }
 
 fn unsupported_history(path: &Path) -> String {
-    format!("Cannot read this session history in {}. Open it with a compatible Agent or restore its backup before continuing.", path.display())
+    format!("Cannot read this thread history in {}. Open it with a compatible Agent or restore its backup before continuing.", path.display())
 }
 
 fn unreadable(path: &Path, error: &io::Error) -> String {
@@ -2371,6 +2486,55 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_project_locks_its_index_and_logs_before_unpinning_it() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        store.save_project(Project { path: "/app".into(), ..Project::default() }).unwrap();
+        store.change_settings(None, |settings| settings.pinned_projects.push("/app".into())).unwrap();
+        let ids = ["one".to_owned(), "two".to_owned()];
+        for id in &ids {
+            store.save_session(SessionMeta { id: id.clone(), cwd: "/app".into(), ..SessionMeta::default() }).unwrap();
+            drop(store.open_session(id).unwrap());
+        }
+        for path in [home.path().join("index.log"), store.session_log("two")] {
+            let file = File::open(&path).unwrap();
+            let _guard = exclusive(&file, &path).unwrap();
+            assert!(store.delete_project("/app", &ids).is_err());
+            assert!(store.project("/app").is_some());
+            assert_eq!(store.settings(None).pinned_projects, ["/app"]);
+            assert!(ids.iter().all(|id| store.session(id).is_some() && store.session_log(id).exists()));
+        }
+        let path = store.session_log("one");
+        store.on_list_change(move || {
+            let file = File::open(&path).unwrap();
+            assert!(exclusive(&file, &path).is_err());
+        });
+        store.delete_project("/app", &ids).unwrap();
+        let reopened = Store::open(home.path()).unwrap();
+        assert!(reopened.project("/app").is_none());
+        assert!(reopened.settings(None).pinned_projects.is_empty());
+        assert!(ids.iter().all(|id| reopened.session(id).is_none() && !reopened.session_log(id).exists()));
+    }
+
+    #[test]
+    fn a_project_that_cannot_be_removed_keeps_its_threads() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        store.save_project(Project { path: "/app".into(), ..Project::default() }).unwrap();
+        store.save_session(SessionMeta { id: "one".into(), cwd: "/app".into(), ..SessionMeta::default() }).unwrap();
+        drop(store.open_session("one").unwrap());
+        drop(store);
+        // A newer record changes a typed field. The settings field accepts arbitrary JSON.
+        let newer = json!({"kind": "project", "path": "/app", "name": {"text": "App"}}).to_string().into_bytes();
+        OpenOptions::new().append(true).open(home.path().join("index.log")).unwrap().write_all(&framed(&vec![newer])).unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        assert!(store.incompatible.projects.contains("/app"));
+        let error = store.delete_project("/app", &["one".into()]).unwrap_err();
+        assert!(error.contains("newer version"), "{error}");
+        assert!(store.session("one").is_some() && store.session_log("one").exists());
+    }
+
+    #[test]
     fn an_outdated_writer_cannot_lose_newer_records_when_the_index_is_compacted() {
         let dir = temp_dir("stale-store");
         let mut stale = Store::open(&dir).unwrap();
@@ -2459,6 +2623,31 @@ mod tests {
     }
 
     #[test]
+    fn archiving_keeps_its_time_until_the_session_comes_back() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        let old = SessionMeta { id: "old".into(), archived: true, ..SessionMeta::default() };
+        store.save_session(old.clone()).unwrap();
+        store.save_session(SessionMeta { title: "Renamed".into(), ..old }).unwrap();
+        assert_eq!(store.session("old").unwrap().archived_at, 0, "archived before the time was kept");
+
+        let shown = SessionMeta { id: "s1".into(), ..SessionMeta::default() };
+        store.save_session(shown.clone()).unwrap();
+        let before = now_ms();
+        let filed = SessionMeta { archived: true, ..shown.clone() };
+        store.save_session(filed.clone()).unwrap();
+        let at = store.session("s1").unwrap().archived_at;
+        assert!((before..=now_ms()).contains(&at));
+        // A copy read before the archiving, as a rename of an archived session may save.
+        store.save_session(SessionMeta { title: "Renamed".into(), ..filed }).unwrap();
+        drop(store);
+        let mut store = Store::open(root.path()).unwrap();
+        assert_eq!(store.session("s1").unwrap().archived_at, at);
+        store.save_session(shown).unwrap();
+        assert_eq!(store.session("s1").unwrap().archived_at, 0);
+    }
+
+    #[test]
     fn a_missing_directory_rejects_an_edit_without_detaching_saved_data() {
         let dir = temp_dir("lost-directory");
         let (root, disk) = (dir.join("app"), dir.join("disk"));
@@ -2510,7 +2699,7 @@ mod tests {
                 store.save_session(meta).unwrap();
             }
         };
-        tells("a new session", &edit(|_| {}));
+        tells("a new thread", &edit(|_| {}));
         tells("its first draft", &edit(|meta| meta.draft = "a".into()));
         tells("title", &edit(|meta| meta.title = "Named".into()));
         tells("unread", &edit(|meta| meta.unread = true));
@@ -2530,7 +2719,23 @@ mod tests {
         edit(|_| {})(&mut store);
         assert_eq!(told.load(Ordering::Relaxed), 0, "nothing the list shows changed");
         store.delete_session("s1").unwrap();
-        assert!(told.load(Ordering::Relaxed) > 0, "a deleted session");
+        assert!(told.load(Ordering::Relaxed) > 0, "a deleted thread");
+    }
+
+    #[test]
+    fn a_session_that_waits_on_background_work_counts_as_working_once() {
+        let mut store = Store::open(&temp_dir("awaiting")).unwrap();
+        store.set_running("s1", true);
+        assert!(store.set_awaiting(["s1".to_string(), "s2".to_string()].into()));
+        assert!(!store.set_awaiting(["s2".to_string(), "s1".to_string()].into()), "nothing changed");
+        assert!(store.is_busy("s2") && store.busy().len() == 2 && !store.running().contains("s2"));
+        store.save_session(SessionMeta { id: "s2".into(), parent: "above".into(), ..SessionMeta::default() }).unwrap();
+        assert!(crate::sidebar::require_idle_children(&store, &["above".into()]).is_err(), "a subagent that waits on a build");
+        assert_eq!(store.working(), 2);
+        store.set_running("s1", false);
+        assert_eq!(store.working(), 2);
+        store.set_awaiting(HashSet::new());
+        assert_eq!(store.working(), 0);
     }
 
     #[test]
@@ -2597,7 +2802,7 @@ mod tests {
         let dir = temp_dir("unsafe-id");
         let ids = ["", ".", "..", "p/q", "../index", "a\\b", "abc\0def"];
         let path = dir.join("index.log");
-        let opaque = ids.map(|id| json!({"id": id, "title": "not a session"}));
+        let opaque = ids.map(|id| json!({"id": id, "title": "not a thread"}));
         let (mut index, _) = Log::open::<Value>(&path).unwrap();
         index.append(&opaque).unwrap();
         index.append(&[json!({"id":"valid"})]).unwrap();
@@ -2678,6 +2883,20 @@ mod tests {
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         write_json(&path, &json!({"retry": true})).unwrap();
         assert_eq!(read_json::<Value>(&path).unwrap(), Some(json!({"retry": true})));
+    }
+
+    #[test]
+    fn worktrees_and_resume_start_as_in_t3_code_and_a_saved_choice_wins() {
+        let settings = Settings::default();
+        assert!(settings.new_worktrees_start_from_origin && settings.resume_on_start);
+        let worktree = &settings.worktree;
+        assert_eq!((worktree.branch_naming_mode, worktree.branch_name_prefix.as_str(), worktree.submodules), (BranchNamingMode::Static, "ade", Submodules::Recursive));
+
+        let saved = json!({"newWorktreesStartFromOrigin": false, "resume_on_start": false, "worktree": {"branchNamingMode": "manual", "branchNamePrefix": "", "submodules": "none"}});
+        let settings = resolve(&[&saved]).unwrap();
+        assert!(!settings.new_worktrees_start_from_origin && !settings.resume_on_start);
+        let worktree = &settings.worktree;
+        assert_eq!((worktree.branch_naming_mode, worktree.branch_name_prefix.as_str(), worktree.submodules), (BranchNamingMode::Manual, "", Submodules::None));
     }
 
     #[test]

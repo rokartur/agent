@@ -39,7 +39,7 @@ struct Answer {
     source: Source,
     len: usize,
     digest: u128,
-    line: Option<String>,
+    line: Option<Said>,
 }
 
 impl SessionSearch {
@@ -48,7 +48,7 @@ impl SessionSearch {
     }
 
     /// Each matching session and the first line that matched, in log order then journal order.
-    pub fn sessions(&self, journals: &[(String, PathBuf)], query: &str) -> Vec<(String, String)> {
+    pub fn sessions(&self, journals: &[(String, PathBuf)], query: &str) -> Vec<(String, Said)> {
         super::settle();
         let query = query.trim().to_lowercase();
         let mut hits = Vec::new();
@@ -73,7 +73,7 @@ impl SessionSearch {
                 && answer.source == source
                 && answer.len == bytes.len()
                 && digest == Some(answer.digest)
-                && answer.line.as_ref().is_none_or(|line| line.to_lowercase().contains(&query))
+                && answer.line.as_ref().is_none_or(|said| said.line.to_lowercase().contains(&query))
             {
                 answer.line
             } else {
@@ -84,7 +84,7 @@ impl SessionSearch {
                 first_line_holding(&records, &query)
             };
             if let Some(digest) = digest
-                && line.as_ref().is_none_or(|line| line.len() <= LINE_BYTES)
+                && line.as_ref().is_none_or(|said| said.line.len() <= LINE_BYTES)
                 && let Ok(mut files) = scan.files.try_lock()
             {
                 files.insert(path.to_owned(), Answer { source, len: bytes.len(), digest, line: line.clone() });
@@ -110,26 +110,40 @@ impl SessionSearch {
     }
 }
 
+/// A line of a message, who wrote it and when.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Said {
+    pub line: String,
+    /// The user's prompt, not the agent's reply.
+    pub user: bool,
+    /// When the message began, in milliseconds since the Unix epoch.
+    pub at: u64,
+}
+
 /// A reply streams as many `AgentText` records, so they are joined before the match: a word may span two.
-fn first_line_holding(records: &[Record], query: &str) -> Option<String> {
-    let holding = |text: &str| text.lines().find(|line| line.to_lowercase().contains(query)).map(|line| line.trim().to_string());
+fn first_line_holding(records: &[Record], query: &str) -> Option<Said> {
+    let holding = |text: &str, user, at| text.lines().find(|line| line.to_lowercase().contains(query)).map(|line| Said { line: line.trim().to_string(), user, at });
     let mut reply = String::new();
+    let mut began = 0;
     for record in records {
         if let Event::AgentText { text } = &record.event {
+            if reply.is_empty() {
+                began = record.at;
+            }
             reply.push_str(text);
             continue;
         }
-        if let Some(line) = holding(&reply) {
-            return Some(line);
+        if let Some(said) = holding(&reply, false, began) {
+            return Some(said);
         }
         reply.clear();
         if let Event::User { text, .. } = &record.event
-            && let Some(line) = holding(text)
+            && let Some(said) = holding(text, true, record.at)
         {
-            return Some(line);
+            return Some(said);
         }
     }
-    holding(&reply)
+    holding(&reply, false, began)
 }
 
 #[cfg(test)]
@@ -155,6 +169,10 @@ mod tests {
         (id.to_string(), line.to_string())
     }
 
+    fn lines(hits: Vec<(String, Said)>) -> Vec<(String, String)> {
+        hits.into_iter().map(|(id, said)| (id, said.line)).collect()
+    }
+
     /// The file keeps the same name, length, modification time and inode.
     fn rewrite(path: &Path, bytes: &[u8]) {
         let meta = fs::metadata(path).unwrap();
@@ -171,23 +189,23 @@ mod tests {
         fs::create_dir(path.parent().unwrap()).unwrap();
         let events = |first: &str| [Event::User { text: first.into(), attachments: vec![] }, text("  PrO"), text("JeCt Łódź \r\n AΣA  ")];
         fs::write(&path, log(&events("Proposal"))).unwrap();
-        assert_eq!(search.sessions(&[], " PRO "), [hit("a", "Proposal")]);
+        assert_eq!(lines(search.sessions(&[], " PRO ")), [hit("a", "Proposal")]);
         assert_eq!(search.latest.lock().unwrap().files.lock().unwrap().len(), 1);
-        assert_eq!(search.sessions(&[], "proj"), [hit("a", "PrOJeCt Łódź")]);
-        assert_eq!(search.sessions(&[], "project ŁÓDŹ"), [hit("a", "PrOJeCt Łódź")]);
+        assert_eq!(lines(search.sessions(&[], "proj")), [hit("a", "PrOJeCt Łódź")]);
+        assert_eq!(lines(search.sessions(&[], "project ŁÓDŹ")), [hit("a", "PrOJeCt Łódź")]);
         // Lowercasing the longer query changes the sigma.
         assert!(search.sessions(&[], "AΣ").is_empty());
-        assert_eq!(search.sessions(&[], "AΣA"), [hit("a", "AΣA")]);
-        assert_eq!(search.sessions(&[], "proj"), [hit("a", "PrOJeCt Łódź")]);
+        assert_eq!(lines(search.sessions(&[], "AΣA")), [hit("a", "AΣA")]);
+        assert_eq!(lines(search.sessions(&[], "proj")), [hit("a", "PrOJeCt Łódź")]);
         rewrite(&path, &log(&events("Project!")));
-        assert_eq!(search.sessions(&[], "project"), [hit("a", "Project!")]);
+        assert_eq!(lines(search.sessions(&[], "project")), [hit("a", "Project!")]);
         let rewind = log(&[text("Project!"), Event::Rewind { from: 0 }]);
         fs::write(&path, &rewind[..rewind.len() - 1]).unwrap();
-        assert_eq!(search.sessions(&[], "project"), [hit("a", "Project!")]);
+        assert_eq!(lines(search.sessions(&[], "project")), [hit("a", "Project!")]);
         fs::write(&path, rewind).unwrap();
         assert!(search.sessions(&[], "project").is_empty());
         fs::write(&path, log(&[text("Project!"), Event::TurnStart])).unwrap();
-        assert_eq!(search.sessions(&[], "project!"), [hit("a", "Project!")]);
+        assert_eq!(lines(search.sessions(&[], "project!")), [hit("a", "Project!")]);
         fs::remove_file(path).unwrap();
         assert!(search.sessions(&[], "project!").is_empty());
     }
@@ -202,19 +220,19 @@ mod tests {
         assert!(search.sessions(&journals, "proj").is_empty());
         assert_eq!(search.latest.lock().unwrap().files.lock().unwrap().len(), 1);
         rewrite(&path, said("PrOJect!").as_bytes());
-        assert_eq!(search.sessions(&journals, "project"), [hit("b", "PrOJect!"), hit("a", "PrOJect!"), hit("c", "PrOJect!")]);
+        assert_eq!(lines(search.sessions(&journals, "project")), [hit("b", "PrOJect!"), hit("a", "PrOJect!"), hit("c", "PrOJect!")]);
         assert!(search.sessions(&[], "project").is_empty());
         fs::create_dir(dir.path().join("sessions")).unwrap();
         let local = dir.path().join("sessions/a.log");
         fs::write(&local, log(&[text("Project log")])).unwrap();
-        assert_eq!(search.sessions(&journals, "project"), [hit("a", "Project log"), hit("b", "PrOJect!"), hit("c", "PrOJect!")]);
+        assert_eq!(lines(search.sessions(&journals, "project")), [hit("a", "Project log"), hit("b", "PrOJect!"), hit("c", "PrOJect!")]);
         // The same bytes have different meanings in the two formats.
-        assert_eq!(search.sessions(&[("other".into(), local)], "project"), [hit("a", "Project log")]);
+        assert_eq!(lines(search.sessions(&[("other".into(), local)], "project")), [hit("a", "Project log")]);
         let next = said("PrOJect!") + "bad\n{\"type\":\"rewind\",\"index\":0}\n" + &said("Project after rewind");
         fs::write(&path, next.trim_end()).unwrap();
-        assert_eq!(search.sessions(&journals, "project"), [hit("a", "Project log")]);
+        assert_eq!(lines(search.sessions(&journals, "project")), [hit("a", "Project log")]);
         fs::write(&path, next).unwrap();
-        assert_eq!(search.sessions(&journals[..1], "project"), [hit("a", "Project log"), hit("b", "Project after rewind")]);
+        assert_eq!(lines(search.sessions(&journals[..1], "project")), [hit("a", "Project log"), hit("b", "Project after rewind")]);
     }
 
     #[test]
@@ -224,12 +242,12 @@ mod tests {
         let path = dir.path().join("sessions/a.log");
         fs::create_dir(path.parent().unwrap()).unwrap();
         fs::write(&path, framed(&payloads(&[Record { seq: 0, at: 0, event: text("tiny") }]).unwrap())).unwrap();
-        assert_eq!(search.sessions(&[], "tiny"), [hit("a", "tiny")]);
+        assert_eq!(lines(search.sessions(&[], "tiny")), [hit("a", "tiny")]);
         assert!(search.latest.lock().unwrap().files.lock().unwrap().is_empty());
         let long = "x".repeat(LINE_BYTES + 1);
         fs::write(&path, log(&[text(&long)])).unwrap();
         for query in ["xxx", &long] {
-            assert_eq!(search.sessions(&[], query), [hit("a", &long)]);
+            assert_eq!(lines(search.sessions(&[], query)), [hit("a", &long)]);
             let latest = search.latest.lock().unwrap();
             assert!(latest.files.lock().unwrap().is_empty());
             assert!(latest.query.len() <= QUERY_BYTES);
@@ -248,10 +266,21 @@ mod tests {
                 scope.spawn(move || {
                     let journals = [(id.to_string(), path.clone())];
                     for _ in 0..20 {
-                        assert_eq!(search.sessions(&journals, query), [hit(id, line)]);
+                        assert_eq!(lines(search.sessions(&journals, query)), [hit(id, line)]);
                     }
                 });
             }
         });
+    }
+
+    #[test]
+    fn a_session_search_says_who_wrote_the_line_and_when_the_message_began() {
+        let prompt = Record { seq: 0, at: 10, event: Event::User { text: "Limit the API".into(), attachments: vec![] } };
+        let reply = [(1, 20, "Each client gets 100 req"), (2, 30, "uests per minute.\nOver that, 429.")].map(|(seq, at, part)| Record { seq, at, event: text(part) });
+        let records = [vec![prompt], reply.to_vec()].concat();
+        let said = |line: &str, user, at| Some(Said { line: line.into(), user, at });
+        assert_eq!(first_line_holding(&records, "limit"), said("Limit the API", true, 10));
+        assert_eq!(first_line_holding(&records, "requests"), said("Each client gets 100 requests per minute.", false, 20));
+        assert_eq!(first_line_holding(&records, "redis"), None);
     }
 }

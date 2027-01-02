@@ -4,6 +4,7 @@ pub mod acp;
 pub mod attach;
 pub mod built_in;
 pub mod codex;
+pub mod copilot;
 pub mod mcp;
 pub mod onepassword;
 pub mod rpc;
@@ -51,7 +52,7 @@ pub const KNOWN: [Known; 21] = [
     },
     Known { name: "Claude Code in a terminal", command: &["terminal", "claude"], install: "npm install -g @anthropic-ai/claude-code", login: &["claude"], home: "CLAUDE_CONFIG_DIR" },
     Known { name: "Codex in a terminal", command: &["terminal", "codex"], install: "npm install -g @openai/codex", login: &["codex", "login"], home: "CODEX_HOME" },
-    Known { name: "GitHub Copilot", command: &["copilot", "--acp"], install: "npm install -g @github/copilot", login: &["copilot"], home: "" },
+    Known { name: "GitHub Copilot", command: &copilot::COMMAND, install: "npm install -g @github/copilot", login: &["copilot"], home: "" },
     Known { name: "Qwen Code", command: &["qwen", "--acp"], install: "npm install -g @qwen-code/qwen-code", login: &["qwen"], home: "" },
     Known { name: "Auggie CLI", command: &["auggie", "--acp"], install: "npm install -g @augmentcode/auggie", login: &["auggie", "login"], home: "" },
     Known { name: "Cline", command: &["cline", "--acp"], install: "npm install -g cline", login: &["cline"], home: "" },
@@ -77,8 +78,11 @@ impl Known {
     }
 }
 
-/// The known agent `command` starts, by its command line as `KNOWN` lists it.
+/// The known agent `command` starts, by its command line as `KNOWN` lists it, or listed it for threads made before.
 pub fn known(command: &[String]) -> Option<&'static Known> {
+    if command == copilot::ACP {
+        return KNOWN.iter().find(|known| known.command == copilot::COMMAND);
+    }
     KNOWN.iter().find(|known| known.command.iter().eq(command.iter()))
 }
 
@@ -104,6 +108,9 @@ pub struct Launch {
     /// Runtime objects, passed as-is. Device credentials and paths must never be interpolated.
     pub mcp_servers: Vec<Value>,
     pub codex_visual: Option<codex::visual::Policy>,
+    /// The store's attachments, where Codex saves a sound it made; None in a private thread, which leaves no file.
+    pub attachments: Option<PathBuf>,
+    pub codex_mcp_approvals: Option<codex::mcp_tools::Policy>,
     /// Negotiated only for a local interactive Claude ACP session.
     pub prompt_suggestions: bool,
     /// Only Claude ACP understands the per-session idle cache setting.
@@ -126,6 +133,10 @@ pub struct Launch {
     pub journal: Option<String>,
     pub kiro: bool,
     pub kiro_fork: Option<(String, String)>,
+    /// The Copilot session and the prompt in it that a new session continues from.
+    pub copilot_fork: Option<(String, String)>,
+    /// The agent answers once, outside any thread, and keeps nothing of it.
+    pub side_turn: bool,
 }
 
 /// Per-session model discovery and skill commands for fx.
@@ -181,10 +192,17 @@ pub fn launch(settings: &Settings, command: &[String], account: Option<&str>, ac
     }
     launch.kiro = command == KIRO;
     launch.fx = (command == ["fx", "acp"]).then(FxSession::default);
-    launch.own_github_login = is_opencode(command);
+    // Copilot bills the account of any token it is given, so a repository's login must not reach it.
+    launch.own_github_login = is_opencode(command) || copilot::speaks(command);
     let Some(known) = known(command) else { return (command.to_vec(), launch) };
     let Some(own) = settings.agents.get(known.name) else { return (command.to_vec(), launch) };
-    let mut line = if own.command.is_empty() { command.to_vec() } else { own.command.clone() };
+    let mut line = if own.command.is_empty() {
+        command.to_vec()
+    } else if known.command == copilot::COMMAND {
+        copilot::with_transport(&own.command, command)
+    } else {
+        own.command.clone()
+    };
     line.extend(own.args.iter().cloned());
     launch.own_github_login |= is_opencode(&line);
     launch.env.extend(own.env.iter().map(|(key, value)| (key.clone(), value.clone())));
@@ -253,7 +271,7 @@ pub fn abilities(command: &[String]) -> Abilities {
     let served = attaches(command);
     Abilities {
         in_terminal: tui.is_some(),
-        replays: tui.is_none() && !speaks_codex(command) && !served,
+        replays: tui.is_none() && !speaks_codex(command) && !copilot::speaks(command) && !served,
         side_turns: tui.is_none() && !served && command != ["fx", "acp"],
         chat: tui.and_then(terminal::chat_command),
     }
@@ -395,6 +413,7 @@ pub enum Agent {
     Acp(acp::Acp),
     Attach(attach::Attach),
     Codex(codex::Codex),
+    Copilot(copilot::Copilot),
     Terminal(terminal::Tui),
 }
 
@@ -405,6 +424,9 @@ pub async fn start(command: &[String], launch: &Launch, cwd: &str, resume: &str,
     }
     if speaks_codex(command) {
         return codex::start(command, launch, cwd, resume, events).await.map(Agent::Codex);
+    }
+    if copilot::speaks(command) {
+        return copilot::start(command, launch, cwd, resume, events).await.map(Agent::Copilot);
     }
     if attaches(command) {
         return attach::start(command, cwd, resume, events).map(Agent::Attach);
@@ -444,8 +466,28 @@ impl Agent {
             Agent::Acp(acp) => acp.prompt(blocks).await,
             Agent::Attach(attach) => attach.prompt(blocks).await,
             Agent::Codex(codex) => codex.prompt(blocks).await,
+            Agent::Copilot(copilot) => copilot.prompt(blocks).await,
             Agent::Terminal(tui) => tui.prompt(&blocks),
         }
+    }
+
+    /// Said before the thread shows the start of a prompt's turn, and `end_turn` after its end: Copilot also starts turns
+    /// by itself, and none may run into that one.
+    pub fn begin_turn(&self) {
+        if let Agent::Copilot(copilot) = self {
+            copilot.begin_turn();
+        }
+    }
+
+    pub fn end_turn(&self) {
+        if let Agent::Copilot(copilot) = self {
+            copilot.end_turn();
+        }
+    }
+
+    /// Whether a turn runs that no prompt started.
+    pub fn works_alone(&self) -> bool {
+        matches!(self, Agent::Copilot(copilot) if copilot.works_alone())
     }
 
     pub fn cancel(&self) -> Result<(), String> {
@@ -453,6 +495,7 @@ impl Agent {
             Agent::Acp(acp) => acp.cancel(),
             Agent::Attach(attach) => attach.cancel(),
             Agent::Codex(codex) => codex.cancel(),
+            Agent::Copilot(copilot) => copilot.cancel(),
             Agent::Terminal(tui) => {
                 tui.cancel();
                 Ok(())
@@ -467,6 +510,7 @@ impl Agent {
             Agent::Acp(acp) => acp.answer(request, answer),
             Agent::Attach(attach) => attach.answer(request, answer),
             Agent::Codex(codex) => codex.answer(request, answer),
+            Agent::Copilot(copilot) => copilot.answer(request, &answer),
             Agent::Terminal(_) => Err("This agent asks and answers in its terminal.".into()),
         }
     }
@@ -475,6 +519,7 @@ impl Agent {
         match self {
             Agent::Acp(acp) => acp.set_option(option, value).await,
             Agent::Codex(codex) => codex.set_option(option, value),
+            Agent::Copilot(copilot) => copilot.set_option(option, value).await,
             Agent::Attach(attach) => {
                 let mut control = json!({"method":"set_option","option":option.id,"value":value});
                 if option.category == "mode"
@@ -496,6 +541,7 @@ impl Agent {
             Agent::Acp(acp) => acp.close(),
             Agent::Attach(attach) => attach.close(),
             Agent::Codex(codex) => codex.close(),
+            Agent::Copilot(copilot) => copilot.close(),
             Agent::Terminal(tui) => tui.close(),
         }
     }
@@ -503,8 +549,26 @@ impl Agent {
     /// Whether the agent runs in its own TUI, and whether that TUI works now, from its hooks or its title.
     pub fn tui_working(&self) -> Option<bool> {
         match self {
-            Agent::Acp(_) | Agent::Attach(_) | Agent::Codex(_) => None,
+            Agent::Acp(_) | Agent::Attach(_) | Agent::Codex(_) | Agent::Copilot(_) => None,
             Agent::Terminal(tui) => Some(tui.working()),
+        }
+    }
+
+    /// Whether the agent says what runs in the background (`Event::Background`).
+    pub fn names_background(&self) -> bool {
+        match self {
+            Agent::Acp(acp) => acp.names_background(),
+            Agent::Attach(_) | Agent::Codex(_) | Agent::Copilot(_) => true,
+            Agent::Terminal(_) => false,
+        }
+    }
+
+    /// Asks an agent that only answers when asked what runs in the background. Blocks on the answer.
+    pub fn read_background(&self) -> Result<(), String> {
+        match self {
+            Agent::Codex(codex) => codex.read_background(),
+            Agent::Copilot(copilot) => copilot.read_background(),
+            _ => Ok(()),
         }
     }
 
@@ -518,6 +582,7 @@ impl Agent {
         match self {
             Agent::Acp(acp) => acp.pid(),
             Agent::Codex(codex) => codex.pid(),
+            Agent::Copilot(copilot) => copilot.pid(),
             Agent::Attach(_) | Agent::Terminal(_) => unimplemented!("tests read the pid of ACP and Codex agents only"),
         }
     }
@@ -580,7 +645,8 @@ pub async fn side_turn_with_model((command, launch): &(Vec<String>, Launch), cwd
     let mut deadline = std::pin::pin!(deadline);
     let timed_out = || format!("The side turn ran past {} s and was stopped.", SIDE_TURN_LIMIT.as_secs());
     let (events, replies) = async_channel::unbounded();
-    let agent = before(start(command, launch, cwd, "", events), deadline.as_mut()).await.ok_or_else(timed_out)??;
+    let launch = Launch { side_turn: true, ..launch.clone() };
+    let agent = before(start(command, &launch, cwd, "", events), deadline.as_mut()).await.ok_or_else(timed_out)??;
     let model = model.trim();
     if !model.is_empty() {
         // Adapters publish their initial pickers before start returns, as for models().
@@ -763,7 +829,7 @@ cat > /dev/null
             let (rpc, stdout) = rpc::Rpc::spawn(&[program.into(), "app-server".into()], &cwd, &env).unwrap();
             std::io::read_to_string(stdout).unwrap();
             rpc.kill().join().unwrap();
-            assert!(!hostile.ran(), "a session of {program}");
+            assert!(!hostile.ran(), "a thread of {program}");
             let launch = Launch { env: env.to_vec(), ..Launch::default() };
             let tui = terminal::start(&[program.into()], &launch, &cwd, "", async_channel::unbounded().0).unwrap();
             let started = std::time::Instant::now();
@@ -797,11 +863,13 @@ cat > /dev/null
         let waker = std::sync::Arc::new(Unpark(std::thread::current())).into();
         let mut context = std::task::Context::from_waker(&waker);
         let mut future = std::pin::pin!(future);
+        let started = std::time::Instant::now();
         loop {
             if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut context) {
                 return output;
             }
-            std::thread::park();
+            assert!(started.elapsed() < std::time::Duration::from_secs(60), "the agent did not answer within a minute");
+            std::thread::park_timeout(std::time::Duration::from_secs(1));
         }
     }
 }

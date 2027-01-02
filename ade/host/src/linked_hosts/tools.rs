@@ -20,7 +20,7 @@ const POLL: Duration = Duration::from_secs(2);
 /// What one record's text is cut to.
 const TEXT_MAX: usize = 4000;
 
-pub const INSTRUCTIONS: &str = "Computers this one is linked to, which agents here may work on: environment_links lists them. environment_link asks the user to link another: a card appears in this session, so never ask for a pairing code in chat. environment_sessions and environment_projects list what a linked computer has; environment_start starts a session there, environment_send messages one, environment_session_read reads it, environment_wait waits for its turn to end, and environment_stop stops it. A session started there runs in no more than this session's own mode and the link's access. Below full access, only sessions this computer started there can be messaged or stopped.";
+pub const INSTRUCTIONS: &str = "Computers this one is linked to, which agents here may work on: environment_links lists them. environment_link asks the user to link another: a card appears in this thread, so never ask for a pairing code in chat. environment_sessions and environment_projects list what a linked computer has; environment_start starts a thread there, environment_send messages one, environment_session_read reads it, environment_wait waits for its turn to end, and environment_stop stops it. A thread started there runs in no more than this thread's own mode and the link's access. Below full access, only threads this computer started there can be messaged or stopped.";
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({"name": name, "description": description, "inputSchema": {"type": "object", "properties": properties, "required": required, "additionalProperties": false}})
@@ -28,12 +28,12 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 
 pub fn tools() -> Vec<Value> {
     let environment = json!({"type": "string", "description": "A linked computer: its id from environment_links, or its name."});
-    let session = json!({"type": "string", "description": "A session id on that computer."});
+    let session = json!({"type": "string", "description": "A thread id on that computer."});
     vec![
-        tool("environment_links", "List the computers this one is linked to, with each link's access and status, and this session's link requests.", json!({}), &[]),
+        tool("environment_links", "List the computers this one is linked to, with each link's access and status, and this thread's link requests.", json!({}), &[]),
         tool(
             "environment_link",
-            "Ask the user to link another computer. A card appears in this session for the user, who makes a pairing code on that computer and enters it there. Returns pending; the outcome arrives as a message. Never ask for a pairing code in chat.",
+            "Ask the user to link another computer. A card appears in this thread for the user, who makes a pairing code on that computer and enters it there. Returns pending; the outcome arrives as a message. Never ask for a pairing code in chat.",
             json!({
                 "name": {"type": "string", "maxLength": 64, "description": "The computer, as the user calls it."},
                 "address": {"type": "string", "maxLength": 300, "description": "Its client access address, such as https://box.example.ts.net, if known."},
@@ -43,11 +43,11 @@ pub fn tools() -> Vec<Value> {
             &["reason"],
         ),
         tool("environment_unlink", "Remove a link from this computer. The other computer ends it too when it answers.", json!({"environment": environment}), &["environment"]),
-        tool("environment_sessions", "List a linked computer's sessions. `started` lists those this computer started there.", json!({"environment": environment}), &["environment"]),
-        tool("environment_projects", "List a linked computer's projects, the folders a session there may start in.", json!({"environment": environment}), &["environment"]),
+        tool("environment_sessions", "List a linked computer's threads. `started` lists those this computer started there.", json!({"environment": environment}), &["environment"]),
+        tool("environment_projects", "List a linked computer's projects, the folders a thread there may start in.", json!({"environment": environment}), &["environment"]),
         tool(
             "environment_start",
-            "Start a session on a linked computer, and send it `prompt` when given. It runs in no more than this session's mode and the link's access. A prompt is text: one that starts with a command such as /compact or with ! is refused. When `sent` is false, send the prompt with environment_send.",
+            "Start a thread on a linked computer, and send it `prompt` when given. It runs in no more than this thread's mode and the link's access. A prompt is text: one that starts with a command such as /compact or with ! is refused. When `sent` is false, send the prompt with environment_send.",
             json!({
                 "environment": environment,
                 "prompt": {"type": "string", "maxLength": 100000},
@@ -58,23 +58,23 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "environment_send",
-            "Send a prompt to a session on a linked computer. It is text for the agent: one that starts with a command such as /compact or with ! is refused.",
+            "Send a prompt to a thread on a linked computer. It is text for the agent: one that starts with a command such as /compact or with ! is refused.",
             json!({"environment": environment, "session": session, "text": {"type": "string", "maxLength": 100000}}),
             &["environment", "session", "text"],
         ),
         tool(
             "environment_session_read",
-            "Read a session on a linked computer: its prompts, answers, tool calls and turn ends, after `after` when given.",
+            "Read a thread on a linked computer: its prompts, answers, tool calls and turn ends, after `after` when given.",
             json!({"environment": environment, "session": session, "after": {"type": "integer", "minimum": 0}}),
             &["environment", "session"],
         ),
         tool(
             "environment_wait",
-            "Wait until a session on a linked computer ends its turn, then return what it said since the wait began.",
+            "Wait until a thread on a linked computer ends its turn, then return what it said since the wait began.",
             json!({"environment": environment, "session": session, "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": WAIT_MAX}}),
             &["environment", "session"],
         ),
-        tool("environment_stop", "Stop the turn of a session on a linked computer.", json!({"environment": environment, "session": session}), &["environment", "session"]),
+        tool("environment_stop", "Stop the turn of a thread on a linked computer.", json!({"environment": environment, "session": session}), &["environment", "session"]),
     ]
 }
 
@@ -144,7 +144,7 @@ pub fn call(hosts: &Hosts, session: &str, tool: &str, input: &Value) -> Result<V
     if let Ok(app) = hosts.app()
         && hosts.started_by_link(session, &app.ancestors(session))
     {
-        return Err("A session started through a link cannot use links itself: links do not chain.".into());
+        return Err("A thread started through a link cannot use links itself: links do not chain.".into());
     }
     hosts.active()?;
     let mode = || hosts.app().map(|app| app.mode_of(session)).unwrap_or_default();

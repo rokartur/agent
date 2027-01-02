@@ -525,7 +525,7 @@ fn followed(records: &[Record], from: u64) -> (Progress, Used) {
                 let report = match state {
                     JobState::Done => report.trim().to_string(),
                     JobState::Cancelled => "The turn was stopped.".into(),
-                    _ if error.is_empty() => "The turn did not finish. Open the session to see why.".into(),
+                    _ if error.is_empty() => "The turn did not finish. Open the thread to see why.".into(),
                     _ => error.clone(),
                 };
                 now = Progress::Ended { state, report, used, cut: stop_reason == "aborted" };
@@ -754,7 +754,7 @@ impl Bots {
             }
         }
         if bot.captain {
-            text.push_str("\n\n# Your team\n\nSplit the work, hand the parts on with the bot tools, and answer with one report that links every session.\n");
+            text.push_str("\n\n# Your team\n\nSplit the work, hand the parts on with the bot tools, and answer with one report that links every thread.\n");
             for member in bot.team.iter().filter_map(|id| self.bot(id).ok()).filter(|member| member.state == BotState::Active) {
                 text.push_str(&format!("\n- {} ({}): {}", member.name, member.id, member.role));
             }
@@ -1020,7 +1020,7 @@ impl Bots {
             String::new()
         } else {
             format!(
-                "The user asks you about ade://session/{0}, in whose folder you work. Read it with session_read and its diff with session_changes before you answer. The answer is shown in that session: start with what matters to its reader.\n\n",
+                "The user asks you about ade://session/{0}, in whose folder you work. Read it with session_read and its diff with session_changes before you answer. The answer is shown in that thread: start with what matters to its reader.\n\n",
                 job.about
             )
         };

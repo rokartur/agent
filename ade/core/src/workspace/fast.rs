@@ -5,7 +5,13 @@ use super::*;
 const CACHE: &str = "worktree-checkout-cache";
 
 pub fn enabled(layers: &Layers) -> bool {
-    cfg!(target_os = "macos") && [&layers.policy, &layers.user, &layers.defaults].iter().find_map(|value| value["fastWorktreeCheckout"].as_bool()).unwrap_or(false)
+    [&layers.policy, &layers.user, &layers.defaults].iter().find_map(|value| value["fastWorktreeCheckout"].as_bool()).unwrap_or(false)
+}
+
+/// `version` is what `git version` prints: `git version 2.47.1.windows.1`.
+pub(super) fn git_at_least(version: &str, wanted: (u32, u32)) -> bool {
+    let mut parts = version.trim_start_matches("git version ").split('.').map(|part| part.parse().ok());
+    matches!((parts.next().flatten(), parts.next().flatten()), (Some(major), Some(minor)) if (major, minor) >= wanted)
 }
 
 fn object_id(name: &std::ffi::OsStr) -> bool {
@@ -80,11 +86,6 @@ mod mac {
         },
     };
 
-    fn modern(version: &str) -> bool {
-        let mut parts = version.trim_start_matches("git version ").split('.');
-        matches!((parts.next().and_then(|v|v.parse::<u32>().ok()),parts.next().and_then(|v|v.parse::<u32>().ok())),(Some(major),Some(minor)) if (major,minor)>=(2,42))
-    }
-
     fn clone_tree(src: &Path, target: &Path) -> Option<()> {
         let from = CString::new(src.as_os_str().as_bytes()).ok()?;
         let to = CString::new(target.as_os_str().as_bytes()).ok()?;
@@ -95,7 +96,7 @@ mod mac {
 
     fn candidate(root: &Path, w: &Worktree) -> Option<tempfile::TempDir> {
         let repo = &w.repo;
-        if !modern(&git(repo, &["version"]).ok()?) || git(repo, &["config", "--bool", "core.sparseCheckout"]).is_ok_and(|value| value == "true") {
+        if !git_at_least(&git(repo, &["version"]).ok()?, (2, 42)) || git(repo, &["config", "--bool", "core.sparseCheckout"]).is_ok_and(|value| value == "true") {
             return None;
         }
         let parent = w.path.parent()?;

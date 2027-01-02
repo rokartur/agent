@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::shell::State;
-use ade_core::review::git::{self, CheckoutInfo, CommitError, CommitOutcome, CommitRequest, DiffScope, LineCounts, ReviewSnapshot};
+use ade_core::event::Record;
+use ade_core::review::device;
+use ade_core::review::git::{self, CheckoutInfo, CommitError, CommitOutcome, CommitRequest, DiffScope, ImagePair, LineCounts, ReviewSnapshot};
 use ade_core::review::hunks::{self, HunkAction};
 use ade_core::store::Store;
 use ade_core::workspace;
@@ -33,7 +35,7 @@ pub(crate) fn resolve_allowed_checkout(session_cwd: &Path, checkout: Option<&str
     if git::list_checkouts(session_cwd).iter().any(|item| Path::new(&item.path) == requested_canon) {
         return Ok(requested_canon);
     }
-    Err(format!("Checkout '{requested}' is outside this session's workspace repositories."))
+    Err(format!("Checkout '{requested}' is outside this thread's workspace repositories."))
 }
 
 fn ensure_idle_for_mutation(store: &Store, id: &str, target: &Path, session_cwd: &Path) -> Result<(), String> {
@@ -52,8 +54,25 @@ fn ensure_idle_for_mutation(store: &Store, id: &str, target: &Path, session_cwd:
 
 #[tauri::command]
 pub async fn review_image(store: State<'_, Mutex<Store>>, id: String, scope: DiffScope, checkout: Option<String>, path: String, old_path: Option<String>) -> Result<serde_json::Value, String> {
+    image_with(git::review_image, store, id, scope, checkout, path, old_path).await
+}
+
+/// `review_image` for a paired device.
+pub(crate) async fn device_image(store: State<'_, Mutex<Store>>, id: String, scope: DiffScope, path: String, old_path: Option<String>) -> Result<serde_json::Value, String> {
+    image_with(device::image, store, id, scope, None, path, old_path).await
+}
+
+async fn image_with(
+    read: fn(&Path, &DiffScope, &str, &str) -> Result<ImagePair, String>,
+    store: State<'_, Mutex<Store>>,
+    id: String,
+    scope: DiffScope,
+    checkout: Option<String>,
+    path: String,
+    old_path: Option<String>,
+) -> Result<serde_json::Value, String> {
     use base64::Engine as _;
-    let meta = store.lock().unwrap().session(&id).ok_or("The session is closed.")?;
+    let meta = store.lock().unwrap().session(&id).ok_or("The thread is closed.")?;
     if ade_core::agents::attach::host(&meta.command).is_some() {
         return Err("Image comparison requires a local checkout.".into());
     }
@@ -62,7 +81,7 @@ pub async fn review_image(store: State<'_, Mutex<Store>>, id: String, scope: Dif
         let before_path = old_path.as_deref().unwrap_or(&path);
         let mime = |path| ade_core::prompt::image_mime(path).ok_or("Unsupported image format.");
         let (before, after) = (mime(before_path)?, mime(&path)?);
-        let sides = git::review_image(&dir, &scope, &path, before_path)?;
+        let sides = read(&dir, &scope, &path, before_path)?;
         let data = |mime: &str, bytes: Vec<u8>| format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
         Ok(serde_json::json!({"before":sides.before.map(|bytes| data(before, bytes)),"after":sides.after.map(|bytes| data(after, bytes))}))
     })
@@ -80,9 +99,32 @@ pub async fn review_snapshot(
     checkout: Option<String>,
     ignore_whitespace: Option<bool>,
 ) -> Result<Option<ReviewSnapshot>, String> {
+    snapshot_with(git::snapshot, store, sessions, id, scope, checkout, ignore_whitespace).await
+}
+
+/// `review_snapshot` for a paired device.
+pub(crate) async fn device_snapshot(
+    store: State<'_, Mutex<Store>>,
+    sessions: State<'_, crate::ipc::Sessions>,
+    id: String,
+    scope: DiffScope,
+    ignore_whitespace: Option<bool>,
+) -> Result<Option<ReviewSnapshot>, String> {
+    snapshot_with(device::snapshot, store, sessions, id, scope, None, ignore_whitespace).await
+}
+
+async fn snapshot_with(
+    read: fn(&Path, &DiffScope, &[Record], bool) -> Result<ReviewSnapshot, String>,
+    store: State<'_, Mutex<Store>>,
+    sessions: State<'_, crate::ipc::Sessions>,
+    id: String,
+    scope: DiffScope,
+    checkout: Option<String>,
+    ignore_whitespace: Option<bool>,
+) -> Result<Option<ReviewSnapshot>, String> {
     let (session_cwd, records) = {
         let store = store.lock().unwrap();
-        let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        let meta = store.session(&id).ok_or_else(|| format!("no thread {id}"))?;
         (PathBuf::from(&meta.cwd), sessions.records(&store, &meta)?)
     };
     let ignore_ws = ignore_whitespace.unwrap_or(false);
@@ -91,7 +133,7 @@ pub async fn review_snapshot(
         if !dir.exists() || workspace::repo_of(&dir).is_err() {
             return Ok(None);
         }
-        git::snapshot(&dir, &scope, &records, ignore_ws).map(Some)
+        read(&dir, &scope, &records, ignore_ws).map(Some)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -100,7 +142,7 @@ pub async fn review_snapshot(
 /// The changed lines of session `id`'s checkout; none when its folder is gone or not in a git repository.
 #[tauri::command]
 pub async fn review_line_counts(store: State<'_, Mutex<Store>>, id: String) -> Result<Option<LineCounts>, String> {
-    let cwd = PathBuf::from(store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?.cwd);
+    let cwd = PathBuf::from(store.lock().unwrap().session(&id).ok_or_else(|| format!("no thread {id}"))?.cwd);
     crate::shell::task::spawn_blocking(move || {
         if !cwd.exists() || workspace::repo_of(&cwd).is_err() {
             return Ok(None);
@@ -114,7 +156,7 @@ pub async fn review_line_counts(store: State<'_, Mutex<Store>>, id: String) -> R
 /// Lists every repository checkout and linked worktree visible from session `id`'s folder (`/git`).
 #[tauri::command]
 pub async fn review_checkouts(store: State<'_, Mutex<Store>>, id: String) -> Result<Vec<CheckoutInfo>, String> {
-    let cwd = PathBuf::from(store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?.cwd);
+    let cwd = PathBuf::from(store.lock().unwrap().session(&id).ok_or_else(|| format!("no thread {id}"))?.cwd);
     crate::shell::task::spawn_blocking(move || {
         if !cwd.exists() {
             return Ok(Vec::new());
@@ -130,7 +172,7 @@ pub async fn review_checkouts(store: State<'_, Mutex<Store>>, id: String) -> Res
 pub async fn review_stage_file(store: State<'_, Mutex<Store>>, id: String, checkout: Option<String>, path: String, staged: bool) -> Result<(), String> {
     let (session_cwd, running) = {
         let store = store.lock().unwrap();
-        let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        let meta = store.session(&id).ok_or_else(|| format!("no thread {id}"))?;
         (PathBuf::from(meta.cwd), store.running().contains(&id))
     };
     crate::shell::task::spawn_blocking(move || {
@@ -149,7 +191,7 @@ pub async fn review_stage_file(store: State<'_, Mutex<Store>>, id: String, check
 pub async fn review_stage_all(store: State<'_, Mutex<Store>>, id: String, checkout: Option<String>, staged: bool) -> Result<(), String> {
     let (session_cwd, running) = {
         let store = store.lock().unwrap();
-        let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        let meta = store.session(&id).ok_or_else(|| format!("no thread {id}"))?;
         (PathBuf::from(meta.cwd), store.running().contains(&id))
     };
     crate::shell::task::spawn_blocking(move || {
@@ -168,7 +210,7 @@ pub async fn review_stage_all(store: State<'_, Mutex<Store>>, id: String, checko
 pub async fn review_discard_file(store: State<'_, Mutex<Store>>, id: String, checkout: Option<String>, path: String, untracked: bool) -> Result<(), String> {
     let (session_cwd, running) = {
         let store = store.lock().unwrap();
-        let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        let meta = store.session(&id).ok_or_else(|| format!("no thread {id}"))?;
         (PathBuf::from(meta.cwd), store.running().contains(&id))
     };
     crate::shell::task::spawn_blocking(move || {
@@ -187,7 +229,7 @@ pub async fn review_discard_file(store: State<'_, Mutex<Store>>, id: String, che
 pub async fn review_apply_hunk(store: State<'_, Mutex<Store>>, id: String, checkout: Option<String>, patch: String, action: HunkAction) -> Result<(), String> {
     let (session_cwd, running) = {
         let store = store.lock().unwrap();
-        let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        let meta = store.session(&id).ok_or_else(|| format!("no thread {id}"))?;
         (PathBuf::from(meta.cwd), store.running().contains(&id))
     };
     crate::shell::task::spawn_blocking(move || {
@@ -206,7 +248,7 @@ pub async fn review_apply_hunk(store: State<'_, Mutex<Store>>, id: String, check
 pub async fn review_commit(store: State<'_, Mutex<Store>>, id: String, checkout: Option<String>, request: CommitRequest) -> Result<ReviewCommitResponse, String> {
     let session_cwd = {
         let store = store.lock().unwrap();
-        let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        let meta = store.session(&id).ok_or_else(|| format!("no thread {id}"))?;
         let cwd = PathBuf::from(meta.cwd);
         let target = checkout.as_deref().map(PathBuf::from).unwrap_or_else(|| cwd.clone());
         ensure_idle_for_mutation(&store, &id, &target, &cwd)?;
@@ -236,7 +278,7 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
 
         let err = resolve_allowed_checkout(&root, Some(&outside.to_string_lossy())).unwrap_err();
-        assert!(err.contains("outside this session's workspace repositories"), "{err}");
+        assert!(err.contains("outside this thread's workspace repositories"), "{err}");
         assert_eq!(resolve_allowed_checkout(&root, Some(&root.to_string_lossy())).unwrap(), ade_core::workspace::canonicalize(&root).unwrap());
 
         let _ = std::fs::remove_dir_all(&root);

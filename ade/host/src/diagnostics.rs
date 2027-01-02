@@ -57,7 +57,7 @@ pub const RESOURCES_EVENT: &str = "diagnostics-resources";
 pub const FEEDBACK_EVENT: &str = "feedback-request";
 /// A snapshot this old is shown as it is; an older one is read again.
 const FRESH_MS: u64 = 1000;
-const PRIVATE_SESSION: &str = "This is a private session, and nothing about a private session is saved. Agent feedback is not available in it.";
+const PRIVATE_SESSION: &str = "This is a private thread, and nothing about a private thread is saved. Agent feedback is not available in it.";
 
 #[derive(Clone, Copy)]
 struct Cadence {
@@ -399,7 +399,7 @@ impl Diagnostics {
         let facts = triage::Facts {
             now_ms: time::now_ms(),
             os: self.os().to_string(),
-            app: format!("running (pid {}, version {}); this session runs inside it", env.pid, env.version),
+            app: format!("running (pid {}, version {}); this thread runs inside it", env.pid, env.version),
             policy: ade_core::policy::file(),
             trace_summary: format!("{} {} summary --since 30m", self.program(), cli::TRACE),
         };

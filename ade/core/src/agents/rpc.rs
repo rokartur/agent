@@ -1,16 +1,25 @@
-//! JSON-RPC 2.0 over a child's stdin and stdout, one message per line. Used by the `acp` and `codex` adapters.
+//! JSON-RPC 2.0 over a child's stdin and stdout, one message per line. Used by the `acp` and `codex` adapters. The
+//! `copilot` adapter's messages are framed with a `Content-Length` header, as the Language Server Protocol does.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use serde::de::{IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use crate::event::Event;
 
 pub const METHOD_NOT_FOUND: i64 = -32601;
+
+/// The largest framed message read: Copilot answers with a session's whole history.
+const MAX_FRAME: usize = 512 << 20;
+
+/// ADE's own key in a question's schema: its fields' names in the order the agent asks them, which the page reads.
+pub const FIELD_ORDER: &str = "x-ade-order";
 
 /// The process groups of the agents running now. Only `end_group` reaps their leaders, so no new group can have the id
 /// of one listed here.
@@ -47,6 +56,7 @@ fn hold_when_quitting() {
 
 pub struct Rpc {
     stdin: Mutex<ChildStdin>,
+    framed: bool,
     child: Mutex<Child>,
     next_id: AtomicU64,
     killed: AtomicBool,
@@ -93,6 +103,12 @@ impl Rpc {
                 command_line.env_remove(name);
             }
         }
+        let framed = super::copilot::speaks(command);
+        if framed {
+            for name in super::copilot::WITHHELD_ENV {
+                command_line.env_remove(name);
+            }
+        }
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command_line, 0);
         // A hidden console of its own: an interrupt its tools send to their whole console then ends no other agent.
@@ -119,6 +135,7 @@ impl Rpc {
         Ok((
             Rpc {
                 stdin: Mutex::new(stdin),
+                framed,
                 child: Mutex::new(child),
                 next_id: AtomicU64::new(1),
                 killed: AtomicBool::new(false),
@@ -213,7 +230,11 @@ impl Rpc {
 
     fn write(&self, message: &Value) -> Result<(), String> {
         let mut line = serde_json::to_vec(message).expect("a Value serializes");
-        line.push(b'\n');
+        if self.framed {
+            line.splice(..0, format!("Content-Length: {}\r\n\r\n", line.len()).into_bytes());
+        } else {
+            line.push(b'\n');
+        }
         let mut stdin = self.stdin.lock().unwrap();
         stdin.write_all(&line).and_then(|()| stdin.flush()).map_err(|error| format!("The agent is gone: {error}"))
     }
@@ -222,9 +243,12 @@ impl Rpc {
 /// Reads the agent's `stdout` until it closes: responses resolve their requests, each other message goes to `handle`,
 /// and the events it returns go to `events`. Blocks, so an adapter runs it on its own thread.
 pub fn read(rpc: &Rpc, stdout: ChildStdout, events: &async_channel::Sender<Event>, mut handle: impl FnMut(&Value) -> Option<Event>) {
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+    let mut stdout = BufReader::new(stdout);
+    let mut next = || if rpc.framed { framed(&mut stdout) } else { stdout.by_ref().lines().next().and_then(Result::ok) };
+    while let Some(line) = next() {
         hold_when_quitting();
-        let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+        let Ok(mut message) = serde_json::from_str::<Value>(&line) else { continue };
+        keep_field_order(&line, &mut message);
         let Some(incoming) = rpc.route(message) else { continue };
         if let Some(event) = handle(&incoming)
             && events.send_blocking(event).is_err()
@@ -236,6 +260,81 @@ pub fn read(rpc: &Rpc, stdout: ChildStdout, events: &async_channel::Sender<Event
     rpc.closed();
     if !rpc.killed() {
         let _ = events.send_blocking(Event::Error { text: "The agent exited.".into() });
+    }
+}
+
+/// The next message of an output framed with `Content-Length`; None once it closed or stopped being framed.
+fn framed(output: &mut impl BufRead) -> Option<String> {
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if output.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        match line.trim_end().split_once(':') {
+            Some((name, value)) if name.eq_ignore_ascii_case("content-length") => length = Some(value.trim().parse::<usize>().ok().filter(|length| *length <= MAX_FRAME)?),
+            _ if line.trim_end().is_empty() && length.is_some() => break,
+            _ => {}
+        }
+    }
+    let mut body = vec![0; length?];
+    output.read_exact(&mut body).ok()?;
+    String::from_utf8(body).ok()
+}
+
+/// Lists the fields of a form the agent asks with, `elicitation/create` or Copilot's `elicitation.requested` event, under
+/// `FIELD_ORDER` as `line` has them: a `Value` sorts its keys.
+fn keep_field_order(line: &str, message: &mut Value) {
+    #[derive(Deserialize)]
+    struct Message<P> {
+        params: P,
+    }
+    #[derive(Deserialize)]
+    struct Notice {
+        event: Asked,
+    }
+    #[derive(Deserialize)]
+    struct Asked {
+        data: Params,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        requested_schema: Form,
+    }
+    #[derive(Deserialize)]
+    struct Form {
+        properties: Names,
+    }
+    let request = message.pointer("/params/requestedSchema").is_some();
+    let path = if request { "/params/requestedSchema" } else { "/params/event/data/requestedSchema" };
+    let Some(schema) = message.pointer_mut(path).and_then(Value::as_object_mut) else { return };
+    let asked =
+        if request { serde_json::from_str::<Message<Params>>(line).map(|message| message.params) } else { serde_json::from_str::<Message<Notice>>(line).map(|message| message.params.event.data) };
+    let Ok(asked) = asked else { return };
+    schema.insert(FIELD_ORDER.into(), json!(asked.requested_schema.properties.0));
+}
+
+/// An object's keys, as written.
+struct Names(Vec<String>);
+
+impl<'de> Deserialize<'de> for Names {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Names, D::Error> {
+        struct Keys;
+        impl<'de> Visitor<'de> for Keys {
+            type Value = Names;
+            fn expecting(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+                out.write_str("an object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Names, A::Error> {
+                let mut names = Vec::new();
+                while let Some((name, _)) = map.next_entry::<String, IgnoredAny>()? {
+                    names.push(name);
+                }
+                Ok(Names(names))
+            }
+        }
+        deserializer.deserialize_map(Keys)
     }
 }
 
@@ -271,4 +370,37 @@ fn end_group(pid: i32) {
 /// The result of a request, or why it has none.
 pub async fn result(receiver: async_channel::Receiver<Result<Value, String>>) -> Result<Value, String> {
     receiver.recv().await.map_err(|_| "The agent exited before it answered.".to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_form_keeps_the_order_the_agent_wrote_its_fields_in() {
+        let order = |line: &str| {
+            let mut message: Value = serde_json::from_str(line).unwrap();
+            keep_field_order(line, &mut message);
+            message["params"]["requestedSchema"][FIELD_ORDER].clone()
+        };
+        let form = r#"{"method":"elicitation/create","params":{"requestedSchema":{"properties":{"scope":{"type":"string"},"name":{"title":"x"},"area":{}}}}}"#;
+        assert_eq!(order(form), json!(["scope", "name", "area"]));
+        for other in [r#"{"params":{"requestedSchema":{"type":"object"}}}"#, r#"{"params":{"requestedSchema":null}}"#, r#"{"params":["x"]}"#, r#"{"result":{}}"#, "7"] {
+            assert_eq!(order(other), Value::Null, "{other}");
+        }
+        let event = r#"{"method":"session.event","params":{"event":{"data":{"requestedSchema":{"properties":{"size":{},"color":{}}}}}}}"#;
+        let mut message: Value = serde_json::from_str(event).unwrap();
+        keep_field_order(event, &mut message);
+        assert_eq!(message["params"]["event"]["data"]["requestedSchema"][FIELD_ORDER], json!(["size", "color"]));
+    }
+
+    #[test]
+    fn a_framed_output_is_read_by_its_lengths_and_ends_at_a_broken_one() {
+        let text = "starting\r\nContent-Length: 9\r\nContent-Type: x\r\n\r\n{\"a\":\"z\"}content-length:2\r\n\r\n{}Content-Length: 99999999999999\r\n\r\n{}";
+        let mut output = std::io::Cursor::new(text);
+        assert_eq!(framed(&mut output).as_deref(), Some(r#"{"a":"z"}"#));
+        assert_eq!(framed(&mut output).as_deref(), Some("{}"));
+        assert_eq!(framed(&mut output), None, "no message is that long");
+        assert_eq!(framed(&mut std::io::Cursor::new("Content-Length: 5\r\n\r\n{}")), None, "cut off");
+    }
 }

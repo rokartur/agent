@@ -92,7 +92,7 @@ pub(crate) fn for_command(store: &Store, command: &[String]) -> Preferences {
     if ade_core::agents::attaches(command) || catalog::run_path(command) == RunPath::Terminal {
         return Preferences::default();
     }
-    catalog::all(&config::read(store).custom).into_iter().find(|p| p.command == command).map(|p| load(store, &p.id)).unwrap_or_default()
+    catalog::all(&config::read(store).custom).into_iter().find(|p| ade_core::agents::copilot::same_agent(&p.command, command)).map(|p| load(store, &p.id)).unwrap_or_default()
 }
 
 pub(super) fn fallback(store: &Store, command: &[String], records: &[Record]) -> Option<String> {

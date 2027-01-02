@@ -1223,7 +1223,7 @@ pub struct LocalServer {
 }
 
 fn server_folder(store: &Mutex<Store>, id: &str) -> Result<Option<PathBuf>, String> {
-    let session = store.lock().unwrap().session(id).ok_or("This session is closed.")?;
+    let session = store.lock().unwrap().session(id).ok_or("This thread is closed.")?;
     if ade_core::agents::attaches(&session.command) && ade_core::agents::attach::host(&session.command).is_some() {
         return Ok(None);
     }

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Packages into dist the app that these two built, in this order:
+# Packages into dist the app that these three built, in this order:
+#   cargo fetch --locked
 #   (cd web && bun run build)
 #   CARGO_INCREMENTAL=0 cargo build --release --locked --features custom-protocol -p ade -p ade-agent -p ade-host --bins
 # macOS gets Agent.app signed by sign.sh and zipped; Windows and Linux an ADE folder with the binary, zipped or tarred.
@@ -36,6 +37,10 @@ if [ "$#" -gt 0 ]; then
 fi
 
 [ -f web/dist/mobile.html ] || { echo "no web/dist/mobile.html: run bun run build in ade/web first" >&2; exit 1; }
+if grep -q '"crates":\[\]' web/dist/licenses/packages.json; then
+    echo "the page was built without the Rust crates' licenses: run cargo fetch --locked here, then bun run build in ade/web" >&2
+    exit 1
+fi
 out=dist
 rm -rf "$out"
 mkdir -p "$out"

@@ -10,12 +10,21 @@ use crate::shell::Channel;
 use crate::shell::{AppHandle, State, Window};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-#[cfg(target_os = "linux")]
 mod browser;
 
-#[cfg(target_os = "linux")]
-pub fn open_browser(args: &[String]) -> bool {
-    browser::open(args)
+/// The exit code of a launch that only opens a page for a program in a thread; None for any other launch.
+pub fn page_command(args: &[String]) -> Option<i32> {
+    browser::command(args)
+}
+
+/// What the commands of `meta`'s agent get so the pages they open come to its thread. `env` is what the agent starts with.
+pub(crate) fn agent_environment(app: &AppHandle, root: &std::path::Path, meta: &ade_core::store::SessionMeta, env: &[(String, String)]) -> Vec<(String, String)> {
+    let Some((proof, executable)) = crate::browser::automation::pages::proof(app, meta).zip(std::env::current_exe().ok()) else { return Vec::new() };
+    let var = |name: &str| env.iter().rev().find(|(key, _)| key == name).map(|(_, value)| value.into()).or_else(|| std::env::var_os(name));
+    let mut added: Vec<_> = browser::environment(root, &executable, var, false).into_iter().filter_map(|(name, value)| Some((name, value.into_string().ok()?))).collect();
+    added.push((browser::SOCKET_ENV.into(), root.join("ade.sock").to_string_lossy().into_owned()));
+    added.push((browser::SESSION_ENV.into(), proof));
+    added
 }
 
 type AgentView = std::sync::Weak<ade_core::terminal::Terminal>;
@@ -88,7 +97,10 @@ pub fn listen(app: &AppHandle, root: &std::path::Path) {
                 let _ = channel.send(working);
             }
         },
-        move |terminal, token, url| channel(&links, terminal, token, |pty| pty.browser.clone()).is_some_and(|channel| channel.send(url.to_string()).is_ok()),
+        move |terminal, token, url| match terminal {
+            browser::SESSION => crate::browser::automation::pages::open(&links, token, url),
+            _ => channel(&links, terminal, token, |pty| pty.browser.clone()).is_some_and(|channel| channel.send(url.to_string()).is_ok()),
+        },
         move |message| crate::ipc::peers::deliver(&peers, message),
     );
     if let Some(home) = root.parent()
@@ -294,13 +306,11 @@ pub fn term_open(
     ring::rand::SystemRandom::new().fill(&mut random).map_err(|_| "Cannot initialize terminal activity.".to_string())?;
     let token = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let socket = window.state::<Mutex<ade_core::store::Store>>().lock().unwrap().root.join("ade.sock");
-    #[cfg(target_os = "linux")]
-    if command.is_empty()
-        && builder.get_env("BROWSER").is_none()
-        && let (Some(root), Ok(executable)) = (socket.parent(), std::env::current_exe())
-        && let Some(path) = browser::launcher(root, &executable)
-    {
-        builder.env("BROWSER", path);
+    if let (Some(root), Ok(executable)) = (socket.parent(), std::env::current_exe()) {
+        let added = browser::environment(root, &executable, |name| builder.get_env(name).map(Into::into), command.is_empty());
+        for (name, value) in added {
+            builder.env(name, value);
+        }
     }
     for key in ade_core::agents::onepassword::private_environment() {
         builder.env_remove(key);

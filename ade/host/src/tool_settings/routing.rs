@@ -2,6 +2,7 @@
 mod custom;
 mod limits;
 use super::{files, settings_path, update_settings};
+use crate::settings::{FieldKind, SettingField};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -22,6 +23,8 @@ pub struct ProviderRouting {
     providers: Vec<String>,
     search: Vec<String>,
     models: Vec<String>,
+    /// The name of each model by its id, where the catalog has one.
+    model_names: std::collections::BTreeMap<String, String>,
     windows: std::collections::BTreeMap<String, u32>,
     headroom: bool,
     url: String,
@@ -29,9 +32,13 @@ pub struct ProviderRouting {
     pub(super) managed: bool,
     model: String,
     thinking: String,
+    /// What `model`, `thinking` and `permission_mode` are without a value of their own.
+    built_in: (&'static str, &'static str, &'static str),
     default_model: String,
     default_thinking: String,
     efforts: Vec<String>,
+    /// The reasoning levels of each model by its id.
+    model_efforts: std::collections::BTreeMap<String, Vec<String>>,
     speed: String,
     cache_ttl: String,
     message_threads: bool,
@@ -287,6 +294,17 @@ fn model_keys(home: &Path, settings: &Value) -> Vec<String> {
     keys
 }
 
+fn model_names(home: &Path, settings: &Value) -> std::collections::BTreeMap<String, String> {
+    let cache = files::read(&home.join(".agents/cache/models.json")).unwrap_or_default();
+    let of = |row: &Value, prefix: &str| Some((format!("{prefix}{}", row["id"].as_str()?), row["name"].as_str().filter(|name| !name.is_empty() && visible(name))?.to_owned()));
+    let mut names: std::collections::BTreeMap<_, _> = cache.as_array().into_iter().flatten().filter_map(|row| of(row, "")).collect();
+    for entry in settings["custom_providers"].as_array().into_iter().flatten() {
+        let Some(provider) = entry["name"].as_str() else { continue };
+        names.extend(entry["models"].as_array().into_iter().flatten().filter_map(|row| of(row, &format!("{provider}/"))));
+    }
+    names
+}
+
 fn valid_url(value: &str) -> bool {
     value.is_empty()
         || crate::shell::Url::parse(value)
@@ -294,30 +312,35 @@ fn valid_url(value: &str) -> bool {
             && ade_core::log::redact(value) == value
 }
 
-const EFFORTS: [&str; 9] = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+// The defaults of cli/src/settings.rs.
+const BUILT_IN: (&str, &str, &str) = ("claude-opus-5-6", "high", "ask");
+pub(super) const EFFORTS: [&str; 9] = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 /// How many of them every model is offered whose list names none: the last two are for some Codex models.
 const COMMON: usize = 7;
 const SPEEDS: [&str; 3] = ["standard", "fast", "ultrafast"];
 const TTLS: [&str; 2] = ["5m", "1h"];
-const MODES: [&str; 4] = ["ask", "accept edits", "auto", "full access"];
+pub(super) const MODES: [&str; 4] = ["ask", "accept edits", "auto", "full access"];
 const RULES: [&str; 3] = ["deny", "ask", "allow"];
 
-fn visible(value: &str) -> bool {
+pub(super) fn visible(value: &str) -> bool {
     !value.contains(char::is_control) && ade_core::log::redact(value) == value
 }
 
 /// Follow cli/src/tui/effort.rs. A provider with no listed levels leaves the whole range available.
-fn efforts(home: &Path, model: &str) -> Vec<String> {
-    let cache = files::read(&home.join(".agents/cache/models.json")).unwrap_or_default();
+pub(super) fn efforts(home: &Path, model: &str) -> Vec<String> {
+    efforts_in(&files::read(&home.join(".agents/cache/models.json")).unwrap_or_default(), model)
+}
+
+fn efforts_in(cache: &Value, model: &str) -> Vec<String> {
     let listed = cache.as_array().into_iter().flatten().find(|row| row["id"] == model).map(|row| files::strings(&row["efforts"])).unwrap_or_default();
     let choices: Vec<_> = EFFORTS.into_iter().filter(|level| listed.iter().any(|e| e == level || (*level == "off" && e == "none"))).map(String::from).collect();
     if choices.is_empty() { EFFORTS[..COMMON].iter().map(ToString::to_string).collect() } else { choices }
 }
 
-fn view(home: &Path, settings: &Value) -> ProviderRouting {
+pub(super) fn view(home: &Path, settings: &Value) -> ProviderRouting {
     let text = |key: &str| settings[key].as_str().filter(|value| visible(value)).unwrap_or_default().to_owned();
     let choice = |key: &str, options: &[&str], default: &str| settings[key].as_str().filter(|v| options.contains(v)).unwrap_or(default).to_owned();
-    let model = settings["model"].as_str().filter(|v| visible(v)).unwrap_or("claude-opus-5-5").to_owned();
+    let model = settings["model"].as_str().filter(|v| visible(v)).unwrap_or(BUILT_IN.0).to_owned();
     let default_model = text("default_model");
     let efforts = efforts(home, if default_model.is_empty() { &model } else { &default_model });
     let mut hidden_rules = false;
@@ -335,7 +358,7 @@ fn view(home: &Path, settings: &Value) -> ProviderRouting {
         "edits" | "accept-edits" | "accept edits" => "accept edits",
         "full" | "full-access" | "full access" | "yolo" => "full access",
         "auto" => "auto",
-        _ => "ask",
+        _ => BUILT_IN.2,
     }
     .into();
     let order = files::strings(&settings["provider_order"]);
@@ -354,7 +377,8 @@ fn view(home: &Path, settings: &Value) -> ProviderRouting {
         model,
         default_model,
         efforts,
-        thinking: choice("thinking", &EFFORTS, "high"),
+        built_in: BUILT_IN,
+        thinking: choice("thinking", &EFFORTS, BUILT_IN.1),
         default_thinking: choice("default_thinking", &EFFORTS, ""),
         speed: choice("speed", &SPEEDS, if settings["speed"].is_null() && settings["fast"] == true { "fast" } else { "standard" }),
         cache_ttl: choice("cache_ttl", &TTLS, "5m"),
@@ -369,11 +393,57 @@ fn view(home: &Path, settings: &Value) -> ProviderRouting {
         providers,
         search: ordered(SEARCH, sort, &order),
         models,
+        model_names: model_names(home, settings),
+        model_efforts: model_efforts(home, settings),
         windows,
         headroom: settings["headroom"] == true,
         url: url.trim_end_matches('/').into(),
         has_token: settings["headroom_token"].as_str().is_some_and(|s| !s.is_empty()),
     }
+}
+
+/// The id an agent is given for the catalog's `provider/id`.
+fn model_ids(home: &Path, settings: &Value) -> Vec<String> {
+    let mut ids: Vec<String> = model_keys(home, settings).iter().filter_map(|key| Some(key.split_once('/')?.1.to_owned())).collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+fn model_efforts(home: &Path, settings: &Value) -> std::collections::BTreeMap<String, Vec<String>> {
+    let cache = files::read(&home.join(".agents/cache/models.json")).unwrap_or_default();
+    model_ids(home, settings).into_iter().map(|id| (id.clone(), efforts_in(&cache, &id))).collect()
+}
+
+pub(super) fn model_field(home: &Path, owner: Option<String>) -> Option<SettingField> {
+    let settings = files::read(&settings_path(home)).ok()?;
+    let now = view(home, &settings);
+    let pinned = !now.default_model.is_empty();
+    let value = if pinned { now.default_model } else { now.model };
+    let set_here = pinned || value != BUILT_IN.0;
+    Some(SettingField {
+        path: vec!["agent".into(), "model".into()],
+        label: "Model".into(),
+        kind: FieldKind::Choice,
+        choices: model_ids(home, &settings),
+        marker: match (&owner, pinned, set_here) {
+            (Some(owner), ..) => format!("Locked by {owner}"),
+            (None, true, _) => "Pinned by default_model in its CLI settings.".into(),
+            (None, false, true) => "Set in settings.json".into(),
+            _ => "Not set".into(),
+        },
+        own: String::new(),
+        value: Value::String(value),
+        set_here,
+        locked: owner.is_some() || pinned,
+    })
+}
+
+pub(super) fn set_model(home: &Path, model: &str) -> Result<(), String> {
+    if !model.is_empty() && !model_ids(home, &files::read(&settings_path(home))?).iter().any(|id| id == model) {
+        return Err(format!("It does not have the model {model}."));
+    }
+    preferences(home, Some(RoutingEdit::Preference { key: "model".into(), value: model.into() })).map(drop)
 }
 
 pub(super) fn preferences(home: &Path, change: Option<RoutingEdit>) -> Result<ProviderRouting, String> {
@@ -456,14 +526,12 @@ pub(super) fn preferences(home: &Path, change: Option<RoutingEdit>) -> Result<Pr
                     if !visible(value) {
                         return Err("Use a single value without credentials.".into());
                     }
+                    let default = value.is_empty() && matches!(key.as_str(), "model" | "thinking" | "permission_mode");
                     let valid = match key.as_str() {
+                        _ if default => true,
                         "model" | "thinking" => {
                             let current = view(home, &Value::Object(settings.clone()));
-                            if key == "model" {
-                                current.default_model.is_empty() && !value.is_empty()
-                            } else {
-                                current.default_thinking.is_empty() && current.efforts.iter().any(|level| level == value)
-                            }
+                            if key == "model" { current.default_model.is_empty() } else { current.default_thinking.is_empty() && current.efforts.iter().any(|level| level == value) }
                         }
                         "reviewer_model" | "small_model" | "image_model" => true,
                         "speed" => SPEEDS.contains(&value),
@@ -474,7 +542,11 @@ pub(super) fn preferences(home: &Path, change: Option<RoutingEdit>) -> Result<Pr
                     if !valid {
                         return Err("This preference is pinned or unavailable. Check your CLI settings.".into());
                     }
-                    settings.insert(key, json!(value));
+                    if default {
+                        settings.remove(&key);
+                    } else {
+                        settings.insert(key, json!(value));
+                    }
                 }
                 RoutingEdit::MessageThreads { enabled } => {
                     settings.insert("message_threads".into(), json!(enabled));

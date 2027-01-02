@@ -38,6 +38,8 @@ pub struct ForgeHostSetting {
     pub email: String,
     /// Bitbucket: an Atlassian API token reference.
     pub api_token: String,
+    /// Bitbucket Data Center: the address the server is opened at, with any path below the host.
+    pub url: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -255,6 +257,9 @@ pub fn check(settings: &ForgeSettings) -> Result<(), String> {
         Err(format!("{field} holds a token. Keep it in the Keychain or 1Password and give its keychain:<service> or op://vault/item/field reference. Nothing was saved."))
     };
     for host in &settings.hosts {
+        if !host.url.is_empty() {
+            super::bitbucket_data_center::address(host).map_err(|error| format!("{error} Nothing was saved."))?;
+        }
         if host.host.trim().is_empty() || host.host.contains(['/', ' ', '@']) {
             return Err(format!("\"{}\" is not a host name. Give it as github.example.com, without https:// or a path. Nothing was saved.", host.host));
         }

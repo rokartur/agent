@@ -391,8 +391,11 @@ fn draft(routine: &Routine, bot: &str, project: &str, source: String, known: Opt
         time_zone: routine.time_zone.clone(),
         bot: bot.into(),
         source,
-        enabled: Some(enabled),
+        enabled: known.is_none().then_some(enabled),
         command: known.map(|task| task.command.clone()).unwrap_or_default(),
+        workspace: known.and_then(|task| task.workspace.clone()),
+        model: known.map(|task| task.model.clone()).unwrap_or_default(),
+        effort: known.map(|task| task.effort.clone()).unwrap_or_default(),
         thread: known.and_then(|task| task.thread.clone()),
         thread_mode: known.map(|task| task.thread_mode).unwrap_or_default(),
         send_mode: known.map(|task| task.send_mode).unwrap_or_default(),
@@ -400,6 +403,7 @@ fn draft(routine: &Routine, bot: &str, project: &str, source: String, known: Opt
         concurrency: known.and_then(|task| task.concurrency),
         skip_missed: known.is_some_and(|task| task.skip_missed),
         secret: None,
+        max_mode: String::new(),
     })
 }
 

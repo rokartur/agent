@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::access::{self, Access, AccessOption};
+use super::devices::{self, Devices};
 use super::health::{self, Status};
 use super::model::{self, Inbound, Link, Pr, Store};
 use super::place::{self, Candidate, Placement};
@@ -38,6 +39,8 @@ pub trait App: Send + Sync + 'static {
     fn cancel_invite(&self, pairing: &str);
     /// Revokes a client access client: its token stops working and what it has open ends.
     fn revoke_client(&self, client: &str) -> Result<(), String>;
+    /// Everything paired with this computer.
+    fn devices(&self) -> Devices;
     /// Caps a session a link started: the loosest mode it may ever run in.
     fn limit(&self, session: &str, max_mode: &str) -> Result<(), String>;
     /// The loosest mode a session may run in now, the managed policy's included; empty for none.
@@ -68,6 +71,9 @@ pub trait App: Send + Sync + 'static {
     /// Makes a change to them, once `settings::allowed` let it through. `still` is asked while the settings are locked,
     /// just before the write: on an error nothing is written.
     fn change_settings(&self, change: &Change, still: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String>;
+    /// Answers a request about the updates of this computer's agent CLIs, once `agent_updates::refused` let it through.
+    /// What takes long is started, not waited for.
+    fn agent_updates(&self, request: &Value) -> Result<Value, String>;
     /// The settings' view changed, or a request or a followed session did: `what` is the window event.
     fn emit(&self, what: &str, payload: Value);
 }
@@ -764,6 +770,16 @@ impl Hosts {
                 self.app()?.change_settings(change, &mut || Ok(()))
             }
         }
+    }
+
+    /// The devices that can open the linked computer `id`.
+    pub fn devices_of(&self, id: &str) -> Result<Devices, String> {
+        devices::answered(self.call(id, devices::READ, json!({}))?)
+    }
+
+    /// Cuts `client` off the linked computer `id`. Sent once: a computer that did not answer is said, never assumed done.
+    pub fn revoke_device(&self, id: &str, client: &str) -> Result<(), String> {
+        self.call(id, devices::REVOKE, json!({"client": client})).map(drop)
     }
 
     /// Ends a computer's link to this one: `reason` is what it hears.

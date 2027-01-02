@@ -94,6 +94,11 @@ pub(super) fn get(reach: &Reach, dir: &Path, path: &str) -> Result<Value, String
     api(reach, dir, "GET", path, None)
 }
 
+pub(super) fn commit_diff(reach: &Reach, dir: &Path, oid: &str) -> Result<String, String> {
+    let (_, slug) = repository(&reach.repo)?;
+    text(reach, dir, &format!("repos/{slug}/git/commits/{oid}.diff"))
+}
+
 fn issue_at(path: &str, number: u64, get: impl FnOnce(&str) -> Result<Value, String>) -> Result<Value, String> {
     let issue = get(path)?;
     if issue["number"].as_u64() != Some(number) || !issue["pull_request"].is_null() {
@@ -357,7 +362,7 @@ pub(super) fn page(reach: &Reach, dir: &Path, kind: ForgeKind, number: u64) -> R
         .map(|commit| {
             let headline = commit["commit"]["message"].as_str().unwrap_or_default().lines().next().unwrap_or_default();
             let author = commit["author"]["login"].as_str().or(commit["commit"]["author"]["name"].as_str());
-            json!({"oid":commit["sha"],"messageHeadline":headline,"committedDate":commit["commit"]["committer"]["date"],"authors":[{"login":author}]})
+            json!({"oid":commit["sha"],"messageHeadline":headline,"committedDate":commit["commit"]["committer"]["date"],"authors":[{"login":author,"avatarUrl":commit["author"]["avatar_url"]}]})
         })
         .collect();
     // Only the timeline says whether a merge waits for the checks.
@@ -415,7 +420,7 @@ fn with_reactions(root: &str, me: &str, comments: Vec<&mut Value>, get: &(impl F
 }
 
 fn note(entry: &Value) -> Value {
-    json!({"author":{"login":entry["user"]["login"]},"body":entry["body"],"createdAt":entry["created_at"],
+    json!({"author":{"login":entry["user"]["login"],"avatarUrl":entry["user"]["avatar_url"]},"body":entry["body"],"createdAt":entry["created_at"],
            "submittedAt":entry["submitted_at"],"state":match entry["state"].as_str() { Some("REQUEST_CHANGES") => json!("CHANGES_REQUESTED"), Some("COMMENT") => json!("COMMENTED"), _ => entry["state"].clone() },"id":entry["id"].as_u64().map(|id| id.to_string())})
 }
 
@@ -444,7 +449,7 @@ fn summary(host: &str, slug: &str, number: u64, kind: ForgeKind, item: &Value) -
         "headRefOid":item["head"]["sha"],"headRefName":item["head"]["ref"],"baseRefName":item["base"]["ref"],
         "title":item["title"],"body":item["body"],"author":item["user"],"labels":item["labels"],"assignees":item["assignees"],
         "createdAt":item["created_at"],"updatedAt":item["updated_at"],"closedAt":item["closed_at"],"mergedAt":item["merged_at"],
-        "isDraft":item["draft"]==true}))
+        "isDraft":item["draft"]==true,"commentCount":item["comments"]}))
 }
 
 pub(super) fn item(reach: &Reach, dir: &Path, kind: ForgeKind, number: u64) -> Result<Value, String> {

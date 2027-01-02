@@ -12,7 +12,7 @@ use super::agent::SERVER_NAME;
 /// The MCP versions this server speaks, newest first.
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-const UNREACHABLE: &str = "ADE is not running, or it restarted after this session started. Ask the user to start a new session to use devices.";
+const UNREACHABLE: &str = "ADE is not running, or it restarted after this thread started. Ask the user to start a new thread to use devices.";
 
 const INSTRUCTIONS: &str = "Devices the user watches in ADE's Device panel: iOS Simulators, Android Emulators and connected Android phones, on this computer or a machine over SSH. Call device_list for ids, device_open to show one beside the chat, device_screenshot to look, device_input to tap, swipe and type, and device_close when done.";
 

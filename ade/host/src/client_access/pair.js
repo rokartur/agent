@@ -97,11 +97,11 @@
   }
 
   var SCOPES = {
-    "orchestration:read": "View sessions",
-    "orchestration:operate": "Send prompts and operate sessions",
+    "orchestration:read": "View threads",
+    "orchestration:operate": "Send prompts and operate threads",
     "source-control:write": "Change pull requests and issues",
     "diagnostics:read": "View usage",
-    "filesystem:read": "List files",
+    "filesystem:read": "List files and read changes",
   };
 
   function showPaired(me) {
@@ -111,6 +111,8 @@
     byId("device").textContent = me.client.label;
     byId("permissions").textContent = me.client.scopes
       .map(function (scope) {
+        // A device paired when this named files alone has no right to read changes.
+        if (scope === "filesystem:read" && me.methods.indexOf("review_snapshot") < 0) return "List files";
         return SCOPES[scope] || scope;
       })
       .join(", ");

@@ -17,6 +17,7 @@ use crate::client_access::{End, Outcome, Scope};
 use super::access::Access;
 use super::address::Origin;
 use super::batch;
+use super::devices::{Device, Devices};
 use super::hosts::{App, Hosts, LinkResult, SessionEvent, Sharing, Ticket};
 use super::inbound::Links;
 use super::model::{self, Pr};
@@ -24,6 +25,10 @@ use super::peer::Failure;
 use super::requests;
 use super::settings::{self, Change, HostSettings};
 use super::wire::{self, Answer, Call, Fault, Transport};
+
+mod agent_updates;
+mod owner;
+
 /// B, the computer worked on: client access's own address in the lab.
 const B: &str = "http://127.0.0.1:4000";
 /// A, when it is worked on too: a tailnet address it declared.
@@ -44,6 +49,8 @@ struct Fake {
     forged: Mutex<Vec<(String, Value)>>,
     /// What it was asked to transcribe: the recording, the language and whether to translate.
     heard: Mutex<Vec<(Vec<u8>, String, bool)>>,
+    /// What it was asked about its agents' CLIs.
+    updates: Mutex<Vec<Value>>,
     /// Its settings, for the tests that read or change them.
     settings: Mutex<Option<ade_core::store::Store>>,
 }
@@ -76,6 +83,20 @@ impl App for Fake {
         lab.context.access.lock().unwrap().revoke(client, now)?;
         lab.context.drop_client(client, End::Revoked);
         Ok(())
+    }
+
+    fn devices(&self) -> Devices {
+        let access = &self.lab.as_ref().expect("a computer with client access").context.access;
+        let device = |client: &crate::client_access::Client| Device {
+            id: client.id.clone(),
+            label: client.label.clone(),
+            device: client.device.clone(),
+            kind: client.kind.clone(),
+            created: client.created,
+            last_seen: client.last_seen,
+            connected: 0,
+        };
+        Devices { now: NOW, devices: access.lock().unwrap().clients().iter().map(device).collect() }
     }
 
     fn limit(&self, session: &str, max_mode: &str) -> Result<(), String> {
@@ -130,6 +151,15 @@ impl App for Fake {
         let mut store = self.settings.lock().unwrap();
         still()?;
         settings::apply(store.as_mut().expect("a computer with settings"), change)
+    }
+
+    fn agent_updates(&self, request: &Value) -> Result<Value, String> {
+        self.updates.lock().unwrap().push(request.clone());
+        Ok(match request["action"].as_str() {
+            Some("read") => json!({"checks": true, "automatic": false, "seconds": 0, "skip": [], "locked": false}),
+            Some("rows") => json!({"busy": false, "problem": "", "rows": [{"id": "codex", "current": "0.9.0", "source": "npm", "updated": true}, {"id": "pi", "current": "1.0.0"}]}),
+            _ => json!({}),
+        })
     }
 
     fn emit(&self, _: &str, _: Value) {}
@@ -379,6 +409,55 @@ fn a_route_that_answers_as_another_computer_never_receives_the_key() {
     assert!(matches!(other.hosts.link(A, WRONG, Access::Ask, Pr::Off, None), Err(Failure::Failed(message)) if message.contains("this environment")));
 }
 
+/// Pairs a device with `computer` and returns its client id and token.
+fn paired(computer: &Computer) -> (String, String) {
+    let before: Vec<String> = computer.app.devices().devices.into_iter().map(|device| device.id).collect();
+    let token = computer.lab().paired(&[Scope::Read, Scope::Operate]);
+    let id = computer.app.devices().devices.into_iter().map(|device| device.id).find(|id| !before.contains(id)).expect("the device just paired");
+    (id, token)
+}
+
+#[test]
+fn a_lost_device_is_revoked_from_a_linked_computer_with_that_right() {
+    let world = World::new();
+    let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+    let ticket = b.hosts.invite("Laptop", Access::Full, Pr::Off, true).unwrap();
+    let id = a.hosts.link(B, &ticket.code, Access::Full, Pr::Off, None).unwrap().id;
+    let (phone, token) = paired(&b);
+    assert_eq!(b.lab().call(&token, "sessions", json!({})).0, 200);
+
+    let told = a.hosts.devices_of(&id).unwrap();
+    assert_eq!(told.devices.iter().map(|device| device.id.as_str()).collect::<Vec<_>>(), [phone.as_str()], "the link itself is not one of them");
+    assert!(!serde_json::to_string(&told).unwrap().contains(&token), "no token is told");
+    let own = inbound_of(&b).client;
+    assert!(a.hosts.revoke_device(&id, &own).unwrap_err().contains("Unlink it instead"));
+
+    a.hosts.revoke_device(&id, &phone).unwrap();
+    assert_eq!(b.lab().call(&token, "sessions", json!({})).0, 401, "the device is cut off");
+    assert!(a.hosts.devices_of(&id).unwrap().devices.is_empty(), "and the link still works");
+
+    world.net.down.lock().unwrap().insert(B.into());
+    a.hosts.winners.lock().unwrap().clear();
+    assert!(a.hosts.revoke_device(&id, &phone).is_err(), "a computer that does not answer is never said to be done");
+}
+
+#[test]
+fn a_link_without_the_right_sees_no_device_and_one_below_full_access_revokes_none() {
+    let world = World::new();
+    let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+    let (phone, token) = paired(&b);
+    let id = link(&a, &b, Access::Full, Pr::Off);
+    assert!(a.hosts.devices_of(&id).unwrap_err().contains("does not let this computer"));
+    assert!(a.hosts.revoke_device(&id, &phone).is_err());
+
+    let limited = world.computer("Desk", None);
+    let ticket = b.hosts.invite("Desk", Access::Auto, Pr::Off, true).unwrap();
+    let id = limited.hosts.link(B, &ticket.code, Access::Full, Pr::Off, None).unwrap().id;
+    assert_eq!(limited.hosts.devices_of(&id).unwrap().devices.iter().filter(|device| device.id == phone).count(), 1);
+    assert!(limited.hosts.revoke_device(&id, &phone).unwrap_err().contains("full access"));
+    assert_eq!(b.lab().call(&token, "sessions", json!({})).0, 200, "the phone still works");
+}
+
 /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
 #[test]
 fn linked_hosts_bindings_match_the_rust_types() {
@@ -389,6 +468,7 @@ fn linked_hosts_bindings_match_the_rust_types() {
             .register::<super::hosts::InvitationTicket>()
             .register::<LinkResult>()
             .register::<HostSettings>()
+            .register::<Devices>()
             .register::<Change>()
             .register::<super::peer::Forgotten>()
             .register::<batch::BatchReport>()

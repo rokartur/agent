@@ -175,7 +175,7 @@ mod tests {
         }
         std::fs::write(repo.join(".gitignore"), "target/\nout/\n*.log\nstar/*\n!star/*.rs\n").unwrap();
         git(&repo, &["add", "--force", "out/kept", ".gitignore"]).unwrap();
-        assert_eq!(crate::files::read(&repo.join("star")).unwrap().by_rule, ["a.o"], "a session in `star` itself");
+        assert_eq!(crate::files::read(&repo.join("star")).unwrap().by_rule, ["a.o"], "a thread in `star` itself");
         let (_watch, wakes) = watch(&repo);
 
         // A file added by force stays listed. `logs` and `star` hold only ignored files, but a new one need not be.

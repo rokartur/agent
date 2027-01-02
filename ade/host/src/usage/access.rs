@@ -1,6 +1,6 @@
 //! The consent the Usage page asks before it reads another agent's history (T3 Code's "Usage access"). The Agent
-//! CLI's journals and this window's own session logs are Agent's data and need none. The history of Claude Code and
-//! Codex, run on their own, belongs to those programs: it is read only for an agent the user allowed, and an agent
+//! CLI's journals and this window's own session logs are Agent's data and need none. The history of Claude Code,
+//! Codex and GitHub Copilot, run on their own, belongs to those programs: it is read only for an agent the user allowed, and an agent
 //! nobody was asked about counts as denied.
 //!
 //! The answer is kept on this device, in the store's folder, so it never travels with a session or a project. This
@@ -22,15 +22,17 @@ const VERSION: u64 = 1;
 pub enum UsageAgent {
     Claude,
     Codex,
+    Copilot,
 }
 
-pub const AGENTS: [UsageAgent; 2] = [UsageAgent::Claude, UsageAgent::Codex];
+pub const AGENTS: [UsageAgent; 3] = [UsageAgent::Claude, UsageAgent::Codex, UsageAgent::Copilot];
 
 impl UsageAgent {
     pub fn key(self) -> &'static str {
         match self {
             UsageAgent::Claude => "claude",
             UsageAgent::Codex => "codex",
+            UsageAgent::Copilot => "copilot",
         }
     }
 
@@ -38,13 +40,14 @@ impl UsageAgent {
         match self {
             UsageAgent::Claude => "Claude Code",
             UsageAgent::Codex => "Codex",
+            UsageAgent::Copilot => "GitHub Copilot",
         }
     }
 
     /// What allowing this agent lets Agent read, in the words the switch shows.
     pub fn reads(self) -> &'static str {
         match self {
-            UsageAgent::Claude => "Session history. Its sign-in is never read.",
+            UsageAgent::Claude | UsageAgent::Copilot => "Session history. Its sign-in is never read.",
             UsageAgent::Codex => "Session history and the limits it recorded. Its sign-in is never read.",
         }
     }
@@ -232,7 +235,7 @@ mod tests {
     fn nobody_is_asked_yet_and_so_nothing_is_allowed() {
         let dir = tempfile::tempdir().unwrap();
         let access = read(dir.path());
-        assert_eq!(access.agents.len(), 2);
+        assert_eq!(access.agents.len(), 3);
         assert!(access.unanswered());
         for agent in AGENTS {
             assert_eq!(access.state(agent), UsageAccessState::Unanswered);

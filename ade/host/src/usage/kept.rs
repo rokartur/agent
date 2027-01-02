@@ -80,6 +80,7 @@ pub struct Kept {
     pub cli: Files,
     pub claude: Files,
     pub codex: Files,
+    pub copilot: Files,
 }
 
 impl Kept {
@@ -92,10 +93,13 @@ impl Kept {
         if !access.allows(UsageAgent::Codex) {
             self.codex = Files::default();
         }
+        if !access.allows(UsageAgent::Copilot) {
+            self.copilot = Files::default();
+        }
     }
 
     pub fn prune(&self, since: u64) {
-        for files in [&self.cli, &self.claude, &self.codex] {
+        for files in [&self.cli, &self.claude, &self.codex, &self.copilot] {
             files.prune(since);
         }
     }

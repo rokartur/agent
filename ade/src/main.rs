@@ -7,6 +7,7 @@ mod app_icon;
 mod badge;
 mod chooser;
 mod commands;
+mod copy_file;
 mod drops;
 #[cfg(target_os = "macos")]
 mod keyboard;
@@ -19,6 +20,7 @@ mod permissions;
 mod shell;
 mod storage;
 mod theme;
+mod tray;
 mod turns;
 #[cfg_attr(not(target_os = "macos"), path = "voices_other.rs")]
 mod voices;
@@ -181,7 +183,7 @@ fn main() {
                 window::recovery(app)?;
                 return Ok(());
             };
-            ade_host::start(&host, &root, store, &args, bench.is_some())?;
+            ade_host::start(&host, &root, store, &args, ade_host::Launch { bench: bench.is_some(), served: false })?;
             menu::set(app);
             app_icon::restore(app, &host);
             #[cfg(target_os = "macos")]
@@ -189,6 +191,7 @@ fn main() {
             #[cfg(not(windows))]
             notices::start(app);
             window::main(app, &root, bench.is_some(), hidden)?;
+            tray::start(app);
             #[cfg(target_os = "macos")]
             window::answer_termination(app);
             let early = std::mem::take(&mut *early.lock().unwrap());

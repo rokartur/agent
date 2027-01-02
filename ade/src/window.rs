@@ -15,6 +15,8 @@ use crate::shell::host;
 
 type Builder<'a> = WebviewWindowBuilder<'a, DynRuntime, AppHandle>;
 
+const RECOVERY: &str = "startup-recovery.html";
+
 /// The page runs, so it answers what it is asked before the window closes.
 static ANSWERS: AtomicBool = AtomicBool::new(false);
 /// The user wants to see the main window; the login item starts without.
@@ -43,6 +45,8 @@ pub fn unsaved(window: WebviewWindow, unsaved: bool) {
 
 /// A window as all of them are. It stays hidden until its page is drawn (`loaded`), so no empty one flashes.
 fn builder<'a>(app: &'a AppHandle, label: &str, page: String, size: (f64, f64)) -> Builder<'a> {
+    #[cfg(not(target_os = "macos"))]
+    let recovery = page == RECOVERY;
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .title(ade_host::shell::PRODUCT)
         .inner_size(size.0, size.1)
@@ -55,11 +59,12 @@ fn builder<'a>(app: &'a AppHandle, label: &str, page: String, size: (f64, f64)) 
         .disable_drag_drop_handler()
         // What the page saves through a link goes to the folder of downloads, under a name of its own.
         .on_download(|_, _| true);
-    // The lights stand in the middle of the page's title bar, 52 px high in the main window and 40 px in the others.
+    // The lights stand in the middle of the page's title bar, 52 px high.
     #[cfg(target_os = "macos")]
-    let lights = if label.starts_with("pop-") { 22. } else { 28. };
-    #[cfg(target_os = "macos")]
-    let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).traffic_light_position(tauri::LogicalPosition::new(16., lights)).allow_link_preview(false);
+    let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).traffic_light_position(tauri::LogicalPosition::new(16., 28.)).allow_link_preview(false);
+    // The page draws the title bar and its buttons (`window-caption.tsx`); the recovery page has none.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(recovery);
     // WebKit suspends a page hidden for some minutes, and with it the automatic pull and the provider checks.
     #[cfg(target_os = "macos")]
     let builder = builder.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
@@ -107,7 +112,7 @@ pub fn main(app: &AppHandle, root: &Path, bench: bool, hidden: bool) -> tauri::R
 pub fn recovery(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     crate::menu::set_recovery(app)?;
-    builder(app, "main", "startup-recovery.html".into(), (560., 390.)).title("Agent recovery").center().build()?;
+    builder(app, "main", RECOVERY.into(), (560., 390.)).title("Agent recovery").center().build()?;
     Ok(())
 }
 
@@ -208,7 +213,7 @@ fn may_close(app: &AppHandle) -> bool {
     if ade_host::window::is_exiting() || !ANSWERS.load(Ordering::Relaxed) || host.window("main").is_none() {
         return true;
     }
-    match ade_host::closing(&host) {
+    match crate::tray::closing(app) {
         Leave::Now => drop(host.emit_to("main", "quit-menu", ())),
         Leave::Ask => drop(host.emit_to("main", "quit", ())),
         Leave::Hide => {
@@ -281,7 +286,8 @@ pub async fn pop_out(app: AppHandle, tab: Tab, title: String, session: Option<St
     // JSON quoting keeps numeric ids texts in the page's router.
     let owner = serde_json::to_string(&session).map_err(|error| error.to_string())?;
     let page = format!("index.html#/pop-out?tab={}&session={}", encode(&query), encode(&owner));
-    let builder = builder(&app, &label, page, (720., 560.)).title(title);
+    // T3 Code's size, or what the screen has room for.
+    let builder = builder(&app, &label, page, (1080., 800.)).title(title).prevent_overflow();
     let window = builder.build().map_err(|error| error.to_string())?;
     opened(&window);
     #[cfg(not(target_os = "macos"))]
@@ -338,6 +344,44 @@ pub fn ask_main(window: WebviewWindow, request: serde_json::Value) -> Result<(),
     let main = window.get_webview_window("main").ok_or("The main window is no longer open.")?;
     ade_host::desktop::raise(&host(window.app_handle()));
     main.emit_to("main", "pop_out_asks", request).map_err(|error| error.to_string())
+}
+
+/// A separate window has saved what is its own: the main window's page saves the rest and quits without a question.
+#[tauri::command]
+pub fn quit_from_pop_out(window: WebviewWindow) -> Result<(), String> {
+    if !window.label().starts_with("pop-") {
+        return Err("Only a separate window can ask the main window.".into());
+    }
+    let main = window.get_webview_window("main").ok_or("The main window is no longer open.")?;
+    main.emit_to("main", "quit-menu", ()).map_err(|error| error.to_string())
+}
+
+/// The app saves and quits: its windows go out of sight, or come back when it stays open. As in T3 Code they keep the
+/// keyboard on macOS, so the repeats of a held Cmd+Q reach no other app.
+#[tauri::command]
+pub fn conceal_windows(app: AppHandle, concealed: bool) -> Result<(), String> {
+    app.webview_windows().values().try_for_each(|window| conceal(window, concealed)).map_err(|error| error.to_string())?;
+    if !concealed {
+        ade_host::desktop::raise(&host(&app));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn conceal(window: &WebviewWindow, concealed: bool) -> tauri::Result<()> {
+    if concealed && window.is_fullscreen()? {
+        window.set_fullscreen(false)?;
+    }
+    // SAFETY: the open window's own NSWindow, on the main thread, where a command that is not async runs.
+    if let Some(native) = unsafe { window.ns_window()?.cast::<objc2_app_kit::NSWindow>().as_ref() } {
+        native.setAlphaValue(if concealed { 0. } else { 1. });
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn conceal(window: &WebviewWindow, concealed: bool) -> tauri::Result<()> {
+    if concealed { window.hide() } else { window.show() }
 }
 
 /// What two presses on a title bar do is the user's choice in System Settings, which Tauri's own script does not ask.

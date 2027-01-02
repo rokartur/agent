@@ -13,11 +13,15 @@ pub(super) const METHOD: &str = "_claude/sdkMessage";
 
 /// The messages `Tasks` reads.
 pub(super) fn wanted() -> Value {
-    ["task_started", "task_progress", "task_updated", "task_notification"].map(|subtype| json!({"type": "system", "subtype": subtype})).into()
+    ["task_started", "task_progress", "task_updated", "task_notification", "background_tasks_changed"].map(|subtype| json!({"type": "system", "subtype": subtype})).into()
 }
 
 #[derive(Default)]
-pub(super) struct Tasks(HashMap<String, Task>);
+pub(super) struct Tasks {
+    shown: HashMap<String, Task>,
+    /// Everything that runs, commands and monitors too, in the order it started.
+    running: Vec<String>,
+}
 
 struct Task {
     call: String,
@@ -32,6 +36,24 @@ struct Task {
 }
 
 impl Tasks {
+    /// The ids of what runs in the background, when `message` changed them.
+    pub fn running(&mut self, message: &Value) -> Option<Vec<String>> {
+        let before = self.running.clone();
+        let id = message["task_id"].as_str();
+        match (message["subtype"].as_str()?, id) {
+            ("background_tasks_changed", _) => self.running = message["tasks"].as_array()?.iter().filter_map(|task| task["task_id"].as_str()).map(str::to_owned).collect(),
+            ("task_started", Some(id)) if !self.running.iter().any(|running| running == id) => self.running.push(id.to_owned()),
+            (_, Some(id)) if status_of(message) != "running" => self.running.retain(|running| running != id),
+            _ => {}
+        }
+        (self.running != before).then(|| self.running.clone())
+    }
+
+    /// Whether the agent's exit ends something that ran.
+    pub fn any_running(&self) -> bool {
+        !self.running.is_empty()
+    }
+
     /// The change `message` brings to a workflow or a background agent.
     pub fn event(&mut self, message: &Value) -> Option<Event> {
         let id = message["task_id"].as_str()?;
@@ -45,24 +67,28 @@ impl Tasks {
             let background = workflow || message["is_backgrounded"] == true;
             let task = Task { call, run: text(&message["run_id"]), name: text(&message["workflow_name"]), background, ended: false, phases: Vec::new(), sent: HashMap::new() };
             let event = background.then(|| task.event("running", Vec::new()));
-            self.0.insert(id.into(), task);
+            self.shown.insert(id.into(), task);
             return event;
         }
-        let task = self.0.get_mut(id)?;
+        let task = self.shown.get_mut(id)?;
         if task.ended || message["run_id"].as_str().is_some_and(|run| !task.run.is_empty() && run != task.run) {
             return None;
         }
         let moved = message["patch"]["is_backgrounded"] == true && !std::mem::replace(&mut task.background, true);
-        let status = match (subtype, message["status"].as_str().or(message["patch"]["status"].as_str())) {
-            (_, Some(status @ ("completed" | "failed" | "stopped"))) => status,
-            (_, Some("killed")) => "stopped",
-            _ => "running",
-        };
+        let status = status_of(message);
         task.ended = status != "running";
         let phases = task.phases.len();
         let agents = task.progress(&message["workflow_progress"]);
         let changed = moved || task.ended || task.phases.len() != phases || !agents.is_empty();
         (task.background && changed).then(|| task.event(status, agents))
+    }
+}
+
+fn status_of(message: &Value) -> &str {
+    match message["status"].as_str().or(message["patch"]["status"].as_str()) {
+        Some(status @ ("completed" | "failed" | "stopped")) => status,
+        Some("killed") => "stopped",
+        _ => "running",
     }
 }
 
@@ -112,5 +138,26 @@ impl Task {
             });
         }
         agents
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_runs_in_the_background_follows_starts_ends_and_the_whole_list() {
+        let mut tasks = Tasks::default();
+        let mut after = |message: Value| tasks.running(&message);
+        let ids = |ids: &[&str]| Some(ids.iter().map(|id| id.to_string()).collect::<Vec<_>>());
+        assert_eq!(after(json!({"subtype": "task_started", "task_id": "b1", "task_type": "local_bash"})), ids(&["b1"]));
+        assert_eq!(after(json!({"subtype": "task_started", "task_id": "m1", "task_type": "monitor"})), ids(&["b1", "m1"]));
+        assert_eq!(after(json!({"subtype": "task_progress", "task_id": "m1"})), None);
+        assert_eq!(after(json!({"subtype": "task_updated", "task_id": "b1", "patch": {"status": "killed"}})), ids(&["m1"]));
+        assert_eq!(after(json!({"subtype": "task_notification", "task_id": "m1", "status": "completed"})), ids(&[]));
+        assert_eq!(after(json!({"subtype": "background_tasks_changed", "tasks": [{"task_id": "b2"}, {"task_id": "b3"}]})), ids(&["b2", "b3"]));
+        assert_eq!(after(json!({"subtype": "background_tasks_changed", "tasks": [{"task_id": "b3"}]})), ids(&["b3"]));
+        assert_eq!(after(json!({"subtype": "task_started", "task_id": "b3", "task_type": "local_bash"})), None, "already listed");
+        assert!(tasks.any_running());
     }
 }

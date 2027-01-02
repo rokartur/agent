@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 
 use super::access::Access;
 use super::address::{self, Origin};
+use super::agent_updates;
 use super::batch::{self, BatchReport, Outcome, Report};
+use super::devices;
 use super::hosts::{Hosts, ROUTE_KEPT_MS, unusable};
 use super::model::{self, Link, Pr};
 use super::race;
@@ -36,7 +38,7 @@ const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(25 * 60);
 /// Routes that change nothing there, so a second try after a lost answer does no harm. Any other is sent once: a
 /// prompt sent twice would run twice.
 fn repeatable(name: &str) -> bool {
-    matches!(name, "me" | "load" | "sessions" | "projects" | "records" | "voice" | settings::READ)
+    matches!(name, "me" | "load" | "sessions" | "projects" | "records" | "voice" | settings::READ | devices::READ | agent_updates::READ)
 }
 
 pub fn path(name: &str) -> String {
@@ -381,9 +383,12 @@ impl Hosts {
             Err(fault) => return Err(self.unreached(&link, &[(origin.origin(), fault.message().to_string())])),
         };
         let result = self.answered(&link, &origin, &answer);
-        if matches!(name, settings::READ | settings::CHANGE) && answer.status == 404 && answer.error().0 == "not_found" {
+        if matches!(name, settings::READ | settings::CHANGE | agent_updates::READ | agent_updates::CHANGE) && answer.status == 404 && answer.error().0 == "not_found" {
             // It took the link and has no such route: a version before this one.
             return Err(format!("{} runs a version of Agent whose settings cannot be changed from here. Update Agent on it.", link.shown()));
+        }
+        if matches!(name, devices::READ | devices::REVOKE) && answer.status == 404 && answer.error().0 == "not_found" {
+            return Err(format!("{} runs a version of Agent whose devices cannot be seen from here. Update Agent on it.", link.shown()));
         }
         result
     }
@@ -593,7 +598,7 @@ impl Hosts {
         match self.net.events(&origin, &call, event) {
             Ok(200) => Ok(()),
             Ok(401) => Err(format!("{} ended this link.", link.shown())),
-            Ok(status) => Err(format!("{} would not stream these sessions ({status}).", link.shown())),
+            Ok(status) => Err(format!("{} would not stream these threads ({status}).", link.shown())),
             Err(fault) => Err(fault.message().to_string()),
         }
     }

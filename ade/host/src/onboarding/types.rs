@@ -146,19 +146,23 @@ pub enum AuthInteraction {
         host: String,
         /// The page shows a code to paste back here when it is done.
         accepts_code: bool,
+        /// The code to enter on the page; empty when it asks for none.
+        user_code: String,
         /// The user opened it.
         opened: bool,
     },
     Credentials {
         fields: Vec<CredentialField>,
     },
+    /// The computer has no keychain: whether the login may go in a plain file.
+    PlainFile,
 }
 
 /// A sign-in the welcome page started with the agent's own CLI.
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 pub struct AuthFlow {
     pub id: String,
-    /// The provider's id: `claudeAgent`, `codex` or `antigravity`.
+    /// The provider's id: `claudeAgent`, `codex`, `antigravity` or `copilot`.
     pub provider: String,
     pub method: String,
     /// Every way this provider signs in here.
@@ -180,6 +184,9 @@ pub enum AuthInput {
     Credentials {
         values: Vec<CredentialValue>,
     },
+    PlainFile {
+        allow: bool,
+    },
 }
 
 impl std::fmt::Debug for AuthInput {
@@ -187,6 +194,7 @@ impl std::fmt::Debug for AuthInput {
         formatter.write_str(match self {
             AuthInput::Code { .. } => "AuthInput::Code(…)",
             AuthInput::Credentials { .. } => "AuthInput::Credentials(…)",
+            AuthInput::PlainFile { .. } => "AuthInput::PlainFile",
         })
     }
 }
@@ -260,12 +268,12 @@ mod tests {
             method: "claudeai".into(),
             methods: vec![AuthMethod { id: "claudeai".into(), name: "Claude subscription".into() }],
             phase: AuthPhase::Waiting,
-            interaction: Some(AuthInteraction::Browser { url: "https://claude.ai/x".into(), host: "claude.ai".into(), accepts_code: true, opened: false }),
+            interaction: Some(AuthInteraction::Browser { url: "https://claude.ai/x".into(), host: "claude.ai".into(), accepts_code: true, user_code: String::new(), opened: false }),
             message: String::new(),
         };
         let json = serde_json::to_value(&flow).unwrap();
         assert_eq!(json["phase"], "waiting");
-        assert_eq!(json["interaction"], serde_json::json!({"kind": "browser", "url": "https://claude.ai/x", "host": "claude.ai", "accepts_code": true, "opened": false}));
+        assert_eq!(json["interaction"], serde_json::json!({"kind": "browser", "url": "https://claude.ai/x", "host": "claude.ai", "accepts_code": true, "user_code": "", "opened": false}));
         let input: AuthInput = serde_json::from_value(serde_json::json!({"kind": "code", "code": "abc"})).unwrap();
         assert!(matches!(&input, AuthInput::Code { code } if code == "abc"));
         assert_eq!(format!("{input:?}"), "AuthInput::Code(…)", "a code never reaches a log");

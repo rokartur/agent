@@ -179,7 +179,7 @@ fn an_app_below_full_access_acts_only_on_sessions_within_its_level() {
         assert_eq!((status, code.as_str()), (403, "mode"), "{method}");
         assert!(message.contains("runs in acceptEdits") && message.contains("Supervised"), "{message}");
     }
-    assert_eq!(lab.reached().len(), taken, "the app's sessions heard of none of them");
+    assert_eq!(lab.reached().len(), taken, "the app's threads heard of none of them");
     // The owner lowers its mode, and the same app may act; then raises it, and it may not again.
     at("", Some("ask"));
     send(&supervised, "go").unwrap();
@@ -243,6 +243,50 @@ fn a_thread_acts_within_the_mode_it_runs_in_now_and_works_with_client_access_off
     mode("other", "plan");
     let sender = lab.context.sender("session/other").unwrap();
     assert!(!sender.allows(Scope::Operate), "a waiting message goes with the mode of that moment");
+}
+
+#[test]
+fn the_gate_says_who_asks_for_a_scheduled_task_and_takes_no_ones_word_for_it() {
+    let lab = Lab::new();
+    let picker = |mode: &str| (String::new(), Some(mode_picker(mode)));
+    let asker = |mode: &str| {
+        lab.app.modes.lock().unwrap().insert("other".into(), picker(mode));
+        let (gate, client) = thread_gate(&lab.context, "other").unwrap_or_else(|_| panic!("no gate"));
+        gate.call(&client, "task_save", json!({"prompt": "go", "asker": {"thread": "open", "max_mode": ""}})).map(|_| lab.app.calls.lock().unwrap().last().unwrap().1["asker"].clone())
+    };
+    assert_eq!(asker("acceptEdits").unwrap_or_default(), json!({"thread": "other", "max_mode": "accept-edits"}));
+    assert_eq!(asker("bypassPermissions").unwrap_or_default(), json!({"thread": "other", "max_mode": ""}));
+    assert_eq!(refusal(asker("plan").map(Reply::Json)).0, 403, "a planning thread schedules nothing");
+    let (reader, _) = outside(&lab, &[Scope::Read]);
+    test_gate(&lab, "agent").call(&reader, "tasks", json!({"asker": {"thread": "open", "max_mode": ""}})).unwrap();
+    assert_eq!(lab.app.calls.lock().unwrap().last().unwrap().1["asker"], json!({"thread": "", "max_mode": "plan"}));
+    assert!(test_gate(&lab, "").call(&reader, "task_run", json!({"task": "task-1"})).is_err(), "a phone has none of these");
+}
+
+#[test]
+fn a_change_of_an_mcp_server_carries_who_asks_and_an_app_needs_full_access() {
+    let lab = Lab::new();
+    lab.app.modes.lock().unwrap().insert("other".into(), (String::new(), Some(mode_picker("ask"))));
+    let (gate, thread) = thread_gate(&lab.context, "other").unwrap_or_else(|_| panic!("no gate"));
+    gate.call(&thread, "mcp_server_update", json!({"name": "db", "server": null, "asker": {"thread": "", "max_mode": ""}})).unwrap();
+    assert_eq!(lab.app.calls.lock().unwrap().last().unwrap().1["asker"], json!({"thread": "other", "max_mode": "ask"}));
+    let gate = test_gate(&lab, "agent");
+    assert_eq!(refusal(gate.call(&app_at(&lab, access::Access::Ask), "mcp_server_update", json!({"name": "db", "server": null}))).1, "mode");
+    gate.call(&app_at(&lab, access::Access::Full), "mcp_server_update", json!({"name": "db", "server": null})).unwrap();
+    assert_eq!(lab.app.calls.lock().unwrap().last().unwrap().1["asker"], json!({"thread": "", "max_mode": ""}));
+}
+
+#[test]
+fn a_scheduled_run_joins_no_turn_that_runs_looser_than_its_limit() {
+    let lab = Lab::new();
+    let joins = |mode: Option<&str>, limit: &str| {
+        lab.app.modes.lock().unwrap().insert("open".into(), (String::new(), mode.map(mode_picker)));
+        within_limit(&*lab.app, "open", limit).is_ok()
+    };
+    assert!(joins(Some("full-access"), ""));
+    assert!(joins(Some("ask"), "ask"));
+    assert!(!joins(Some("full-access"), "ask"));
+    assert!(!joins(None, "ask"), "a mode that is not known is not trusted");
 }
 
 fn texts(lab: &Lab) -> Vec<String> {
@@ -311,4 +355,74 @@ fn a_message_sent_again_after_a_restart_is_the_same_message_however_it_went() {
     lab.context.went_private("open");
     assert_eq!(status(&gate, &app, "message-0")["state"], "unknown");
     assert_eq!(std::fs::read_to_string(lab.root.path().join("sent-messages.json")).unwrap().trim(), "[]");
+}
+
+fn finish(lab: &Lab, result: Result<&str, &str>) {
+    let done = lab.app.turns.lock().unwrap().iter_mut().find_map(|turn| turn.done.take()).expect("a turn runs");
+    done(result.map(str::to_string).map_err(str::to_string));
+}
+
+#[test]
+fn a_turn_asked_for_a_result_hands_it_in_as_data_under_the_name_of_its_message() {
+    let lab = Lab::new();
+    let app = app_at(&lab, access::Access::Full);
+    let gate = test_gate(&lab, "agent");
+    let schema = json!({"type": "object", "required": ["ok"], "properties": {"ok": {"type": "boolean"}}});
+    let sent = |key: &str, text: &str, schema: Value| gate.call(&app, "send_prompt", json!({"id": "open", "text": text, "key": key, "outputSchema": schema}));
+    for (text, schema, why) in [("/compact", schema.clone(), "command"), ("Go", json!({"if": {}}), "`if`"), ("Go", json!("{}"), "JSON Schema object")] {
+        let (status, _, message) = refusal(sent("message-0", text, schema));
+        assert!(status == 400 && message.contains(why), "{message}");
+    }
+    let elsewhere = gate.call(&app, "send_prompt", json!({"id": "other", "text": "Go", "key": "message-0", "outputSchema": schema}));
+    assert!(refusal(elsewhere).2.contains("cannot return a result"), "its agent has no tool to hand one in with");
+    assert!(texts(&lab).is_empty());
+
+    sent("message-1", "Go", schema.clone()).unwrap();
+    {
+        let turns = lab.app.turns.lock().unwrap();
+        assert_eq!(turns[0].text, "Go", "the transcript shows the message as it was sent");
+        assert!(turns[0].output.as_ref().is_some_and(|told| told.contains("agent_submit_output") && told.contains(&schema.to_string())));
+    }
+    let submit = |json: &str| lab.context.outputs.submit("open", json);
+    assert!(submit(r#"{"ok": "yes"}"#).unwrap_err().contains("result.ok must be boolean, got string"));
+    submit(r#"{"ok": true}"#).unwrap();
+    // The next one waits for the turn, and does not go into it.
+    gate.call(&app, "queue_add", json!({"id": "open", "message": "message-2", "text": "Again", "outputSchema": schema})).unwrap();
+    assert!(refusal(gate.call(&app, "queue_send", json!({"id": "open", "message": "message-2"}))).2.contains("cannot go into the turn"));
+    assert_eq!(refusal(gate.call(&app, "queue_edit", json!({"id": "open", "message": "message-2", "text": "/clear"}))).0, 400);
+    finish(&lab, Ok("end_turn"));
+    assert_eq!(status(&gate, &app, "message-1")["output"], json!({"ok": true}));
+    gate.call(&app, "queue_send", json!({"id": "open", "message": "message-2"})).unwrap();
+    assert!(lab.app.turns.lock().unwrap()[1].output.is_some(), "a message that waited asks for its result too");
+    finish(&lab, Ok("end_turn"));
+    assert_eq!(status(&gate, &app, "message-2")["output_owed"], true);
+    // A message nobody asked a result of, and another app's view of this one.
+    gate.call(&app, "send_prompt", json!({"id": "open", "text": "Thanks", "key": "message-3"})).unwrap();
+    assert!(lab.app.turns.lock().unwrap()[2].output.is_none());
+    finish(&lab, Err("The agent stopped."));
+    let plain = status(&gate, &app, "message-3");
+    assert!(plain.get("output").is_none() && plain.get("output_owed").is_none());
+    assert!(status(&gate, &app_at(&lab, access::Access::Full), "message-1").get("output").is_none());
+    lab.context.went_private("open");
+    assert!(!std::fs::read_to_string(lab.root.path().join("turn-outputs.json")).unwrap().contains("message-1"));
+}
+
+#[test]
+fn a_message_of_another_thread_says_so_and_its_command_stays_a_command() {
+    let lab = Lab::new();
+    lab.app.modes.lock().unwrap().insert("other".into(), (String::new(), Some(mode_picker("bypassPermissions"))));
+    let (gate, thread) = thread_gate(&lab.context, "other").unwrap_or_else(|_| panic!("no gate"));
+    gate.call(&thread, "send_prompt", json!({"id": "open", "text": "Go", "key": "message-1"})).unwrap();
+    gate.call(&thread, "session_action", json!({"id": "open", "action": "steer", "text": "Faster"})).unwrap();
+    assert!(lab.app.calls.lock().unwrap().contains(&("session_action".into(), json!({"id": "open", "action": "steer", "text": "From other: Faster"}))));
+    gate.call(&thread, "queue_add", json!({"id": "open", "message": "message-2", "text": "Then this"})).unwrap();
+    assert_eq!(lab.context.waiting("open")[0].text, "Then this");
+    gate.call(&thread, "queue_send", json!({"id": "open", "message": "message-2"})).unwrap();
+    assert!(lab.app.calls.lock().unwrap().iter().any(|(_, params)| params["text"] == "From other: Then this"));
+    finish(&lab, Ok("end_turn"));
+    gate.call(&thread, "send_prompt", json!({"id": "open", "text": "/compact"})).unwrap();
+    finish(&lab, Ok("end_turn"));
+    let (gate, owner) = owner_gate(&lab.context);
+    gate.call(&owner, "send_prompt", json!({"id": "open", "text": "Mine"})).unwrap();
+    assert_eq!(texts(&lab), ["From other: Go", "/compact", "Mine"]);
 }

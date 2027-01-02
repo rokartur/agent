@@ -48,7 +48,7 @@ pub fn review_prompt(comments: Vec<ReviewComment>) -> String {
 /// Session `id`'s changes, or none when its folder is gone or not in a git repository.
 #[tauri::command]
 pub async fn session_changes(store: State<'_, Mutex<Store>>, id: String, against: Option<String>) -> Result<Option<Changes>, String> {
-    let cwd = PathBuf::from(store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?.cwd);
+    let cwd = PathBuf::from(store.lock().unwrap().session(&id).ok_or_else(|| format!("no thread {id}"))?.cwd);
     crate::shell::task::spawn_blocking(move || {
         if !cwd.exists() || workspace::repo_of(&cwd).is_err() {
             return Ok(None);

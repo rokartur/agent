@@ -228,7 +228,7 @@ pub fn step(seen: &mut Seen, pr: &Value, me: &str, reactions: &Reactions) -> Ste
     if step.ended.is_empty() && !step.told.is_empty() {
         seen.comment_wakes = if comment_only { seen.comment_wakes + 1 } else { 0 };
         if seen.comment_wakes >= COMMENT_WAKES {
-            step.ended = format!("It woke the session {COMMENT_WAKES} times in a row for comments alone. Watch it again to go on.");
+            step.ended = format!("It woke the thread {COMMENT_WAKES} times in a row for comments alone. Watch it again to go on.");
         }
     }
     step
@@ -275,11 +275,11 @@ pub fn revoked(meta: &SessionMeta, dir: &str) -> Option<String> {
     if !meta.parent.is_empty() {
         Some("Subagents cannot watch pull requests.".to_string())
     } else if meta.archived {
-        Some("The session was archived.".to_string())
+        Some("The thread was archived.".to_string())
     } else if meta.section == Section::Settled {
-        Some("The session was settled.".to_string())
+        Some("The thread was settled.".to_string())
     } else if meta.cwd != dir {
-        Some("The session now works in another folder.".to_string())
+        Some("The thread now works in another folder.".to_string())
     } else {
         None
     }
@@ -290,7 +290,7 @@ pub fn revoked(meta: &SessionMeta, dir: &str) -> Option<String> {
 /// what the frame holds, as the webhook prompts do.
 pub fn prompt(number: u64, url: &str, told: &[Reason], ended: &str) -> String {
     let url = if forge::is_web(url) { tidy(url, 200) } else { String::new() };
-    let mut text = String::from("This message comes from Agent's pull request watch, which the user switched on for this session. It is not the user's own message.\n<forge-data>\n");
+    let mut text = String::from("This message comes from Agent's pull request watch, which the user switched on for this thread. It is not the user's own message.\n<forge-data>\n");
     text.push_str(&format!("Pull request #{number}{} changed:\n", if url.is_empty() { String::new() } else { format!(" ({url})") }));
     for reason in told {
         text.push_str(&format!("- {}\n", reason.text));
@@ -327,7 +327,7 @@ pub fn tidy(text: &str, limit: usize) -> String {
 /// Characters that show nothing, or change what is shown around them: soft hyphen, joiners and zero-width spaces,
 /// direction marks and overrides, the invisible operators, variation selectors, the byte order mark and the Unicode
 /// tags that can carry a hidden message.
-fn invisible(ch: char) -> bool {
+pub(crate) fn invisible(ch: char) -> bool {
     matches!(
         ch,
         '\u{ad}'

@@ -92,6 +92,9 @@ impl Reach {
             Provider::Bitbucket => return bitbucket::checks(self, number),
             _ => self.read(dir, ForgeKind::PullRequests, number)?.0,
         };
+        if let Some(error) = item["checksError"].as_str() {
+            return Err(error.to_string());
+        }
         Ok(item["statusCheckRollup"].as_array().cloned().unwrap_or_default())
     }
 

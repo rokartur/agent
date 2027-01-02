@@ -47,7 +47,10 @@ fn answer(app: &AppHandle, request: Request) {
         Request::Notify { .. } => unreachable!("the host posts its own toasts on Windows"),
         #[cfg(not(windows))]
         Request::Notify { key, title, body } => crate::notices::show(app, key, &title, &body),
-        Request::Menu => crate::menu::set(app),
+        Request::Menu => {
+            crate::menu::set(app);
+            crate::tray::refresh(app);
+        }
         Request::Pick { window, folder, start, answer } => {
             if let Some(window) = app.get_webview_window(&window) {
                 let ask = if folder { Ask::Folder } else { Ask::File };

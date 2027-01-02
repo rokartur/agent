@@ -159,7 +159,7 @@ pub fn options(root: &Path, project: &Path, layers: &Layers, busy: &[PathBuf]) -
                 }
             }
             if repositories.is_empty() {
-                return Options::closed(format!("{} is not inside a Git repository, so the session works in the folder itself.", project.display()));
+                return Options::closed(format!("{} is not inside a Git repository, so the thread works in the folder itself.", project.display()));
             }
             let mut found = Options::closed(String::new());
             found.blocked = None;
@@ -228,7 +228,7 @@ fn refs(repo: &Path, current: &str) -> Result<Vec<RefChoice>, String> {
 
 /// Keep a configured start point visible even before the first fetch. A plan with
 /// an unresolved ref reports the problem instead of branching from a different commit.
-fn default_start(repo: &Path, configured: Option<&str>, current: &str) -> String {
+pub(super) fn default_start(repo: &Path, configured: Option<&str>, current: &str) -> String {
     if let Some(configured) = configured.filter(|name| !name.trim().is_empty()) {
         return configured.to_string();
     }
@@ -241,7 +241,7 @@ fn default_start(repo: &Path, configured: Option<&str>, current: &str) -> String
 /// Keep tags, SHAs and explicitly remote refs intact. A tracked upstream can
 /// point at a differently named branch, including one on another remote.
 pub(super) fn preferred_base(repo: &Path, base: String, layers: &Layers) -> String {
-    if ![&layers.policy, &layers.project, &layers.user, &layers.defaults].iter().find_map(|value| value["newWorktreesStartFromOrigin"].as_bool()).unwrap_or_default() {
+    if ![&layers.policy, &layers.project, &layers.user, &layers.defaults].iter().find_map(|value| value["newWorktreesStartFromOrigin"].as_bool()).unwrap_or(true) {
         return base;
     }
     let local = format!("refs/heads/{base}");
@@ -281,6 +281,13 @@ pub struct Listed {
 
 /// The linked worktrees of `repo` as git lists them, the main checkout left out.
 pub fn list_worktrees(repo: &Path) -> Result<Vec<Listed>, String> {
+    let mut listed = every_worktree(repo)?;
+    listed.retain(|entry| !ahead::waiting(&entry.path));
+    Ok(listed)
+}
+
+/// Those a draft waits for included.
+pub(super) fn every_worktree(repo: &Path) -> Result<Vec<Listed>, String> {
     let output = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
     let mut listed = Vec::new();
     let mut current: Option<Listed> = None;
@@ -410,7 +417,7 @@ pub fn preview_branch(repo: &Path, prefix: &str, name: &str) -> BranchPreview {
     if taken(&full) {
         preview.taken = true;
         preview.suggestion = (2..100).map(|n| format!("{full}-{n}")).find(|candidate| !taken(candidate));
-        preview.error = Some(format!("The branch {full} already exists; Agent does not share a branch between sessions."));
+        preview.error = Some(format!("The branch {full} already exists; Agent does not share a branch between threads."));
     }
     preview
 }
@@ -529,7 +536,7 @@ pub fn plan(root: &Path, project: &Path, layers: &Layers, pick: &Pick, id: &str,
                     plan.path = found.path;
                     plan.branch = found.branch;
                     if found.in_use {
-                        plan.warnings.push("A running session works in this worktree; both would change the same files.".into());
+                        plan.warnings.push("A running thread works in this worktree; both would change the same files.".into());
                     }
                     if found.dirty > 0 {
                         plan.warnings.push(format!("It has {} file(s) with uncommitted changes.", found.dirty));
@@ -560,8 +567,8 @@ pub fn plan(root: &Path, project: &Path, layers: &Layers, pick: &Pick, id: &str,
             plan.branch = branch.name;
             plan.problems.extend(branch.error);
             let path = worktree_path(root, &repo, id);
-            if path.symlink_metadata().is_ok() {
-                plan.problems.push(format!("{} already exists; Agent does not share a worktree between sessions.", path.display()));
+            if path.symlink_metadata().is_ok() && !ahead::waiting(&path) {
+                plan.problems.push(format!("{} already exists; Agent does not share a worktree between threads.", path.display()));
             }
             plan.path = path.to_string_lossy().into_owned();
             let script = |text: &str, file: &str| -> Result<Option<ScriptPlan>, String> {
@@ -594,7 +601,7 @@ pub fn plan(root: &Path, project: &Path, layers: &Layers, pick: &Pick, id: &str,
             .into();
             plan.submodule_paths = submodule_paths(&repo);
             plan.sparse = file.worktree.sparse.clone();
-            if !plan.sparse.is_empty() && file.worktree.submodules != Submodules::None {
+            if !plan.sparse.is_empty() && !plan.submodule_paths.is_empty() && file.worktree.submodules != Submodules::None {
                 plan.warnings.push("Sparse checkout and submodules are both on: submodules under excluded directories stay empty.".into());
             }
             Ok(plan)
@@ -615,7 +622,7 @@ fn layout_plan(root: &Path, project: &Path, layers: &Layers, pick: &Pick, id: &s
     summary.start_from = start_from.clone();
     let folder = layout::layout_path(root, project, id);
     if folder.symlink_metadata().is_ok() {
-        summary.problems.push(format!("{} already exists. Choose a new session.", folder.display()));
+        summary.problems.push(format!("{} already exists. Choose a new thread.", folder.display()));
     }
     summary.path = folder.to_string_lossy().into_owned();
     let known = project_repos(project, layers)?;

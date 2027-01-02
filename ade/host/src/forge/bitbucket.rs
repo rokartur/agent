@@ -94,7 +94,7 @@ fn login(user: &Value) -> &str {
 }
 
 fn person(user: &Value) -> Value {
-    json!({"login": login(user)})
+    json!({"login": login(user), "name": user["display_name"], "avatarUrl": user["links"]["avatar"]["href"]})
 }
 
 fn time(value: &Value) -> String {
@@ -320,7 +320,10 @@ pub(super) fn read(reach: &Reach, kind: ForgeKind, number: u64) -> Result<(Value
         let me = scope.spawn(|| repo.get(&format!("{API}/user")));
         (joined(patch.join()), joined(comments.join()), joined(commits.join()), joined(statuses.join()), joined(conflicts.join()), joined(me.join()))
     });
-    item["statusCheckRollup"] = statuses?.iter().map(check).collect();
+    match statuses {
+        Ok(statuses) => item["statusCheckRollup"] = statuses.iter().map(check).collect(),
+        Err(error) => item["checksError"] = json!(format!("The checks could not be read: {error}")),
+    }
     if let Some(rows) = conflicts.ok().filter(|_| open).and_then(|read| read["values"].as_array().map(Vec::len)) {
         let clean = rows == 0;
         (item["mergeStateStatus"], item["mergeable"]) = if clean { (json!("CLEAN"), json!("MERGEABLE")) } else { (json!("DIRTY"), json!("CONFLICTING")) };
@@ -422,6 +425,16 @@ pub(super) fn create_pull(reach: &Reach, new: &NewPull) -> Result<String, String
 pub(super) fn me(reach: &Reach) -> Result<String, String> {
     let user = Repo::new(reach, ForgeKind::PullRequests)?.get(&format!("{API}/user"))?;
     Ok(login(&user).to_string())
+}
+
+pub(super) fn private(reach: &Reach) -> Result<bool, String> {
+    let repo = Repo::new(reach, ForgeKind::PullRequests)?;
+    Ok(repo.get(&repo.root)?["is_private"] == true)
+}
+
+pub(super) fn commit_diff(reach: &Reach, oid: &str) -> Result<String, String> {
+    let repo = Repo::new(reach, ForgeKind::PullRequests)?;
+    fetch(repo.cli, "GET", &format!("{}/diff/{oid}", repo.root), &repo.authorization, None)
 }
 
 /// A comment's id as part of a path.

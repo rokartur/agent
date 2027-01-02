@@ -1,7 +1,10 @@
-//! One app per user: a later launch hands its arguments to the running one over a socket and exits.
+//! One app per user: a later launch hands its arguments to the running one over a socket and exits. A lock on a file
+//! beside the socket says who runs, also while it starts and before it listens.
 
+use std::fs::{File, TryLockError};
 use std::io::{BufRead as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -19,9 +22,43 @@ pub fn hand_off(socket: &Path, launch: &Launch) -> bool {
     writeln!(stream, "{line}").is_ok()
 }
 
+const LOCK: &str = "instance.lock";
+
+/// Makes this process the one app on the store under `root`, until it ends; false while another one is.
+pub fn claim(root: &Path) -> bool {
+    static HELD: OnceLock<File> = OnceLock::new();
+    match lock(root) {
+        Ok(Some(file)) => HELD.set(file).is_ok(),
+        Ok(None) => false,
+        // A store that cannot be written says so itself, and some network folders have no locks.
+        Err(error) => {
+            eprintln!("ade: no lock on {}: {error}", root.display());
+            true
+        }
+    }
+}
+
+/// The locked file, empty; None while another holder has it.
+fn lock(root: &Path) -> std::io::Result<Option<File>> {
+    let file = File::options().create(true).truncate(false).write(true).open(root.join(LOCK))?;
+    match file.try_lock() {
+        Ok(()) => file.set_len(0).map(|()| Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+/// Notes the port of an app that runs without a window, for a later launch of the window.
+pub fn note_port(root: &Path, port: u16) -> std::io::Result<()> {
+    std::fs::write(root.join(LOCK), port.to_string())
+}
+
+/// The port the running app serves without a window; None when it has one.
+pub fn noted_port(root: &Path) -> Option<u16> {
+    std::fs::read_to_string(root.join(LOCK)).ok()?.parse().ok()
+}
+
 /// Takes `socket` over and calls `launched` with each later launch, on a thread of its own.
-// shortcut: two first launches in the same instant both bind and the later one wins the socket;
-// nothing else stops the second window, add a lock file if that race shows up.
 pub fn listen(socket: &Path, launched: impl Fn(Launch) + Send + 'static) -> std::io::Result<()> {
     // A socket file left by a crash refuses connections, so `hand_off` found nobody and it is safe to replace.
     let _ = std::fs::remove_file(socket);
@@ -37,4 +74,24 @@ pub fn listen(socket: &Path, launched: impl Fn(Launch) + Send + 'static) -> std:
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_holder_at_a_time_and_the_next_one_forgets_the_port_of_the_last() {
+        let root = tempfile::tempdir().unwrap();
+        let first = lock(root.path()).unwrap().unwrap();
+        #[cfg(unix)]
+        {
+            note_port(root.path(), 4000).unwrap();
+            assert_eq!(noted_port(root.path()), Some(4000));
+        }
+        assert!(lock(root.path()).unwrap().is_none());
+        drop(first);
+        let _second = lock(root.path()).unwrap().unwrap();
+        assert_eq!(noted_port(root.path()), None);
+    }
 }

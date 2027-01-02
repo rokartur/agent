@@ -17,7 +17,8 @@ use super::{AllLimited, AuthAction, ProviderChange, RunPath, TerminalCommand};
 
 /// Makes `change` in `settings.json`. Returns the provider whose remembered statuses no longer hold.
 pub(super) fn apply(store: &mut Store, change: ProviderChange) -> Result<Option<String>, String> {
-    if matches!(change, ProviderChange::AddCustom { .. } | ProviderChange::RemoveCustom { .. } | ProviderChange::SetEnv { .. } | ProviderChange::RemoveEnv { .. }) && !store.policy.max_mode.is_empty()
+    if matches!(change, ProviderChange::AddCustom { .. } | ProviderChange::RemoveCustom { .. } | ProviderChange::SetEnv { .. } | ProviderChange::RemoveEnv { .. } | ProviderChange::Reset { .. })
+        && !store.policy.max_mode.is_empty()
     {
         return Err(format!("{} locks provider launch settings.", store.policy.owner()));
     }
@@ -119,7 +120,7 @@ pub(super) fn apply(store: &mut Store, change: ProviderChange) -> Result<Option<
                     return Err("The fallback is a provider of this list that is on and runs as a thread.".into());
                 }
             } else if policy.when_all_limited == AllLimited::Fallback {
-                return Err("Pick the provider a session falls back to.".into());
+                return Err("Pick the provider a thread falls back to.".into());
             }
             write(store, &["providers", "failover"], json!(policy))?;
             Ok(None)
@@ -159,6 +160,24 @@ pub(super) fn apply(store: &mut Store, change: ProviderChange) -> Result<Option<
             store.set_key(None, &["agents", known, "env", name.as_str()], None)?;
             Ok(Some(provider.id))
         }
+        ProviderChange::Reset { id } => {
+            let provider = catalog::find(store, &id)?;
+            if provider.custom {
+                return Err(format!("{} has no defaults: remove it instead.", provider.name));
+            }
+            if store.locked(&["agents"]) || store.locked(&["providers"]) {
+                return Err(store.policy.manages("provider settings"));
+            }
+            if let Some(known) = provider.known
+                && let Value::Object(mut own) = store.layers("").user["agents"][known.name].clone()
+            {
+                own.retain(|key, _| matches!(key.as_str(), "accounts" | "account"));
+                store.set_key(None, &["agents", known.name], if own.is_empty() { None } else { Some(json!(own)) })?;
+            }
+            store.set_key(None, &["providers", "modelPreferences", &id], None)?;
+            super::profile::reset(store, &id)?;
+            Ok(Some(provider.id))
+        }
     }
 }
 
@@ -181,7 +200,7 @@ pub(super) fn auth_command(store: &Store, id: &str, account: &str, action: AuthA
     };
     if args.is_empty() {
         return Err(match action {
-            AuthAction::Login => format!("{} has no sign-in command: it asks to sign in in a session.", provider.name),
+            AuthAction::Login => format!("{} has no sign-in command: it asks to sign in in a thread.", provider.name),
             AuthAction::Logout => format!("{} has no sign-out command: sign out in the agent itself.", provider.name),
         });
     }
@@ -399,6 +418,33 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_provider_keeps_only_its_accounts() {
+        let (_dir, mut store) = store();
+        change(&mut store, ProviderChange::AddAccount { id: "codex".into(), name: "work".into() }).unwrap();
+        change(&mut store, ProviderChange::DefaultAccount { id: "codex".into(), name: "work".into() }).unwrap();
+        let accounts = store.layers("").user["agents"]["Codex"].clone();
+        change(&mut store, ProviderChange::SetEnv { id: "codex".into(), name: "HTTP_PROXY".into(), value: "http://proxy:3128".into() }).unwrap();
+        for (path, value) in [
+            (["agents", "Codex", "command"], json!(["/opt/codex", "app-server"])),
+            (["agents", "Codex", "mode"], json!("plan")),
+            (["agents", "Codex", "accent"], json!("#9463bd")),
+            (["providers", "modelPreferences", "codex"], json!({"customModels": ["gpt-next"]})),
+            (["providers", "profiles", "codex"], json!({"account:": {"binaryPath": "/opt/codex"}, "account:work": {"binaryPath": "/opt/work"}})),
+        ] {
+            write(&mut store, &path, value).unwrap();
+        }
+        change(&mut store, ProviderChange::Reset { id: "codex".into() }).unwrap();
+        let user = store.layers("").user.clone();
+        assert_eq!(user["agents"]["Codex"], accounts);
+        assert!(user["providers"]["modelPreferences"]["codex"].is_null());
+        assert_eq!(user["providers"]["profiles"]["codex"], json!({"account:work": {"binaryPath": "/opt/work"}}));
+
+        assert!(change(&mut store, ProviderChange::Reset { id: "custom:own".into() }).is_err());
+        store.policy.settings = json!({"agents": {}});
+        assert!(change(&mut store, ProviderChange::Reset { id: "codex".into() }).is_err());
+    }
+
+    #[test]
     fn a_secret_variable_takes_only_a_reference_and_the_failover_a_listed_fallback() {
         let (_dir, mut store) = store();
         let set = |name: &str, value: &str| ProviderChange::SetEnv { id: "claudeAgent".into(), name: name.into(), value: value.into() };
@@ -419,6 +465,8 @@ mod tests {
         assert!(change(&mut store, ProviderChange::SetEnv { id: "kiro".into(), name: "KIRO_API_KEY".into(), value: "plain".into() }).is_err());
         change(&mut store, ProviderChange::SetEnv { id: "kiro".into(), name: "KIRO_API_KEY".into(), value: "keychain:kiro".into() }).unwrap();
         assert_eq!(own(&store, "Kiro").env.get("KIRO_API_KEY").map(String::as_str), Some("keychain:kiro"));
+        change(&mut store, ProviderChange::Reset { id: "kiro".into() }).unwrap();
+        assert!(own(&store, "Kiro").env.is_empty());
         let policy = |fallback: &str, when: AllLimited| FailoverPolicy { mode: FailoverMode::Auto, when_all_limited: when, resume: true, fallback: fallback.into() };
         assert!(change(&mut store, ProviderChange::Failover { policy: policy("", AllLimited::Fallback) }).is_err());
         assert!(change(&mut store, ProviderChange::Failover { policy: policy("muse", AllLimited::Fallback) }).is_err(), "a disabled agent is no fallback");

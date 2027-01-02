@@ -3,6 +3,8 @@
 pub mod apps;
 mod goal;
 mod integration;
+pub mod mcp_tools;
+mod sound;
 pub mod visual;
 
 use std::collections::{HashMap, HashSet};
@@ -72,6 +74,7 @@ fn stdio_server(server: &Value) -> Value {
 struct State {
     managed_chatgpt: bool,
     visual: Option<visual::Policy>,
+    mcp_approvals: mcp_tools::Approvals,
     visual_turn: Mutex<Option<String>>,
     supervised: AtomicBool,
     supports_sample: OnceLock<bool>,
@@ -86,12 +89,16 @@ struct State {
     app_notes: Mutex<apps::AppNotes>,
     /// The diffs of each file change item by item id, which its approval shows.
     changes: Mutex<HashMap<String, Vec<Value>>>,
-    /// The turn of each running command by item id: Stop terminates the background terminals of its turn's commands.
-    commands: Mutex<HashMap<String, String>>,
+    /// The turn and the process id of each running command by item id: Stop terminates the background terminals of its turn's commands.
+    commands: Mutex<HashMap<String, (String, String)>>,
     /// The output tail of each running command by item id; a timer thread shows a held-back tail, so it is shared.
     tails: Arc<Mutex<HashMap<String, Tail>>>,
     /// The limits Codex last reported, which an error on a used-up plan marks reached.
     limits: Mutex<Limits>,
+    /// Where a sound is saved; None keeps none.
+    attachments: Option<PathBuf>,
+    /// The downloads of sounds: each closes with its update sent.
+    sounds: Mutex<Vec<async_channel::Receiver<()>>>,
     /// Every `turn/completed` turn of the thread.
     ended: async_channel::Sender<Value>,
     /// Where a held-back tail goes when its timer fires, and the limits an error marks reached.
@@ -99,8 +106,8 @@ struct State {
 }
 
 #[derive(Default)]
-struct Tail {
-    text: String,
+pub(super) struct Tail {
+    pub(super) text: String,
     shown: Option<Instant>,
     /// Output came after `shown` and a timer will show it.
     held: bool,
@@ -112,6 +119,7 @@ impl State {
         let state = State {
             managed_chatgpt: false,
             visual: None,
+            mcp_approvals: Default::default(),
             visual_turn: Mutex::default(),
             supervised: AtomicBool::new(false),
             supports_sample: OnceLock::new(),
@@ -125,10 +133,30 @@ impl State {
             commands: Mutex::default(),
             tails: Arc::default(),
             limits: Mutex::default(),
+            attachments: None,
+            sounds: Mutex::default(),
             ended,
             events,
         };
         (state, receiver)
+    }
+
+    /// Completes the commands whose start named no process, as one that waited for approval.
+    fn name_processes(&self, terminals: Vec<(String, String)>) {
+        let mut commands = self.commands.lock().unwrap();
+        for (item, process) in terminals {
+            if let Some(command) = commands.get_mut(&item) {
+                command.1 = process;
+            }
+        }
+        drop(commands);
+        self.background_changed();
+    }
+
+    /// Says which commands run. The model knows one by its process id.
+    fn background_changed(&self) {
+        let running = self.commands.lock().unwrap().values().map(|(_, process)| process.clone()).filter(|process| !process.is_empty()).collect();
+        let _ = self.events.send_blocking(Event::Background { running });
     }
 }
 
@@ -138,6 +166,8 @@ pub async fn start(command: &[String], launch: &Launch, cwd: &str, resume: &str,
     let rpc = Arc::new(rpc);
     let (mut state, ended) = State::new(events.clone());
     state.visual = launch.codex_visual.clone();
+    state.attachments = launch.attachments.clone();
+    state.mcp_approvals = mcp_tools::Approvals::new(launch);
     state.managed_chatgpt = launch.codex_chatgpt;
     let state = Arc::new(state);
     let reader = rpc.clone();
@@ -148,6 +178,9 @@ pub async fn start(command: &[String], launch: &Launch, cwd: &str, resume: &str,
             apps::capture(&reader, &shared, message);
             handle(&reader, &shared, message)
         });
+        if shared.commands.lock().unwrap().drain().count() > 0 {
+            shared.background_changed();
+        }
         shared.ended.close();
     });
     open(rpc.clone(), state, ended, cwd, resume, events, launch).await.inspect_err(|_| {
@@ -277,6 +310,12 @@ impl Codex {
             return Err("Context window exceeded".into());
         }
         let reason = stop_reason(&ended);
+        let sounds = std::mem::take(&mut *self.state.sounds.lock().unwrap());
+        if reason == "end_turn" {
+            for sound in sounds {
+                let _ = sound.recv().await;
+            }
+        }
         if goal && reason != "end_turn" {
             // Esc during activation must not leave the server pursuing this objective.
             if let Ok(current) = self.read_goal().await
@@ -314,11 +353,17 @@ impl Codex {
         Ok(())
     }
 
+    /// Asks Codex which commands run and says it again in full. Blocks on the answer.
+    pub fn read_background(&self) -> Result<(), String> {
+        self.state.name_processes(terminals(&self.rpc, &self.thread)?);
+        Ok(())
+    }
+
     /// Sends `turn/interrupt` and terminates the background terminals of the turn's running commands, which Codex
     /// 0.174.0 otherwise keeps running; a refusal arrives as an error event.
     fn interrupt(&self, turn: &str) {
         let interrupted = self.rpc.request("turn/interrupt", interrupt_params(&self.thread, turn));
-        let running: HashSet<String> = self.state.commands.lock().unwrap().iter().filter(|(_, started)| *started == turn).map(|(item, _)| item.clone()).collect();
+        let running: HashSet<String> = self.state.commands.lock().unwrap().iter().filter(|(_, (started, _))| *started == turn).map(|(item, _)| item.clone()).collect();
         let (rpc, thread, events) = (self.rpc.clone(), self.thread.clone(), self.events.clone());
         std::thread::spawn(move || {
             if let Ok(Err(error)) = interrupted.recv_blocking() {
@@ -335,6 +380,9 @@ impl Codex {
         let (method, params) = self.state.asked.lock().unwrap().remove(&request.to_string()).ok_or("The agent did not ask this.")?;
         if method == "item/tool/call" {
             return visual::answer(&self.rpc, &self.state, request, &params, &answer);
+        }
+        if let Some(result) = mcp_tools::answer(&self.state, &params, &answer) {
+            return self.rpc.respond(request, Ok(result));
         }
         self.rpc.respond(request, Ok(answer_result(&method, &params, answer)))
     }
@@ -434,13 +482,20 @@ fn terminate(rpc: &Rpc, thread: &str, running: &HashSet<String>) -> Result<(), S
     if running.is_empty() {
         return Ok(());
     }
+    for (_, process) in terminals(rpc, thread)?.iter().filter(|(item, _)| running.contains(item)) {
+        blocking(rpc.request("thread/backgroundTerminals/terminate", terminate_params(thread, process)))?;
+    }
+    Ok(())
+}
+
+/// The command item and the process id of each background terminal. Blocks on Codex's answers.
+fn terminals(rpc: &Rpc, thread: &str) -> Result<Vec<(String, String)>, String> {
+    let mut found = Vec::new();
     let mut cursor = None;
     loop {
         let page = blocking(rpc.request("thread/backgroundTerminals/list", page_params(json!({"threadId": thread}), cursor.as_deref())))?;
-        for terminal in page["data"].as_array().into_iter().flatten().filter(|terminal| running.contains(&text(&terminal["itemId"]))) {
-            blocking(rpc.request("thread/backgroundTerminals/terminate", terminate_params(thread, &text(&terminal["processId"]))))?;
-        }
-        let Some(next) = page["nextCursor"].as_str() else { return Ok(()) };
+        found.extend(page["data"].as_array().into_iter().flatten().map(|terminal| (text(&terminal["itemId"]), text(&terminal["processId"]))));
+        let Some(next) = page["nextCursor"].as_str() else { return Ok(found) };
         cursor = Some(next.to_string());
     }
 }
@@ -513,7 +568,7 @@ pub async fn probe_catalog(command: &[String], launch: &Launch, cwd: &str, deadl
     }
 }
 
-async fn bounded_probe<T>(command: &[String], launch: &Launch, cwd: &str, deadline: Duration, run: impl AsyncFnOnce(&Rpc) -> Result<T, String>) -> (Result<T, String>, bool) {
+pub(super) async fn bounded_probe<T>(command: &[String], launch: &Launch, cwd: &str, deadline: Duration, run: impl AsyncFnOnce(&Rpc) -> Result<T, String>) -> (Result<T, String>, bool) {
     let (rpc, stdout) = match Rpc::spawn(command, cwd, &launch.env) {
         Ok(pair) => pair,
         Err(error) => return (Err(error), false),
@@ -648,7 +703,10 @@ fn handle(rpc: &Rpc, state: &State, message: &Value) -> Option<Event> {
         "item/fileChange/requestApproval" => file_approval(id, params, &state.changes.lock().unwrap()),
         "item/permissions/requestApproval" => permissions_approval(id, params),
         "item/tool/requestUserInput" => user_questions(id, params),
-        "mcpServer/elicitation/request" if params["mode"] == "form" => integration::form(id, params),
+        "mcpServer/elicitation/request" if params["mode"] == "form" => match mcp_tools::request(rpc, state, id, params) {
+            Ok(card) => card?,
+            Err(()) => integration::form(id, params),
+        },
         "mcpServer/elicitation/request" => {
             let _ = rpc.respond(id, Ok(json!({"action":"cancel"})));
             return None;
@@ -725,9 +783,10 @@ fn apply_notification(state: &State, method: &str, params: &Value) -> Option<Eve
                 state.changes.lock().unwrap().insert(text(&item["id"]), changes_content(&item["changes"]));
             }
             if item["type"] == "commandExecution" {
-                state.commands.lock().unwrap().insert(text(&item["id"]), text(&params["turnId"]));
+                state.commands.lock().unwrap().insert(text(&item["id"]), (text(&params["turnId"]), text(&item["processId"])));
+                state.background_changed();
             }
-            tool_call(item)?
+            tool_call(&if sound::made(item) { sound::plain(item) } else { item.clone() })?
         }
         "item/completed" => {
             let item = &params["item"];
@@ -737,32 +796,19 @@ fn apply_notification(state: &State, method: &str, params: &Value) -> Option<Eve
                     let _ = state.events.send_blocking(write);
                 }
             }
-            state.commands.lock().unwrap().remove(&text(&item["id"]));
+            if state.commands.lock().unwrap().remove(&text(&item["id"])).is_some() {
+                state.background_changed();
+            }
             state.tails.lock().unwrap().remove(&text(&item["id"]));
             if item["type"] == "imageGeneration" {
                 return Some(integration::image(item));
             }
+            if sound::made(item) {
+                return sound::completed(state, item);
+            }
             tool_update(item)?
         }
-        "item/commandExecution/outputDelta" => {
-            let item = text(&params["itemId"]);
-            let mut tails = state.tails.lock().unwrap();
-            let tail = tails.entry(item.clone()).or_default();
-            tail.text.push_str(params["delta"].as_str().unwrap_or_default());
-            keep_tail(&mut tail.text);
-            if let Some(shown) = tail.shown
-                && shown.elapsed() < TAIL_EVERY
-            {
-                if !tail.held {
-                    tail.held = true;
-                    show_later(state.tails.clone(), state.events.clone(), item, shown + TAIL_EVERY);
-                }
-                return None;
-            }
-            tail.shown = Some(Instant::now());
-            tail.held = false;
-            tail_update(&item, &tail.text)
-        }
+        "item/commandExecution/outputDelta" => show_output(&state.tails, &state.events, text(&params["itemId"]), params["delta"].as_str().unwrap_or_default())?,
         "item/fileChange/patchUpdated" => {
             let content = changes_content(&params["changes"]);
             state.changes.lock().unwrap().insert(text(&params["itemId"]), content.clone());
@@ -818,6 +864,26 @@ fn add_tokens(turn: &mut Tokens, last: &Value) {
     turn.cached += count("cachedInputTokens");
     turn.output += count("outputTokens");
     turn.total += count("totalTokens");
+}
+
+/// Adds `delta` to the output of the running command `item`: its new tail, or None while one shown just now holds it back.
+pub(super) fn show_output(tails: &Arc<Mutex<HashMap<String, Tail>>>, events: &async_channel::Sender<Event>, item: String, delta: &str) -> Option<Event> {
+    let mut running = tails.lock().unwrap();
+    let tail = running.entry(item.clone()).or_default();
+    tail.text.push_str(delta);
+    keep_tail(&mut tail.text);
+    if let Some(shown) = tail.shown
+        && shown.elapsed() < TAIL_EVERY
+    {
+        if !tail.held {
+            tail.held = true;
+            show_later(tails.clone(), events.clone(), item, shown + TAIL_EVERY);
+        }
+        return None;
+    }
+    tail.shown = Some(Instant::now());
+    tail.held = false;
+    Some(tail_update(&item, &tail.text))
 }
 
 /// Shows the tail of `item` at `at` if output is still held back then; `item/completed` removing the tail cancels it.
@@ -898,6 +964,7 @@ fn permissions_approval(request: &Value, params: &Value) -> Event {
 fn user_questions(request: &Value, params: &Value) -> Event {
     let questions = params["questions"].as_array().cloned().unwrap_or_default();
     let mut properties = Map::new();
+    let order: Vec<String> = questions.iter().map(|question| text(&question["id"])).collect();
     for question in &questions {
         let id = text(&question["id"]);
         // writeOnly marks a secret: the composer masks it and the session stores a placeholder for it.
@@ -918,7 +985,7 @@ fn user_questions(request: &Value, params: &Value) -> Event {
         [only] => text(&only["question"]),
         _ => format!("Codex asks {} questions.", questions.len()),
     };
-    Event::Question { request: request.clone(), message, schema: json!({"type": "object", "properties": properties}) }
+    Event::Question { request: request.clone(), message, schema: json!({"type": "object", "properties": properties, (rpc::FIELD_ORDER): order}) }
 }
 
 /// The result Codex's request `method` with `params` expects for the UI's ACP-shaped `answer`.
@@ -1143,7 +1210,7 @@ fn writes(change: &Value) -> Vec<Event> {
 }
 
 /// The old and the new side of a unified diff's hunks; the lines before the first `@@` are headers.
-fn hunk_texts(diff: &str) -> (String, String) {
+pub(super) fn hunk_texts(diff: &str) -> (String, String) {
     let (mut old, mut new) = (String::new(), String::new());
     let mut in_hunk = false;
     for line in diff.split_inclusive('\n') {
@@ -1163,7 +1230,7 @@ fn hunk_texts(diff: &str) -> (String, String) {
     (old, new)
 }
 
-fn content_text(text: &str) -> Value {
+pub(super) fn content_text(text: &str) -> Value {
     json!({"type": "content", "content": {"type": "text", "text": text}})
 }
 
@@ -1176,6 +1243,37 @@ mod tests {
 
     /// A real `codex app-server` session, both directions: `> ` lines ADE wrote, `< ` lines Codex wrote.
     const TRANSCRIPT: &str = include_str!("../../../tests/codex-transcript.jsonl");
+
+    #[test]
+    fn background_commands_are_named_by_their_process_until_they_end() {
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
+        let (events, received) = async_channel::unbounded();
+        let (state, _ended) = State::new(events);
+        state.thread.set("th".into()).unwrap();
+        let item = |method: &str, id: &str, process: Value| {
+            let message = json!({"method": method, "params": {"threadId": "th", "turnId": "t1", "item": {"type": "commandExecution", "id": id, "command": "sleep 9", "processId": process}}});
+            handle(&rpc, &state, &message);
+            std::iter::from_fn(|| received.try_recv().ok()).last()
+        };
+        let running = |ids: &[&str]| Some(Event::Background { running: ids.iter().map(|id| id.to_string()).collect() });
+        assert_eq!(item("item/started", "a", json!("4242")), running(&["4242"]));
+        assert_eq!(item("item/started", "b", Value::Null), running(&["4242"]), "approved, its process is not known yet");
+        assert_eq!(item("item/completed", "a", json!("4242")), running(&[]));
+        state.name_processes(vec![("b".into(), "4243".into()), ("gone".into(), "1".into())]);
+        assert_eq!(received.try_recv().ok(), running(&["4243"]));
+        assert_eq!(item("item/completed", "b", json!("4243")), running(&[]));
+        rpc.kill();
+    }
+
+    #[test]
+    fn codex_questions_keep_their_order() {
+        let questions = json!({"questions": [
+            {"id": "scope", "question": "How far?", "isOther": true, "options": [{"label": "All", "description": ""}]},
+            {"id": "name", "question": "Which name?"},
+        ]});
+        let Event::Question { schema, .. } = user_questions(&json!(1), &questions) else { panic!("a question") };
+        assert_eq!(schema[rpc::FIELD_ORDER], json!(["scope", "name"]));
+    }
 
     #[test]
     fn a_server_of_agents_own_keeps_its_secrets_in_env_and_may_wait_for_the_person() {

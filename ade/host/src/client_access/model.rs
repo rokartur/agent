@@ -61,6 +61,9 @@ pub struct Client {
     /// A legacy file can contain unknown scopes. The scope name alone must never grant a shell.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terminal_grant: bool,
+    /// Paired since `Scope::Files` says it reads changes: before that the owner agreed to the names of files alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changes_grant: bool,
     /// The loosest permission mode of the sessions an outside app may start and act on. Empty for every other kind,
     /// for an app that only reads, and for one that paired before this was kept: `ceiling` says what that means.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -245,6 +248,8 @@ impl Attempts {
 pub struct Access {
     path: PathBuf,
     stored: Stored,
+    /// What the window's settings say, which the file keeps while `serve` runs with its own (`lend`).
+    window: Option<Stored>,
     /// Why the file is not used; nothing is written while it is set.
     locked: Option<String>,
     /// The connections the managed policy refuses while the others work, and why.
@@ -267,6 +272,7 @@ impl Access {
         let mut access = Access {
             path,
             stored: Stored { version: VERSION, ..Stored::default() },
+            window: None,
             locked: None,
             denied: None,
             pairings: Vec::new(),
@@ -369,6 +375,13 @@ impl Access {
         }
         let gone: Vec<_> = self.clients().iter().filter(|client| !enabled && client.terminal_grant).map(|client| client.id.clone()).collect();
         self.save(|stored| {
+            if enabled && !stored.terminals {
+                // Saved by `serve` while terminals were off here: the device keeps its other rights.
+                for client in &mut stored.clients {
+                    client.terminal_grant = false;
+                    client.scopes.retain(|name| name != Scope::Terminal.name());
+                }
+            }
             stored.terminals = enabled;
             stored.end(&gone, false, now);
             Ok(())
@@ -399,9 +412,39 @@ impl Access {
             next.environment = secret::id()?;
         }
         if next != self.stored {
-            write_json(&self.path, &serde_json::to_value(&next).map_err(|error| error.to_string())?)?;
+            self.write(&next)?;
             self.saved_seen = next.clients.iter().map(|client| (client.id.clone(), client.last_seen)).collect();
             self.stored = next;
+        }
+        Ok(())
+    }
+
+    fn write(&self, stored: &Stored) -> Result<(), String> {
+        let mut file = stored.clone();
+        if let Some(window) = &self.window {
+            file.enabled = window.enabled;
+            file.terminals = window.terminals;
+            file.addresses.clone_from(&window.addresses);
+            file.networks.clone_from(&window.networks);
+            if window.port != 0 {
+                file.port = window.port;
+            }
+        }
+        write_json(&self.path, &serde_json::to_value(&file).map_err(|error| error.to_string())?)
+    }
+
+    /// Turns client access on for `serve`: on `port` when one is given, and in from no local network, whatever the
+    /// window's settings say. Those stay in the file. Only who is paired is saved.
+    pub fn lend(&mut self, port: Option<u16>, terminals: bool) -> Result<(), String> {
+        if let Some(reason) = &self.locked {
+            return Err(reason.clone());
+        }
+        self.window = Some(self.stored.clone());
+        self.stored.enabled = true;
+        self.stored.terminals = terminals;
+        self.stored.networks.clear();
+        if let Some(port) = port {
+            self.stored.port = port;
         }
         Ok(())
     }
@@ -539,6 +582,19 @@ impl Access {
         self.make_pairing("", label, vec![Scope::Read, Scope::Terminal], "", address, now)
     }
 
+    /// Makes a pairing for the owner's own browser, for the terminal that runs `serve`: everything a device may be
+    /// given. A shell is among it only where the code travels encrypted or not at all.
+    pub fn pair_served(&mut self, address: Option<&str>, now: u64) -> Result<Pairing, String> {
+        if self.window.is_none() {
+            return Err("Pair a device in Agent's window.".into());
+        }
+        let mut scopes = Scope::ALL.to_vec();
+        if self.terminals() && address.is_none_or(|address| address.starts_with("https://")) {
+            scopes.push(Scope::Terminal);
+        }
+        self.make_pairing("", "", scopes, "", address, now)
+    }
+
     fn make_pairing(&mut self, kind: &str, label: &str, scopes: Vec<Scope>, max_mode: &str, address: Option<&str>, now: u64) -> Result<Pairing, String> {
         if let Some(reason) = &self.locked {
             return Err(reason.clone());
@@ -662,6 +718,7 @@ impl Access {
             device,
             kind: pairing.kind,
             terminal_grant: pairing.scopes.contains(&Scope::Terminal),
+            changes_grant: pairing.scopes.contains(&Scope::Files),
             max_mode: pairing.max_mode,
             extra: Map::new(),
         };
@@ -757,7 +814,7 @@ impl Access {
         if current == self.saved_seen {
             return;
         }
-        match serde_json::to_value(&self.stored).map_err(|error| error.to_string()).and_then(|value| write_json(&self.path, &value)) {
+        match self.write(&self.stored) {
             Ok(()) => self.saved_seen = current,
             Err(error) => eprintln!("ade: client access: {}", ade_core::log::redact(&error)),
         }
@@ -847,6 +904,41 @@ mod tests {
         let pairing = access.pair("Phone", scopes.to_vec(), None, now).unwrap();
         let code = pairing.code().expose().to_string();
         access.redeem(&code, "Safari on iPhone", "", &Via::Loopback, now).unwrap()
+    }
+
+    #[test]
+    fn serve_opens_its_own_way_in_and_leaves_the_windows_settings_in_the_file() {
+        let root = tempfile::tempdir().unwrap();
+        let mut access = on(root.path());
+        access.add_address("https://my-mac.example.ts.net").unwrap();
+        access.set_networks(vec!["192.168.1.0/24".into()]).unwrap();
+        access.set_enabled(false, None).unwrap();
+        let file = || -> Value { serde_json::from_str(&std::fs::read_to_string(root.path().join(FILE)).unwrap()).unwrap() };
+        let window = file();
+        assert!(access.pair_served(None, NOW).is_err(), "only `serve` makes these");
+
+        access.lend(Some(5000), true).unwrap();
+        assert!(access.enabled() && access.terminals() && access.networks().is_empty());
+        assert_eq!(access.port(), 5000);
+        access.add_address("https://other.example.ts.net").unwrap();
+        let pairing = access.pair_served(None, NOW).unwrap();
+        assert!(pairing.scopes.contains(&Scope::Terminal) && Scope::ALL.iter().all(|scope| pairing.scopes.contains(scope)));
+        let (client, token) = access.redeem_browser(pairing.code().expose(), "Safari", &Via::Loopback, NOW).unwrap();
+        let kept = file();
+        for setting in ["enabled", "terminals", "port", "networks", "addresses"] {
+            assert_eq!(kept[setting], window[setting], "{setting}");
+        }
+        assert_eq!(kept["clients"][0]["id"], client.id.as_str(), "who is paired stays");
+
+        let mut window = Access::open(root.path(), NOW);
+        window.set_enabled(true, Some(5001)).unwrap();
+        assert_eq!(window.authenticate(token.expose(), NOW), Err(AuthRefusal::WrongRoute));
+        window.set_terminals(true, true, NOW).unwrap();
+        assert_eq!(window.authenticate(token.expose(), NOW).unwrap().scopes(), Scope::ALL, "a shell takes a new pairing");
+
+        let mut closed = on(tempfile::tempdir().unwrap().path());
+        closed.lend(None, false).unwrap();
+        assert!(!closed.pair_served(None, NOW).unwrap().scopes.contains(&Scope::Terminal));
     }
 
     #[test]

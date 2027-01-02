@@ -78,7 +78,7 @@ fn new_token() -> Result<String, String> {
 /// A session id becomes a lookup key only in this shape, like the worktree commands'.
 fn valid_id(id: &str) -> Result<(), String> {
     if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err(format!("{id:?} is not a valid session id. Nothing was changed."));
+        return Err(format!("{id:?} is not a valid thread id. Nothing was changed."));
     }
     Ok(())
 }
@@ -102,9 +102,9 @@ pub fn resolve(store: &Store, target: &Target) -> Result<Resolved, String> {
     match target {
         Target::Session(id) => {
             valid_id(id)?;
-            let meta = store.session(id).ok_or_else(|| format!("There is no session {id}. Nothing was changed."))?;
+            let meta = store.session(id).ok_or_else(|| format!("There is no thread {id}. Nothing was changed."))?;
             if attach::host(&meta.command).is_some() {
-                return Err("This session runs on another host. Change the actions of its project on that host. Nothing was changed.".into());
+                return Err("This thread runs on another host. Change the actions of its project on that host. Nothing was changed.".into());
             }
             let scratch = workspace::scratch_root(&root);
             if Path::new(&meta.project) == scratch {
@@ -114,7 +114,7 @@ pub fn resolve(store: &Store, target: &Target) -> Result<Resolved, String> {
                     (Ok(cwd), Ok(base)) if cwd.parent() == Some(base.as_path()) && cwd.is_dir() => {
                         Ok(Resolved { kind: FolderKind::Scratch, folder: PathBuf::from(&meta.cwd), project: meta.project.clone(), root, layers: store.layers(&meta.project) })
                     }
-                    _ => Err("The folder of this session is not an isolated scratch folder of Agent. Nothing was changed.".into()),
+                    _ => Err("The folder of this thread is not an isolated scratch folder of Agent. Nothing was changed.".into()),
                 };
             }
             let project = meta.project().to_string();

@@ -10,10 +10,10 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::confirm::{ForgeOutcome, ask};
-use super::host::{Provider, cli_for, provider_of, remote_of};
+use super::host::{Provider, cli_for, provider_of, remote_of, repository_of};
 use super::run::{CANCELLED, Cli, Program, TRANSFER, WRITE, git, git_ok};
 use super::settings::{ForgeSettings, WritingStyle};
-use super::{Reach, azure, bitbucket, forgejo};
+use super::{Reach, azure, bitbucket, bitbucket_data_center, forgejo};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, specta::Type)]
 pub struct ForgeGitFile {
@@ -500,8 +500,8 @@ fn create_pr(cli: &Cli, dir: &Path, settings: &ForgeSettings, (title, body, draf
             }
             host.text(Program::Gh, dir, &args, WRITE)?
         }
-        Some(provider @ (Provider::Forgejo | Provider::Bitbucket | Provider::AzureDevops)) => {
-            let repo = remote_of(cli, dir).map(|remote| format!("{}/{}", remote.host, remote.slug()).to_lowercase()).unwrap_or_default();
+        Some(provider @ (Provider::Forgejo | Provider::Bitbucket | Provider::BitbucketDataCenter | Provider::AzureDevops)) => {
+            let repo = repository_of(cli, dir, settings).map(|remote| format!("{}/{}", remote.host, remote.slug()).to_lowercase()).unwrap_or_default();
             let reach = Reach { cli: host, provider, settings: settings.clone(), repo };
             let target = if base.is_empty() { now.default_branch.as_str() } else { base };
             if target.is_empty() {
@@ -511,6 +511,7 @@ fn create_pr(cli: &Cli, dir: &Path, settings: &ForgeSettings, (title, body, draf
             let made = match provider {
                 Provider::Forgejo => forgejo::create_pull(&reach, dir, &asked),
                 Provider::Bitbucket => bitbucket::create_pull(&reach, &asked),
+                Provider::BitbucketDataCenter => bitbucket_data_center::create_pull(&reach, &asked),
                 _ => azure::create_pull(&reach, dir, &asked),
             };
             made.map_err(|error| format!("The branch is pushed, but no pull request was opened: {error}"))?

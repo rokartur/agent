@@ -29,6 +29,7 @@ pub mod linked_hosts;
 pub mod local_page;
 pub mod mcp_apps;
 pub mod media;
+pub mod message_secrets;
 pub mod mobile_terminal;
 pub mod notice;
 pub mod onboarding;
@@ -43,6 +44,7 @@ pub mod projects;
 pub mod providers;
 pub mod review;
 pub mod secret_provider;
+mod serve;
 pub mod settings;
 pub mod shell;
 pub mod sidebar;
@@ -61,6 +63,7 @@ pub mod window;
 pub mod worktrees;
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use ade_core::store::Store;
 
@@ -75,9 +78,12 @@ pub fn harness() -> bool {
 }
 
 /// How this process was started.
+#[derive(Default)]
 pub struct Launch {
     /// Runs on a store of its own that ends with it: no agents, updates or services of the user's.
     pub bench: bool,
+    /// Runs without a window for a paired browser (`serve`).
+    pub served: bool,
 }
 
 pub fn version() -> &'static str {
@@ -107,9 +113,8 @@ pub fn command(args: &[String]) -> Option<i32> {
     if args.get(1).is_some_and(|word| word.bytes().all(|byte| byte.is_ascii_lowercase())) {
         ade_core::windows::attach_console();
     }
-    #[cfg(target_os = "linux")]
-    if matches!(args, [_, command, action, ..] if command == "browser" && action == "open") {
-        return Some(if term::open_browser(&args[3..]) { 0 } else { 1 });
+    if let Some(code) = term::page_command(args) {
+        return Some(code);
     }
     let helper: Option<fn()> = match args.get(1).map(String::as_str) {
         Some(ipc::pull_requests::FLAG) => Some(ipc::pull_requests::run),
@@ -130,14 +135,13 @@ pub fn command(args: &[String]) -> Option<i32> {
     }
     linked_hosts::acp_bridge::cli(args)
         .or_else(|| desktop::auth_cli(args))
-        .or_else(|| desktop::link_cli(args))
         .or_else(|| desktop::workflow_cli(args))
-        .or_else(|| linked_hosts::name::cli(args))
         .or_else(|| host_cli::cli(args))
         .or_else(|| policy_cli::run(args))
         .or_else(|| theme_cli::run(args))
         .or_else(|| doctor::cli::run(args))
         .or_else(|| diagnostics::cli::run(args))
+        .or_else(|| serve::run(args))
 }
 
 /// Where Agent keeps its store; a bench has a home of its own.
@@ -156,17 +160,56 @@ pub enum Refused {
 
 /// Readies the process and opens the store. It changes the environment, so it runs before anything starts a thread.
 pub fn prepare(root: &Path, args: &[String], bench: bool) -> Result<Store, Refused> {
-    let instance = ade_core::instance::Launch { args: args.get(1..).unwrap_or_default().to_vec(), cwd: std::env::current_dir().unwrap_or_default() };
-    if !bench && ade_core::instance::hand_off(&root.join("instance.sock"), &instance) {
-        return Err(Refused::Elsewhere);
+    if !bench {
+        take_over(root, args)?;
     }
+    let store = open(root, bench)?;
+    if !store.policy.allows("desktop") {
+        let refused = format!("{} does not allow the Agent desktop app on this computer.", store.policy.owner());
+        ade_core::log::last_words(&format!("ade: {refused}"));
+        return Err(Refused::Failed(refused));
+    }
+    Ok(store)
+}
+
+/// Hands this launch to the Agent that runs on the store, or makes this process the one that does.
+fn take_over(root: &Path, args: &[String]) -> Result<(), Refused> {
+    let launch = ade_core::instance::Launch { args: args.get(1..).unwrap_or_default().to_vec(), cwd: std::env::current_dir().unwrap_or_default() };
+    let _ = std::fs::create_dir_all(root);
+    let asked = Instant::now();
+    loop {
+        if ade_core::instance::hand_off(&root.join("instance.sock"), &launch) {
+            if let Some(port) = ade_core::instance::noted_port(root)
+                && !args.iter().any(|arg| arg == background::stay::FLAG)
+            {
+                let url = format!("http://127.0.0.1:{port}");
+                eprintln!("ade: Agent runs without a window here and is served at {url}. Stop `serve` to open its window.");
+                let _ = open::that_detached(url);
+            }
+            return Err(Refused::Elsewhere);
+        }
+        if ade_core::instance::claim(root) {
+            return Ok(());
+        }
+        // Another Agent holds the store and does not listen yet, or no longer.
+        if asked.elapsed() > Duration::from_secs(10) {
+            let refused = "Another Agent is starting or ending on this computer. Try again in a moment.";
+            eprintln!("ade: {refused}");
+            return Err(Refused::Failed(refused.into()));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Opens the store of the one Agent on it.
+fn open(root: &Path, bench: bool) -> Result<Store, Refused> {
     #[cfg(windows)]
     if let Err(error) = ade_core::windows::share_console() {
         eprintln!("ade: no console for the programs it starts: {error}");
     }
     // Finder, the Dock and `open` start an app in / with launchd's environment, which lacks the login shell's: the PATH
     // where agent CLIs, git and gh install, and the variables they read. Children inherit what is set here.
-    if !bench && instance.cwd == Path::new("/") {
+    if !bench && std::env::current_dir().is_ok_and(|cwd| cwd == Path::new("/")) {
         for (key, value) in ade_core::agents::login_env(&std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())).unwrap_or_default() {
             // SAFETY: no other thread reads the environment yet; the log's reader below is the second thread.
             unsafe { std::env::set_var(key, value) };
@@ -190,21 +233,16 @@ pub fn prepare(root: &Path, args: &[String], bench: bool) -> Result<Store, Refus
     if !bench && updates::settle_launch(root) {
         return Err(Refused::Elsewhere);
     }
-    let store = Store::open(root).map_err(|error| {
+    Store::open(root).map_err(|error| {
         ade_core::log::last_words(&format!("ade: {error}"));
         // Do not initialise a replacement store, agents or integrations when the index cannot be understood.
         if error.starts_with("Unrecognized or incomplete log ") { Refused::Unreadable(error) } else { Refused::Failed(error) }
-    })?;
-    if !store.policy.allows("desktop") {
-        let refused = format!("{} does not allow the Agent desktop app on this computer.", store.policy.owner());
-        ade_core::log::last_words(&format!("ade: {refused}"));
-        return Err(Refused::Failed(refused));
-    }
-    Ok(store)
+    })
 }
 
 /// Puts the host's state behind `app` and, but for a bench, starts its services. The window opens after it.
-pub fn start(app: &AppHandle, root: &Path, store: Store, args: &[String], bench: bool) -> Result<(), String> {
+pub fn start(app: &AppHandle, root: &Path, store: Store, args: &[String], launch: Launch) -> Result<(), String> {
+    let Launch { bench, served } = launch;
     let cwd = std::env::current_dir().unwrap_or_default();
     let args = args.get(1..).unwrap_or_default();
     ade_core::agents::built_in::install(root);
@@ -218,7 +256,7 @@ pub fn start(app: &AppHandle, root: &Path, store: Store, args: &[String], bench:
     app.manage(automations::Automations::open(root, &store.policy));
     app.manage(sidebar::Missing(ade_core::sidebar::missing(&store)));
     app.manage(std::sync::Mutex::new(store));
-    app.manage(Launch { bench });
+    app.manage(launch);
     app.manage(os::Inbox::new(desktop::projects(args, &cwd)));
     app.manage(ipc::Sessions::default());
     app.manage(term::Terminals::default());
@@ -243,7 +281,7 @@ pub fn start(app: &AppHandle, root: &Path, store: Store, args: &[String], bench:
         let end = move |folder: &Path| worktrees::vacate(&ended, folder);
         let _ = ade_core::workspace::VACATE.set(ade_core::workspace::Vacate { ask: Box::new(ask), end: Box::new(end) });
     }
-    app.manage(updates::init(app, root, !bench && !harness()));
+    app.manage(updates::init(app, root, !bench && !served && !harness()));
     app.manage(diagnostics::init(app, root, !bench));
     notice::start(app).map_err(|error| error.to_string())?;
     if bench {
@@ -272,10 +310,18 @@ pub fn start(app: &AppHandle, root: &Path, store: Store, args: &[String], bench:
     tell("", bots::start(app));
     tell("browser tools unavailable: ", browser::automation::start(app));
     background::start(app);
+    if served {
+        providers::maintenance::repeat(app);
+    }
     keybindings::start(app);
     themes::start(app);
     let handle = app.clone();
-    ade_core::instance::listen(&root.join("instance.sock"), move |launch| desktop::deliver(&handle, &launch.args, &launch.cwd)).map_err(|error| error.to_string())
+    let deliver = move |launch: ade_core::instance::Launch| {
+        if !served {
+            desktop::deliver(&handle, &launch.args, &launch.cwd);
+        }
+    };
+    ade_core::instance::listen(&root.join("instance.sock"), deliver).map_err(|error| error.to_string())
 }
 
 /// What closing a window or quitting comes to.
@@ -332,6 +378,7 @@ pub fn stop(app: &AppHandle) {
     client_access::stop(app);
     onboarding::stop_all(app);
     ade_core::store::settle();
+    ade_core::workspace::ahead::stop();
     #[cfg(unix)]
     ade_core::agents::rpc::terminate_all();
 }

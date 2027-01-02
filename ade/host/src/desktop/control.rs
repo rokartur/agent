@@ -101,7 +101,6 @@ struct Pending {
 
 #[derive(Default)]
 struct Queue {
-    #[cfg(unix)]
     owner: Option<crate::shell::AppHandle>,
     pending: Vec<Pending>,
     closed: bool,
@@ -112,7 +111,6 @@ struct Queue {
 pub struct Broker(Mutex<Queue>);
 
 impl Broker {
-    #[cfg(unix)]
     pub fn attach_owner(&self, app: crate::shell::AppHandle) {
         self.0.lock().unwrap().owner = Some(app);
     }
@@ -175,7 +173,6 @@ impl Broker {
     pub fn close(&self) {
         let mut queue = self.0.lock().unwrap();
         queue.closed = true;
-        #[cfg(unix)]
         drop(queue.owner.take());
         for pending in queue.pending.drain(..) {
             let _ = pending.answer.send(failure(&pending.request.request_id, ControlCode::RendererUnavailable, "Agent is shutting down."));
@@ -183,7 +180,7 @@ impl Broker {
     }
 }
 
-/// Where the app listens: a socket named after the app's store, in a folder named after the user.
+/// Where the app listens: a socket in a folder only this user can open.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Address {
     pub socket: PathBuf,
@@ -196,14 +193,19 @@ fn short_hash(value: &str) -> String {
 }
 
 /// `<temp>/agent-app-<user id>/<hash of the store path>.sock`; under `/tmp` when the system's temporary folder makes
-/// the path longer than a Unix socket address holds.
+/// the path longer than a Unix socket address holds. On Windows it is in the store: a remote sign-in has another
+/// temporary folder there than the desktop.
 pub fn address(store: &Path, temp: &Path, user: Option<u32>) -> Address {
+    if cfg!(windows) {
+        let directory = store.join("control");
+        return Address { socket: directory.join("app.sock"), directory };
+    }
     let hash = short_hash(&store.to_string_lossy());
     let folder = format!("agent-app-{}", user.map_or_else(|| hash[..12].to_string(), |user| user.to_string()));
     let name = format!("{hash}.sock");
     let mut directory = temp.join(&folder);
     let limit = if cfg!(target_os = "linux") { 107 } else { 103 };
-    if cfg!(unix) && directory.join(&name).as_os_str().len() > limit {
+    if directory.join(&name).as_os_str().len() > limit {
         directory = Path::new("/tmp").join(&folder);
     }
     Address { socket: directory.join(name), directory }
@@ -290,6 +292,18 @@ fn prepare_directory(directory: &Path, user: Option<u32>) -> std::io::Result<()>
 }
 
 #[cfg(unix)]
+fn is_private(directory: &Path, user: Option<u32>) -> std::io::Result<bool> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let metadata = std::fs::symlink_metadata(directory)?;
+    Ok(metadata.is_dir() && user.is_some_and(|user| metadata.uid() == user) && metadata.permissions().mode() & 0o077 == 0)
+}
+
+#[cfg(windows)]
+fn is_private(directory: &Path, _: Option<u32>) -> std::io::Result<bool> {
+    ade_core::windows::private_dir::check(directory)
+}
+
+#[cfg(unix)]
 fn inode(path: &Path) -> Option<u64> {
     use std::os::unix::fs::MetadataExt as _;
     std::fs::symlink_metadata(path).ok().map(|metadata| metadata.ino())
@@ -366,7 +380,10 @@ fn listen(address: &Address, user: Option<u32>, stop: Arc<AtomicBool>, broker: A
 
 #[cfg(not(unix))]
 fn listen(address: &Address, _: Option<u32>, stop: Arc<AtomicBool>, broker: Arc<Broker>, announce: Arc<Announce>) -> std::io::Result<std::thread::JoinHandle<()>> {
-    std::fs::create_dir_all(&address.directory)?;
+    if let Some(store) = address.directory.parent() {
+        std::fs::create_dir_all(store)?;
+    }
+    ade_core::windows::private_dir::make(&address.directory)?;
     // A socket file left by a crash refuses connections; a running app was found by the single-instance hand-off.
     let _ = std::fs::remove_file(&address.socket);
     let listener = local_socket::bind(&address.socket)?;
@@ -445,8 +462,7 @@ fn serve(mut stream: Stream, broker: &Broker, announce: &Announce) {
     let answer = match read_line(&mut stream).and_then(|line| line.map(|line| decode(&line)).transpose()) {
         Ok(None) => return,
         Err(answer) => answer,
-        #[cfg(unix)]
-        Ok(Some(value)) if matches!(value["type"].as_str(), Some("client-access" | "workflow" | "link-environments" | "tool" | "usage")) => {
+        Ok(Some(value)) if matches!(value["type"].as_str(), Some("client-access" | "workflow" | "environment" | "tool" | "usage")) => {
             let app = broker.0.lock().unwrap().owner.clone();
             owner::answer(app.as_ref(), value)
         }
@@ -470,10 +486,7 @@ fn serve(mut stream: Stream, broker: &Broker, announce: &Announce) {
 /// The CLI's half of the contract, as `cli/` implements it for `agent app [path]`: a port of T3 Code's
 /// `apps/server/src/cli/app.ts`. Unlike T3 Code, which answers every failure with "Could not reach…", it says which
 /// one happened.
-#[cfg(unix)]
 pub mod client {
-    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-
     use super::*;
 
     /// How long the command waits for the app: the window's 15 s and a margin.
@@ -482,13 +495,13 @@ pub mod client {
     /// out, and never sends a request twice.
     const RECLAIM_WINDOW: Duration = Duration::from_millis(1200);
     const RETRY: Duration = Duration::from_millis(200);
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub const OVER_SSH: &str = "`agent app` only controls a desktop app on the same machine. It cannot run over SSH.";
     pub const NOT_PRIVATE: &str = "The desktop app socket directory is not private or owned by this user, so nothing was sent to it.";
     pub const UNREACHABLE: &str = "Could not reach the Agent desktop app. Start or update the desktop app on this machine, then run `agent app` again.";
     pub const NO_RESPONSE: &str = "The desktop app did not respond in time. Check the Agent window: the folder may still open there.";
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub struct Environment<'a> {
         pub ssh_connection: Option<&'a str>,
         pub ssh_tty: Option<&'a str>,
@@ -500,7 +513,7 @@ pub mod client {
 
     /// `path` as an absolute one: `~` is the home folder, a relative path starts at `cwd`, `.` and `..` are resolved
     /// by name alone, as Node's `path.resolve` does.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn resolve(path: &str, cwd: &Path, home: &Path) -> PathBuf {
         let expanded = match path.strip_prefix('~') {
             Some("") => home.to_path_buf(),
@@ -523,9 +536,9 @@ pub mod client {
     pub(super) fn connect(address: &Address, user: Option<u32>) -> Result<Stream, String> {
         let started = Instant::now();
         loop {
-            let missing = match std::fs::symlink_metadata(&address.directory) {
-                Ok(metadata) if metadata.is_dir() && user.is_some_and(|user| metadata.uid() == user) && metadata.permissions().mode() & 0o077 == 0 => false,
-                Ok(_) => return Err(NOT_PRIVATE.into()),
+            let missing = match is_private(&address.directory, user) {
+                Ok(true) => false,
+                Ok(false) => return Err(NOT_PRIVATE.into()),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
                 Err(_) => return Err(UNREACHABLE.into()),
             };
@@ -568,7 +581,7 @@ pub mod client {
     }
 
     /// Runs `agent app [path]`: Ok is the line for stdout, Err the one for stderr with exit code 1.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn open_workspace(address: &Address, path: Option<&str>, request_id: &str, environment: &Environment) -> Result<String, String> {
         if environment.ssh_connection.is_some() || environment.ssh_tty.is_some() {
             return Err(OVER_SSH.into());
@@ -600,7 +613,6 @@ pub mod client {
     }
 }
 
-#[cfg(unix)]
 mod owner {
     use super::*;
     use crate::client_access::OwnerRequest;
@@ -610,8 +622,8 @@ mod owner {
     pub(super) enum Command {
         #[serde(rename = "client-access")]
         Access { command: OwnerRequest },
-        #[serde(rename = "link-environments")]
-        Link { text: String, access: crate::linked_hosts::Access },
+        #[serde(rename = "environment")]
+        Environment { command: crate::linked_hosts::owner::Command },
         /// A tool an outside app gets, for `thread …` and `project …`.
         #[serde(rename = "tool")]
         Tool { name: String, arguments: Value },
@@ -632,7 +644,7 @@ mod owner {
             fields.remove("requestId");
         }
         let result = match serde_json::from_value(value) {
-            Ok(Command::Link { text, access }) => crate::linked_hosts::owner_link(app, &text, access),
+            Ok(Command::Environment { command }) => crate::linked_hosts::owner::run(app, command),
             Ok(Command::Access { command }) => crate::client_access::owner_request(app, command),
             Ok(Command::Tool { name, arguments }) => crate::external_mcp::owner_tool(app, &name, &arguments),
             Ok(Command::Usage { args }) => crate::usage::cli::read(app, &args),
@@ -658,12 +670,18 @@ mod owner {
 
     pub(super) fn run_at(command: Command, root: Option<std::path::PathBuf>) -> Result<Value, String> {
         require_local()?;
-        // A batch can wait on several rounds of independent network timeouts.
+        let root = root.or_else(|| std::env::home_dir().map(|home| home.join(".agents/app"))).ok_or("Missing home folder.")?;
+        let user = user_id();
+        ask(&address(&root, &std::env::temp_dir(), user), user, command)
+    }
+
+    pub(super) fn ask(address: &Address, user: Option<u32>, command: Command) -> Result<Value, String> {
+        // Linking several or looking at each link can wait on several rounds of independent network timeouts.
         // A tool may start an agent and make a worktree.
-        let timeout = if matches!(&command, Command::Link { .. } | Command::Tool { .. }) { Duration::from_secs(600) } else { client::RESPONSE_TIMEOUT };
+        let timeout = if matches!(&command, Command::Environment { .. } | Command::Tool { .. }) { Duration::from_secs(600) } else { client::RESPONSE_TIMEOUT };
         let limit = match &command {
-            Command::Access { .. } | Command::Link { .. } => MAX_LINE_BYTES,
-            Command::Tool { .. } | Command::Workflow { .. } | Command::Usage { .. } => 4 << 20,
+            Command::Access { .. } => MAX_LINE_BYTES,
+            Command::Environment { .. } | Command::Tool { .. } | Command::Workflow { .. } | Command::Usage { .. } => 4 << 20,
         };
         let request_id = crate::ipc::new_id();
         let mut request = serde_json::to_value(command).map_err(|e| e.to_string())?;
@@ -673,10 +691,7 @@ mod owner {
         if line.len() >= MAX_LINE_BYTES {
             return Err("The command exceeds 64 KiB.".into());
         }
-        let root = root.or_else(|| std::env::home_dir().map(|home| home.join(".agents/app"))).ok_or("Missing home folder.")?;
-        let user = user_id();
-        let addr = address(&root, &std::env::temp_dir(), user);
-        let mut socket = client::connect(&addr, user).map_err(|why| if why == client::UNREACHABLE { "Open Agent on this computer first.".to_string() } else { why })?;
+        let mut socket = client::connect(address, user).map_err(|why| if why == client::UNREACHABLE { "Open Agent on this computer first.".to_string() } else { why })?;
         socket.set_write_timeout(Some(READ_TIMEOUT)).and_then(|_| writeln!(socket, "{line}")).map_err(|e| e.to_string())?;
         let reply =
             client::read_response(&mut socket, timeout, limit).map_err(|why| if why == client::NO_RESPONSE { "Agent did not respond. Check its state before retrying.".to_string() } else { why })?;
@@ -692,14 +707,11 @@ mod owner {
 
 /// Calls a tool of the running app as this computer's own command line.
 pub fn owner_tool(name: &str, arguments: Value) -> Result<Value, crate::host_cli::Failure> {
+    tool_answer(owner::run(owner::Command::Tool { name: name.into(), arguments }))
+}
+
+fn tool_answer(answer: Result<Value, String>) -> Result<Value, crate::host_cli::Failure> {
     use crate::host_cli::Failure;
-    #[cfg(unix)]
-    let answer = owner::run(owner::Command::Tool { name: name.into(), arguments });
-    #[cfg(not(unix))]
-    let answer: Result<Value, String> = {
-        let _ = (name, arguments);
-        Err("Work with threads and projects in Agent's window on this platform.".into())
-    };
     let answer = answer.map_err(|reason| Failure::new("unreachable", reason))?;
     match answer.get("error") {
         Some(error) => Err(Failure::new(error["code"].as_str().unwrap_or_default(), error["message"].as_str().unwrap_or("The command failed."))),
@@ -717,11 +729,7 @@ pub fn workflow_cli(args: &[String]) -> Option<i32> {
         );
         return Some(0);
     }
-    #[cfg(unix)]
-    let result = owner::run(owner::Command::Workflow { args: args[2..].to_vec() });
-    #[cfg(not(unix))]
-    let result: Result<Value, String> = Err("Manage workflows on the Workflows page on this platform.".into());
-    Some(match result {
+    Some(match owner::run(owner::Command::Workflow { args: args[2..].to_vec() }) {
         Ok(data) => {
             println!("{data}");
             0
@@ -733,64 +741,9 @@ pub fn workflow_cli(args: &[String]) -> Option<i32> {
     })
 }
 
-const LINK_HELP: &str = "environment link --from FILE|- [--access read-only|approval-required|auto-accept-edits|auto|full-access]\nOne address and pairing code per line. Use - for stdin. Existing links remain unchanged. The default access is approval-required.";
-
-#[cfg(unix)]
-fn link_request(args: &[String]) -> Result<owner::Command, String> {
-    use crate::linked_hosts::Access;
-    owner::require_local()?;
-    let (mut file, mut access) = (None, None);
-    for pair in args.chunks(2) {
-        let [flag, value] = pair else { return Err(LINK_HELP.into()) };
-        match flag.as_str() {
-            "--from" if file.is_none() && !value.is_empty() && !value.starts_with("--") => file = Some(value),
-            "--access" if access.is_none() => access = Some(Access::named(value).ok_or(LINK_HELP)?),
-            _ => return Err(LINK_HELP.into()),
-        }
-    }
-    // Read as the invoking process. Never give the desktop a path to open or a code via argv.
-    let mut input: Box<dyn Read> = match file.ok_or(LINK_HELP)?.as_str() {
-        "-" => Box::new(std::io::stdin()),
-        path => {
-            use std::os::unix::fs::OpenOptionsExt;
-            let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).map_err(|_| "Cannot open the link file.")?;
-            if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-                return Err("Use a regular link file or - for stdin.".into());
-            }
-            Box::new(file)
-        }
-    };
-    let mut text = String::new();
-    input.by_ref().take(MAX_LINE_BYTES as u64).read_to_string(&mut text).map_err(|_| "Cannot read the link file as UTF-8.")?;
-    if text.len() >= MAX_LINE_BYTES {
-        return Err("Split the link file into smaller batches.".into());
-    }
-    Ok(owner::Command::Link { text, access: access.unwrap_or_default() })
-}
-
-pub fn link_cli(args: &[String]) -> Option<i32> {
-    let [_, area, op, rest @ ..] = args else { return None };
-    if area != "environment" || op != "link" {
-        return None;
-    }
-    if matches!(rest,[flag] if matches!(flag.as_str(),"--help"|"-h")) {
-        println!("{LINK_HELP}");
-        return Some(0);
-    }
-    #[cfg(unix)]
-    let result = link_request(rest).and_then(owner::run);
-    #[cfg(not(unix))]
-    let result: Result<Value, String> = Err("Use Link several in Settings → Environments on this platform.".into());
-    Some(match result {
-        Ok(report) => {
-            println!("{report}");
-            i32::from(report["ok"] != true)
-        }
-        Err(reason) => {
-            eprintln!("{reason}");
-            1
-        }
-    })
+/// Asks the running app to link, list or unlink environments for this computer's own command line.
+pub fn owner_environment(command: crate::linked_hosts::owner::Command) -> Result<Value, String> {
+    owner::run(owner::Command::Environment { command })
 }
 
 pub fn auth_cli(args: &[String]) -> Option<i32> {
@@ -799,10 +752,7 @@ pub fn auth_cli(args: &[String]) -> Option<i32> {
             println!("usage limits [--base-dir DIR]\nusage tokens|cost [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--base-dir DIR]");
             return Some(0);
         }
-        #[cfg(unix)]
         let result = crate::usage::cli::target(&args[2..]).and_then(|(root, args)| owner::run_at(owner::Command::Usage { args }, root));
-        #[cfg(not(unix))]
-        let result: Result<Value, String> = Err("Open Usage in Agent on this platform.".into());
         return Some(match result {
             Ok(report) => {
                 println!("{report}");
@@ -823,11 +773,7 @@ pub fn auth_cli(args: &[String]) -> Option<i32> {
                 return Some(2);
             }
         };
-        #[cfg(unix)]
-        let result = owner::run(owner::Command::Access { command: crate::client_access::OwnerRequest::McpUrl });
-        #[cfg(not(unix))]
-        let result: Result<Value, String> = Err("Copy the MCP URL in Settings → Client access on this platform.".into());
-        return Some(match result {
+        return Some(match owner::run(owner::Command::Access { command: crate::client_access::OwnerRequest::McpUrl }) {
             Ok(data) if data["url"].is_string() => {
                 eprintln!("Only apps on this computer can reach this URL.");
                 if json {
@@ -857,11 +803,8 @@ pub fn auth_cli(args: &[String]) -> Option<i32> {
         );
         return Some(0);
     }
-    #[cfg(unix)]
     let result = if pair { crate::client_access::OwnerRequest::review(&args[2..]) } else { crate::client_access::OwnerRequest::parse(&args[2..]) }
         .and_then(|command| owner::run(owner::Command::Access { command }));
-    #[cfg(not(unix))]
-    let result: Result<Value, String> = Err("Manage clients in Settings → Client access on this platform.".into());
     Some(match result {
         Ok(data) => {
             println!("{data}");
@@ -873,6 +816,9 @@ pub fn auth_cli(args: &[String]) -> Option<i32> {
         }
     })
 }
+
+#[cfg(test)]
+mod owner_tests;
 
 #[cfg(all(test, unix))]
 mod tests {

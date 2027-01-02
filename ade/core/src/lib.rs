@@ -14,6 +14,7 @@ pub mod files;
 pub mod forge;
 pub mod ghostty;
 pub mod instance;
+pub mod json_schema;
 pub mod keychain;
 pub mod layout;
 pub mod link;
@@ -32,6 +33,7 @@ pub mod sound;
 pub mod store;
 pub mod terminal;
 pub mod turn;
+pub mod waits;
 pub mod wake;
 #[cfg(windows)]
 pub mod windows;

@@ -1,6 +1,7 @@
 //! What the automations keep and show: scheduled tasks, their runs, webhook deliveries and the settings. The window
 //! reads these, and the phone page gets them as JSON; its `automations-ipc.ts` names the same fields.
 
+use ade_core::workspace::plan::Pick;
 use serde::{Deserialize, Serialize};
 
 /// The shortest interval a task may repeat at.
@@ -139,6 +140,15 @@ pub struct Task {
     /// The agent's command line; empty for the default agent.
     #[serde(default)]
     pub command: Vec<String>,
+    /// Where in `project` a new session works. None follows the project's own setting at each run.
+    #[serde(default)]
+    pub workspace: Option<Pick>,
+    /// The model a new session starts with; empty for the agent's default.
+    #[serde(default)]
+    pub model: String,
+    /// The reasoning level a new session starts with; empty for the agent's default.
+    #[serde(default)]
+    pub effort: String,
     /// The session the one-session modes prompt: chosen by the user, or made by the first run.
     #[serde(default)]
     pub thread: Option<String>,
@@ -164,6 +174,10 @@ pub struct Task {
     /// Leave out a run that is more than 10 minutes late instead of starting it when the app opens.
     #[serde(default)]
     pub skip_missed: bool,
+    /// The loosest permission mode of a session the task starts: the level of the agent that made it. Empty for no limit.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[specta(skip)]
+    pub max_mode: String,
     /// The user moved the next run here, once.
     #[serde(default)]
     pub postponed: Option<u64>,
@@ -197,6 +211,12 @@ pub struct TaskDraft {
     #[serde(default)]
     pub command: Vec<String>,
     #[serde(default)]
+    pub workspace: Option<Pick>,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub effort: String,
+    #[serde(default)]
     pub thread: Option<String>,
     #[serde(default)]
     pub thread_mode: ThreadMode,
@@ -218,12 +238,16 @@ pub struct TaskDraft {
     /// Leave out a run that is more than 10 minutes late instead of starting it when the app opens.
     #[serde(default)]
     pub skip_missed: bool,
-    /// Whether a new task starts on; None for on. A saved one keeps its switch.
+    /// Whether the task is on. None keeps a saved one's switch and starts a new one on.
     #[serde(default)]
     pub enabled: Option<bool>,
     /// The signature's secret, when the user typed one; None keeps the stored one.
     #[serde(default)]
     pub secret: Option<String>,
+    /// The limit of a new task an agent makes. The window sends none, and a saved task keeps its own.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub max_mode: String,
 }
 
 /// A task with what the list shows beside it.
@@ -346,6 +370,12 @@ pub struct Run {
     pub project: String,
     #[serde(default)]
     pub command: Vec<String>,
+    #[serde(default)]
+    pub workspace: Option<Pick>,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub effort: String,
     /// The bot whose job the run is; the job has the run's id.
     #[serde(default)]
     pub bot: String,
@@ -377,6 +407,10 @@ pub struct Run {
     /// The webhook delivery that caused it.
     #[serde(default)]
     pub delivery: Option<String>,
+    /// The task's limit when the run was made.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[specta(skip)]
+    pub max_mode: String,
     /// Its input or a signal came from a run that a webhook or a tracker item started.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[specta(skip)]

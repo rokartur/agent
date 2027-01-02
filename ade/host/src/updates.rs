@@ -226,7 +226,7 @@ impl Updater {
             }
             Some(Launch::RolledBack { target }) => {
                 state.rolled_back_from = Some(target.clone());
-                state.message = Some(format!("Agent {target} did not start after the update, so Agent put {} back. Your sessions and settings stay as they were.", env.current));
+                state.message = Some(format!("Agent {target} did not start after the update, so Agent put {} back. Your threads and settings stay as they were.", env.current));
             }
             _ => {}
         }
@@ -290,7 +290,7 @@ impl Updater {
     /// The new version's window is up: drops the backup the install kept, and says which version it came from.
     pub fn confirm_launch(&self) -> UpdateState {
         match install::confirm(&self.0.env.root, &self.0.env.current) {
-            Some(from) => self.set(|state| UpdateState { message: Some(format!("Agent updated from {from} to {}. Your sessions and settings came along.", state.current_version)), ..state.clone() }),
+            Some(from) => self.set(|state| UpdateState { message: Some(format!("Agent updated from {from} to {}. Your threads and settings came along.", state.current_version)), ..state.clone() }),
             None => self.state(),
         }
     }

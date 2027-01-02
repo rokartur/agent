@@ -98,7 +98,7 @@ fn sweep(root: &Path, now: SystemTime) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if name.len() != 32 || !name.bytes().all(|c| c.is_ascii_hexdigit()) {
+        if !named_key(name) {
             continue;
         }
         let Ok(meta) = entry.path().symlink_metadata() else { continue };
@@ -115,6 +115,47 @@ pub fn start(root: PathBuf) {
             std::thread::sleep(Duration::from_secs(900));
         }
     });
+}
+
+fn named_key(name: &str) -> bool {
+    name.len() == 32 && name.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+const REFUSED: &str = "This is not a saved secret.";
+
+/// `path`, when it is where `save` put a secret.
+fn kept<'a>(root: &Path, path: &'a str) -> Result<&'a Path, &'static str> {
+    let path = Path::new(path);
+    let name = path.file_name().and_then(|name| name.to_str()).filter(|name| named_key(name)).ok_or(REFUSED)?;
+    let Ok(dir) = directory(root, false) else { return Err(REFUSED) };
+    if path == dir.join(name) { Ok(path) } else { Err(REFUSED) }
+}
+
+/// The secret in a file `save` wrote, for the app itself to use. The file stays until `forget`.
+pub(crate) fn read(root: &Path, path: &str) -> Result<String, &'static str> {
+    let path = kept(root, path)?;
+    if !path.symlink_metadata().is_ok_and(|meta| meta.is_file() && meta.len() <= 16384) {
+        return Err(REFUSED);
+    }
+    fs::read_to_string(path).map_err(|_| REFUSED)
+}
+
+/// Deletes the file of a secret that no message carries any more; one that is gone is deleted already.
+pub(crate) fn forget(root: &Path, path: &str) -> Result<(), &'static str> {
+    match fs::remove_file(kept(root, path)?) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err("Could not delete the saved secret. It is deleted within 24 hours."),
+        _ => Ok(()),
+    }
+}
+
+/// The store's folder, for a session whose agent runs on this computer and can read a file here.
+pub(crate) fn root_for(store: &Mutex<Store>, id: &str) -> Result<PathBuf, String> {
+    let store = store.lock().unwrap();
+    let session = store.session(id).ok_or("The thread is closed.")?;
+    if ade_core::agents::attach::host(&session.command).is_some() {
+        return Err("Secure the key on the destination computer.".into());
+    }
+    Ok(store.root.clone())
 }
 
 /// Writes a secret to a file only this user can read, which `sweep` deletes after a day.
@@ -138,13 +179,7 @@ pub(crate) fn save(root: &Path, bytes: &[u8]) -> Result<String, &'static str> {
 #[tauri::command]
 pub fn secure_pasted_key(store: crate::shell::State<Mutex<Store>>, key: crate::shell::Upload) -> Result<String, String> {
     let id = key.note("agent-session").ok_or(FAILED)?;
-    let store = store.lock().unwrap();
-    let session = store.session(id).ok_or("The session is closed.")?;
-    if ade_core::agents::attach::host(&session.command).is_some() {
-        return Err("Secure the key on the destination computer.".into());
-    }
-    let root = store.root.clone();
-    drop(store);
+    let root = root_for(&store, id)?;
     save(&root, &key.bytes).map_err(str::to_string)
 }
 
@@ -165,6 +200,25 @@ mod tests {
         assert!(path.exists());
         sweep(root.path(), time + TTL);
         assert!(!path.exists() && other.exists());
+    }
+    #[test]
+    fn only_a_saved_key_can_be_forgotten() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = root.path().join("0123456789abcdef0123456789abcdef");
+        fs::write(&outside, b"mine").unwrap();
+        assert!(forget(root.path(), outside.to_str().unwrap()).is_err(), "no key was saved yet");
+        let path = save(root.path(), b"example-value").unwrap();
+        let notes = Path::new(&path).with_file_name("notes");
+        fs::write(&notes, b"other").unwrap();
+        let climbing = format!("{}/../files/{}", Path::new(&path).parent().unwrap().display(), outside.file_name().unwrap().to_str().unwrap());
+        for refused in [outside.to_str().unwrap(), notes.to_str().unwrap(), &climbing, "", "secrets"] {
+            assert!(read(root.path(), refused).is_err() && forget(root.path(), refused).is_err(), "{refused}");
+        }
+        assert!(outside.exists() && notes.exists());
+        assert_eq!(read(root.path(), &path).unwrap(), "example-value");
+        forget(root.path(), &path).unwrap();
+        assert!(!Path::new(&path).exists());
+        forget(root.path(), &path).expect("forgetting it again changes nothing");
     }
     #[test]
     #[cfg(unix)]

@@ -773,6 +773,23 @@ pub async fn media_attachment(store: State<'_, Mutex<Store>>, path: String) -> R
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+fn attachment_size(blobs: &Path, path: &str) -> Result<u64, String> {
+    std::fs::metadata(attachment(blobs, path)?).map(|file| file.len()).map_err(|error| error.to_string())
+}
+
+/// How many bytes one of the store's attachments has, for its card.
+#[tauri::command]
+pub async fn media_attachment_size(store: State<'_, Mutex<Store>>, path: String) -> Result<u64, String> {
+    let blobs = store.lock().unwrap().blobs();
+    attachment_size(&blobs, &path)
+}
+
+/// One of the store's attachments, for the system's clipboard.
+pub fn attachment_to_copy(store: &Mutex<Store>, path: &str) -> Result<PathBuf, String> {
+    let blobs = store.lock().unwrap().blobs();
+    attachment(&blobs, path)
+}
+
 /// Opens one of the store's attachments in the system's app for it; a kind that could run is shown in its folder.
 #[tauri::command]
 pub async fn media_open(store: State<'_, Mutex<Store>>, path: String) -> Result<(), String> {
@@ -858,6 +875,8 @@ mod tests {
         let inside = blobs.join("ab/voice.wav");
         assert_eq!(attachment(&blobs, &inside.to_string_lossy()), Ok(ade_core::workspace::canonicalize(&inside).unwrap()));
         assert_eq!(attachment(&blobs, &blobs.join("ab/../ab/voice.wav").to_string_lossy()), Ok(ade_core::workspace::canonicalize(&inside).unwrap()));
+        assert_eq!(attachment_size(&blobs, &inside.to_string_lossy()), Ok(4));
+        assert!(attachment_size(&blobs, &dir.path().join("secret.txt").to_string_lossy()).is_err());
         let refused = Err("This file is not one of the app's attachments.".to_string());
         for path in [
             dir.path().join("secret.txt"),
