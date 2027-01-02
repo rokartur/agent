@@ -48,8 +48,11 @@ impl Client {
         let (keys, accounts): (Vec<Account>, Vec<Account>) = state.accounts.iter().filter(|a| a.provider != "openrouter").cloned().partition(|a| custom_providers.iter().any(|p| p.name == a.provider));
         let agy_off = state.agy_off;
         drop(state);
+        // Installed agy lists its models without /login: it signs in itself. Unit tests must not reach the developer's agy.
+        // With accounts saved for it, each lists its own below.
+        let own_agy = !agy_off && !accounts.iter().any(|a| a.provider == antigravity::PROVIDER) && crate::process::installed(antigravity::PROGRAM) && !cfg!(test);
         // Native catalogs lack prices. Keep the public rates without offering unconfigured routes.
-        let need_rates = accounts.iter().any(|a| matches!(a.provider.as_str(), "anthropic" | "openai-codex" | accounts::POOL));
+        let need_rates = own_agy || accounts.iter().any(|a| matches!(a.provider.as_str(), "anthropic" | "openai-codex" | antigravity::PROVIDER | accounts::POOL));
         let detect_ollama = !custom_providers.iter().any(|p| p.name == OLLAMA);
         if detect_ollama {
             custom_providers.push(self.detected_ollama());
@@ -57,9 +60,6 @@ impl Client {
         // One request per account, about 0.3-0.7 s each; in parallel the load waits only for the slowest.
         let (openrouter, agy, muse, listed, custom_listed) = std::thread::scope(|scope| {
             let openrouter = (show_router || need_rates).then(|| scope.spawn(|| fetch_models(models_agent().get(format!("{}/v1/models", self.openrouter_base)), models::parse_openrouter)));
-            // Installed agy lists its models without /login: it signs in itself. Unit tests must not reach the developer's agy.
-            // With accounts saved for it, each lists its own below.
-            let own_agy = !agy_off && !accounts.iter().any(|a| a.provider == antigravity::PROVIDER) && crate::process::installed(antigravity::PROGRAM) && !cfg!(test);
             let agy = scope.spawn(move || own_agy.then(|| antigravity::models(&antigravity::Profile::default())));
             let muse = scope.spawn(|| (crate::process::installed(muse::PROGRAM) && !cfg!(test)).then(muse::models));
             let lists: Vec<_> = accounts.iter().map(|account| scope.spawn(|| self.list_models(account))).collect();
@@ -75,7 +75,13 @@ impl Client {
         let mut catalog = Vec::new();
         let mut errors = Vec::new();
         match openrouter {
-            Ok(models) => catalog.extend(models),
+            Ok(models) => {
+                // ade prices old usage from this: `models.json` drops a model once no account lists it.
+                if !models.is_empty() {
+                    save(&self.catalog_cache().with_file_name("prices.json"), &models);
+                }
+                catalog.extend(models);
+            }
             Err(error) if show_router => errors.push(format!("openrouter: {error}")),
             Err(_) => {}
         }
@@ -138,9 +144,7 @@ impl Client {
         }
         // Only a complete load is saved: a list that failed would drop its account's models from the next start.
         if errors.is_empty() && load > self.state.lock().unwrap().catalog_held {
-            let path = self.catalog_cache();
-            let _ = std::fs::create_dir_all(path.parent().expect("the cache is under ~/.agents"));
-            let _ = accounts::write_private(&path, &models::to_cache(&catalog));
+            save(&self.catalog_cache(), &catalog);
         }
         Listing { models: catalog, errors, load }
     }
@@ -244,6 +248,11 @@ impl Client {
         let parse = if account.provider == "anthropic" { models::parse_anthropic } else { models::parse_codex };
         fetch_models(request, parse)
     }
+}
+
+fn save(path: &Path, models: &[Model]) {
+    let _ = std::fs::create_dir_all(path.parent().expect("the cache is under ~/.agents"));
+    let _ = accounts::write_private(path, &models::to_cache(models));
 }
 
 /// Adds to `models` what `catalog` has from the providers and accounts that `errors` name.

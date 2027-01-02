@@ -350,14 +350,14 @@ fn openrouter_rates(pricing: &Value) -> Option<Rates> {
     Some(Rates { input, output, cache_read: rate("input_cache_read").unwrap_or(input), cache_write: rate("input_cache_write").unwrap_or(input) })
 }
 
-/// The price of a model id from usage records. Native Anthropic and Codex models take their OpenRouter twin's,
+/// The price of a model id from usage records. Native Anthropic, Codex and Antigravity models take their OpenRouter twin's,
 /// `claude-opus-5-5` from `anthropic/claude-opus-5.5`, since their own model lists have no prices.
 pub fn price<'a>(catalog: &'a [Model], id: &str) -> Option<&'a Price> {
     if let Some(price) = catalog.iter().find(|m| m.id == id).and_then(|m| m.price.as_ref()) {
         return Some(price);
     }
-    let dashed = pool_id(id).unwrap_or(id).replace('.', "-");
-    let twin = |listed: &str| ["anthropic/", "openai/"].iter().any(|vendor| listed.strip_prefix(vendor).is_some_and(|name| name.replace('.', "-") == dashed));
+    let dashed = pool_id(id).or(id.strip_prefix("antigravity/")).unwrap_or(id).replace('.', "-");
+    let twin = |listed: &str| ["anthropic/", "openai/", "google/"].iter().any(|vendor| listed.strip_prefix(vendor).is_some_and(|name| name.replace('.', "-") == dashed));
     catalog.iter().find(|m| m.provider == "openrouter" && (m.id == id || twin(&m.id)))?.price.as_ref()
 }
 
@@ -537,6 +537,8 @@ mod tests {
         assert_eq!(price(&models, "claude-haiku-5-5"), Some(&haiku));
         assert_eq!(price(&models, "usagefleet/claude/claude-haiku-5-5"), Some(&haiku));
         assert_eq!(price(&models, "anthropic/claude-haiku-5.5"), Some(&haiku));
+        assert_eq!(price(&models, "antigravity/claude-haiku-5-5"), Some(&haiku));
+        assert_eq!(price(&[Model { id: "google/gemini-4-neon".into(), ..models[0].clone() }], "antigravity/gemini-4-neon"), Some(&haiku));
         assert_eq!(price(&models, "openrouter/auto"), None);
         assert_eq!(price(&models, "claude-haiku-5"), None);
     }

@@ -343,7 +343,12 @@ fn rates(value: &Value) -> Option<Rates> {
 fn load_catalog(path: &Path) -> Catalog {
     let none = Catalog { entries: Vec::new(), fetched_at: None, available: false };
     let Ok(text) = std::fs::read_to_string(path) else { return none };
-    let Ok(Value::Array(models)) = serde_json::from_str::<Value>(&text) else { return none };
+    let Ok(Value::Array(mut models)) = serde_json::from_str::<Value>(&text) else { return none };
+    // `models.json` has only what the accounts list now; history needs the prices of the rest too.
+    let prices = std::fs::read_to_string(path.with_file_name("prices.json")).unwrap_or_default();
+    if let Ok(Value::Array(prices)) = serde_json::from_str(&prices) {
+        models.extend(prices);
+    }
     let fetched_at = path.metadata().and_then(|meta| meta.modified()).ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map(|since| since.as_millis() as u64);
     let entries = models
         .iter()
@@ -371,13 +376,13 @@ fn pool_id(id: &str) -> Option<&str> {
     })
 }
 
-/// The price of a model id from a usage record. Native Anthropic and Codex models take their OpenRouter twin's.
+/// The price of a model id from a usage record. Native Anthropic, Codex and Antigravity models take their OpenRouter twin's.
 fn price<'a>(catalog: &'a [Entry], id: &str) -> Option<&'a Price> {
     if let Some(price) = catalog.iter().find(|entry| entry.id == id).and_then(|entry| entry.price.as_ref()) {
         return Some(price);
     }
-    let dashed = pool_id(id).unwrap_or(id).replace('.', "-");
-    let twin = |listed: &str| ["anthropic/", "openai/"].iter().any(|vendor| listed.strip_prefix(vendor).is_some_and(|name| name.replace('.', "-") == dashed));
+    let dashed = pool_id(id).or(id.strip_prefix("antigravity/")).unwrap_or(id).replace('.', "-");
+    let twin = |listed: &str| ["anthropic/", "openai/", "google/"].iter().any(|vendor| listed.strip_prefix(vendor).is_some_and(|name| name.replace('.', "-") == dashed));
     catalog.iter().find(|entry| entry.provider == "openrouter" && (entry.id == id || twin(&entry.id)))?.price.as_ref()
 }
 
@@ -995,7 +1000,7 @@ fn report(paths: &Paths, input: &UsageSummaryInput, now: u64) -> UsageSummary {
         pricing: UsagePricing {
             status: if catalog.available { UsagePricingStatus::Cached } else { UsagePricingStatus::Unavailable },
             fetched_at: catalog.fetched_at,
-            known_models: catalog.entries.iter().filter(|entry| entry.price.is_some()).count() as u32,
+            known_models: catalog.entries.iter().filter(|entry| entry.price.is_some()).map(|entry| &entry.id).collect::<HashSet<_>>().len() as u32,
         },
         scan_ms: started.elapsed().as_millis() as u64,
     }
@@ -1282,6 +1287,22 @@ mod tests {
 
     fn total(summary: &UsageSummary) -> u64 {
         summary.buckets.iter().map(|bucket| bucket.tokens.total()).sum()
+    }
+
+    #[test]
+    fn a_model_no_account_lists_any_more_keeps_its_price() {
+        let home = Home::new();
+        let listed = json!([{"provider": "antigravity", "id": "antigravity/gemini-4-neon", "price": null}]);
+        let price = |id: &str, input: f64| json!({"provider": "openrouter", "id": id, "price": {"base": [input, 0.0, 0.0, 0.0], "long_prompt": []}});
+        let prices = json!([price("openai/gpt-6.3-astra", 8e-6), price("google/gemini-4-neon", 3e-6)]);
+        std::fs::write(home.dir.path().join("models.json"), listed.to_string()).unwrap();
+        std::fs::write(home.dir.path().join("prices.json"), prices.to_string()).unwrap();
+        home.journal("a", &[header(1, "/p"), usage("gpt-6.3-astra", 10, 1_000_000, 0, json!({})), usage("antigravity/gemini-4-neon", 20, 1_000_000, 0, json!({}))]);
+        let summary = summarize(&home.paths(vec![]), &[0, 1000]);
+        let mut costs: Vec<_> = summary.buckets.iter().map(|bucket| (bucket.model.as_str(), bucket.cost_usd.round(), bucket.unpriced_records)).collect();
+        costs.sort_by_key(|(model, ..)| *model);
+        assert_eq!(costs, [("antigravity/gemini-4-neon", 3.0, 0), ("gpt-6.3-astra", 8.0, 0)]);
+        assert_eq!(summary.pricing.known_models, 2);
     }
 
     // USG-09

@@ -1221,6 +1221,8 @@ fn the_chatgpt_catalog_lists_and_sends_the_latest_models() {
     let catalog = client.catalog();
     let listed: Vec<_> = catalog.iter().filter(|m| m.provider == "openai-codex").map(|m| (m.id.as_str(), m.context_window)).collect();
     assert_eq!(listed, [("gpt-6.3-astra", 272000), ("gpt-6.2-sol", 500000), ("gpt-6.2-astra", 272000)]);
+    let cached = |file: &str| std::fs::read_to_string(home.join(".agents/cache").join(file)).unwrap_or_default().contains("openai/gpt-7");
+    assert!(cached("prices.json") && !cached("models.json"), "a model no account lists keeps its price but is not offered");
 
     for (id, _) in listed {
         assert!(client.load_cached_catalog(id));
