@@ -10,7 +10,6 @@ import { onBotRequests } from "./bots-events";
 import { BOTS_KEY, useBotEvents, useBots } from "./bots-ipc";
 import { isModalPlace, placeName, type BotPlace } from "./bots-model";
 import { SessionBot } from "./bots-session";
-import { ThreadPluginStatus } from "./plugin-status";
 import { isModelCommand, runModelCommand } from "./model-picker";
 import { ThreadHeading } from "./thread-heading";
 import { usePanelWidth } from "./panel-width";
@@ -1951,8 +1950,7 @@ export function WorkspacePage() {
                 create={() => void newSession(projectOf(chat))}
                 open={setCurrent}
               >
-                <SessionBot session={chat.id} project={projectOf(chat)} />
-                <ThreadPluginStatus session={chat.id} />
+                <SessionBot session={chat.id} />
                 <Tool
                   side="bottom"
                   label={t("Toggle thread details panel")}

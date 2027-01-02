@@ -13,7 +13,6 @@ import { Figure } from "./bots-figure";
 import { changeBots, NEW_JOB, useBots, type Bot, type Job } from "./bots-ipc";
 import { askedAbout, askedBot, ended, JOB_LABEL, jobsOn, jobTone } from "./bots-model";
 import { BotName, Choice, Notices, Text, useActs } from "./bots-parts";
-import { Icon } from "./icon";
 import { forgeRepo } from "./forge-ipc";
 import { GlyphButton, MetaRow } from "./forge-panel-parts";
 import { sessions } from "./ipc";
@@ -23,96 +22,70 @@ import "./bots.css";
 import { localeStore, useTranslation } from "./internationalization";
 
 /** The bot of the open session, with what the user can do about it. */
-export function SessionBot({ session, project }: { session: string; project: string }) {
+export function SessionBot({ session }: { session: string }) {
   const t = useTranslation();
   const on = useDevicePreferences().showBots;
   const { data: view } = useBots(on);
   const acts = useActs();
   const [open, setOpen] = useState(false);
-  if (!on || !view?.bots.length) return null;
-  const held = view.sessions.find((one) => one.id === session);
-  const bot = view.bots.find((one) => one.id === held?.bot);
+  const held = view?.sessions.find((one) => one.id === session);
+  const bot = view?.bots.find((one) => one.id === held?.bot);
+  if (!on || !view || !bot) return null;
   const job = view.jobs.find((one) => one.session === session && !ended(one.state));
   const about = view.jobs.findLast((one) => one.session === session && one.about)?.about;
-  const give = (to: string, note: string) =>
-    void acts
-      .change({ type: "attach", session, bot: to }, note)
-      .then((done) => done !== null && to === "" && setOpen(false));
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        className="bots-chip"
-        title={bot ? t("{name} works here", { name: bot.name }) : t("Give this thread to a bot")}
-      >
-        {bot ? <Figure avatar={bot.avatar} size={14} /> : <Icon name="bot" className="size-3.5" />}
-        <span>{bot?.name ?? t("No bot")}</span>
+      <PopoverTrigger className="bots-chip" title={t("{name} works here", { name: bot.name })}>
+        <Figure avatar={bot.avatar} size={14} />
+        <span>{bot.name}</span>
       </PopoverTrigger>
       <PopoverContent className="bots-filter">
-        {bot ? (
-          <>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setOpen(false);
-                openBots({ page: "bot", id: bot.id });
-              }}
-            >
-              {t("Open {name}", { name: bot.name })}
-            </Button>
-            {about && (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  setOpen(false);
-                  openBotSession(about);
-                }}
-              >
-                {t("Open the thread it is about")}
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!!job || held?.running || !!acts.busy}
-              onClick={() => give("", "")}
-            >
-              {t("Take it from the bot")}
-            </Button>
-            {job && <p className="bots-quiet">{t("A job runs here. Cancel it to take the thread.")}</p>}
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!!acts.busy || view.read_only}
-              onClick={() =>
-                void acts.change(
-                  { type: "learn", bot: bot.id, session, what: "" },
-                  t("It writes the steps down. They wait in the Inbox."),
-                )
-              }
-            >
-              {t("Learn how this was done")}
-            </Button>
-          </>
-        ) : (
-          <Choice
-            label={t("Give the thread to")}
-            value=""
-            disabled={!!acts.busy || view.read_only}
-            options={[
-              ["", t("Choose a bot")],
-              ...ranked(view.bots, project).map((one) => [one.id, one.name] as [string, string]),
-            ]}
-            onChange={(to) => {
-              if (!to) return;
-              const account = view.bots.find((one) => one.id === to)?.account;
-              const next = t("Its tools and memory come with the next message.");
-              const under = account && t("It goes on under the account {account}, with its history.", { account });
-              give(to, under ? `${next} ${under}` : next);
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            setOpen(false);
+            openBots({ page: "bot", id: bot.id });
+          }}
+        >
+          {t("Open {name}", { name: bot.name })}
+        </Button>
+        {about && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setOpen(false);
+              openBotSession(about);
             }}
-          />
+          >
+            {t("Open the thread it is about")}
+          </Button>
         )}
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={!!job || held?.running || !!acts.busy}
+          onClick={() =>
+            void acts.change({ type: "attach", session, bot: "" }).then((done) => done !== null && setOpen(false))
+          }
+        >
+          {t("Take it from the bot")}
+        </Button>
+        {job && <p className="bots-quiet">{t("A job runs here. Cancel it to take the thread.")}</p>}
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={!!acts.busy || view.read_only}
+          onClick={() =>
+            void acts.change(
+              { type: "learn", bot: bot.id, session, what: "" },
+              t("It writes the steps down. They wait in the Inbox."),
+            )
+          }
+        >
+          {t("Learn how this was done")}
+        </Button>
         <Notices acts={acts} />
       </PopoverContent>
     </Popover>

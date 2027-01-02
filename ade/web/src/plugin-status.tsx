@@ -1,7 +1,6 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useSyncExternalStore } from "react";
 import type { PluginStatus_Serialize as Plugin } from "./bindings";
-import { useTranslation } from "./internationalization";
 import { sessionPluginStatus } from "./ipc";
 
 const none: readonly Plugin[] = [];
@@ -78,36 +77,4 @@ export function accountLabels(plugins: readonly Plugin[], provider: string, acco
       .map((label) => label.label),
   );
   return [...new Set(labels)];
-}
-
-export function ThreadPluginStatus({ session }: { session: string }) {
-  const plugins = useSessionPlugins(session);
-  return <PluginIndicator plugins={plugins} />;
-}
-
-export function PluginIndicator({ plugins }: { plugins: readonly Plugin[] }) {
-  const t = useTranslation();
-  const shown = plugins.filter((plugin) => plugin.parts.length);
-  if (!shown.length) return null;
-  return (
-    <div role="status" aria-label={t("Plugin status")} className="flex min-w-0 max-w-[25vw] items-center gap-2 text-xs">
-      {shown.map((plugin) => (
-        <span
-          key={plugin.plugin}
-          className="truncate"
-          title={plugin.plugin + " · " + plugin.parts.map(({ text }) => text).join("")}
-        >
-          {plugin.parts.map(({ text, tone }, index) => (
-            <span
-              key={index}
-              data-tone={tone}
-              className="whitespace-pre text-secondary data-[tone=error]:text-danger data-[tone=warn]:text-warning data-[tone=ok]:text-success"
-            >
-              {text}
-            </span>
-          ))}
-        </span>
-      ))}
-    </div>
-  );
 }
