@@ -1,6 +1,6 @@
 # Bots in the Agent window
 
-A bot is a lasting profile: a name, a role, instructions, memory, tools and access of its own. It can hold many conversations and jobs, with or without a project. Ordinary sessions work as before.
+A bot is a lasting profile: a name, a role, instructions, memory, tools and access of its own. You talk to it in one lasting chat, with or without a project. Ordinary sessions work as before.
 
 Make the first one with the plus beside **Bots** in the sidebar. Until then your sessions keep their usual order; from then on they are grouped by project. To hide bots, turn them off in **Settings → Bots**: every bot, session and pin stays. Routines that are switched on still run; pause them, or turn on **Read-only bots**, to stop them.
 
@@ -58,14 +58,22 @@ Active work says why a job waits.
 - **Clone without credentials** copies a profile without its account, access and permission mode. The copy does not look for work on its own.
 - **Pause** stops new work. **Archive** also takes the bot off the list and keeps its history.
 - **Read-only bots** in Settings → Bots stops all bots from starting anything new or changing anything through their tools, and you from doing it by button. A turn that already runs goes on until it ends or you stop it.
-- A routine that runs in an existing conversation keeps that conversation's account and permission mode, which you may have changed there. A new conversation starts with the bot's own.
+- Jobs and routines that run in the chat or in another existing conversation keep its account and permission mode, which you may have changed there. A new conversation starts with the bot's own.
 - An Agent from before bots runs a bot's routine as an ordinary scheduled task, without the bot. Switch the routines off and cancel the runs that still wait before you open the same data with one.
 
 Bots run on agents that speak ACP on this computer. The default is Agent's own CLI, `agent acp`.
 
 ## Conversations
 
-Click a bot to see its conversations, work, memory, routines, computer and history. In a group conversation, name the bot that should answer with `@name`. It gets the last 30 messages of that group and nothing from the others' private conversations.
+Click a bot to open its chat. Each bot has one, and it goes on for as long as the bot does. Your jobs and its routines run there too, one at a time. To start a new chat, archive the old one; moving the bot to another project also starts one.
+
+**Profile** in the bot's menu shows its conversations, work, memory, routines, computer and history.
+
+Some work runs in a session of its own beside the chat: work in a new worktree or in another project, a look for work and what it found, a part that a captain handed on, a question about one of your sessions, and a routine set to an existing conversation. When such work ends, the chat gets a short report with a link, except for looks, parts and group conversations. The bot reads the report with your next message, so it costs no turn.
+
+A long chat does not cost more with each message. Agent's own CLI replaces the older part with a summary before your next message, when the chat is over 100,000 tokens and the prompt cache has expired. The bot then gets its instructions and memory again word for word. Turn this off with **Automatic compaction** in the settings. Other agents compact by their own rules.
+
+In a group conversation, name the bot that should answer with `@name`. It gets the last 30 messages of that group and nothing from the others' private conversations.
 
 The chip in a session's header names the bot it belongs to. Use it to give the session to a bot or take it back. The history stays either way.
 

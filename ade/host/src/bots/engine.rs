@@ -12,6 +12,8 @@ use ade_core::bots::{Bot, BotState, Bots as File, Job, JobState, Link, Notify, P
 use ade_core::event::{Event, Record};
 use ade_core::store::tail::Tail;
 use ade_core::store::{SessionMeta, Store, now_ms};
+use ade_core::wake::Reaction;
+use serde_json::{Value, json};
 
 use super::{Bots, report, state};
 use crate::ipc::{self, Sessions};
@@ -88,6 +90,14 @@ fn step(app: &AppHandle, bots: &Bots, tails: &mut Tails) -> Result<bool, String>
         bots.change(app, |bots| bots.look(now))?;
         file = bots.load()?;
     }
+    if !file.read_only {
+        for job in file.jobs.iter().filter(|job| file.in_chat(job)) {
+            if let Err(error) = place(app, bots, &file, job) {
+                finish(app, bots, &job.id, JobState::Failed, &error, Used::default())?;
+            }
+        }
+        file = bots.load()?;
+    }
     // While the bots are read only nothing new starts and nothing more is sent; what runs is still followed.
     let mut ready = Vec::new();
     if !file.read_only {
@@ -121,7 +131,7 @@ fn at_work(job: &Job) -> bool {
     matches!(job.state, JobState::Working | JobState::Waiting)
 }
 
-/// Starts job `id` now when it may start, and returns its session.
+/// Starts job `id` now when it may start, and returns its session. In a chat that is at work it waits for its turn.
 pub fn begin(app: &AppHandle, id: &str) -> Result<String, String> {
     let bots = state(app);
     let _gate = bots.gate.lock().unwrap();
@@ -132,13 +142,56 @@ pub fn begin(app: &AppHandle, id: &str) -> Result<String, String> {
     }
     // The schedule waits for a place among the bot's jobs before it asks, but not until tomorrow for its tokens.
     let spent = || if file.spent(&job.bot, now_ms()) { Err("The bot used up what it may use in 24 hours.".to_string()) } else { Ok(()) };
-    match file.writable().and_then(|()| spent()).and_then(|()| open(app, &file, job)) {
+    let start = || {
+        file.writable()?;
+        spent()?;
+        if file.in_chat(job) {
+            place(app, &bots, &file, job)?;
+        }
+        let file = bots.load()?;
+        let job = file.job(id)?;
+        if file.free(job) { open(app, &file, job) } else { Ok(job.session.clone()) }
+    };
+    match start() {
         Ok(session) => Ok(session),
         Err(error) => {
             finish(app, &bots, id, JobState::Failed, &error, Used::default())?;
             Err(error)
         }
     }
+}
+
+fn place(app: &AppHandle, bots: &Bots, file: &File, job: &Job) -> Result<(), String> {
+    let (chat, _) = chat(app, file.bot(&job.bot)?)?;
+    bots.change(app, |bots| bots.place(&job.id, &chat))
+}
+
+/// Marks the session that is a bot's chat, with the bot and the project it was made for.
+const CHAT: &str = "bot_chat";
+
+fn chat_mark(bot: &Bot) -> Value {
+    json!([bot.id, bot.project])
+}
+
+fn is_chat(meta: &SessionMeta, bot: &Bot) -> bool {
+    meta.bot == bot.id && !meta.archived && meta.extra.get(CHAT) == Some(&chat_mark(bot))
+}
+
+/// The bot's one lasting conversation, and whether it was made now: the first time, and after the user archived it, gave
+/// it away or moved the bot to another project. The caller holds `Bots::gate`, or two could be made.
+pub fn chat(app: &AppHandle, bot: &Bot) -> Result<(String, bool), String> {
+    let store = app.state::<Mutex<Store>>();
+    let kept = store.lock().unwrap().sessions().into_iter().filter(|meta| is_chat(meta, bot)).max_by_key(|meta| meta.updated);
+    if let Some(meta) = kept {
+        return Ok((meta.id, false));
+    }
+    let id = format!("b{}", ipc::new_id());
+    make_session(app, bot, &id, Place::default(), &bot.name, &[])?;
+    let mut store = store.lock().unwrap();
+    let mut meta = store.session(&id).ok_or("The bot's chat was not kept.")?;
+    meta.extra.insert(CHAT.into(), chat_mark(bot));
+    store.save_session(meta)?;
+    Ok((id, true))
 }
 
 /// The job's session, made when it has none. Its id comes from the job, so a start that was cut off in between finds
@@ -439,8 +492,35 @@ fn finish(app: &AppHandle, bots: &Bots, id: &str, state: JobState, text: &str, u
     {
         let failed = job.state == JobState::Failed;
         notify(app, bot, failed, &job.session, &format!("{}: {}", if failed { "Failed" } else { "Done" }, job.title));
+        if let Err(error) = tell_chat(app, bot, job) {
+            report(&error);
+        }
     }
     Ok(())
+}
+
+/// How much of a report the chat gets; the rest is in the job's session.
+const MAX_TOLD: usize = 1_500;
+
+/// Leaves the report of work done apart in the bot's chat. Its agent reads it with the next prompt, so it costs no turn.
+fn tell_chat(app: &AppHandle, bot: &Bot, job: &Job) -> Result<(), String> {
+    if job.look || !job.room.is_empty() || job.session.is_empty() || bot.state != BotState::Active {
+        return Ok(());
+    }
+    let (chat, _) = chat(app, bot)?;
+    if chat == job.session {
+        return Ok(());
+    }
+    let store = app.state::<Mutex<Store>>();
+    let store = store.lock().unwrap();
+    ipc::wake_up(app, &store, &chat, "report", told(job), Reaction::Context)
+}
+
+fn told(job: &Job) -> String {
+    let how = if job.state == JobState::Failed { "Failed" } else { "Done" };
+    let title = job.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let report: String = job.report.chars().take(MAX_TOLD).collect();
+    format!("{how}: {title}\nade://session/{}\n\n{report}", job.session)
 }
 
 /// Cancels the job with every job below it, stops their turns, and tells the schedule when one of them is its run.
@@ -502,6 +582,26 @@ fn tell(app: &AppHandle, bots: &Bots, tails: &mut Tails) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bots_chat_lasts_until_it_is_archived_given_away_or_the_bot_moves() {
+        let bot = Bot { id: "a".into(), project: "/p".into(), ..Bot::default() };
+        let mut chat = SessionMeta { bot: "a".into(), ..SessionMeta::default() };
+        assert!(!is_chat(&chat, &bot), "a session of a job is no chat");
+        chat.extra.insert(CHAT.into(), chat_mark(&bot));
+        assert!(is_chat(&chat, &bot));
+        assert!(!is_chat(&SessionMeta { archived: true, ..chat.clone() }, &bot));
+        assert!(!is_chat(&SessionMeta { bot: "b".into(), ..chat.clone() }, &Bot { id: "b".into(), ..bot.clone() }));
+        assert!(!is_chat(&chat, &Bot { project: "/q".into(), ..bot }));
+    }
+
+    #[test]
+    fn the_chat_is_told_a_short_report_with_its_session() {
+        let job = Job { title: "Fix\nit".into(), session: "s-1".into(), state: JobState::Done, report: "x".repeat(9_000), ..Job::default() };
+        let told = told(&job);
+        assert!(told.starts_with("Done: Fix it\nade://session/s-1\n\nx"), "{told}");
+        assert!(told.len() < MAX_TOLD + 100);
+    }
 
     #[test]
     fn a_job_reads_the_same_without_the_records_it_needs_no_more() {

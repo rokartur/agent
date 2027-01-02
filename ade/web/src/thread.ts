@@ -619,8 +619,12 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       });
     case "report":
       return push({ kind: "report", session: event.session, title: event.title, text: event.text });
-    case "woke":
+    case "woke": {
+      // `told` in ade/host/src/bots/engine.rs writes the title, the session and the report so.
+      const done = event.kind === "report" && /^(.+)\nade:\/\/session\/(\S+)\n\n([^]*)$/.exec(event.text);
+      if (done) return push({ kind: "report", title: done[1]!, session: done[2]!, text: done[3]! });
       return push({ kind: "trigger", trigger: event.kind, text: event.text, context: event.context ?? false });
+    }
     case "link_request":
       return push({ kind: "link_request", seq, link: event.kind, number: event.number, answer: null });
     case "link_answered": {

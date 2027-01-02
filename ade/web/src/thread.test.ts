@@ -193,6 +193,14 @@ test("a compaction says how many tokens it left once the agent reports them", ()
   expect(rows).toMatchObject([{ kind: "divider", text: "Context compacted", tokens: { before: 900, after: 200 } }]);
 });
 
+test("a report of a bot's work apart is a report that leads to its session", () => {
+  const woke = { type: "woke", kind: "report", text: "Done: Fix it\nade://session/s-1\n\nAll\ngreen.", context: true };
+  expect(fold([woke, { ...woke, text: "no session" }] as Event[])).toMatchObject([
+    { kind: "report", title: "Done: Fix it", session: "s-1", text: "All\ngreen." },
+    { kind: "trigger", text: "no session" },
+  ]);
+});
+
 test("a form's answers stand beside its questions, and a secret's never do", () => {
   const schema = {
     properties: {

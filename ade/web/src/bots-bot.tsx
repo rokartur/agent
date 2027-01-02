@@ -62,7 +62,7 @@ export function BotPage(props: PageProps & { id: string; tab: BotTab }) {
   const status = statusOf(bot, byBot(view).get(id));
   const state = (next: Bot["state"], note: string) => acts.change({ type: "state", bot: id, state: next }, note);
   const chat = async () => {
-    const made = await acts.change({ type: "open", bot: id, project: "" });
+    const made = await acts.change({ type: "open", bot: id });
     if (made) openSession(made, "new");
   };
   return (
@@ -85,7 +85,7 @@ export function BotPage(props: PageProps & { id: string; tab: BotTab }) {
         </div>
         {bot.state === "active" ? (
           <Button size="sm" disabled={!!acts.busy || view.read_only} onClick={() => void chat()}>
-            {t("New conversation")}
+            {t("Chat")}
           </Button>
         ) : (
           <Button size="sm" disabled={!!acts.busy} onClick={() => void state("active", t("Back to work."))}>

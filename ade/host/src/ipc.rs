@@ -1690,8 +1690,8 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
             blocks.insert(0, instructions);
         }
         // Part of the prompt a fresh agent session gets again after an overflow, and counted against its window.
-        if let Some((text, _)) = &brief {
-            blocks.insert(0, json!({"type": "text", "text": text,"_meta":{"adeContext":true}}));
+        if let Some((text, mark)) = &brief {
+            blocks.insert(0, json!({"type": "text", "text": text,"_meta":{"adeContext":true,"agent":{"afterCompaction":mark.is_none()}}}));
         }
         if let Some(text) = output {
             blocks.insert(0, json!({"type": "text", "text": text, "_meta": {"adeContext": true}}));
@@ -1819,7 +1819,7 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
         let (stop_reason, tokens) = match outcome {
             Ok(ended) => {
                 // A prompt that was cancelled before it was sent told the agent nothing.
-                if let Some((_, mark)) = brief.filter(|_| !cancelled) {
+                if let Some((_, Some(mark))) = brief.filter(|_| !cancelled) {
                     crate::bots::briefed(&mut app.state::<Mutex<Store>>().lock().unwrap(), &id, mark);
                 }
                 ended
@@ -3808,6 +3808,7 @@ fn update_meta(store: &mut Store, id: &str, records: &[Record], effects: &[Effec
     for record in &records[start..] {
         match &record.event {
             Event::Link { up } => store.set_unreachable(id, !up),
+            Event::Compacted if !meta.bot.is_empty() => crate::bots::forget_brief(&mut meta),
             Event::Started { agent_session, private, .. } => {
                 meta.asleep = false;
                 if meta.extra.contains_key("terminal_replay") {

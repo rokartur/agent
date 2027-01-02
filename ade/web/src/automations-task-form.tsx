@@ -331,7 +331,9 @@ function Destination({ form, error, set, session }: FieldsProps & { session: Ope
   if (form.thread && !threads.some((one) => one.value === form.thread))
     threads.push({ value: form.thread, label: t("Thread {id}", { id: form.thread }) });
   const detail: Record<ThreadMode, string> = {
-    new_thread: t("Each run starts a new thread with the workspace and model below."),
+    new_thread: form.bot
+      ? t("Each run goes on in the bot's chat. Work in a worktree of its own gets a new thread.")
+      : t("Each run starts a new thread with the workspace and model below."),
     continue: t("Each run continues this conversation, in its workspace and with its current model."),
     fresh_session: t("Each run starts a fresh session in this thread, without earlier runs' context."),
   };

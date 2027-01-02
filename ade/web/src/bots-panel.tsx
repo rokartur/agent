@@ -136,12 +136,19 @@ export function useBotsInList({
     );
   };
 
+  const takesWork = (bot: Bot) => !!view && !view.read_only && bot.state === "active";
+  const openChat = (bot: Bot) =>
+    run(
+      changeBots(client, { type: "open", bot: bot.id }).then((chat) => {
+        openSession(chat, "new");
+        void client.invalidateQueries({ queryKey: ["sessions"] });
+      }),
+    );
   const menuFor = (bot: Bot, anchor: MenuAnchor) => {
-    const locked = !view || view.read_only;
     const groups = bot.project ? [] : groupNames(view?.bots ?? []).filter((name) => name !== bot.group);
     const nodes: MenuNode[] = [
-      { id: "chat", label: t("New conversation"), disabled: locked || bot.state !== "active" },
-      { id: "open", label: t("Open") },
+      { id: "chat", label: t("Chat"), disabled: !takesWork(bot) },
+      { id: "open", label: t("Profile") },
       { id: "edit", label: t("Edit profile…"), separatorBefore: true },
       { id: "clone", label: t("Clone without credentials") },
       { id: "captain", label: bot.captain ? t("Make a performer") : t("Make a captain") },
@@ -160,13 +167,7 @@ export function useBotsInList({
         label: t("Actions for {command}", { command: bot.name }),
         items: nodes,
         run: (id) => {
-          if (id === "chat")
-            void run(
-              changeBots(client, { type: "open", bot: bot.id, project: "" }).then((made) => {
-                openSession(made, "new");
-                void client.invalidateQueries({ queryKey: ["sessions"] });
-              }),
-            );
+          if (id === "chat") void openChat(bot);
           else if (id === "open") go({ page: "bot", id: bot.id });
           else if (id === "edit") go({ page: "edit", id: bot.id });
           else if (id === "clone")
@@ -277,7 +278,7 @@ export function useBotsInList({
     draggable: true,
     "aria-current":
       (place ? place.page === "bot" && place.id === bot.id : open === bot.id) || (undefined as true | undefined),
-    onClick: () => go({ page: "bot", id: bot.id }),
+    onClick: () => (takesWork(bot) ? void openChat(bot) : go({ page: "bot", id: bot.id })),
     onContextMenu: (event: MouseEvent) => {
       event.preventDefault();
       menuFor(bot, { x: event.clientX, y: event.clientY });

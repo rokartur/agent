@@ -8460,6 +8460,7 @@
   "Create a new worktree": "Utwórz nowy worktree",
   "Use the project checkout": "Użyj checkoutu projektu",
   "Use a specific checkout": "Użyj konkretnego checkoutu",
+  "Each run goes on in the bot's chat. Work in a worktree of its own gets a new thread.": "Każde uruchomienie trafia do czatu bota. Praca we własnym worktree dostaje nowy wątek.",
   "Each run starts a new thread with the workspace and model below.": "Każde uruchomienie tworzy nowy wątek z poniższym workspace i modelem.",
   "Enter the path of the checkout to run in.": "Podaj ścieżkę checkoutu, w którym uruchamiać.",
   "Checkout path": "Ścieżka checkoutu",

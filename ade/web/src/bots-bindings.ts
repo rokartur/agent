@@ -222,8 +222,8 @@ export type BotChange_Deserialize = { type: "save"; bot: Bot_Deserialize } | { t
 attachments?: string[] } | { type: "accept"; job: string; yes: boolean } | { type: "cancel"; job: string } | { type: "resume"; job: string; text: string } | { type: "hand_over"; job: string; bot: string } | { type: "read"; jobs: string[] } | { type: "room"; id: string; name: string; members: string[] } | { type: "post"; room: string; text: string; attachments: string[] } | 
 /**  Writes the bot's profile into its project, for everyone who works there. */
 { type: "share"; bot: string } | 
-/**  A conversation with the bot alone, in its own folder or `project`. */
-{ type: "open"; bot: string; project: string } | 
+/**  The bot's one lasting conversation with the user, made when it has none. */
+{ type: "open"; bot: string } | 
 /**  Gives a session to a bot, or takes it from one with an empty `bot`. Its history stays. Makes the id of this handoff. */
 { type: "attach"; session: string; bot: string } | 
 /**  Undoes that handoff: the session's bot and account are again those of before it. Refused after a newer one. */
@@ -246,8 +246,8 @@ export type BotChange_Serialize = { type: "save"; bot: Bot_Serialize } | { type:
 attachments: string[] } | { type: "accept"; job: string; yes: boolean } | { type: "cancel"; job: string } | { type: "resume"; job: string; text: string } | { type: "hand_over"; job: string; bot: string } | { type: "read"; jobs: string[] } | { type: "room"; id: string; name: string; members: string[] } | { type: "post"; room: string; text: string; attachments: string[] } | 
 /**  Writes the bot's profile into its project, for everyone who works there. */
 { type: "share"; bot: string } | 
-/**  A conversation with the bot alone, in its own folder or `project`. */
-{ type: "open"; bot: string; project: string } | 
+/**  The bot's one lasting conversation with the user, made when it has none. */
+{ type: "open"; bot: string } | 
 /**  Gives a session to a bot, or takes it from one with an empty `bot`. Its history stays. Makes the id of this handoff. */
 { type: "attach"; session: string; bot: string } | 
 /**  Undoes that handoff: the session's bot and account are again those of before it. Refused after a newer one. */

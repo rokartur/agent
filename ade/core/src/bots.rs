@@ -24,6 +24,8 @@ pub const MAX_DEPTH: usize = 2;
 pub const MAX_JOBS: usize = 16;
 /// Tokens the jobs under one root may use together, unless the root names its own limit.
 pub const DEFAULT_BUDGET: u64 = 2_000_000;
+/// How the id of a look for work starts, and of each job it found.
+const LOOK_ID: &str = "look-";
 const MAX_NAME: usize = 60;
 const MAX_TEXT: usize = 32_000;
 /// The messages of a group conversation a bot is given with a request.
@@ -940,7 +942,7 @@ impl Bots {
         }
         for (bot, project, session) in &due {
             let job = Job {
-                id: format!("look-{bot}-{now}"),
+                id: format!("{LOOK_ID}{bot}-{now}"),
                 bot: bot.clone(),
                 title: "Look for work".into(),
                 prompt: LOOK.into(),
@@ -975,11 +977,8 @@ impl Bots {
         }
         let done = |id: &String| self.job(id).is_ok_and(|job| job.state == JobState::Done);
         let active = |id: &str| self.bot(id).is_ok_and(|bot| bot.state == BotState::Active);
-        // One conversation of a bot takes one request at a time.
-        let free =
-            |job: &Job| job.session.is_empty() || !self.jobs.iter().any(|other| other.id != job.id && other.session == job.session && matches!(other.state, JobState::Working | JobState::Waiting));
         let mut next: Vec<Job> = Vec::new();
-        for job in self.jobs.iter().filter(|job| job.state == JobState::Queued && active(&job.bot) && job.after.iter().all(done) && free(job)) {
+        for job in self.jobs.iter().filter(|job| job.state == JobState::Queued && active(&job.bot) && job.after.iter().all(done) && self.free(job)) {
             let limit = self.bot(&job.bot).map_or(0, |bot| bot.at_once as usize);
             let full = limit > 0 && self.at_work(&job.bot) + next.iter().filter(|other| other.bot == job.bot).count() >= limit;
             if !full && !self.spent(&job.bot, now) && (job.session.is_empty() || !next.iter().any(|other| other.session == job.session)) {
@@ -987,6 +986,32 @@ impl Bots {
             }
         }
         next
+    }
+
+    /// One conversation of a bot takes one request at a time.
+    pub fn free(&self, job: &Job) -> bool {
+        job.session.is_empty() || !self.jobs.iter().any(|other| other.id != job.id && other.session == job.session && matches!(other.state, JobState::Working | JobState::Waiting))
+    }
+
+    /// Whether a queued job goes on in its bot's chat. What needs a folder, rights or a reader of its own stays apart.
+    pub fn in_chat(&self, job: &Job) -> bool {
+        let Ok(bot) = self.bot(&job.bot) else { return false };
+        if job.state != JobState::Queued || bot.state != BotState::Active || job.look || job.worktree {
+            return false;
+        }
+        // An issue anyone wrote can lead to it, and the user may have given the chat more rights than the bot has.
+        if job.id.starts_with(LOOK_ID) {
+            return false;
+        }
+        if [&job.session, &job.parent, &job.about, &job.room].iter().any(|of| !of.is_empty()) || !(job.project.is_empty() || job.project == bot.project) {
+            return false;
+        }
+        !bot.worktree || bot.project.is_empty() || crate::workspace::repo_of(Path::new(&bot.project)).is_err()
+    }
+
+    pub fn place(&mut self, id: &str, chat: &str) -> Result<(), String> {
+        self.job_mut(id)?.session = chat.into();
+        Ok(())
     }
 
     /// Whether the bot has as many jobs at work as it may.
@@ -1566,6 +1591,40 @@ mod tests {
         bots.decide_approval("five", false).unwrap();
         bots.outcome("five", "Nothing was done.");
         assert!(bots.verdicts("j").unwrap().contains("refused") && !bots.held("j"));
+    }
+
+    #[test]
+    fn jobs_share_the_bots_chat_one_at_a_time_and_what_needs_its_own_place_stays_apart() {
+        let mut bots = team();
+        for id in ["one", "two"] {
+            bots.add_job(job(id, "ana", ""), 1).unwrap();
+            assert!(bots.in_chat(bots.job(id).unwrap()));
+            bots.place(id, "chat").unwrap();
+        }
+        assert!(!bots.in_chat(bots.job("one").unwrap()), "it has its conversation now");
+        assert_eq!(bots.ready(1).iter().map(|job| job.id.as_str()).collect::<Vec<_>>(), ["one"]);
+        bots.started("one", "chat", 0, 1).unwrap();
+        assert!(!bots.free(bots.job("two").unwrap()) && bots.ready(1).is_empty());
+        bots.finish("one", JobState::Done, "", 0, 2).unwrap();
+        assert_eq!(bots.ready(2).iter().map(|job| job.id.as_str()).collect::<Vec<_>>(), ["two"]);
+
+        let plain = job("j", "ana", "");
+        let apart = [
+            Job { look: true, ..plain.clone() },
+            Job { id: format!("{LOOK_ID}ana-1-1"), ..plain.clone() },
+            Job { worktree: true, ..plain.clone() },
+            Job { parent: "one".into(), ..plain.clone() },
+            Job { about: "s".into(), ..plain.clone() },
+            Job { room: "r".into(), ..plain.clone() },
+            Job { project: "/elsewhere".into(), ..plain.clone() },
+            Job { state: JobState::Suggested, ..plain.clone() },
+        ];
+        assert!(bots.in_chat(&plain) && apart.iter().all(|job| !bots.in_chat(job)));
+        let folder = tempfile::tempdir().unwrap();
+        bots.save(Bot { project: folder.path().to_string_lossy().into_owned(), worktree: true, ..bot("ana") }, 3).unwrap();
+        assert!(bots.in_chat(&plain), "no repository, no worktree");
+        assert!(std::process::Command::new("git").args(["init", "--quiet"]).current_dir(folder.path()).status().unwrap().success());
+        assert!(!bots.in_chat(&plain), "its work in a repository gets a worktree each");
     }
 
     #[test]

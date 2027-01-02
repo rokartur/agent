@@ -152,15 +152,19 @@ pub fn agent_mcp_server(app: &AppHandle, store: &Store, meta: &SessionMeta) -> O
 }
 
 /// What the session's next prompt starts with, and its mark: the bot's profile and memories, when the agent was not
-/// told them yet or they changed. The mark goes into the session once the prompt went through (`briefed`).
-pub fn brief(root: &Path, meta: &SessionMeta) -> Option<(String, String)> {
+/// told them yet or they changed. The mark goes into the session once the prompt went through (`briefed`). Without a
+/// mark Agent's own CLI reads the text only when it compacts the conversation before this prompt.
+pub fn brief(root: &Path, meta: &SessionMeta) -> Option<(String, Option<String>)> {
     if meta.bot.is_empty() || meta.private {
         return None;
     }
     let text = core::load(root).ok()?.brief(&meta.bot, meta.project()).ok()?;
     let mark = ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref()[..8].iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let told = !meta.agent_session.is_empty() && meta.extra.get(BRIEFED).and_then(Value::as_str) == Some(&mark);
-    (!told).then_some((text, mark))
+    if !told {
+        return Some((text, Some(mark)));
+    }
+    ade_core::agents::known(&meta.command).is_some_and(|known| known.name == "agent").then_some((text, None))
 }
 
 /// The bot that wrote a prompt, and the session it wrote it in.
@@ -196,6 +200,12 @@ impl Author {
 }
 
 const BRIEFED: &str = "bot_brief";
+
+/// The next prompt starts with the brief again: the agent's summary of the conversation does not keep its words.
+pub fn forget_brief(meta: &mut SessionMeta) {
+    // Emptied, not removed: the store brings a missing field back.
+    meta.extra.insert(BRIEFED.into(), Value::Null);
+}
 
 pub fn briefed(store: &mut Store, session: &str, mark: String) {
     if let Some(mut meta) = store.session(session) {
@@ -395,10 +405,9 @@ pub enum BotChange {
     Share {
         bot: String,
     },
-    /// A conversation with the bot alone, in its own folder or `project`.
+    /// The bot's one lasting conversation with the user, made when it has none.
     Open {
         bot: String,
-        project: String,
     },
     /// Gives a session to a bot, or takes it from one with an empty `bot`. Its history stays. Makes the id of this handoff.
     Attach {
@@ -587,15 +596,17 @@ fn apply(app: &AppHandle, change: BotChange, account: &mut Option<String>) -> Re
             }
             return core::shared::write(Path::new(&bot.project), &bot).map(|path| path.to_string_lossy().into_owned());
         }
-        BotChange::Open { bot, project } => {
+        BotChange::Open { bot } => {
+            let _gate = bots.gate.lock().unwrap();
             let all = bots.load()?;
             all.writable()?;
             let bot = all.bot(&bot)?.clone();
-            let id = format!("b{made}");
-            engine::make_session(app, &bot, &id, engine::Place { project: &project, ..Default::default() }, "", &[])?;
-            bots.changed(app);
-            let (app, session) = (app.clone(), id.clone());
-            crate::shell::task::spawn(async move { engine::settle(&app, &session, &bot).await.unwrap_or_else(|error| report(&error)) });
+            let (id, new) = engine::chat(app, &bot)?;
+            if new {
+                bots.changed(app);
+                let (app, session) = (app.clone(), id.clone());
+                crate::shell::task::spawn(async move { engine::settle(&app, &session, &bot).await.unwrap_or_else(|error| report(&error)) });
+            }
             return Ok(id);
         }
         BotChange::Attach { session, bot } => {
@@ -727,8 +738,7 @@ fn move_held(bots: &core::Bots, store: &mut Store, sessions: &Sessions, session:
     let before = meta.account.clone();
     change(bots, &mut meta)?;
     let account = (meta.account != before).then(|| meta.account.clone());
-    // Emptied, not removed: the store brings a missing field back.
-    meta.extra.insert(BRIEFED.into(), Value::Null);
+    forget_brief(&mut meta);
     store.save_session(meta)?;
     // Under the store's lock: what the old agent still had to say must not put its session back.
     sessions.forget(session);
