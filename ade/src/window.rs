@@ -141,6 +141,23 @@ fn tune(webview: &tauri_runtime_wry::Webview) {
     }
 }
 
+/// WebKit leaves a page's garbage for long, 38 to 87 MB after 12 opened threads. The collector is its private one and
+/// may go.
+#[cfg(target_os = "macos")]
+fn collect_garbage(webview: &tauri_runtime_wry::Webview) {
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObject, NSObjectProtocol as _};
+    use objc2::{msg_send, sel};
+    // SAFETY: the window's own web view, on the main thread; the method takes and returns nothing.
+    unsafe {
+        let Some(view) = webview.inner().cast::<objc2_web_kit::WKWebView>().as_ref() else { return };
+        let pool: Retained<NSObject> = msg_send![&*view.configuration(), processPool];
+        if pool.respondsToSelector(sel!(_garbageCollectJavaScriptObjectsForTesting)) {
+            let _: () = msg_send![&*pool, _garbageCollectJavaScriptObjectsForTesting];
+        }
+    }
+}
+
 /// Else Ctrl+F, Ctrl+P, Ctrl+R and the like are the browser's before the page hears of them.
 #[cfg(windows)]
 fn tune(webview: &tauri_runtime_wry::Webview) {
@@ -182,6 +199,11 @@ pub fn heard(app: &AppHandle, label: &str, event: &WindowEvent) {
         WindowEvent::Focused(focused) => {
             if let Some(state) = known() {
                 host.opened(label, WindowState { focused: *focused, ..state });
+            }
+            // The user looks elsewhere, so the pause of a collection is not seen.
+            #[cfg(target_os = "macos")]
+            if !focused && let Some(window) = app.get_webview_window(label) {
+                let _ = window.with_webview(|webview| collect_garbage(webview.downcast_ref().expect("the runtime is wry")));
             }
         }
         WindowEvent::Resized(_) => {
