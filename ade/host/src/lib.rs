@@ -25,6 +25,9 @@ pub mod host_cli;
 mod invoke;
 pub mod ipc;
 pub mod keybindings;
+#[cfg(target_os = "macos")]
+#[path = "../../../cli/src/large_blocks.rs"]
+mod large_blocks;
 pub mod linked_hosts;
 pub mod local_page;
 pub mod mcp_apps;
@@ -68,6 +71,10 @@ use std::time::{Duration, Instant};
 use ade_core::store::Store;
 
 use crate::shell::AppHandle;
+
+#[cfg(target_os = "macos")]
+#[global_allocator]
+static ALLOCATOR: large_blocks::LargeBlocks = large_blocks::LargeBlocks;
 
 /// The flag of a launch by the end to end tests: no updates, no log file, and the fakes their environment names. Any
 /// other launch, the user's included, does what it does whatever its environment holds.
