@@ -533,11 +533,11 @@ export function Sidebar(props: Props) {
     }));
   }, [views, props.sessionInfo, props.terminalCounts]);
   const allGroups = useMemo(() => listing.data?.groups ?? [], [listing.data]);
-  // Turns running in any listed thread, filtered out or not: the keep awake button reads the hold again as it changes.
-  const working = useMemo(
-    () => allGroups.reduce((count, group) => count + group.rows.filter((row) => isRunning(row.status)).length, 0),
-    [allGroups],
-  );
+  const awaiting = listing.data?.awaiting;
+  // Waiting also covers a dev server and a pull request watch, which keep no thread busy: `awaiting` tells them apart.
+  const busyRow = (row: Pick<ThreadRow, "id" | "status">) => isRunning(row.status) || !!awaiting?.includes(row.id);
+  // Threads at work in any group, filtered out or not: the keep awake button reads the hold again as it changes.
+  const working = allGroups.reduce((count, group) => count + group.rows.filter(busyRow).length, 0);
   const filtering = hasFilter(view) || unread;
   // A filter looks for sessions, so it finds a bot's too.
   const looking = hasFilter(view);
@@ -790,7 +790,7 @@ export function Sidebar(props: Props) {
   const settle = (ids: string[]) =>
     run(async () => {
       const patch = { settledAt: iso(), snoozedUntil: null, snoozedAt: null, wokeAt: null };
-      const busy = ids.filter((id) => isRunning(rowById.get(id)?.status ?? "idle"));
+      const busy = ids.filter((id) => busyRow({ id, status: rowById.get(id)?.status ?? "idle" }));
       const idle = ids.filter((id) => !busy.includes(id));
       const saved: Awaited<ReturnType<typeof fileViews>>[] = [];
       if (idle.length) saved.push(await fileViews(idle, patch, { section: "settled" }));
@@ -1065,7 +1065,7 @@ export function Sidebar(props: Props) {
         !sessionById(row.id)?.remote_host &&
         sessionById(row.id)?.command[0] !== "terminal"));
   const regenerate = (row: ThreadRow) => {
-    if (!canGenerate(row) || isRunning(row.status) || regeneratingTitle(row.id)) return false;
+    if (!canGenerate(row) || busyRow(row) || regeneratingTitle(row.id)) return false;
     void regenerateTitle(row.id, sessionById(row.id)?.command[1] !== "serve")
       .then(() => Promise.all([refresh(), client.invalidateQueries({ queryKey: ["sessions"] })]))
       .catch((error: unknown) =>
@@ -1175,7 +1175,7 @@ export function Sidebar(props: Props) {
         isSettled: section === "settled",
         isSnoozed: section === "snoozed",
         canSnoozeNow: true,
-        isRunning: isRunning(row.status),
+        isRunning: busyRow(row),
         canForceStop: canForceStop(row),
         isUnread: row.info ? row.info.unread : row.status === "done",
         isArchived: row.archived,
@@ -1240,7 +1240,7 @@ export function Sidebar(props: Props) {
         autoSettleEnabled: row.info?.sidebar.autoSettle !== "never",
         isSnoozed: section === "snoozed",
         canSnoozeNow: true,
-        isRunning: isRunning(row.status),
+        isRunning: busyRow(row),
         canForceStop: canForceStop(row),
         isUnread: row.info ? row.info.unread : row.status === "done",
         isArchived: row.archived,

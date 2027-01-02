@@ -223,9 +223,10 @@ impl Feed {
     pub fn capture(store: &Store, statuses: &HashMap<String, Status>, needs: &HashMap<String, Need>, mut live: impl FnMut(&str) -> Option<Summary>) -> Self {
         let mut feed = Self { root: store.root.clone(), metas: Vec::new(), waiting: Vec::new(), summaries: HashMap::new(), logs: Vec::new() };
         for meta in store.sessions().into_iter().filter(|meta| !meta.archived) {
+            let at_work = statuses.get(&meta.id) == Some(&Status::Working) || store.is_busy(&meta.id);
             if statuses.get(&meta.id) == Some(&Status::NeedsYou) {
                 feed.waiting.push((meta.id.clone(), Attention::NeedsYou(needs.get(&meta.id).copied())));
-            } else if meta.unread && (statuses.get(&meta.id) != Some(&Status::Working) || store.running().contains(&meta.id)) {
+            } else if meta.unread && (!at_work || store.running().contains(&meta.id)) {
                 feed.waiting.push((meta.id.clone(), Attention::Finished));
             } else if feed.metas.len() >= LIMIT {
                 continue;
@@ -302,6 +303,9 @@ mod tests {
         assert_eq!(waiting(&store, Status::Working), []);
         assert_eq!(waiting(&store, Status::NeedsYou), [("s".to_string(), Attention::NeedsYou(None))]);
         assert_eq!(waiting(&store, Status::Done), [("s".to_string(), Attention::Finished)]);
+        assert_eq!(waiting(&store, Status::Waiting), [("s".to_string(), Attention::Finished)], "a dev server the agent did not name");
+        store.set_awaiting(["s".to_string()].into());
+        assert_eq!(waiting(&store, Status::Waiting), []);
         store.set_running("s", true);
         assert_eq!(waiting(&store, Status::Working), [("s".to_string(), Attention::Finished)], "the turn before this one is still unread");
     }

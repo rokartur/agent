@@ -5749,7 +5749,7 @@ export type Stage =
 
 /**  One glyph each in the sidebar. The order is the attention order: what needs the user sorts first. */
 export type Status = "needs_you" | "failed" | "done" | "working" | 
-/**  Sleeping on its pull request: a watch wakes it. */
+/**  No turn runs, but one will: a watch wakes it for its pull request, or its background work still runs. */
 "waiting" | "starting" | "idle" | "asleep";
 
 export type Step = {

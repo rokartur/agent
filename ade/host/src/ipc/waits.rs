@@ -1,6 +1,6 @@
-//! A thread whose agent waits on background work it named counts as working between turns too. `Live::hold` is the one
-//! place that says so: the sidebar, the bell, the computer's wake and the question on quit all follow it. `refresh`
-//! tells the store, whose `busy` is what may not be moved, settled, put to sleep or deleted.
+//! A thread whose agent waits on background work it named is busy between turns too, and shows as Waiting. `Live::hold`
+//! is the one place that says so: the sidebar, the bell, the computer's wake and the question on quit all follow it.
+//! `refresh` tells the store, whose `busy` is what may not be moved, settled, put to sleep or deleted.
 use super::*;
 use ade_core::waits::{Hold, Marked, SETTLES_IN};
 use std::time::Instant;
@@ -129,7 +129,7 @@ read -r line; echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'
 cat > /dev/null"#;
 
     #[test]
-    fn a_thread_between_turns_works_while_its_agent_waits_and_not_for_a_dev_server() {
+    fn a_thread_between_turns_waits_while_its_agent_does_and_not_for_a_dev_server() {
         let (root, meta) = (tempfile::tempdir().unwrap(), SessionMeta { id: "s".into(), ..Default::default() });
         let (sessions, _) = Sessions::with_a_turn_in_the_recorders_hand(root.path(), &meta);
         let live = sessions.live.lock().unwrap()["s"].clone();
@@ -144,7 +144,7 @@ cat > /dev/null"#;
         live.waits.lock().unwrap().update(["server", "build"].map(String::from), Instant::now());
         assert_eq!(shown(), (None, 0), "nobody waits on the dev server");
         mark("build", true, false);
-        assert_eq!(shown(), (Some(Status::Working), 1));
+        assert_eq!(shown(), (Some(Status::Waiting), 1));
         assert!(sessions.awaiting::<Vec<String>>(&HashSet::from(["s".to_owned()])).is_empty(), "its own turn is what works");
         mark("build", true, true);
         assert_eq!(shown(), (Some(Status::NeedsYou), 1));

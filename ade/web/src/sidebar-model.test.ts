@@ -100,6 +100,13 @@ describe("sections", () => {
       expect(sectionOf(untimed, NOW, false)).toBe("snoozed");
     }
   });
+
+  it("keeps a settled thread open while the work its new turn left behind runs", () => {
+    const sidebar = { settledAt: new Date(NOW - 1_000).toISOString() };
+    const waits = { section: "settled", status: "waiting" } as const;
+    expect(sectionOf(thread("a", waits, { updated: NOW, sidebar }), NOW, true)).toBe("working");
+    expect(sectionOf(thread("b", waits, { updated: NOW - 2_000, sidebar }), NOW, true)).toBe("settled");
+  });
 });
 
 describe("group by project", () => {

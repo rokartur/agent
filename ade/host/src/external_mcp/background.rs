@@ -1,4 +1,4 @@
-//! `agent_background_wait`: the agent names background commands it waits on, and its thread counts as working until
+//! `agent_background_wait`: the agent names background commands it waits on, and its thread shows as Waiting until
 //! they end (`crate::ipc::waits`). Only for the thread that calls.
 
 use crate::shell::AppHandle;
@@ -23,7 +23,7 @@ pub(crate) fn tool() -> Value {
     json!({
         "name": TOOL,
         "title": "Wait on background work",
-        "description": "Keep this thread Working after your turn until the named background commands or monitors end. Call before you end a turn whose result depends on them. Not for a dev server. `waiting=false` clears.",
+        "description": "Show this thread as Waiting after your turn until the named background commands or monitors end. Call before you end a turn whose result depends on them. Not for a dev server. `waiting=false` clears.",
         "inputSchema": {
             "type": "object",
             "properties": {

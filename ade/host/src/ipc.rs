@@ -287,7 +287,7 @@ impl Sessions {
             } else if !running.contains(id)
                 && let Some(hold) = session.hold()
             {
-                statuses.insert(id.clone(), if hold == ade_core::waits::Hold::User { Status::NeedsYou } else { Status::Working });
+                statuses.insert(id.clone(), if hold == ade_core::waits::Hold::User { Status::NeedsYou } else { Status::Waiting });
             } else if !running.contains(id) && matches!(session.agent.lock().unwrap().as_deref(), Some(Agent::Attach(agent)) if agent.waiting_on_background()) {
                 statuses.insert(id.clone(), Status::Waiting);
             }

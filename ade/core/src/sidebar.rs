@@ -18,7 +18,7 @@ pub enum Status {
     Failed,
     Done,
     Working,
-    /// Sleeping on its pull request: a watch wakes it.
+    /// No turn runs, but one will: a watch wakes it for its pull request, or its background work still runs.
     Waiting,
     Starting,
     Idle,

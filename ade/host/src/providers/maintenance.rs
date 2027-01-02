@@ -145,7 +145,7 @@ fn due(now: u64, released: Option<u64>, previous: &Value, latest: &str) -> bool 
 }
 
 fn free(app: &AppHandle, store: &Store) -> bool {
-    store.running().is_empty() && !app.state::<crate::ipc::Sessions>().statuses(store.running()).values().any(|status| matches!(status, Status::Working | Status::Starting | Status::NeedsYou))
+    store.busy().is_empty() && !app.state::<crate::ipc::Sessions>().statuses(store.running()).values().any(|status| matches!(status, Status::Working | Status::Starting | Status::NeedsYou))
 }
 fn allowed(store: &Store, automatic: bool) -> Result<(), String> {
     let prefs = values(store);

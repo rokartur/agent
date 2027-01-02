@@ -19,6 +19,7 @@ import { branchRelations } from "./side-chat-ipc";
 import { TEXT, titleOf, type SideThreadOpenTarget } from "./side-chat-model";
 import { Glyph, IconAction, ROW, SMALL_TEXT, StopAction, Tip, TitledSection } from "./thread-details-section";
 import { flatRuns, useDetailsSource, type AgentRun } from "./thread-details-source";
+import { isWorking } from "./sidebar-model";
 import { STATUS_LABELS } from "./sidebar-row";
 import { workingFor } from "./transcript-status";
 import { ProviderMark } from "./usage-mark";
@@ -298,8 +299,7 @@ function useStatuses(enabled: boolean) {
   const listing = useQuery({ queryKey: ["sidebar", VIEW], queryFn: () => sidebar(VIEW), enabled, staleTime: 5000 });
   return (id: string) => listing.data?.groups.flatMap((group) => group.rows).find((row) => row.id === id)?.status;
 }
-const dotOf = (status: Status): Dot =>
-  status === "working" || status === "starting" ? "running" : status === "failed" ? "failed" : "idle";
+const dotOf = (status: Status): Dot => (isWorking(status) ? "running" : status === "failed" ? "failed" : "idle");
 
 type Open = (id: string, target: SideThreadOpenTarget) => void;
 

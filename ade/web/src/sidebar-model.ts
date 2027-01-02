@@ -457,7 +457,7 @@ const time = (value: unknown) => {
 
 /** A turn runs: the agent works, starts, or waits on the user mid-turn. */
 export const isRunning = (status: Status) => status === "working" || status === "starting" || status === "needs_you";
-/** What T3's Working shelf takes: running, or waiting on a pull request. Waiting on the user is not working. */
+/** What T3's Working shelf takes: running, or waiting on a pull request or background work. Waiting on the user is not working. */
 export const isWorking = (status: Status) => status === "working" || status === "starting" || status === "waiting";
 const ATTENTION: Status[] = ["needs_you", "failed", "done"];
 const needsYou = (row: ThreadRow) => ATTENTION.includes(row.status) || !!row.info?.unread;
@@ -561,7 +561,7 @@ function snoozeState(row: ThreadRow, now: number): "snoozed" | "woke" | "none" {
 
 /** A turn sent after the settle reopens it, as T3's server does when a message reaches a settled thread. */
 function reopened(row: ThreadRow) {
-  if (row.section !== "settled" || !isRunning(row.status)) return false;
+  if (row.section !== "settled" || !(isRunning(row.status) || row.status === "waiting")) return false;
   const at = time(row.info?.sidebar.settledAt);
   return at !== null && !row.info?.sidebar.settledRunning && (row.info?.updated ?? 0) > at;
 }
