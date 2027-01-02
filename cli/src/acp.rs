@@ -315,7 +315,7 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
             // A profile turned on in the TUI since the last prompt changes which skills exist.
             *commands = Commands::load(agent).map_err(|error| (INTERNAL_ERROR, error))?;
             send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": commands.update()}}));
-            let text = commands.expand(&prompt_text(&params["prompt"])).map_err(|error| (INTERNAL_ERROR, error))?;
+            let mut text = commands.expand(&prompt_text(&params["prompt"])).map_err(|error| (INTERNAL_ERROR, error))?;
             let images: Vec<Value> = image_blocks(&params["prompt"]).map(crate::image::from_base64).collect::<Result<_, _>>().map_err(|error| (INVALID_PARAMS, error))?;
             if cancelled.load(Ordering::Relaxed) {
                 return Ok(json!({"stopReason": "cancelled"}));
@@ -372,6 +372,16 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                     }
                 }
             };
+            if let Some(reminder) = params["prompt"].as_array().into_iter().flatten().find(|block| after_compaction(block)) {
+                match agent.compact_cold() {
+                    Ok(Some(summary)) => {
+                        on_event(Event::Compacted { summary });
+                        text = format!("{}\n\n{text}", reminder["text"].as_str().unwrap_or_default());
+                    }
+                    Ok(None) => {}
+                    Err(error) => on_event(Event::Notice(format!("[compact] Compacting before the prompt failed: {error}"))),
+                }
+            }
             let mut result = agent.prompt(&text, &mut on_event);
             let planned = agent.plan.lock().unwrap().clone();
             if let (Ok(_), Plan::Ready(plan)) = (&result, planned)
@@ -655,10 +665,16 @@ impl Commands {
     }
 }
 
+/// A block the model reads only when the conversation is compacted before this prompt. ade sends a bot's rules so: the
+/// block also says that the conversation never ends, so a cold, large one is compacted.
+fn after_compaction(block: &Value) -> bool {
+    block["_meta"]["agent"]["afterCompaction"] == true
+}
+
 /// Text blocks as they are, links and embedded resources as their uri and text.
 pub(crate) fn prompt_text(blocks: &Value) -> String {
     let mut parts = Vec::new();
-    for block in blocks.as_array().into_iter().flatten() {
+    for block in blocks.as_array().into_iter().flatten().filter(|block| !after_compaction(block)) {
         match block["type"].as_str() {
             Some("text") => parts.push(block["text"].as_str().unwrap_or_default().to_string()),
             Some("resource_link") => parts.push(format!("@{}", block["uri"].as_str().unwrap_or_default())),

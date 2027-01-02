@@ -430,6 +430,43 @@ fn a_nearly_full_context_is_compacted_before_the_next_request() {
 }
 
 #[test]
+fn a_lasting_conversation_is_compacted_once_its_cache_is_cold_and_hears_its_rules_again() {
+    let home = Home::new("compact-cold");
+    std::fs::create_dir_all(home.dir.join(".agents")).unwrap();
+    std::fs::write(home.dir.join(".agents/settings.json"), r#"{"keep_recent_tokens": 0}"#).unwrap();
+    let long = "word ".repeat(120_000);
+    let api = fake_api(vec![reply_with_input_tokens(&[text(&long)], "end_turn", 120_000), reply_with_input_tokens(&[text("warm")], "end_turn", 120_000), reply(&[text("cold")], "end_turn")]);
+    let mut editor = Editor::start(&home, &api);
+    let session_id = editor.new_session(&home.project());
+    let ask = |editor: &mut Editor, asked: &str| {
+        let rules = json!({"type": "text", "text": "Be brief.", "_meta": {"agent": {"afterCompaction": true}}});
+        editor.request("session/prompt", json!({"sessionId": session_id, "prompt": [rules, {"type": "text", "text": asked}]})).unwrap();
+    };
+    editor.prompt(&session_id, "one").unwrap();
+    ask(&mut editor, "two");
+
+    editor.request("session/close", json!({"sessionId": session_id})).unwrap();
+    for path in files_under(&home.dir.join(".agents")).iter().filter(|path| path.extension().is_some_and(|extension| extension == "jsonl")) {
+        let aged = std::fs::read_to_string(path).unwrap().lines().fold(String::new(), |aged, line| {
+            let mut entry: Value = serde_json::from_str(line).unwrap();
+            if let Some(at) = entry["timestamp"].as_u64() {
+                entry["timestamp"] = json!(at - 600_000);
+            }
+            aged + &entry.to_string() + "\n"
+        });
+        std::fs::write(path, aged).unwrap();
+    }
+    editor.request("session/load", json!({"sessionId": session_id, "cwd": home.project(), "mcpServers": []})).unwrap();
+    ask(&mut editor, "three");
+
+    let requests: Vec<String> = api.requests.try_iter().map(|request| request["messages"].to_string()).collect();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[1].contains(&long) && !requests[1].contains("Be brief."), "a warm conversation is left alone");
+    assert!(requests[2].contains("Fake title") && !requests[2].contains(&long), "the summary stands for what was said");
+    assert!(requests[2].contains("Be brief.") && requests[2].contains("three"));
+}
+
+#[test]
 fn a_context_limit_error_retries_once_within_the_limit_and_a_repeat_ends_the_turn() {
     let too_long = || r#"{"error":{"type":"invalid_request_error","message":"prompt is too long: 250000 tokens > 150000 maximum"}}"#.to_string();
 

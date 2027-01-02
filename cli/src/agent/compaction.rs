@@ -88,6 +88,15 @@ impl Agent {
         self.compact(None)
     }
 
+    /// Compacts a large session whose prompt cache is cold, a resumed one too, for a conversation that never ends. From
+    /// `COLD_CONTEXT_TOKENS` on a summary and a request with it cost less than one that re-reads everything.
+    pub fn compact_cold(&mut self) -> Result<Option<String>, String> {
+        if !self.auto_compact || !self.cache_cold() || self.last_context_tokens < COLD_CONTEXT_TOKENS {
+            return Ok(None);
+        }
+        self.compact(None)
+    }
+
     /// Warns when a resumed session's next prompt re-reads a large history the prompt cache no longer holds.
     pub fn cold_resume_notice(&self) -> Option<String> {
         if !self.cache_cold() || self.last_context_tokens < COLD_CONTEXT_TOKENS {
