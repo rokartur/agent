@@ -141,8 +141,6 @@ export const chunkGroups: Rolldown.CodeSplittingGroup[] = [
     ),
   },
   { name: "ui", tags: initial, priority: 20, test: packages("@rokartur/ui", "@tabler/icons-react", "cn") },
-  // ICONLY's SVGs as data URLs (icons.ts): drawn from the first frame, data rather than code.
-  { name: "icons", tags: initial, priority: 10, test: (id) => id === "\0virtual:icons" },
   // No group splits a grammar: Shiki's C++ grammar (785 kB with `cpp-macro`, which only it imports) and Emacs Lisp
   // (790 kB, one rule of 752 kB) stay one file each, over Vite's limit and loaded only for code in those languages.
   // Last, the app's own modules for the first frame, the most shared first; Rolldown names a page's file after it.

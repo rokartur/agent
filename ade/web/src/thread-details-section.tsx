@@ -6,8 +6,7 @@ import { Button } from "@rokartur/ui/button";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { cn } from "cn";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
-import { surface } from "virtual:icons";
-import type { SurfaceIcon } from "../icons";
+import { icons, type IconName } from "../icons";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 
@@ -34,13 +33,12 @@ export const PILL = cn(
 export const PILL_DANGER = cn(PILL, "bg-danger/10 text-danger hover:bg-danger/15 hover:text-danger");
 export const SMALL_TEXT = "text-2xs text-muted";
 
-/** One of the glyphs Lucide draws for what the app's own set lacks. */
-export function Glyph({ name, className, label }: { name: SurfaceIcon; className?: string; label?: string }) {
+export function Glyph({ name, className, label }: { name: IconName; className?: string; label?: string }) {
   return (
     <span
       {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
       className={cn("inline-block size-4 shrink-0 bg-current", className)}
-      style={{ maskImage: `url("${surface[name]}")`, maskSize: "100% 100%" }}
+      style={{ maskImage: `url("${icons[name]}")`, maskSize: "100% 100%" }}
     />
   );
 }

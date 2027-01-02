@@ -4,7 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { bundleCheck, chunkGroups, galleryFlag } from "./bundling.ts";
-import { icons } from "./icons.ts";
+import { kitIcons } from "./kit-icons.ts";
 import { npmLicenses } from "./npm-licenses.ts";
 import { pdfAssets } from "./pdf-assets.ts";
 
@@ -23,10 +23,10 @@ export default defineConfig(({ command }) => {
         ),
       },
     },
-    plugins: [react(), tailwindcss(), icons(), pdfAssets(), npmLicenses(), bundleCheck({ gallery })],
+    plugins: [react(), tailwindcss(), kitIcons(), pdfAssets(), npmLicenses(), bundleCheck({ gallery })],
     define: { __ADE_GALLERY__: JSON.stringify(gallery) },
     // The dev server bundles @rokartur/ui ahead, without the plugins above: its icons need this one there too.
-    optimizeDeps: { rolldownOptions: { plugins: [icons()] } },
+    optimizeDeps: { rolldownOptions: { plugins: [kitIcons()] } },
     build: {
       rolldownOptions: {
         input: { main: "index.html", mobile: "mobile.html" },

@@ -1,22 +1,15 @@
 import { Button } from "@rokartur/ui/button";
 import { cn } from "cn";
 import type { Ref } from "react";
-import { icons, surface, toolbar } from "virtual:icons";
-import type { IconName, SurfaceIcon, ToolbarIcon } from "../icons";
+import { icons, type IconName } from "../icons";
 import { brands } from "./brands";
 
-/** An Iconly glyph, or its Lucide equivalent in a checkout without the private submodule. */
 export function Icon({ name, ...rest }: { name: IconName; className?: string; ref?: Ref<HTMLSpanElement> }) {
   return <Glyph url={icons[name]} {...rest} />;
 }
 
-export function ToolbarGlyph({ name, className }: { name: ToolbarIcon; className?: string }) {
-  return <Glyph url={toolbar[name]} className={cn("toolbar-glyph", className)} />;
-}
-
-/** A glyph by the name the settings, diagnostics and file previews use. */
-export function SurfaceGlyph({ name, className }: { name: SurfaceIcon; className?: string }) {
-  return <Glyph url={surface[name]} className={className} />;
+export function ToolbarGlyph({ name, className }: { name: IconName; className?: string }) {
+  return <Glyph url={icons[name]} className={cn("toolbar-glyph", className)} />;
 }
 
 /** An agent or model provider mark from ade/assets/brands, drawn in the text color. */

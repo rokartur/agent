@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { cn } from "cn";
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
-import type { SurfaceIcon } from "../icons";
+import type { IconName } from "../icons";
 import { notify } from "./add-project-toasts";
 import type { Status } from "./bindings";
 import { attentionOf, movesChildren, type Child } from "./child-model";
@@ -318,7 +318,7 @@ export function RelatedRows({
   const t = useTranslation();
   const lead =
     context && `${context.kind === "side" ? t(TEXT.contextFrom) : t(TEXT.forkedFrom)} ${titleOf(context, true)}`;
-  const icon = (kind: Related["kind"]): SurfaceIcon => (kind === "side" ? "messages-square" : "git-fork");
+  const icon = (kind: Related["kind"]): IconName => (kind === "side" ? "messages-square" : "git-fork");
   return (
     <>
       {context && lead && (

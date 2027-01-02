@@ -10,7 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useRef, useState, type ReactNode } from "react";
 import type { ProjectThreadDefaults, ProviderRouting } from "./bindings";
 import { choiceLabel, modeIcon, type Choice } from "./composer-models";
-import { Icon, SurfaceGlyph } from "./icon";
+import { Icon } from "./icon";
 import { msg, useTranslation } from "./internationalization";
 import { platformContext } from "./keys-context";
 import { ModelBrowser } from "./model-picker";
@@ -260,7 +260,7 @@ export function EffortButton({
         disabled={disabled}
         render={
           <Button variant="secondary" size="sm" aria-label={`${t("Reasoning")}: ${shown}`} className={PICKER}>
-            <SurfaceGlyph name="gauge" className="size-3.5 text-muted" />
+            <Icon name="gauge" className="size-3.5 text-muted" />
             {shown}
           </Button>
         }

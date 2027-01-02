@@ -2,7 +2,7 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { icons } from "virtual:icons";
+import { icons } from "../icons";
 import { appearanceSnapshot, subscribeAppearance } from "./appearance";
 
 /** T3 Code's file surface, a step above the page in dark. */

@@ -8,15 +8,13 @@ import {
 } from "@rokartur/ui/command-palette";
 import { cn } from "cn";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { icons, surface, toolbar } from "virtual:icons";
-import type { IconName, SurfaceIcon, ToolbarIcon } from "../icons";
 import { brands } from "./brands";
 import { FileGlyph } from "./file-glyph";
-import { Brand, Icon, SurfaceGlyph, ToolbarGlyph } from "./icon";
+import { Brand, Icon, ToolbarGlyph } from "./icon";
 import { useTranslation } from "./internationalization";
 import { ease, ms, play } from "./motion";
 import { PaletteList } from "./palette-list";
-import { markLetters, markText, phrase, type Entry, type PaletteIcon, type Place } from "./palette-model";
+import { markLetters, markText, phrase, type Entry, type Place } from "./palette-model";
 import { ProjectMark, StatusGlyph } from "./sidebar-row";
 import "./palette.css";
 
@@ -244,13 +242,7 @@ function Leading({ entry }: { entry: Entry }) {
   if (entry.status) return <StatusGlyph status={entry.status} />;
   if (entry.mark) return <ProjectMark label={entry.mark.label} icon={entry.mark.icon} className="size-4" />;
   if (entry.file) return <FileGlyph name={entry.label} />;
-  return entry.icon && <Glyph name={entry.icon} />;
-}
-
-function Glyph({ name }: { name: PaletteIcon }) {
-  if (name in icons) return <Icon name={name as IconName} />;
-  if (name in toolbar) return <ToolbarGlyph name={name as ToolbarIcon} />;
-  if (name in surface) return <SurfaceGlyph name={name as SurfaceIcon} />;
+  return entry.icon && <Icon name={entry.icon} />;
 }
 
 export function Marked({ parts }: { parts: { text: string; hit: boolean }[] }) {
@@ -300,11 +292,7 @@ function PlaceLine({ place }: { place: Place }) {
       </Part>
       {place.branch && (
         <Part>
-          {place.worktree ? (
-            <SurfaceGlyph name="folder-tree" className="size-3" />
-          ) : (
-            <Icon name="folder" className="size-3" />
-          )}
+          <Icon name={place.worktree ? "folder-tree" : "folder"} className="size-3" />
           <span className="truncate">{place.branch}</span>
         </Part>
       )}

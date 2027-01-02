@@ -8,7 +8,7 @@ import {
 } from "@rokartur/ui/empty-state";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import type { ToolbarIcon } from "../icons";
+import type { IconName } from "../icons";
 import { Icon, ToolbarGlyph } from "./icon";
 import { IconSwap } from "./icon-swap";
 import { useTranslation } from "./internationalization";
@@ -29,7 +29,7 @@ export function Tool({
 }: {
   label: string;
   title?: string;
-  icon: ToolbarIcon;
+  icon: IconName;
   side?: "bottom";
   /** The command it runs, whose key its tooltip shows. */
   command?: CommandId;

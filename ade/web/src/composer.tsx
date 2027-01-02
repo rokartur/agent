@@ -36,7 +36,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { toolbar } from "virtual:icons";
+import { icons } from "../icons";
 import { MidTurn, PrimaryAction } from "./composer-actions";
 import { TerminalContextInlineChip } from "./terminal-context";
 import { attachmentMention, linkedAttachments, mentionableAttachments } from "./composer-attachment-mentions";
@@ -2014,7 +2014,7 @@ export function Composer({
       style={
         {
           display: hidden ? "none" : undefined,
-          "--attach-icon": 'url("' + toolbar.plus + '")',
+          "--attach-icon": 'url("' + icons.plus + '")',
           ...(question ? { maxHeight: "85%", overflowY: "auto", overscrollBehavior: "contain" } : {}),
         } as React.CSSProperties
       }

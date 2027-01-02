@@ -99,9 +99,7 @@ function shippedVersions(root: string): Record<string, string> {
     jq: tools.match(/\/jq-([\d.]+)\//),
     "transcribe.cpp": host.match(/^transcribe-cpp = "=([\d.]+)"/m),
   };
-  const versions: Record<string, string> = {
-    "lucide-static": packageAt(installed("lucide-static", root)).version,
-  };
+  const versions: Record<string, string> = {};
   for (const [name, pin] of Object.entries(pins)) {
     if (!pin) throw new Error(`No version of ${name} where npm-licenses.ts reads it`);
     versions[name] = pin[1]!;

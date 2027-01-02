@@ -32,7 +32,6 @@ export function pdfAssets(): Plugin {
       const licenses = {
         "heic-to": join(dirname(resolve("heic-to")), "../LICENSE"),
         "sql.js": join(dirname(resolve("sql.js/dist/sql-asm.js")), "../LICENSE"),
-        "lucide-static": join(dirname(resolve("lucide-static/package.json")), "LICENSE"),
         pele: join(dirname(resolve("pele")), "../LICENSE"),
         dompurify: join(dirname(resolve("dompurify")), "../LICENSE"),
         "zip.js": join(dirname(resolve("@zip.js/zip.js")), "LICENSE"),

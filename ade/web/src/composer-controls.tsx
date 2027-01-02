@@ -17,7 +17,7 @@ import { usePromptInput } from "@rokartur/ui/prompt-input";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useState, type ReactNode } from "react";
 import { choiceLabel, effortLevel, modeIcon, sortedOptions } from "./composer-models";
-import { Icon, SurfaceGlyph } from "./icon";
+import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 import type { ConfigOption } from "./ipc";
 import { ModelPicker } from "./model-picker";
@@ -215,7 +215,7 @@ function AgentPicker({
       name={t("Agent")}
       value={name}
       label={compact ? undefined : name}
-      icon={compact && <SurfaceGlyph name="bot" className="size-3.5" />}
+      icon={compact && <Icon name="bot" className="size-3.5" />}
       className="min-w-48"
     >
       <MenuGroup>
@@ -258,7 +258,7 @@ function OptionPicker({
   const title = effort ? t("Reasoning") : t(option.name);
   let icon: ReactNode;
   if (drawn) icon = <EffortBars option={option} value={option.current} />;
-  else if (effort) icon = <SurfaceGlyph name="gauge" className="size-3.5" />;
+  else if (effort) icon = <Icon name="gauge" className="size-3.5" />;
   else if (mode) icon = <Icon name={modeIcon(option.current)} className="size-3.5" />;
   else if (compact) icon = <Icon name="settings-2" className="size-3.5" />;
   return (

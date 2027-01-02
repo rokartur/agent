@@ -30,31 +30,10 @@ import {
   type Picker,
 } from "./date-value";
 import { msg, useLocale } from "./internationalization";
+import { icons, type IconName } from "../icons";
 
-// Chromium's drawings, BSD license in public/licenses/chromium.txt.
-const GLYPHS = {
-  calendar:
-    "M20 3h-1V1h-2v2H7V1H5v2H4c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 18H4V8h16v13z",
-  time: "M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zM12.5 7H11v6l5.25 3.15.75-1.23-4.5-2.67z",
-  months: "M0 1H7L3.5 5z",
-  previous:
-    "M14.6484 8.10156L8.5 1.95312V16H7.5V1.95312L1.35156 8.10156L0.648438 7.39844L8 0.046875L15.3516 7.39844L14.6484 8.10156Z",
-  next: "M15.3516 8.60156L8 15.9531L0.648438 8.60156L1.35156 7.89844L7.5 14.0469V0H8.5V14.0469L14.6484 7.89844L15.3516 8.60156Z",
-};
-const VIEWS: Record<keyof typeof GLYPHS, string> = {
-  calendar: "0 0 24 24",
-  time: "0 0 24 24",
-  months: "0 -1 7 7",
-  previous: "0 0 16 16",
-  next: "0 0 16 16",
-};
-
-export function DateGlyph({ name }: { name: keyof typeof GLYPHS }) {
-  return (
-    <svg aria-hidden viewBox={VIEWS[name]} className={`date-glyph date-glyph-${name}`}>
-      <path d={GLYPHS[name]} />
-    </svg>
-  );
+export function DateGlyph({ name }: { name: IconName }) {
+  return <span aria-hidden className="date-glyph" style={{ maskImage: `url("${icons[name]}")` }} />;
 }
 
 type Shown = {
@@ -131,7 +110,7 @@ function Calendar(props: Shown & { commits: boolean; onClear: () => void }) {
     onPick(choose(picker, day), true);
     if (commits) onClose();
   };
-  const turns = (glyph: "previous" | "next", name: string, by: number) => (
+  const turns = (glyph: IconName, name: string, by: number) => (
     <button
       type="button"
       aria-label={t(name)}
@@ -155,10 +134,10 @@ function Calendar(props: Shown & { commits: boolean; onClear: () => void }) {
           }}
         >
           {monthName(picker.month)}
-          <DateGlyph name="months" />
+          <DateGlyph name="chevron-down" />
         </button>
-        {turns("previous", msg("Show previous month"), -1)}
-        {turns("next", msg("Show next month"), 1)}
+        {turns("arrow-up", msg("Show previous month"), -1)}
+        {turns("arrow-down", msg("Show next month"), 1)}
       </div>
       {picker.years ? (
         <MonthList

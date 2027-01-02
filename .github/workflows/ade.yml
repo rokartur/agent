@@ -123,8 +123,6 @@ jobs:
 
   package:
     timeout-minutes: 60
-    env:
-      ICONS_DEPLOY_KEY: ${{ secrets.ICONS_DEPLOY_KEY }}
     strategy:
       fail-fast: false
       matrix:
@@ -165,9 +163,6 @@ jobs:
             echo "::error::ADE_WINDOWS_SIGNING_KEY is not set, so the Windows and Linux packages cannot carry their signed update manifest"
             exit 1
           fi
-      # A release ships the Iconly icons; a missing deploy key fails it instead of shipping Lucide.
-      - if: inputs.release || env.ICONS_DEPLOY_KEY != ''
-        run: scripts/iconly.sh
       - *windows_drive
       - *linux_packages
       - *zig

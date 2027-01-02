@@ -4,7 +4,7 @@ The Rust crate lives in `cli/`; run cargo there.
 
 Before a commit, run the three checks in `CONTRIBUTING.md`, the same ones CI runs. Plain `cargo clippy` passes what CI fails: CI adds `--all-targets --locked -- -D warnings` and `cargo fmt --check`.
 
-ade's icons are Iconly Pro, kept in the private `rokartur/icons` submodule because the license forbids redistribution: `git submodule update --init ade/assets/iconly`. Without it ade builds with Lucide icons. Never copy those SVGs into this public repo.
+ade draws its own icons, one path each in `ade/web/icons.ts`, in the style of Iconly Light: a new one starts from the shapes at the top of that file. Never copy an Iconly SVG into this public repo, its license forbids it. Brand logos come from Tabler Icons.
 
 ade is a Tauri 3 app on the system web view (ADR 0013): the interface is React in `ade/web`, the logic is in `ade/host` and `ade/core`, the windows are in `ade/src`. A debug build loads `bun run dev` of `ade/web`; a release needs `bun run build` there first, then cargo with `--features custom-protocol`. The page runs in WebKit too, so use nothing that only Chromium has.
 

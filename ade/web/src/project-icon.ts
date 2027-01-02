@@ -1,5 +1,5 @@
 // A project's icon as the `projectIcons` preference stores it: `iconly:<name>[:<color>]`, `monogram:<letters>:<color>`,
-// an emoji, or an image's address. A glyph is saved by name, never as the licensed SVG or a build's asset URL.
+// an emoji, or an image's address. A glyph is saved by name, never as a build's asset URL. `iconly` is the set the glyphs came from before ADE drew its own.
 import type { IconName } from "../icons";
 import { groupGlyphs } from "./project-glyphs";
 import { PROJECT_COLORS, type ProjectColor } from "./sidebar-model";

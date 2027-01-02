@@ -57,15 +57,6 @@ const NOTICES: readonly Notice[] = [
     file: "refurnish-MIT.txt",
   },
   {
-    name: "lucide-static",
-    license: "ISC",
-    part: WEB,
-    source: "https://github.com/lucide-icons/lucide",
-    use: msg("Icons."),
-    file: "lucide-static.txt",
-  },
-  { name: "Chromium", license: "BSD-3-Clause", part: WEB, use: msg("Icons."), file: "chromium.txt" },
-  {
     name: "transcribe.cpp",
     license: "MIT",
     part: DESKTOP,

@@ -1,13 +1,13 @@
 // The usage and context rows of the thread details card: a provider that opens to a tile for each window, and a label,
 // bar and value in one line. Markup, sizes and behavior are ported from T3 Code (ThreadDetailsUsage.tsx,
 // ThreadDetailsSection.tsx and ThreadDetailsControl.tsx at 146d4b69). Copyright (c) 2026 T3 Tools Inc. MIT license in
-// public/licenses/t3-code-MIT.txt. The trending glyph is Lucide's (public/licenses/lucide-static.txt).
+// public/licenses/t3-code-MIT.txt.
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { cn } from "cn";
 import { useEffect, useState, type ReactNode } from "react";
 import { GrowingBar } from "./growing-bar";
-import { ToolbarGlyph } from "./icon";
+import { Icon, ToolbarGlyph } from "./icon";
 import { msg, useLocale, useTranslation } from "./internationalization";
 import { useDevicePreferences } from "./settings-store";
 import { ProviderMark } from "./usage-mark";
@@ -216,7 +216,7 @@ function LimitTile({
           </span>
           <span className="min-w-0 wrap-anywhere">{label}</span>
           <span className={cn("inline-flex shrink-0 items-center gap-0.5 font-medium tabular-nums", valueColor(tone))}>
-            {ahead && <TrendingUp />}
+            {ahead && <Icon name="trending-up" className="size-3" />}
             {displayed}%
           </span>
         </button>
@@ -240,24 +240,6 @@ export function RowTooltip({
         {details.map((detail) => detail && <span key={detail}>{detail}</span>)}
       </span>
     </TooltipContent>
-  );
-}
-
-function TrendingUp() {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 24 24"
-      className="size-3"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M16 7h6v6" />
-      <path d="m22 7-8.5 8.5-5-5L2 17" />
-    </svg>
   );
 }
 

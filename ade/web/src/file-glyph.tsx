@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { icons } from "virtual:icons";
+import { icons } from "../icons";
 import { fileMark, type FileMark } from "./file-kind";
 
 /** A file's mark in the color of its type; a generic page for a file of no known type. */

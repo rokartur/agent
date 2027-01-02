@@ -22,7 +22,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import type { IconName, ToolbarIcon } from "../icons";
+import type { IconName } from "../icons";
 import { KeepAwakeToggle } from "./background-awake";
 import { label as keyLabel, useKeys, type CommandId } from "./keys";
 import { platformContext } from "./keys-context";
@@ -248,18 +248,17 @@ export type HeaderActions = {
   close(): void;
 };
 
-const NAVIGATION: Record<NavEntry | "settings", { icon: ToolbarIcon; page: Page; label: string; command: CommandId }> =
-  {
-    settings: { icon: "settings", page: "settings", label: msg("Settings"), command: "ade::OpenSettings" },
-    pullRequests: {
-      icon: "git-pull-request-arrow",
-      page: "pull_requests",
-      label: msg("Pull requests"),
-      command: "ade::ShowPullRequests",
-    },
-    issues: { icon: "circle-dot", page: "issues", label: msg("Issues"), command: "ade::ShowIssues" },
-    usage: { icon: "chart-no-axes-column", page: "usage", label: msg("Usage"), command: "ade::ShowUsage" },
-  };
+const NAVIGATION: Record<NavEntry | "settings", { icon: IconName; page: Page; label: string; command: CommandId }> = {
+  settings: { icon: "settings", page: "settings", label: msg("Settings"), command: "ade::OpenSettings" },
+  pullRequests: {
+    icon: "git-pull-request-arrow",
+    page: "pull_requests",
+    label: msg("Pull requests"),
+    command: "ade::ShowPullRequests",
+  },
+  issues: { icon: "circle-dot", page: "issues", label: msg("Issues"), command: "ade::ShowIssues" },
+  usage: { icon: "chart-no-axes-column", page: "usage", label: msg("Usage"), command: "ade::ShowUsage" },
+};
 
 const MORE_PAGES: { icon: IconName; page: Page; label: string; command: CommandId }[] = [
   { icon: "folder-open", page: "projects", label: msg("Projects"), command: "ade::ShowProjects" },

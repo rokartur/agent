@@ -3,9 +3,7 @@ import type { SessionInfo, Row } from "./ipc";
 import type { LinkedCall } from "./linked-hosts-call";
 import type { CommandId } from "./keys";
 import type { MenuNode } from "./sidebar-model";
-import type { IconName, SurfaceIcon, ToolbarIcon } from "../icons";
-
-export type PaletteIcon = IconName | SurfaceIcon | ToolbarIcon;
+import type { IconName } from "../icons";
 
 /** `projects` is New thread in... and `themes` Change theme, opened on their own; `files` and `search` read the chat's folder. */
 export type PaletteKind = "commands" | "projects" | "themes" | "sessions" | "files" | "search" | "found";
@@ -25,7 +23,7 @@ export type Place = {
 };
 
 export type Entry = Omit<CommandItem, "icon" | "shortcut"> & {
-  icon?: PaletteIcon;
+  icon?: IconName;
   /** The caps of its shortcut. */
   keys?: string[];
   submenu?: Entry[];
@@ -389,7 +387,7 @@ export function splitRoot(actions: Entry[]) {
   return { root, rest: actions.filter((entry) => !root.includes(entry)) };
 }
 
-const THREAD_ICONS: Record<string, PaletteIcon> = {
+const THREAD_ICONS: Record<string, IconName> = {
   popout: "app-window",
   "new-thread-on-branch": "git-branch",
   pin: "pin",
@@ -463,7 +461,7 @@ export function threadMenuEntries(
   });
 }
 
-const ICONS: Partial<Record<CommandId, PaletteIcon>> = {
+const ICONS: Partial<Record<CommandId, IconName>> = {
   "ade::NewSession": "square-pen",
   "ade::NewLocalSession": "square-pen",
   "ade::NewScratchSession": "message-square-dashed",
@@ -528,7 +526,7 @@ const ICONS: Partial<Record<CommandId, PaletteIcon>> = {
   "desktop::CopyReference": "link",
   "desktop::Reload": "rotate-cw",
 };
-export const commandIcon = (id: CommandId): PaletteIcon => ICONS[id] ?? "command";
+export const commandIcon = (id: CommandId): IconName => ICONS[id] ?? "command";
 
 const projectCommands = new Set<CommandId>([
   "ade::NewLocalSession",

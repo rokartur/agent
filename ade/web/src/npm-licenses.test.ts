@@ -17,7 +17,7 @@ test("every package the interface is built from is listed with its version and l
 });
 
 test("the tools' versions come from the script that downloads them", () => {
-  expect(Object.keys(versions).toSorted()).toEqual(["fd", "jq", "lucide-static", "ripgrep", "transcribe.cpp"]);
+  expect(Object.keys(versions).toSorted()).toEqual(["fd", "jq", "ripgrep", "transcribe.cpp"]);
 });
 
 test("a repository becomes the address of its page", () => {

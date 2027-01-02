@@ -13,8 +13,7 @@ import {
 } from "react";
 import { brands } from "./brands";
 import { Brand, Icon } from "./icon";
-import { iconSet, icons } from "virtual:icons";
-import type { IconName } from "../icons";
+import { icons, type IconName } from "../icons";
 import { showTheme } from "./theme";
 
 /** Every demo, loaded with the gallery's styles before the page renders: with a Suspense boundary per demo, React 19.3
@@ -71,11 +70,11 @@ export function ComponentsPage() {
       </header>
       <div className="components-list">
         {(glyphs.length > 0 || marks.length > 0) && (
-          <section aria-label={`${iconSet} icons`} className="components-surface divide-y divide-border">
+          <section aria-label="Icons" className="components-surface divide-y divide-border">
             {glyphs.length > 0 && (
               <div className="p-4">
                 <h2 className="mb-2 text-sm font-medium">
-                  {iconSet === "iconly" ? "Iconly" : "Lucide"} icons
+                  Icons
                   <span className="ml-2 text-xs text-muted tabular-nums">{glyphs.length}</span>
                 </h2>
                 <div className="components-glyphs">

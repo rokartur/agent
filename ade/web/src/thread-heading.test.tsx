@@ -7,7 +7,7 @@ import { ThreadHeading } from "./thread-heading";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
-vi.mock("./icon", () => ({ Icon: () => null, Glyph: () => null, Brand: () => null, SurfaceGlyph: () => null }));
+vi.mock("./icon", () => ({ Icon: () => null, Glyph: () => null, Brand: () => null }));
 
 const child = { id: "child", title: "Run the tests", project: "/src/app", folder: "app" } as SessionInfo;
 

@@ -1,570 +1,495 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import type { Plugin } from "vite";
+// The app's own icons: each is the `d` of one path on a 24 px grid, drawn inside 3 to 21 as a 1.5 px line with round
+// ends. Corners are the long curves of `block`, never circular arcs, and a lone dot is 2 px wide.
 
-// Iconly Pro's license forbids redistributing its files: they come from the private submodule ade/assets/iconly at build
-// time and land only in the built app. Without the submodule the build draws Lucide's icon of the same name.
-const iconly = join(import.meta.dirname, "../assets/iconly");
-const lucide = join(import.meta.dirname, "node_modules/lucide-static/icons");
+/** A rectangle with smooth corners that take `r` of each side. */
+function block(x: number, y: number, width: number, height: number, r: number) {
+  const near = +(r * 0.38).toFixed(2);
+  const far = +(r - near).toFixed(2);
+  const right = width - 2 * r;
+  const down = height - 2 * r;
+  return (
+    `M${x + r} ${y}h${right}c${far} 0 ${r} ${near} ${r} ${r}v${down}c0 ${far}-${near} ${r}-${r} ${r}` +
+    `h-${right}c-${far} 0-${r}-${near}-${r}-${r}v-${down}c0-${far} ${near}-${r} ${r}-${r}Z`
+  );
+}
 
-const MIRRORED = "matrix(-1 0 0 1 24 0)";
-const TURNED_LEFT = "rotate(-90 12 12)";
-const TURNED_RIGHT = "rotate(90 12 12)";
+const ring = (x: number, y: number, r: number) =>
+  `M${x - r} ${y}a${r} ${r} 0 1 1 ${2 * r} 0a${r} ${r} 0 1 1-${2 * r} 0Z`;
 
-// The Lucide name, the Iconly file and the transform that turns an Iconly icon into its mirrored or turned twin. A name
-// Iconly has nothing for has no file, and is Lucide's.
-export const ICONLY = {
-  "a-large-small": ["Light/Editor/Type.svg"],
-  "archive-restore": ["Light/Arrow Actions/Unarchive.svg"],
-  archive: ["Light/Arrow Actions/Archive.svg"],
-  "arrow-down": ["Light/Arrow/Arrow Down MD.svg"],
-  "arrow-left": ["Light/Arrow/Arrow left MD.svg"],
-  "arrow-right": ["Light/Arrow/Arrow right MD.svg"],
-  "arrow-up": ["Light/Arrow/Arrow Up MD.svg"],
-  ban: ["Light/Symbols/Forbidden sign.svg"],
-  battery: ["Light/Devices/Battery.svg"],
-  bell: ["Light/Essential/Notification.svg"],
-  "book-open": ["Light/School & Learning/Book.svg"],
-  bookmark: ["Light/Essential/Bookmark.svg"],
-  bot: ["Light/Development/Bot.svg"],
-  "building-2": ["Light/Building/Building.svg"],
-  calendar: ["Light/Essential/Calendar.svg"],
-  camera: ["Light/Essential/Camera.svg"],
-  "chart-pie": ["Light/Chart & Analytics/pie chart.svg"],
-  check: ["Light/Alert/Checkmark.svg"],
-  "chevron-down": ["Light/Arrow/Chevron Down.svg"],
-  "chevron-left": ["Light/Arrow/Chevron Left.svg"],
-  "chevron-right": ["Light/Arrow/Chevron Right.svg"],
-  "chevron-up": ["Light/Arrow/Chevron Up.svg"],
-  "chevrons-up-down": ["Light/Arrow/chevron expand verical.svg"],
-  "circle-alert": ["Light/Essential/Danger.svg"],
-  "circle-check": ["Light/Alert/Check circle.svg"],
-  "circle-x": ["Light/Alert/remove circle.svg"],
-  "clipboard-paste": ["Light/Documentation/Clipboard.svg"],
-  clock: ["Light/Essential/Time Circle.svg"],
-  close: ["Light/Alert/Close remove.svg"],
-  copy: ["Light/Documentation/Copy 1.svg"],
-  cpu: ["Light/Computer & TV/cpu processor.svg"],
-  dash: ["Light/Math/Minus 4.svg"],
-  delete: ["Light/Essential/Delete.svg"],
-  "ellipsis-vertical": ["Light/Essential/More Circle.svg", TURNED_RIGHT],
-  ellipsis: ["Light/Essential/More Circle.svg"],
-  "external-link": ["Light/Arrow Actions/External link.svg"],
-  "eye-off": ["Light/Essential/Hide.svg"],
-  eye: ["Light/Security/Eye.svg"],
-  "file-text": ["Light/Essential/Document.svg"],
-  file: ["Light/Essential/Paper.svg"],
-  "folder-open": ["Light/Files/Folder File Open.svg"],
-  "folder-plus": ["Light/Files/Folder File Add Plus.svg"],
-  folder: ["Light/Essential/Folder.svg"],
-  frame: ["Light/Cryptocurrency/Frame.svg"],
-  funnel: ["Light/Essential/Filter.svg"],
-  "git-branch": ["Light/Development/Git branch.svg"],
-  "git-commit-horizontal": ["Light/Development/Commit git.svg"],
-  "git-merge": ["Light/Development/Git merge.svg"],
-  "git-pull-request": ["Light/Development/Git Pull request.svg"],
-  github: ["Light/Brands/Github.svg"],
-  globe: ["Light/Location/Globe.svg"],
-  "hard-drive": ["Light/Server/Server.svg"],
-  heart: ["Light/Essential/Heart.svg"],
-  inbox: ["Light/Message/Inbox.svg"],
-  info: ["Light/Alert/info circle.svg"],
-  layers: ["Light/Design/Layers.svg"],
-  "layout-dashboard": ["Light/Essential/Category.svg"],
-  "loader-circle": ["Light/Loading/Loading circle-1.svg"],
-  loader: ["Light/Development/Loading.svg"],
-  map: ["Light/Location/Map.svg"],
-  maximize: ["Light/Arrow/arrows diagonal maximize.svg"],
-  "memory-stick": ["Light/Computer & TV/cpu processor 2.svg"],
-  menu: ["Light/Editor/Hamburger menu.svg"],
-  "message-circle": ["Light/Essential/Chat.svg"],
-  mic: ["Light/Audio/Microphone.svg"],
-  minimize: ["Light/Arrow/Shrink.svg"],
-  minus: ["Light/Math/Minus 4.svg"],
-  "mode-accept-edits": ["Light/AI/Magic wand.svg"],
-  "mode-auto": ["Light/Essential/Shield Done.svg"],
-  "mode-full-access": ["Light/Security/Lock open.svg"],
-  "mode-plan": ["Light/Documentation/Clipboard tasks.svg"],
-  "mode-supervised": ["Light/Hand Gesture/Palm.svg"],
-  moon: ["Light/Weather/Moon.svg"],
-  network: ["Light/Web/Network.svg"],
-  paintbrush: ["Outline/Design/Rolling brush.svg"],
-  palette: ["Light/Design/Color palette.svg"],
-  "panel-bottom": ["Light/Arrow Actions/Menu close left 56002.svg", TURNED_LEFT],
-  "panel-top": ["Light/Arrow Actions/Menu close left 56002.svg", TURNED_RIGHT],
-  "panel-left-close": ["Light/Arrow Actions/Menu close left 56000.svg"],
-  "panel-left": ["Light/Arrow Actions/Menu close left 56002.svg"],
-  "panel-right": ["Light/Arrow Actions/Menu close left 56002.svg", MIRRORED],
-  paperclip: ["Light/Documentation/Attach.svg"],
-  pencil: ["Light/Essential/Edit.svg"],
-  pause: ["Light/Audio/Pause.svg"],
-  pin: ["Light/Location/Pin.svg"],
-  play: ["Light/Essential/Play.svg"],
-  plus: ["Light/Math/Plus 4.svg"],
-  redo: ["Light/Arrow/redo.svg"],
-  "refresh-cw": ["Light/Arrow/Refresh.svg"],
-  replace: ["Light/Essential/Swap.svg"],
-  "rotate-cw": ["Light/Arrow/Right Rotation.svg"],
-  scan: ["Light/Essential/Scan.svg"],
-  search: ["Light/Essential/Search.svg"],
-  send: ["Light/Essential/Send.svg"],
-  "settings-2": ["Light/Essential/Filter.svg"],
-  settings: ["Light/Essential/Setting.svg"],
-  "sort-ascending": ["Light/Editor/Sort up.svg"],
-  "sort-descending": ["Light/Editor/Sort down.svg"],
-  "square-terminal": ["Light/Development/Terminal.svg"],
-  square: ["Light/Shape/Square.svg"],
-  "star-fill": ["Bold/Essential/Star.svg"],
-  star: ["Light/Essential/Star.svg"],
-  sun: ["Light/Weather/Sun.svg"],
-  "thumbs-up": ["Light/Hand Gesture/thumb like.svg"],
-  "triangle-alert": ["Light/Essential/Danger 2.svg"],
-  "undo-2": ["Light/Arrow/undo.svg"],
-  upload: ["Light/Arrow Actions/Upload 56018.svg"],
-  undo: ["Light/Arrow/undo.svg"],
-  user: ["Light/User/user.svg"],
-  users: ["Light/User/users.svg"],
-  "volume-2": ["Light/Essential/Volume Up.svg"],
-  "wand-sparkles": ["Light/AI/Magic wand.svg"],
-  "window-restore": ["Light/Documentation/Copy 2.svg"],
-  zap: ["Light/Photo/Flash.svg"],
-  "zoom-in": ["Light/Search/zoom in.svg"],
-  "zoom-out": ["Light/Search/zoom out.svg"],
-  activity: ["Outline/Essential/Activity.svg"],
-  "arrow-up-right": ["Outline/Arrow/Arrow Up Right_MD.svg"],
-  blocks: ["Outline/Game/Puzzle Piece.svg"],
-  "brush-cleaning": ["Outline/Design/Broom 66262.svg"],
-  circle: ["Outline/Game/Circle.svg"],
-  "circle-dot": ["Outline/Audio/Record Circle.svg"],
-  "circle-question-mark": ["Outline/Alert/question mark circle.svg"],
-  clapperboard: ["Outline/Video & Movie/Movie.svg"],
-  cloud: ["Outline/Weather/Cloud 62828.svg"],
-  "code-xml": ["Outline/Development/Code 64659.svg"],
-  "columns-2": ["Outline/Grids & Layout/Grid interface 65335.svg"],
-  command: ["Outline/Development/Command 64667.svg"],
-  contrast: ["Outline/Weather/Dark mode.svg"],
-  "corner-left-up": ["Outline/Arrow/corner left up 54472.svg"],
-  database: ["Outline/Database/Database.svg"],
-  diff: ["Outline/Development/Compare git diff.svg"],
-  download: ["Outline/Essential/Download.svg"],
-  eraser: ["Outline/Design/Eraser 66278.svg"],
-  "file-code": ["Outline/Development/Document code.svg"],
-  "file-minus": ["Outline/Documentation/Document remove 62309.svg"],
-  "file-plus": ["Outline/Documentation/Document add.svg"],
-  "file-spreadsheet": ["Outline/Documentation/Document menu.svg"],
-  "file-symlink": ["Outline/Documentation/Document transfer.svg"],
-  "file-type": ["Outline/Documentation/Document pdf.svg"],
-  "flask-conical": ["Outline/Health/Chemistry flask 65417.svg"],
-  gauge: ["Outline/Filter & Setting/Dashboard 1.svg"],
-  "git-fork": ["Outline/Development/Git fork 64689.svg"],
-  "git-pull-request-draft": ["Outline/Development/Git Pull 64680.svg"],
-  "grip-vertical": ["Outline/Editor/Menu 62432.svg"],
-  house: ["Outline/Essential/Home.svg"],
-  "key-round": ["Outline/Security/Key 62614.svg"],
-  keyboard: ["Outline/Computer & TV/keyboard 2.svg"],
-  laptop: ["Outline/Computer & TV/mac laptop notebook.svg"],
-  lightbulb: ["Outline/Electricity/Lamp 64989.svg"],
-  link: ["Outline/Editor/Link 62429.svg"],
-  "link-2": ["Outline/Editor/Link 62431.svg"],
-  "link-2-off": ["Outline/Editor/Link 62424.svg"],
-  "list-tree": ["Outline/Chart & Analytics/Binary tree.svg"],
-  lock: ["Outline/Security/Lock 62632.svg"],
-  "map-pin": ["Outline/Essential/Location.svg"],
-  "message-square-warning": ["Outline/Message/annotation message 1 alert.svg"],
-  monitor: ["Outline/Computer & TV/monitor 2.svg"],
-  "move-vertical": ["Outline/Arrow/arrows vertical expand 54395.svg"],
-  "octagon-alert": ["Outline/Alert/Error Hexagonal.svg"],
-  package: ["Outline/Delivery/Delivery Box 64612.svg"],
-  plug: ["Outline/Electricity/Connecting Cable circle.svg"],
-  presentation: ["Outline/Chart & Analytics/presentation chart 61729.svg"],
-  quote: ["Outline/Editor/Quote Block Close.svg"],
-  "rotate-ccw": ["Outline/Arrow/Refresh left.svg"],
-  "rotate-cw-square": ["Outline/Mobile/rotate phone 3.svg"],
-  "rows-2": ["Outline/Grids & Layout/Grid interface 65337.svg"],
-  scale: ["Outline/Security/Scale 62664.svg"],
-  smartphone: ["Outline/Mobile/Smart phone.svg"],
-  tablet: ["Outline/Mobile/Tablet.svg"],
-  stethoscope: ["Outline/Health/Stethoscope 65474.svg"],
-  variable: ["Outline/Development/Code 64663.svg"],
-  car: ["Outline/Transport/Car 66820.svg"],
-  flag: ["Outline/Location/Flag 65658.svg"],
-  flame: ["Outline/Weather/Fire 62867.svg"],
-  gift: ["Light/E-commerce/Gift 56059.svg"],
-  "graduation-cap": ["Outline/School & Learning/Graduated 66396.svg"],
-  orbit: ["Outline/Space & Galaxy/Planet 66516.svg"],
-  plane: ["Outline/Travel/plane up.svg"],
-  rocket: ["Outline/Transport/Rocket 66863.svg"],
-  "shopping-bag": ["Outline/Shopping/Shopping bag 62785.svg"],
-  store: ["Outline/Building/Store 63565.svg"],
-  target: ["Outline/Security/Target 62704.svg"],
-  coffee: ["Outline/Food/Hot Drink 65231.svg"],
-  leaf: ["Outline/Nature/Leaves 11588.svg"],
-  smile: ["Outline/Emoji/Happy.svg"],
-  triangle: ["Outline/Shape/Triangle.svg"],
-  volleyball: ["Outline/Sport/ball volleyball.svg"],
-  "chevrons-down-up": ["Outline/Arrow/chevron contract vertical 54442.svg"],
-  "file-diff": ["Outline/Documentation/Document transfer.svg"],
-  files: ["Outline/Documentation/Document copy.svg"],
-  tag: ["Light/E-commerce/Tag 56050.svg"],
-  "user-plus": ["Outline/Essential/Add User.svg"],
-  pilcrow: [""],
-  "message-square-text": ["Outline/Message/Square message 2 text 58491.svg"],
-  "messages-square": ["Outline/Message/Square chat text.svg"],
-  "wrap-text": ["Outline/Arrow/corner left down 54469.svg"],
-  wrench: ["Outline/Filter & Setting/Wrench 61804.svg"],
-  "text-search": ["Outline/Editor/Text search.svg"],
-  "mail-open": ["Outline/Email/email open 1.svg"],
-  timer: ["Outline/Time/Timer.svg"],
-  "square-arrow-out-up-right": [""],
-  "square-arrow-down-left": [""],
-  "message-square-plus": [""],
-  "message-square-off": [""],
-  "pin-off": [""],
-  "monitor-up": [""],
-  hash: [""],
-  ungroup: [""],
-  workflow: [""],
-  brain: ["Outline/AI/Brain 46497.svg"],
-  hammer: [""],
-  "list-todo": [""],
-  "circle-stop": ["Outline/Audio/Stop Circle.svg"],
-  "calendar-clock": ["Outline/Calendar & Date/Calendar clock 64077.svg"],
-  "square-plus": [""],
-  "square-minus": [""],
-  "square-dot": [""],
-  "square-arrow-right": [""],
-  "folder-tree": [""],
-  "folder-git-2": [""],
-  "table-2": [""],
-  "square-split-horizontal": [""],
-  "square-split-vertical": [""],
-  "picture-in-picture-2": ["Outline/Video & Movie/Picture in picture.svg"],
-  "mouse-pointer-click": [""],
-  "wifi-off": [""],
-  bug: [""],
-  "file-search": ["Outline/Search/Search document text.svg"],
-  "apple-logo": ["Outline/Brands/Apple.svg"],
-  "android-logo": ["Outline/Brands/Android 51603.svg"],
-  reply: ["Outline/Arrow/Reply Share Left 54700.svg"],
-  "arrow-down-up": ["Outline/Arrow/Swap vertical 54788.svg", MIRRORED],
-  "user-check": ["Outline/User/User checked 60989.svg"],
-  "trending-up": ["Outline/Chart & Analytics/trend up.svg"],
-  "trending-down": ["Outline/Chart & Analytics/trend down.svg"],
-  film: ["Outline/Video & Movie/Film 2.svg"],
-  image: ["Outline/Photo/Image 66093.svg"],
-  "file-archive": ["Outline/Documentation/Document zip.svg"],
-  "brand-bootstrap": ["Outline/Brands/bootstrap.svg"],
-  "brand-docker": ["Outline/Brands/docker.svg"],
-  "brand-git": ["Outline/Brands/Git.svg"],
-  "brand-kotlin": ["Outline/Brands/kotlin.svg"],
-  "brand-nextjs": ["Outline/Brands/next js Circle.svg"],
-  "brand-npm": ["Outline/Brands/npm.svg"],
-  "brand-php": ["Outline/Brands/Php 51951.svg"],
-  "brand-python": ["Outline/Brands/Python.svg"],
-  "brand-tailwind": ["Outline/Brands/tailwind.svg"],
-  "brand-vscode": ["Outline/Brands/microsoft-visual-studio.svg"],
-  "brand-vue": ["Outline/Brands/vue.svg"],
-} satisfies Record<string, [file: string, transform?: string]>;
+// Two crossed strokes: WebKit leaves a hole in a ring smaller than the line that draws it.
+const dot = (x: number, y: number, reach = 0.25) => `M${x - reach} ${y}h${2 * reach}M${x} ${y - reach}v${2 * reach}`;
 
-// Names follow the action in the reference toolbar. Reuse the Agent glyph by
-// name when available, otherwise pick its equivalent in the pinned submodule.
-const TOOLBAR = [
-  "panel-left-close",
-  "arrow-left",
-  "arrow-right",
-  "search",
-  "square-pen",
-  "list-filter",
-  "settings",
-  "git-pull-request-arrow",
-  "circle-dot",
-  "chart-no-axes-column",
-  "circle-alert",
-  "shield",
-  "globe",
-  "square-terminal",
-  "square-menu",
-  "panel-bottom",
-  "panel-right",
-  "message-square-dashed",
-  "plus",
-  "folder",
-  "server",
-  "paperclip",
-  "mic",
-  "arrow-up",
-  "square",
-  "ellipsis",
-  "panel-top",
-  "x",
-  "chevron-down",
-  "bell",
-  "panel-left",
-  "panels-top-left",
-  "chevron-right",
-  "check",
-  "maximize-2",
-  "minimize-2",
-] as const;
-export type ToolbarIcon = (typeof TOOLBAR)[number];
+const BOX = block(3, 3, 18, 18, 5);
+const OPEN_BOX = "M20.5 13.5V16c0 3.1-1.9 5-5 5H8c-3.1 0-5-1.9-5-5V8.5c0-3.1 1.9-5 5-5h2.5";
+const CIRCLE = ring(12, 12, 9);
+const PAGE =
+  "M13.5 3H8.75C6 3 4.5 4.5 4.5 7.25v9.5C4.5 19.5 6 21 8.75 21h6.5c2.75 0 4.25-1.5 4.25-4.25V9ZM13.5 3v3c0 2 1 3 3 3h3";
+const FOLDER =
+  "M7.5 3.5h2c.9 0 1.7.4 2.2 1.1l.8 1c.5.7 1.3 1.1 2.2 1.1h1.6c3 0 4.7 1.7 4.7 4.7v4.4c0 3-1.7 4.7-4.7 4.7H7.7c-3 0-4.7-1.7-4.7-4.7V8.2c0-3 1.5-4.7 4.5-4.7Z";
+const BUBBLE =
+  "M8 3.5h8c3.1 0 5 1.9 5 5V13c0 3.1-1.9 5-5 5h-3.6l-3.7 2.7c-.7.5-1.7 0-1.7-.8V18c-2.5-.3-4-2.1-4-5V8.5c0-3.1 1.9-5 5-5Z";
+const SHIELD =
+  "M12 3c2 1.5 4.3 2.3 6.7 2.5.8.1 1.3.6 1.3 1.4V12c0 4.5-3 7.5-8 9-5-1.5-8-4.5-8-9V6.9c0-.8.5-1.3 1.3-1.4C7.7 5.3 10 4.5 12 3Z";
+const CLIPBOARD =
+  "M8.5 4.75H8c-2.6 0-4 1.4-4 4V17c0 2.6 1.4 4 4 4h8c2.6 0 4-1.4 4-4V8.75c0-2.6-1.4-4-4-4h-.5" +
+  block(8.5, 3, 7, 3.5, 1.5);
+const LOCK = block(4.25, 10, 15.5, 11, 4.25) + "M12 14.25v2.5";
+const SCREEN = block(3, 3.5, 18, 13.5, 4.5) + "M12 17v3.5M8 20.5h8";
+const TRAY = "M4 14v1.5c0 3 1.7 5 4.75 5h6.5c3.05 0 4.75-2 4.75-5V14";
+const LENS = ring(11.5, 11.5, 8.5) + "M17.75 17.75 21 21";
+const TRIANGLE =
+  "M10 4.7 3.4 16.5c-.9 1.7.3 3.75 2.25 3.75h12.7c1.95 0 3.15-2.05 2.25-3.75L14 4.7c-.9-1.6-3.1-1.6-4 0Z";
+const STAR =
+  "M11.09 4.08Q12 2.3 12.91 4.08L14.81 7.82Q15.17 8.53 15.96 8.66L20.11 9.31Q22.08 9.62 20.67 11.04L17.7 14Q17.14 14.57 17.26 15.36L17.92 19.5Q18.23 21.48 16.45 20.57L12.71 18.66Q12 18.3 11.29 18.66L7.55 20.57Q5.77 21.48 6.08 19.5L6.74 15.36Q6.86 14.57 6.3 14L3.33 11.04Q1.92 9.62 3.89 9.31L8.04 8.66Q8.83 8.53 9.19 7.82Z";
+const PERSON =
+  ring(10, 7.25, 4.25) + "M10 14.5c4.2 0 6.75 1.3 6.75 3.4S14.2 21 10 21s-6.75-1-6.75-3.1S5.8 14.5 10 14.5Z";
+const SLASH = "M3 3l18 18";
 
-const TOOLBAR_EQUIVALENTS = {
-  "square-pen": "pencil",
-  "list-filter": "funnel",
-  "git-pull-request-arrow": "git-pull-request",
-  "chart-no-axes-column": "chart-pie",
-  shield: "mode-auto",
-  "square-menu": "menu",
-  "message-square-dashed": "message-circle",
-  server: "hard-drive",
-  x: "close",
-  "panels-top-left": "layout-dashboard",
-  "maximize-2": "maximize",
-  "minimize-2": "minimize",
-} satisfies Record<Exclude<ToolbarIcon, keyof typeof ICONLY>, keyof typeof ICONLY>;
-
-export type IconName = keyof typeof ICONLY;
-
-// The names the settings, diagnostics and file previews ask for, each with the glyph that draws it.
-const SURFACE = {
-  activity: "activity",
-  "alarm-clock": "clock",
-  "app-window": "panel-top",
-  archive: "archive",
-  "arrow-left": "arrow-left",
-  battery: "battery",
-  bell: "bell",
-  blocks: "blocks",
-  "book-open": "book-open",
-  bot: "bot",
-  "calendar-clock": "calendar-clock",
-  camera: "camera",
-  check: "check",
-  "chevron-down": "chevron-down",
-  "chevron-right": "chevron-right",
-  circle: "circle",
-  "circle-alert": "circle-alert",
-  "circle-dot": "circle-dot",
-  "code-xml": "code-xml",
-  copy: "copy",
-  "corner-left-up": "corner-left-up",
-  cpu: "cpu",
-  database: "hard-drive",
-  diff: "diff",
-  "external-link": "external-link",
-  "eye-off": "eye-off",
-  "file-diff": "file-diff",
-  "file-spreadsheet": "file-spreadsheet",
-  "file-text": "file-text",
-  "flask-conical": "flask-conical",
-  "folder-open": "folder-open",
-  "folder-tree": "folder-tree",
-  gauge: "gauge",
-  "git-branch": "git-branch",
-  "git-fork": "git-fork",
-  "git-merge": "git-merge",
-  "git-pull-request": "git-pull-request",
-  "git-pull-request-draft": "git-pull-request-draft",
-  globe: "globe",
-  "grip-vertical": "grip-vertical",
-  "hard-drive": "hard-drive",
-  info: "info",
-  "key-round": "key-round",
-  keyboard: "keyboard",
-  laptop: "laptop",
-  layers: "layers",
-  "link-2": "link-2",
-  lock: "lock",
-  "memory-stick": "memory-stick",
-  "message-square": "message-circle",
-  "message-square-text": "message-square-text",
-  "messages-square": "messages-square",
-  mic: "mic",
-  minus: "minus",
-  palette: "palette",
-  "panels-top-left": "layout-dashboard",
-  plug: "plug",
-  presentation: "presentation",
-  "refresh-cw": "refresh-cw",
-  "rotate-ccw": "rotate-ccw",
-  scale: "scale",
-  search: "search",
-  server: "hard-drive",
-  "settings-2": "settings-2",
-  "shield-check": "mode-auto",
-  smartphone: "smartphone",
-  "square-terminal": "square-terminal",
-  stethoscope: "stethoscope",
-  "triangle-alert": "triangle-alert",
-  "undo-2": "undo-2",
-  users: "users",
-  variable: "variable",
-  wrench: "wrench",
-  x: "close",
-} satisfies Record<string, IconName>;
-export type SurfaceIcon = keyof typeof SURFACE;
-
-// The Tabler icons @rokartur/ui draws in this app, by the glyph that takes their place.
-export const KIT = {
-  IconAdjustmentsHorizontal: "settings-2",
-  IconAlertCircle: "circle-alert",
-  IconAlertTriangle: "triangle-alert",
-  IconArrowBackUp: "undo-2",
-  IconArrowNarrowDown: "arrow-down",
-  IconArrowNarrowUp: "arrow-up",
-  IconArrowUp: "arrow-up",
-  IconArrowUpRight: "arrow-up-right",
-  IconArrowsVertical: "move-vertical",
-  IconBallVolleyball: "volleyball",
-  IconBook: "book-open",
-  IconBulb: "lightbulb",
-  IconCheck: "check",
-  IconChevronDown: "chevron-down",
-  IconChevronLeft: "chevron-left",
-  IconChevronRight: "chevron-right",
-  IconChevronUp: "chevron-up",
-  IconCircleCheck: "circle-check",
-  IconCircleHalf2: "contrast",
-  IconCircleX: "circle-x",
-  IconClearAll: "brush-cleaning",
-  IconClock: "clock",
-  IconCode: "code-xml",
-  IconCoffee: "coffee",
-  IconCommand: "command",
-  IconCopy: "copy",
-  IconDatabaseFilled: "database",
-  IconDots: "ellipsis",
-  IconDownload: "download",
-  IconFile: "file",
-  IconFileArrowRight: "file-symlink",
-  IconFileCodeFilled: "file-code",
-  IconFileDiff: "diff",
-  IconFileDiffFilled: "diff",
-  IconFileMinus: "file-minus",
-  IconFilePlus: "file-plus",
-  IconFileText: "file-text",
-  IconFlag: "flag",
-  IconFolder: "folder",
-  IconFolderOpen: "folder-open",
-  IconGitCompare: "diff",
-  IconHelpCircle: "circle-question-mark",
-  IconInfoCircle: "info",
-  IconLayoutColumns: "columns-2",
-  IconLayoutRows: "rows-2",
-  IconLink: "link",
-  IconListTree: "list-tree",
-  IconLoader2: "loader-circle",
-  IconMapPin: "map-pin",
-  IconMessageExclamation: "message-square-warning",
-  IconMicrophone: "mic",
-  IconMoodSmile: "smile",
-  IconOctagon: "octagon-alert",
-  IconPaperclip: "paperclip",
-  IconPaw: "leaf",
-  IconPencil: "pencil",
-  IconPlaneTilt: "plane",
-  IconPlayerStopFilled: "square",
-  IconPlus: "plus",
-  IconRefresh: "refresh-cw",
-  IconSearch: "search",
-  IconTextWrap: "wrap-text",
-  IconTrash: "delete",
-  IconTriangleSquareCircle: "triangle",
-  IconWorld: "globe",
-  IconX: "close",
-} satisfies Record<string, IconName>;
-
-// Names Lucide lacks: the window's own icons and the composer's modes.
-const LUCIDE_TWINS: Partial<Record<IconName, string>> = {
-  "android-logo": "smartphone",
-  "apple-logo": "smartphone",
-  close: "x",
-  dash: "minus",
-  github: "git-fork",
-  "sort-ascending": "arrow-up-narrow-wide",
-  "sort-descending": "arrow-down-wide-narrow",
-  "star-fill": "star",
-  "window-restore": "copy",
-  "mode-accept-edits": "wand-sparkles",
-  "mode-auto": "shield-check",
-  "mode-full-access": "lock-open",
-  "mode-plan": "clipboard-list",
-  "mode-supervised": "hand",
-  "brand-bootstrap": "file-code",
-  "brand-docker": "container",
-  "brand-git": "git-branch",
-  "brand-kotlin": "file-code",
-  "brand-nextjs": "file-code",
-  "brand-npm": "package",
-  "brand-php": "file-code",
-  "brand-python": "file-code",
-  "brand-tailwind": "wind",
-  "brand-vscode": "code-xml",
-  "brand-vue": "file-code",
+const drawings = {
+  "a-large-small": BOX + "M8.5 9V8h7v1M12 8v8M10.5 16h3",
+  activity:
+    "M14 3.5H8c-3.1 0-5 1.9-5 5V16c0 3.1 1.9 5 5 5h7.5c3.1 0 5-1.9 5-5v-6M7.5 14.5l2.6-3.4c.3-.4.8-.4 1.2-.1l1.7 1.4c.4.3.9.3 1.2-.1l2.3-3" +
+    ring(19.25, 4.75, 1.75),
+  "alarm-clock": ring(12, 13, 7.5) + "M12 9v4.25l2.75 1.75M5.5 3.5 3 6M18.5 3.5 21 6",
+  archive: BOX + "M3 7.5h18M12 11v5.75M9.5 14.3l2.5 2.45 2.5-2.45",
+  "archive-restore": BOX + "M3 16.5h18M12 13V7.25M9.5 9.7 12 7.25l2.5 2.45",
+  "arrow-down": "M12 5v14M6 13l6 6 6-6",
+  "arrow-down-up": "M7.5 4v16M4 16.5 7.5 20l3.5-3.5M16.5 20V4M13 7.5 16.5 4 20 7.5",
+  "arrow-left": "M19 12H5M11 6l-6 6 6 6",
+  "arrow-right": "M5 12h14M13 6l6 6-6 6",
+  "arrow-up": "M12 19V5M6 11l6-6 6 6",
+  "arrow-up-right": "M7 17 17 7M8.5 7H17v8.5",
+  ban: CIRCLE + "M5.65 18.35l12.7-12.7",
+  battery: block(2.5, 7, 16.5, 10, 4) + "M21.5 11v2M6.75 10.75v2.5M10.25 10.75v2.5",
+  bell: "M12 3c3.9 0 6.4 2.7 6.4 6.2v2c0 .8.2 1.5.7 2.2l.6.9c1.2 1.9.3 3.5-1.7 3.8-4 .5-8 .5-12 0-2-.3-2.9-1.9-1.7-3.8l.6-.9c.5-.7.7-1.4.7-2.2v-2C5.6 5.7 8.1 3 12 3ZM9 20.5c1.8.9 4.2.9 6 0",
+  blocks:
+    "M6 7h2.2c.4 0 .6-.4.5-.8a2.35 2.35 0 1 1 4.6 0c-.1.4.1.8.5.8h.2c2 0 3 1 3 3v.2c0 .4.4.6.8.5a2.35 2.35 0 1 1 0 4.6c-.4-.1-.8.1-.8.5V18c0 2-1 3-3 3H6c-2 0-3-1-3-3v-1.7c0-.4.4-.6.8-.5a2.35 2.35 0 1 0 0-4.6c-.4.1-.8-.1-.8-.5V10c0-2 1-3 3-3Z",
+  "book-open":
+    "M7.5 3H19c.6 0 1 .4 1 1v16c0 .6-.4 1-1 1H6.75A2.75 2.75 0 0 1 4 18.25V6.5C4 4.3 5.3 3 7.5 3ZM4 18.25a2.75 2.75 0 0 1 2.75-2.75H20M8.5 3v12.5M12 7.5h4",
+  bookmark:
+    "M8.5 3h7c2.6 0 4 1.4 4 4v12.3c0 1.2-1.2 1.9-2.2 1.3L13 18.1c-.6-.4-1.4-.4-2 0l-4.3 2.5c-1 .6-2.2-.1-2.2-1.3V7c0-2.6 1.4-4 4-4ZM8.75 8h6.5",
+  bot:
+    block(4.5, 7, 15, 11, 4) +
+    ring(12, 3.75, 1.25) +
+    "M12 7V5M2.25 11.5v2M21.75 11.5v2M9.5 21h5M10 14.4c1.2.8 2.8.8 4 0" +
+    dot(9.25, 11.25) +
+    dot(14.75, 11.25),
+  brain:
+    "M12 5.25a2.5 2.5 0 0 0-4.9-.6A2.75 2.75 0 0 0 5 8.5 3.25 3.25 0 0 0 3.75 12.9 3 3 0 0 0 5.25 17.2 2.9 2.9 0 0 0 9.5 20.3 2.3 2.3 0 0 0 12 18.5ZM12 5.25a2.5 2.5 0 0 1 4.9-.6A2.75 2.75 0 0 1 19 8.5 3.25 3.25 0 0 1 20.25 12.9 3 3 0 0 1 18.75 17.2 2.9 2.9 0 0 1 14.5 20.3 2.3 2.3 0 0 1 12 18.5M9 8.1c.7 1 1.8 1.4 3 1.4s2.3-.4 3-1.4M8.75 16.9c.25-1.5 1.55-2.4 3.25-2.4s3 .9 3.25 2.4",
+  "brush-cleaning":
+    "M10.25 9V4.75a1.75 1.75 0 0 1 3.5 0V9h2.75c1.7 0 2.75 1 2.75 2.75v1.75H4.75v-1.75C4.75 10 5.8 9 7.5 9ZM5.75 13.5 4.5 19.6c-.2.8.3 1.4 1.1 1.4h12.8c.8 0 1.3-.6 1.1-1.4l-1.25-6.1M9.5 21v-3M14.5 21v-3",
+  bug: "M7.5 12c0-2.2 1.6-3.75 4.5-3.75s4.5 1.55 4.5 3.75v4c0 2.7-1.8 4.75-4.5 4.75S7.5 18.7 7.5 16ZM8.75 8.9V7.5a3.25 3.25 0 0 1 6.5 0v1.4M9.6 5 8.25 3.25M14.4 5l1.35-1.75M7.5 14h-4M20.5 14h-4M7.7 10.8c-2-.3-3.2-1.5-3.45-3.3M16.3 10.8c2-.3 3.2-1.5 3.45-3.3M7.9 17.7c-1.9.2-3.2 1.3-3.6 3M16.1 17.7c1.9.2 3.2 1.3 3.6 3M12 12.5v8.25",
+  "building-2":
+    "M4.5 21V7c0-2.6 1.4-4 4-4H11c2.6 0 4 1.4 4 4v14M15 10.5h1.5c2.2 0 3.5 1.3 3.5 3.5v7M2.75 21h18.5M8 7.75h3.5M8 11.75h3.5M8 15.75h3.5",
+  calendar:
+    block(3.25, 4.5, 17.5, 16.5, 4.75) +
+    "M3.25 9.75h17.5M8 3v3.25M16 3v3.25" +
+    dot(8, 13.5) +
+    dot(12, 13.5) +
+    dot(16, 13.5) +
+    dot(8, 17) +
+    dot(12, 17),
+  "calendar-clock":
+    "M9.5 21H8c-3.1 0-4.75-1.7-4.75-4.75v-7C3.25 6.2 4.9 4.5 8 4.5h7c3.1 0 4.75 1.7 4.75 4.5v.5M7.75 3v3.25M15.25 3v3.25M3.25 9.5H10" +
+    ring(16.25, 16.25, 4.75) +
+    "M16.25 13.75v2.7l1.75 1",
+  camera:
+    "M7.5 6.25c.6 0 1.1-.3 1.4-.8l.5-.8c.5-.75 1.1-1.15 1.9-1.15h1.4c.8 0 1.4.4 1.9 1.15l.5.8c.3.5.8.8 1.4.8 3 0 4.5 1.6 4.5 4.5V16c0 3-1.5 4.5-4.5 4.5h-9C4.5 20.5 3 19 3 16v-5.25c0-2.9 1.5-4.5 4.5-4.5Z" +
+    ring(12, 13, 3.25),
+  car:
+    "M5 16.5h-.75c-.75 0-1.25-.5-1.25-1.25V12.5c0-1.6.9-2.6 2.5-2.9l1.3-.2 1.6-2.7C9.1 5.5 10 5 11.3 5h2.4c1.3 0 2.3.5 3 1.6l1.8 2.9c1.6.3 2.5 1.3 2.5 2.9v2.85c0 .75-.5 1.25-1.25 1.25H19M9.5 16.5h5M6.8 9.4h11.7" +
+    ring(7.25, 16.75, 2.25) +
+    ring(16.75, 16.75, 2.25),
+  "chart-no-axes-column": "M5.5 20v-6M12 20V4M18.5 20v-9.5",
+  "chart-pie":
+    "M10.5 3.5a8.7 8.7 0 1 0 10 10H13c-1.7 0-2.5-.8-2.5-2.5ZM14.5 3.1a8.9 8.9 0 0 1 6.4 6.4h-5.4c-.7 0-1-.3-1-1Z",
+  check: "M5 12.5l4.5 4.5L19 7.5",
+  "chevron-down": "M6 9l6 6 6-6",
+  "chevron-left": "M15 6l-6 6 6 6",
+  "chevron-right": "M9 6l6 6-6 6",
+  "chevron-up": "M6 15l6-6 6 6",
+  "chevrons-down-up": "M7.5 4.5 12 9l4.5-4.5M7.5 19.5 12 15l4.5 4.5",
+  "chevrons-up-down": "M7.5 9 12 4.5 16.5 9M7.5 15l4.5 4.5 4.5-4.5",
+  circle: CIRCLE,
+  "circle-alert": CIRCLE + "M12 7.75v4.75" + dot(12, 16),
+  "circle-check": CIRCLE + "M8.5 12.2l2.4 2.4 4.7-4.8",
+  "circle-dot": CIRCLE + ring(12, 12, 2.5),
+  "circle-question-mark": CIRCLE + "M9.6 9.4a2.45 2.45 0 1 1 3.9 2c-.9.6-1.5 1.1-1.5 2" + dot(12, 16.25),
+  "circle-stop": CIRCLE + block(9, 9, 6, 6, 1.5),
+  "circle-x": CIRCLE + "M9.25 9.25l5.5 5.5M14.75 9.25l-5.5 5.5",
+  clapperboard: BOX + "M3 9h18M8.5 3 6.5 9M13.5 3l-2 6M18.3 3.6 16.5 9",
+  "clipboard-paste": CLIPBOARD,
+  clock: CIRCLE + "M12 7v5.25l3.5 2",
+  close: "M6 6l12 12M18 6 6 18",
+  cloud: "M7 19a4.25 4.25 0 0 1-.7-8.45 5.9 5.9 0 0 1 11.5-.8A4.65 4.65 0 0 1 17 19Z",
+  "code-xml": "M7.5 7.5 3 12l4.5 4.5M16.5 7.5 21 12l-4.5 4.5M13.75 5l-3.5 14",
+  coffee:
+    "M4 10h12.5v5.75c0 3-1.7 4.75-4.5 4.75H8.5c-2.8 0-4.5-1.75-4.5-4.75ZM16.5 11.5h1.25a2.75 2.75 0 0 1 0 5.5h-1.4M7.25 3.5v3M10.25 3.5v3M13.25 3.5v3",
+  "columns-2": BOX + "M12 3v18",
+  command:
+    "M8.75 8.75H6A2.75 2.75 0 1 1 8.75 6v12A2.75 2.75 0 1 1 6 15.25h12A2.75 2.75 0 1 1 15.25 18V6A2.75 2.75 0 1 1 18 8.75Z",
+  contrast: CIRCLE + "M12 3v18M12 7.5h7.8M12 12h9M12 16.5h7.8",
+  copy: block(8.5, 8.5, 12.5, 12.5, 4) + "M5.75 15.25C4 14.8 3 13.4 3 11.5V7c0-2.5 1.5-4 4-4h4.5c1.9 0 3.3 1 3.75 2.75",
+  "corner-left-up": "M8 4v9.5c0 3.5 2 5.5 5.5 5.5H18M3.5 8.5 8 4l4.5 4.5",
+  cpu:
+    block(6, 6, 12, 12, 3.5) +
+    block(9.5, 9.5, 5, 5, 1.5) +
+    "M9.5 6V3M14.5 6V3M9.5 21v-3M14.5 21v-3M6 9.5H3M6 14.5H3M21 9.5h-3M21 14.5h-3",
+  database:
+    "M20 6.25C20 8 16.4 9.5 12 9.5S4 8 4 6.25 7.6 3 12 3s8 1.5 8 3.25ZM4 6.25v11.5C4 19.5 7.6 21 12 21s8-1.5 8-3.25V6.25M4 12c0 1.75 3.6 3.25 8 3.25s8-1.5 8-3.25",
+  delete:
+    "M19 9l-.7 8.7c-.2 2.2-1.4 3.3-3.6 3.3H9.3c-2.2 0-3.4-1.1-3.6-3.3L5 9M3.5 6h17M8.5 6 9 4.5C9.3 3.5 9.9 3 11 3h2c1.1 0 1.7.5 2 1.5l.5 1.5M10 11.5v5M14 11.5v5",
+  diff:
+    ring(6, 6, 2.5) +
+    ring(18, 18, 2.5) +
+    "M6 8.5v5.25C6 16.5 7.5 18 10.25 18h1.5M9.5 15.5 12 18l-2.5 2.5M18 15.5v-5.25C18 7.5 16.5 6 13.75 6h-1.5M14.5 3.5 12 6l2.5 2.5",
+  download: TRAY + "M12 3.5V15M7.75 10.9 12 15l4.25-4.1",
+  ellipsis: CIRCLE + dot(8, 12) + dot(12, 12) + dot(16, 12),
+  "ellipsis-vertical": CIRCLE + dot(12, 8) + dot(12, 12) + dot(12, 16),
+  eraser:
+    "M13.2 4.3 4.3 13.2c-1.5 1.5-1.5 3 0 4.5l2.3 2.3c.7.7 1.4 1 2.3 1s1.7-.3 2.3-1l8.5-8.5c1.5-1.5 1.5-3 0-4.5L17 4.3c-1.3-1.3-2.6-1.3-3.8 0ZM8.5 9l6.7 6.7M9 21h11.5",
+  "external-link": OPEN_BOX + "M14.75 3H21v6.25M21 3l-9 9",
+  eye: "M12 5.5c4 0 7.2 2.2 9 6.5-1.8 4.3-5 6.5-9 6.5S4.8 16.3 3 12c1.8-4.3 5-6.5 9-6.5Z" + ring(12, 12, 2.75),
+  "eye-off":
+    "M6.8 7.2C5.2 8.3 4 9.9 3 12c1.8 4.3 5 6.5 9 6.5 1.7 0 3.2-.4 4.6-1.1M10.2 5.7c.6-.1 1.2-.2 1.8-.2 4 0 7.2 2.2 9 6.5-.5 1.2-1.1 2.2-1.8 3M10.05 10.05a2.75 2.75 0 0 0 3.9 3.9" +
+    SLASH,
+  file: PAGE + "M8.5 12.5h4M8.5 16.5h7",
+  "file-archive": PAGE + "M9 6.75V8M9 10.5v1.25M9 14.25v1.25M9 18v.01",
+  "file-code": PAGE + "M10 12l-2.25 2.25L10 16.5M14 12l2.25 2.25L14 16.5",
+  "file-diff": PAGE + "M12 10.75v4.5M9.75 13h4.5M9.75 17.5h4.5",
+  "file-minus": PAGE + "M9.25 14.25h5.5",
+  "file-plus": PAGE + "M12 11.5V17M9.25 14.25h5.5",
+  "file-search":
+    "M19.5 10V9l-6-6H8.75C6 3 4.5 4.5 4.5 7.25v9.5C4.5 19.5 6 21 8.75 21h1.75M13.5 3v3c0 2 1 3 3 3h3" +
+    ring(15.75, 16, 3.25) +
+    "M18.25 18.4 20.75 21",
+  "file-spreadsheet": PAGE + block(8, 12, 8, 5.75, 1.25) + "M12 12v5.75M8 14.9h8",
+  "file-symlink": PAGE + "M8.5 14.5H15M12.75 12.25 15 14.5l-2.25 2.25",
+  "file-text": block(4, 3, 16, 18, 4.5) + "M8.25 8h3M8.25 12h7.5M8.25 16h7.5",
+  "file-type": PAGE + "M9 12.75V12h6v.75M12 12v5.5M11 17.5h2",
+  files:
+    "M12 7H7.25C5 7 3.75 8.25 3.75 10.5v7C3.75 19.75 5 21 7.25 21h5c2.25 0 3.5-1.25 3.5-3.5v-6.75ZM12 7v1.75c0 1.3.7 2 2 2h1.75M8.25 3.75C8.9 3.25 9.7 3 10.75 3h5.75l3.75 3.75v6.75c0 1.7-.7 2.8-2 3.3",
+  film: BOX + "M8 3v18M16 3v18M3 12h18M3 7.5h5M3 16.5h5M16 7.5h5M16 16.5h5",
+  flag: "M5 21V4M5 4.5c4.5-2.5 8 2.3 13 .3.7-.3 1.3.1 1.3.9V13c0 .5-.3.9-.8 1.1C13.5 16 10 11.5 5 14",
+  flame:
+    "M12.5 3c.5 3-1 4.7-2.7 6.5C8.3 11.1 6 12.5 6 15.5 6 18.8 8.6 21 12 21s6-2.3 6-5.6c0-2-.8-3.7-2-5.1-.3 1.2-.9 2-2 2.5.6-3.6-.1-7.5-1.5-9.8ZM12 21c-1.6 0-2.5-1-2.5-2.4 0-1.5 1.1-2.2 2.5-3.6 1.4 1.4 2.5 2.1 2.5 3.6 0 1.4-.9 2.4-2.5 2.4Z",
+  "flask-conical": "M9.5 3v6.5l-5 8c-1 1.7 0 3.5 2 3.5h11c2 0 3-1.8 2-3.5l-5-8V3M8 3h8M6.5 14.5h11",
+  folder: FOLDER + "M7.5 14h9",
+  "folder-git-2": FOLDER + "M7 13.6h3.1M13.9 13.6H17" + ring(12, 13.6, 1.9),
+  "folder-open":
+    "M19.5 9.75V9.5c0-1.9-1.4-3-3.5-3h-1.7c-.9 0-1.7-.4-2.2-1.1l-.6-.8c-.5-.7-1.3-1.1-2.2-1.1H7.5C4.5 3.5 3 5.2 3 8v8.5M6.9 9.75h11.7c1.9 0 2.9 1.2 2.4 3l-1.2 4.7c-.5 2-1.8 3.05-3.9 3.05H6.4c-2.5 0-3.9-1.6-3.3-4l1-4.3c.4-1.6 1.4-2.45 2.8-2.45Z",
+  "folder-plus": FOLDER + "M12 11v5.5M9.25 13.75h5.5",
+  "folder-tree":
+    "M12.5 2.75h1.4c.5 0 .9.2 1.2.6l.5.7c.2.3.5.4.8.4h2.1c1.5 0 2.25.75 2.25 2.25V8c0 1.5-.75 2.25-2.25 2.25h-6c-1.5 0-2.25-.75-2.25-2.25V5c0-1.5.75-2.25 2.25-2.25ZM12.5 13.5h1.4c.5 0 .9.2 1.2.6l.5.7c.2.3.5.4.8.4h2.1c1.5 0 2.25.75 2.25 2.25v1.3c0 1.5-.75 2.25-2.25 2.25h-6c-1.5 0-2.25-.75-2.25-2.25v-3c0-1.5.75-2.25 2.25-2.25ZM3.5 3v10.75c0 2.2 1.3 3.5 3.5 3.5h3.25M3.5 6.5h6.75",
+  frame: "M7 3v18M17 3v18M3 7h18M3 17h18",
+  funnel: ring(7.25, 7, 2.75) + "M13.5 7h7" + ring(16.75, 17, 2.75) + "M3.5 17h7",
+  gauge: "M6 18.7a9 9 0 1 1 12 0M13.3 10.7 16 8" + ring(12, 12, 1.85),
+  gift:
+    "M4.5 11.5V17c0 2.6 1.4 4 4 4h7c2.6 0 4-1.4 4-4v-5.5M12 7.5V21M12 7.5C11.5 4.5 10.2 3 8.3 3a2.25 2.25 0 0 0 0 4.5M12 7.5c.5-3 1.8-4.5 3.7-4.5a2.25 2.25 0 0 1 0 4.5" +
+    block(3.5, 7.5, 17, 4, 1.25),
+  "git-branch":
+    ring(6.5, 5.5, 2.5) +
+    ring(6.5, 18.5, 2.5) +
+    ring(17.5, 7.5, 2.5) +
+    "M6.5 8v8M17.5 10c0 2.6-1.6 4-4.2 4h-2.6c-2.5 0-4.2 1-4.2 2",
+  "git-commit-horizontal": ring(12, 12, 3.5) + "M3 12h5.5M15.5 12H21",
+  "git-fork":
+    ring(6, 5.5, 2.5) +
+    ring(18, 5.5, 2.5) +
+    ring(12, 18.5, 2.5) +
+    "M6 8v.75C6 10.9 7.1 12 9.25 12h5.5C16.9 12 18 10.9 18 8.75V8M12 12v4",
+  "git-merge": ring(6.5, 5.5, 2.5) + ring(6.5, 18.5, 2.5) + ring(17.5, 14, 2.5) + "M6.5 8v8M6.5 8c.5 3.7 3.2 6 8.5 6",
+  "git-pull-request":
+    ring(6, 5.5, 2.5) +
+    ring(6, 18.5, 2.5) +
+    ring(18, 18.5, 2.5) +
+    "M6 8v8M18 16V9.25c0-2.25-1.2-3.5-3.5-3.5H12M14.5 3.25 12 5.75l2.5 2.5",
+  "git-pull-request-draft": ring(6, 5.5, 2.5) + ring(6, 18.5, 2.5) + ring(18, 18.5, 2.5) + "M6 8v8M18 12.5V11M18 7.5V6",
+  globe: CIRCLE + "M3 12h18M12 3c2.5 2.5 3.75 5.5 3.75 9S14.5 18.5 12 21c-2.5-2.5-3.75-5.5-3.75-9S9.5 5.5 12 3Z",
+  "graduation-cap":
+    "M11 4.9 3.3 8.7c-.9.5-.9 1.7 0 2.1L11 14.6c.7.3 1.3.3 2 0l7.7-3.8c.9-.4.9-1.6 0-2.1L13 4.9c-.7-.3-1.3-.3-2 0ZM6.5 12.5v3.7c0 .9.4 1.6 1.2 2 2.9 1.5 5.7 1.5 8.6 0 .8-.4 1.2-1.1 1.2-2v-3.7M21.25 10v5.5",
+  "grip-vertical": dot(9, 5.5) + dot(15, 5.5) + dot(9, 12) + dot(15, 12) + dot(9, 18.5) + dot(15, 18.5),
+  hammer:
+    "M16.24 3.52l5.16 5.16c.7.7.7 1.7 0 2.4l-1.84 1.84c-.7.7-1.7.7-2.4 0l-4.8-4.8c1.4-1.42.76-3.48-1.15-5.4 1.68-.95 3.62-.6 5.03.8ZM13.2 8.96l-9.27 9.27a1.75 1.75 0 0 0 2.47 2.47l9.27-9.27",
+  "hard-drive":
+    block(3, 3.5, 18, 7.5, 2.75) + block(3, 13, 18, 7.5, 2.75) + dot(7, 7.25) + dot(7, 16.75) + "M11 7.25h6M11 16.75h6",
+  hash: "M9.8 3.5 7.6 20.5M16.4 3.5l-2.2 17M4.2 8.75h16.3M3.5 15.25h16.3",
+  heart:
+    "M12 20.5C6.5 17.5 3 13.8 3 9.3 3 6.2 5 4 7.8 4c1.8 0 3.3.9 4.2 2.5C12.9 4.9 14.4 4 16.2 4 19 4 21 6.2 21 9.3c0 4.5-3.5 8.2-9 11.2Z",
+  house:
+    "M3.5 11.2c0-1.5.6-2.7 1.8-3.6l4.2-3.4c1.5-1.2 3.5-1.2 5 0l4.2 3.4c1.2.9 1.8 2.1 1.8 3.6v5.1c0 3-1.7 4.7-4.7 4.7H8.2c-3 0-4.7-1.7-4.7-4.7ZM9 21v-3.5a3 3 0 0 1 6 0V21",
+  image:
+    BOX +
+    ring(8.5, 8.5, 1.75) +
+    "M3.3 17.5l3.2-3.3c.8-.8 1.9-.8 2.7 0l1.3 1.3c.5.5 1.1.5 1.6 0l2.7-3c.8-.9 2-.9 2.8 0L21 16.2",
+  inbox:
+    BOX +
+    "M3 13h3.7c.8 0 1.4.4 1.8 1.1l.4.8c.4.7 1 1.1 1.8 1.1h2.6c.8 0 1.4-.4 1.8-1.1l.4-.8c.4-.7 1-1.1 1.8-1.1H21M9 8h6",
+  info: CIRCLE + "M12 11.5v4.75" + dot(12, 8),
+  "key-round":
+    ring(15.25, 8.75, 5.25) + dot(16.75, 7.25) + "M11.54 12.46 3.5 20.5M6.25 17.75 8.5 20M9.25 14.75 11 16.5",
+  keyboard:
+    block(2.75, 5.5, 18.5, 13, 4) + dot(7, 9.5) + dot(10.33, 9.5) + dot(13.67, 9.5) + dot(17, 9.5) + "M8.5 14.5h7",
+  laptop:
+    "M7.5 4.5h9c2 0 3 1 3 3v8h-15v-8c0-2 1-3 3-3ZM2.75 15.5h18.5v.75c0 2-1.1 3.25-3.25 3.25H6c-2.15 0-3.25-1.25-3.25-3.25Z",
+  layers:
+    "M11 3.3 3.9 6.9c-.9.5-.9 1.7 0 2.2L11 12.7c.7.3 1.3.3 2 0l7.1-3.6c.9-.5.9-1.7 0-2.2L13 3.3c-.7-.3-1.3-.3-2 0ZM3.5 12.25 11 16.1c.7.3 1.3.3 2 0l7.5-3.85M3.5 16.25l7.5 3.85c.7.3 1.3.3 2 0l7.5-3.85",
+  "layout-dashboard":
+    block(3, 3, 7.5, 7.5, 2.5) +
+    block(13.5, 3, 7.5, 7.5, 2.5) +
+    block(3, 13.5, 7.5, 7.5, 2.5) +
+    block(13.5, 13.5, 7.5, 7.5, 2.5),
+  leaf: "M6.2 17.5C2.8 9.5 8 3.8 20.5 3.5 21.3 15 15 21 6.2 17.5ZM3.5 21c1.3-4 4.5-7.3 9-9.5",
+  lightbulb: "M9 17.5c0-1.5-.6-2.5-1.6-3.5a6.4 6.4 0 1 1 9.2 0c-1 1-1.6 2-1.6 3.5ZM9.75 21h4.5M12 17.5V13",
+  link: "M10.5 13.5a4.25 4.25 0 0 0 6 0l3.25-3.25a4.25 4.25 0 0 0-6-6L12.5 5.5M13.5 10.5a4.25 4.25 0 0 0-6 0l-3.25 3.25a4.25 4.25 0 0 0 6 6l1.25-1.25",
+  "link-2": "M9.5 7H8a5 5 0 0 0 0 10h1.5M14.5 7H16a5 5 0 0 1 0 10h-1.5M8.5 12h7",
+  "link-2-off": "M6.3 7.3A5 5 0 0 0 8 17h1.5M12.5 7H16a5 5 0 0 1 2.9 9.05" + SLASH,
+  "list-filter": "M4 7h16M7 12h10M10 17h4",
+  "list-todo": "M3.25 6.5 5.1 8.3l3.65-3.6M12.5 6.5h8.25M12.5 17h8.25" + block(3.25, 14.25, 5.5, 5.5, 1.75),
+  "list-tree":
+    block(9, 3, 6, 5, 1.75) +
+    block(3, 16, 6, 5, 1.75) +
+    block(15, 16, 6, 5, 1.75) +
+    "M12 8v4M6 16v-1c0-2 1-3 3-3h6c2 0 3 1 3 3v1",
+  loader:
+    "M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.65 5.65 8.1 8.1M15.9 15.9l2.45 2.45M5.65 18.35 8.1 15.9M15.9 8.1l2.45-2.45",
+  "loader-circle": "M21 12a9 9 0 1 1-9-9",
+  lock: LOCK + "M7.5 10V7.5a4.5 4.5 0 0 1 9 0V10",
+  "mail-open":
+    "M3.5 10.75c0-1.4.6-2.4 1.8-3.2l4.5-3c1.5-1 2.9-1 4.4 0l4.5 3c1.2.8 1.8 1.8 1.8 3.2V16c0 3-1.6 4.75-4.75 4.75h-7.5C5.1 20.75 3.5 19 3.5 16ZM7.5 11.75l3 2.2c1 .7 2 .7 3 0l3-2.2",
+  map: "M9 4 4.2 6.1C3.4 6.5 3 7.1 3 8v10.2c0 1 .8 1.5 1.7 1.1L9 17.5l6 2.5 4.8-2.1c.8-.4 1.2-1 1.2-1.9V5.8c0-1-.8-1.5-1.7-1.1L15 6.5ZM9 4v13.5M15 6.5V20",
+  "map-pin":
+    "M12 21c-1 0-7.5-5.5-7.5-10.8C4.7 6 7.9 3 12 3s7.3 3 7.5 7.2C19.5 15.5 13 21 12 21Z" + ring(12, 10.25, 2.5),
+  maximize: "M14.5 3.5h6v6M20.5 3.5l-7 7M9.5 20.5h-6v-6M3.5 20.5l7-7",
+  "memory-stick":
+    "M5.5 6.5h13C20.2 6.5 21 7.3 21 9v5.5H3V9c0-1.7.8-2.5 2.5-2.5ZM3 14.5v1.25c0 1.1.6 1.75 1.75 1.75h14.5c1.15 0 1.75-.65 1.75-1.75V14.5M7.5 10v1.5M12 10v1.5M16.5 10v1.5",
+  menu: "M4 6h16M4 12h16M4 18h16",
+  "message-circle":
+    "M12 3c5.2 0 9 3.9 9 9s-3.9 9-9 9c-1.5 0-2.8-.3-4-.9-.5-.2-1-.3-1.5-.2l-2.1.5c-.5.1-.9-.3-.8-.8l.5-2.1c.1-.5 0-1-.2-1.5-.6-1.2-.9-2.5-.9-4 0-5.1 3.9-9 9-9Z" +
+    dot(8, 12) +
+    dot(12, 12) +
+    dot(16, 12),
+  "message-square-dashed":
+    "M5 4.5C3.7 5.4 3 6.7 3 8.5M9.5 3.5h5M19 4.5c1.3.9 2 2.2 2 4M21 12.5v.5c0 1.9-.7 3.3-2 4.15M15.5 18h-3.1l-3.7 2.7c-.7.5-1.7 0-1.7-.8V18c-2.5-.3-4-2.1-4-5v-.5",
+  "message-square-off":
+    "M4.2 5.2C3.4 6 3 7.1 3 8.5V13c0 2.9 1.5 4.7 4 5v1.9c0 .8 1 1.3 1.7.8l3.7-2.7H16c.4 0 .8 0 1.2-.1M9 3.5h7c3.1 0 5 1.9 5 5V13c0 1.2-.3 2.2-.8 3" +
+    SLASH,
+  "message-square-plus": BUBBLE + "M12 7.75v6M9 10.75h6",
+  "message-square-text": BUBBLE + "M7.75 8.75h8.5M7.75 12.75h5",
+  "message-square-warning": BUBBLE + "M12 7.25V11" + dot(12, 14),
+  "messages-square":
+    "M7 12.75l-2.3 1.9c-.7.5-1.7.1-1.7-.8v-6.6C3 4.5 4.5 3 7.25 3h5.5C15.5 3 17 4.5 17 7.25M11.25 10h5.5c2.75 0 4.25 1.5 4.25 4.25v6c0 .9-1 1.3-1.7.8L16.8 19h-5.55C8.5 19 7 17.5 7 14.75v-.5C7 11.5 8.5 10 11.25 10Z",
+  mic: block(8, 3, 8, 12, 4) + "M4.75 11.5c0 4 3 6.75 7.25 6.75s7.25-2.75 7.25-6.75M12 18.25V21",
+  minimize: "M20.5 3.5 14 10M14 4.5V10h5.5M3.5 20.5 10 14M10 19.5V14H4.5",
+  minus: "M6 12h12",
+  "mode-auto": SHIELD + "M8.75 11.75 11 14l4.25-4.5",
+  "mode-full-access": LOCK + "M7.5 10V7.5a4.5 4.5 0 0 1 8.7-1.6",
+  "mode-plan": CLIPBOARD + "M8 11.25l1 1 1.75-1.9M8 16.25l1 1 1.75-1.9M13.5 11.5H16M13.5 16.5H16",
+  "mode-supervised":
+    "M7.5 13V6.25a1.5 1.5 0 0 1 3 0V11M10.5 11V4.5a1.5 1.5 0 0 1 3 0V11M13.5 11V5.75a1.5 1.5 0 0 1 3 0V12M16.5 12V8.75a1.5 1.5 0 0 1 3 0V14c0 4.2-2.6 7-6.7 7-3 0-4.7-1.2-6.1-3.6L4.2 13.4c-.4-.8-.2-1.6.5-2s1.5-.2 2 .5L7.5 13",
+  monitor: SCREEN,
+  "monitor-up": SCREEN + "M12 13.25v-6M9.5 9.5 12 7.1l2.5 2.4",
+  moon: "M20.5 14.3A8.7 8.7 0 1 1 9.7 3.5a8.2 8.2 0 0 0 10.8 10.8Z",
+  "mouse-pointer-click":
+    "M9.6 9.4l10 3.7c.8.3.8 1.4 0 1.7l-4 1.5c-.3.1-.5.3-.6.6l-1.5 4c-.3.8-1.4.8-1.7 0l-3.7-10c-.3-.9.6-1.8 1.5-1.5ZM8 3v2.25M3 8h2.25M4.4 4.4 6 6M11.6 4.4 10 6M4.4 11.6 6 10",
+  "move-vertical": "M12 3.5v17M8 7.5l4-4 4 4M8 16.5l4 4 4-4",
+  network:
+    ring(12, 5.25, 2.25) +
+    ring(5.25, 18, 2.25) +
+    ring(18.75, 18, 2.25) +
+    "M10.9 7.25 6.3 16M13.1 7.25 17.7 16M7.5 18h9",
+  "octagon-alert":
+    "M9 3h6c.9 0 1.6.3 2.2.9l2.9 2.9c.6.6.9 1.3.9 2.2v6c0 .9-.3 1.6-.9 2.2l-2.9 2.9c-.6.6-1.3.9-2.2.9H9c-.9 0-1.6-.3-2.2-.9l-2.9-2.9C3.3 16.6 3 15.9 3 15V9c0-.9.3-1.6.9-2.2l2.9-2.9C7.4 3.3 8.1 3 9 3ZM12 7.75v4.75" +
+    dot(12, 16),
+  orbit:
+    ring(12, 12, 5.5) +
+    "M6.3 10c-2.7 2.7-4.1 5.4-3.4 6.9 1.1 1.9 6.1.7 11.2-2.2s8.4-6.7 7.3-8.6c-.8-1.3-3.4-1.2-6.6-.2",
+  package:
+    "M11 3.4 5 6.7c-1 .6-1.5 1.4-1.5 2.5v5.6c0 1.1.5 1.9 1.5 2.5l6 3.3c.7.4 1.3.4 2 0l6-3.3c1-.6 1.5-1.4 1.5-2.5V9.2c0-1.1-.5-1.9-1.5-2.5l-6-3.3c-.7-.4-1.3-.4-2 0ZM4 7.8l8 4.4 8-4.4M12 12.2v8.7",
+  paintbrush:
+    block(3, 3.5, 14, 5.5, 2) + "M17 6.25h1c2 0 3 1 3 3s-1 3-3 3h-4c-1.3 0-2 .7-2 2V15" + block(10.25, 15, 3.5, 6, 1.5),
+  palette:
+    "M12 3c5.2 0 9 3.4 9 8 0 3-2 4.75-4.75 4.75H14.5c-1.6 0-2.4 1.3-1.7 2.7.7 1.3 0 2.55-1.5 2.55C6.5 21 3 17.2 3 12s3.8-9 9-9Z" +
+    dot(7.5, 11.5) +
+    dot(10, 7.5) +
+    dot(15, 8),
+  "panel-bottom": BOX + "M3 15h18",
+  "panel-left": BOX + "M9 3v18",
+  "panel-left-close": BOX + "M9 3v18M16 9.5 13.5 12l2.5 2.5",
+  "panel-right": BOX + "M15 3v18",
+  "panel-top": BOX + "M3 9h18",
+  "panels-top-left": BOX + "M3 9h18M9 9v12",
+  paperclip:
+    "M19.5 11.25l-7.9 7.9a5 5 0 0 1-7.1-7.1l8.3-8.3a3.35 3.35 0 0 1 4.75 4.75l-8.2 8.2A1.65 1.65 0 0 1 7 14.35l7.4-7.4",
+  pause: block(5.5, 4, 4.5, 16, 1.75) + block(14, 4, 4.5, 16, 1.75),
+  pencil:
+    "M14.5 4.3 5 13.8c-.5.5-.8 1-.9 1.7L3.5 19c-.2.9.6 1.7 1.5 1.5l3.5-.6c.7-.1 1.2-.4 1.7-.9l9.5-9.5c1.4-1.4 1.4-2.9 0-4.3l-.9-.9c-1.4-1.4-2.9-1.4-4.3 0ZM12.7 6.1l5.2 5.2M14 20.5h6.5",
+  "picture-in-picture-2": BOX + block(11.5, 11.5, 6.5, 5.5, 1.75),
+  pilcrow: "M13.25 4v16M17.5 4v16M19.5 4H10a4.75 4.75 0 0 0 0 9.5h3.25",
+  pin: "M8.3 3h7.4c.8 0 1.5.7 1.5 1.5v.8c0 .6-.4 1.1-.9 1.4-.6.2-.95.75-.95 1.35V9.9c0 .3.05.5.15.7l1.5 2.9c.6 1.1-.1 2.15-1.3 2.15H8.3c-1.2 0-1.9-1.05-1.3-2.15l1.5-2.9c.1-.2.15-.4.15-.7V8.05c0-.6-.35-1.15-.95-1.35-.5-.3-.9-.8-.9-1.4v-.8C6.8 3.7 7.5 3 8.3 3ZM12 15.65V21",
+  "pin-off":
+    "M8.7 8.7v1.2c0 .3-.1.5-.2.7L7 13.5c-.6 1.1.1 2.15 1.3 2.15h7.35M9.3 3h6.4c.8 0 1.5.7 1.5 1.5v.8c0 .6-.4 1.1-.9 1.4-.6.2-.95.75-.95 1.35V9.9c0 .3.05.5.15.7l1.5 2.9M12 15.65V21" +
+    SLASH,
+  plane:
+    "M12 3c1.1 0 1.75 1.2 1.75 2.75V9.5l6.5 3.8c.5.3.75.7.75 1.2v1l-7.25-2v4l2 1.6v1.4L12 19.7l-3.75.8v-1.4l2-1.6v-4L3 15.5v-1c0-.5.25-.9.75-1.2l6.5-3.8V5.75C10.25 4.2 10.9 3 12 3Z",
+  play: CIRCLE + "M10 9v6c0 .6.6.9 1.1.6l4.7-3c.4-.3.4-.9 0-1.2l-4.7-3C10.6 8.1 10 8.4 10 9Z",
+  plug: "M9 3.5V8M15 3.5V8M5 8h14M6.5 8v3.5a5.5 5.5 0 0 0 11 0V8M12 17v4",
+  plus: "M12 6v12M6 12h12",
+  presentation:
+    "M3 3.5h18M4.5 3.5V12c0 2.6 1.4 4 4 4h7c2.6 0 4-1.4 4-4V3.5M12 16v2M8.5 21l3.5-3 3.5 3M8.75 12v-1.5M12 12V7.5M15.25 12V9.5",
+  quote:
+    "M10 14H6.5C5 14 4 13 4 11.5v-2C4 8 5 7 6.5 7H10v5.5c0 2.7-1.3 4.3-4 4.5M20 14h-3.5c-1.5 0-2.5-1-2.5-2.5v-2C14 8 15 7 16.5 7H20v5.5c0 2.7-1.3 4.3-4 4.5",
+  redo: "M15.5 4 20 8.5 15.5 13M20 8.5H10A5.75 5.75 0 0 0 10 20h4",
+  "refresh-cw": "M3.7 10a8.5 8.5 0 0 1 14.8-3.5l2 2M20.5 4v4.5H16M20.3 14a8.5 8.5 0 0 1-14.8 3.5l-2-2M3.5 20v-4.5H8",
+  replace: "M7.5 20V4M4 7.5 7.5 4 11 7.5M16.5 4v16M13 16.5l3.5 3.5 3.5-3.5",
+  reply: "M9.5 5.5l-6 6 6 6V14c4.7 0 8.3 1.3 11 4.5C20 12.5 16 9 9.5 9Z",
+  rocket:
+    "M20.5 3.5c-5.3-.3-9.2 1.7-12 6l-3.3.5c-.5.1-.9.4-1.2.8L3 12.5 7 14l3 3 1.5 4 1.7-1c.4-.3.7-.7.8-1.2l.5-3.3c4.3-2.8 6.3-6.7 6-12ZM6 17.5c-1.3.5-2 1.7-2.2 3.2 1.5-.2 2.7-.9 3.2-2.2" +
+    ring(14.75, 9.25, 1.75),
+  "rotate-ccw": "M4.4 8.3a8.5 8.5 0 1 1-.6 6M4 4v4.5h4.5",
+  "rotate-cw": "M19.6 8.3a8.5 8.5 0 1 0 .6 6M20 4v4.5h-4.5",
+  "rotate-cw-square": block(3, 8, 10, 13, 3) + dot(8, 17.75) + "M11 4h2.5c3.2 0 5 1.8 5 5v3.5M16 10.25l2.5 2.5 2.5-2.5",
+  "rows-2": BOX + "M3 12h18",
+  scale:
+    "M12 3v17.5M7.5 20.5h9M5 6.5 12 5l7 1.5M6 6.3 3 14M6 6.3 9 14M3 14a3 3 0 0 0 6 0ZM18 6.3 15 14M18 6.3 21 14M15 14a3 3 0 0 0 6 0Z",
+  scan: "M8 3.5C5 3.5 3.5 5 3.5 8M16 3.5c3 0 4.5 1.5 4.5 4.5M20.5 16c0 3-1.5 4.5-4.5 4.5M8 20.5c-3 0-4.5-1.5-4.5-4.5M3.5 12h17",
+  search: LENS,
+  send: "M20.3 3.7c.6.6.8 1.4.5 2.2l-4.6 13.7c-.5 1.6-2.6 1.8-3.3.3l-2.7-5.4c-.2-.3-.4-.5-.7-.7l-5.4-2.7c-1.5-.7-1.3-2.8.3-3.3l13.7-4.6c.8-.3 1.6-.1 2.2.5ZM10 14l4.5-4.5",
+  settings:
+    "M8.43 5.73Q9.38 5.18 9.6 4.11L9.62 3.96Q9.86 2.74 11.36 2.74L12.64 2.74Q14.14 2.74 14.38 3.96L14.4 4.11Q14.62 5.18 15.57 5.73L15.64 5.78Q16.59 6.33 17.63 5.97L17.77 5.92Q18.95 5.52 19.7 6.82L20.33 7.92Q21.08 9.22 20.15 10.04L20.04 10.13Q19.21 10.86 19.21 11.96L19.21 12.04Q19.21 13.14 20.04 13.87L20.15 13.96Q21.08 14.78 20.33 16.08L19.7 17.18Q18.95 18.48 17.77 18.08L17.63 18.03Q16.59 17.67 15.64 18.22L15.57 18.27Q14.62 18.82 14.4 19.89L14.38 20.04Q14.14 21.26 12.64 21.26L11.36 21.26Q9.86 21.26 9.62 20.04L9.6 19.89Q9.38 18.82 8.43 18.27L8.36 18.22Q7.41 17.67 6.37 18.03L6.23 18.08Q5.05 18.48 4.3 17.18L3.67 16.08Q2.92 14.78 3.85 13.96L3.96 13.87Q4.79 13.14 4.79 12.04L4.79 11.96Q4.79 10.86 3.96 10.13L3.85 10.04Q2.92 9.22 3.67 7.92L4.3 6.82Q5.05 5.52 6.23 5.92L6.37 5.97Q7.41 6.33 8.36 5.78Z" +
+    ring(12, 12, 2.75),
+  shield: SHIELD,
+  "shopping-bag":
+    "M7 8h10c1.8 0 2.8.9 3 2.7l.6 5.8c.3 2.9-1.2 4.5-4.1 4.5h-9c-2.9 0-4.4-1.6-4.1-4.5L4 10.7C4.2 8.9 5.2 8 7 8ZM8 11V7a4 4 0 0 1 8 0v4",
+  smartphone: block(6, 3, 12, 18, 4) + "M10.75 17.75h2.5",
+  smile: CIRCLE + dot(8.75, 9.75) + dot(15.25, 9.75) + "M8 14.25c1 1.5 2.3 2.25 4 2.25s3-.75 4-2.25",
+  "sort-ascending": "M7 19V5M3.5 8.5 7 5l3.5 3.5M13 6h3.5M13 12h5.5M13 18h7.5",
+  "sort-descending": "M7 5v14M3.5 15.5 7 19l3.5-3.5M13 6h7.5M13 12h5.5M13 18h3.5",
+  square: BOX,
+  "square-arrow-down-left": OPEN_BOX + "M12 5.75V12h6.25M21 3l-9 9",
+  "square-arrow-right": BOX + "M8 12h8M12.75 8.75 16 12l-3.25 3.25",
+  "square-dot": BOX + dot(12, 12, 0.5),
+  "square-menu": BOX + "M8 8.5h8M8 12h8M8 15.5h8",
+  "square-minus": BOX + "M8.5 12h7",
+  "square-pen":
+    "M11 3.5H8c-3.1 0-5 1.9-5 5V16c0 3.1 1.9 5 5 5h7.5c3.1 0 5-1.9 5-5v-3M18.4 3.7l-7.1 7.1c-.3.3-.5.7-.6 1.1l-.4 2c-.1.4.3.8.7.7l2-.4c.4-.1.8-.3 1.1-.6l7.1-7.1c.8-.8.8-2 0-2.8s-2-.8-2.8 0Z",
+  "square-plus": BOX + "M12 8.5v7M8.5 12h7",
+  "square-split-horizontal":
+    "M8.5 4.5H8c-3.1 0-5 1.9-5 5v5c0 3.1 1.9 5 5 5h.5M15.5 4.5h.5c3.1 0 5 1.9 5 5v5c0 3.1-1.9 5-5 5h-.5M12 3v18",
+  "square-split-vertical":
+    "M4.5 8.5V8c0-3.1 1.9-5 5-5h5c3.1 0 5 1.9 5 5v.5M4.5 15.5v.5c0 3.1 1.9 5 5 5h5c3.1 0 5-1.9 5-5v-.5M3 12h18",
+  "square-terminal": BOX + "M7.75 9.5 10.25 12l-2.5 2.5M13 15h3.25",
+  star: STAR,
+  "star-fill": STAR,
+  stethoscope:
+    "M5.5 3.5H5c-1.1 0-1.75.7-1.75 1.75V8.5a4.75 4.75 0 0 0 9.5 0V5.25c0-1.05-.65-1.75-1.75-1.75h-.5M8 13.25V15a5.5 5.5 0 0 0 11 0v-1" +
+    ring(19, 11.75, 2.25),
+  store:
+    "M4.5 11.5V17c0 2.6 1.4 4 4 4h7c2.6 0 4-1.4 4-4v-5.5M6 3h12l2.6 4.7c.3.5.4 1 .4 1.5a3 3 0 0 1-6 .3 3 3 0 0 1-6 0 3 3 0 0 1-6-.3c0-.5.1-1 .4-1.5ZM9.5 21v-3a2.5 2.5 0 0 1 5 0v3",
+  sun:
+    ring(12, 12, 4) +
+    "M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.65 5.65 6.7 6.7M17.3 17.3l1.05 1.05M5.65 18.35 6.7 17.3M17.3 6.7l1.05-1.05",
+  "table-2": BOX + "M3 9.25h18M3 15.1h18M12 9.25V21",
+  tablet: block(4, 3, 16, 18, 4.5) + dot(12, 17.5),
+  tag:
+    "M3 7v4.2c0 1.2.4 2.2 1.3 3.1l5.4 5.4c1.7 1.7 3.7 1.7 5.4 0l4.6-4.6c1.7-1.7 1.7-3.7 0-5.4l-5.4-5.4C13.4 3.4 12.4 3 11.2 3H7C4.4 3 3 4.4 3 7Z" +
+    ring(8, 8, 1.25),
+  target: CIRCLE + ring(12, 12, 5) + dot(12, 12, 0.5),
+  "text-search": "M3.5 6h17M3.5 12h6M3.5 18h6" + ring(15.5, 14.5, 3.5) + "M18.1 17.1 20.5 19.5",
+  "thumbs-up":
+    "M7.5 10.5V20M7.5 10.5 11 4c.4-.7 1-1 1.7-1 1.4 0 2.3 1 2.1 2.4L14.3 9H18c2 0 3.2 1.5 2.8 3.5l-1.1 5c-.4 1.8-1.7 3-3.7 3H9.5c-.8 0-1.5-.1-2-.5M7.5 10.5H5.75C4 10.5 3 11.5 3 13.25v4.25c0 1.7 1 2.75 2.75 2.75H7.5",
+  timer: ring(12, 13.25, 7.75) + "M12 9.25v4.25l2.5 1.5M9.75 2.75h4.5M12 2.75V5.5",
+  "trending-down": "M3 7.25l4.9 5.1c.7.7 1.7.7 2.4 0l2-2c.7-.7 1.7-.7 2.4 0L21 16.75M15.75 17H21v-5.25",
+  "trending-up": "M3 16.75l4.9-5.1c.7-.7 1.7-.7 2.4 0l2 2c.7.7 1.7.7 2.4 0L21 7.25M15.75 7H21v5.25",
+  triangle: TRIANGLE,
+  "triangle-alert": TRIANGLE + "M12 9v4.25" + dot(12, 16.5),
+  undo: "M8.5 4 4 8.5 8.5 13M4 8.5h10A5.75 5.75 0 0 1 14 20h-4",
+  ungroup: block(3, 3.5, 10, 7.5, 2.5) + block(11, 13.5, 10, 7.5, 2.5),
+  upload: TRAY + "M12 15V3.5M7.75 7.6 12 3.5l4.25 4.1",
+  user: ring(12, 7.25, 4.25) + "M12 14.5c4.2 0 7 1.3 7 3.4S16.2 21 12 21s-7-1-7-3.1 2.8-3.4 7-3.4Z",
+  "user-check": PERSON + "M16.25 11.25 18 13l3.25-3.5",
+  "user-plus": PERSON + "M19.25 8.5v5M16.75 11h5",
+  users:
+    ring(9, 7.75, 3.75) +
+    "M9 14c3.7 0 6 1.3 6 3.3s-2.3 2.95-6 2.95-6-1-6-2.95S5.3 14 9 14ZM15.5 4.25a3.65 3.65 0 0 1 0 7M18 14.3c1.9.5 3 1.5 3 2.9 0 1.1-.7 1.9-2 2.4",
+  variable:
+    "M8.5 3.5C6 3.5 5 4.7 5 7v2c0 1.7-.7 2.7-2 3 1.3.3 2 1.3 2 3v2c0 2.3 1 3.5 3.5 3.5M15.5 3.5C18 3.5 19 4.7 19 7v2c0 1.7.7 2.7 2 3-1.3.3-2 1.3-2 3v2c0 2.3-1 3.5-3.5 3.5",
+  volleyball:
+    CIRCLE +
+    "M12 12C12.4 8.2 15 5.2 17.79 5.11M12.9 8.6C10.3 6.9 7.6 6.6 4.37 7.23M12 12C15.09 14.25 16.39 18 15.08 20.46M14.49 14.48C17.27 13.08 18.88 10.89 19.95 7.77M12 12C8.51 13.55 4.61 12.8 3.14 10.44M8.61 12.92C8.43 16.02 9.52 18.51 11.69 20.99",
+  "volume-2":
+    "M3.5 10.5v3c0 1.4.9 2.25 2.25 2.25h1.5c.5 0 .9.2 1.3.5l2.7 2.3c1.1.9 2.5.3 2.5-1.2V6.65c0-1.5-1.4-2.1-2.5-1.2l-2.7 2.3c-.4.3-.8.5-1.3.5h-1.5c-1.35 0-2.25.85-2.25 2.25ZM16.75 9c1.3 1.8 1.3 4.2 0 6M19.25 6.5c2.4 3.3 2.4 7.7 0 11",
+  "wand-sparkles":
+    "M4 17.2 14.2 7c.8-.8 2-.8 2.8 0s.8 2 0 2.8L6.8 20c-.8.8-2 .8-2.8 0s-.8-2 0-2.8ZM12 9.2l2.8 2.8M19.5 13.5l.6 1.9 1.9.6-1.9.6-.6 1.9-.6-1.9-1.9-.6 1.9-.6ZM8.5 3l.6 1.9 1.9.6-1.9.6L8.5 8l-.6-1.9L6 5.5l1.9-.6ZM20 3v2.5M18.75 4.25h2.5",
+  "wifi-off":
+    "M2.63 9.1A14 14 0 0 1 4.6 7.62M8.6 5.92a14 14 0 0 1 12.77 3.18M5.28 12.78a9.5 9.5 0 0 1 2.92-2M12.7 10.03a9.5 9.5 0 0 1 6.02 2.75M8.46 15.96A5 5 0 0 1 12 14.5" +
+    dot(12, 19.5) +
+    SLASH,
+  workflow:
+    block(3, 3, 7.5, 7.5, 2.5) + block(13.5, 13.5, 7.5, 7.5, 2.5) + "M6.75 10.5v3.25c0 2.2 1.3 3.5 3.5 3.5h3.25",
+  "wrap-text": "M19 5v4.5c0 3.5-2 5.5-5.5 5.5H5M9.5 10.5 5 15l4.5 4.5",
+  wrench:
+    "M20 7.3l-3 3c-.4.4-1 .4-1.4 0l-1.9-1.9c-.4-.4-.4-1 0-1.4l3-3c-2-1-4.5-.7-6 .8-1.6 1.6-1.9 4-.9 6l-6.1 6.1c-.9.9-.9 2.3 0 3.2s2.3.9 3.2 0l6.1-6.1c2 1 4.4.7 6-.9 1.5-1.5 1.9-3.8 1-5.8Z",
+  zap: "M12.9 3.6 5.3 12.4c-.7.8-.1 1.9.8 1.9h4c.7 0 1.1.5 1 1.2l-.6 4.1c-.2 1.1.9 1.6 1.6.8l7.6-8.8c.7-.8.1-1.9-.8-1.9h-4c-.7 0-1.1-.5-1-1.2l.6-4.1c.2-1.1-.9-1.6-1.6-.8Z",
+  "zoom-in": LENS + "M11.5 8.5v6M8.5 11.5h6",
+  "zoom-out": LENS + "M8.5 11.5h6",
 };
 
-/** `virtual:icons`: `iconSet` and `icons`, each name's SVG as a data URL. Also stands in for `@tabler/icons-react`. */
-export function icons(): Plugin {
-  const id = "virtual:icons";
-  const kit = "\0virtual:kit-icons";
-  const set = existsSync(join(iconly, "Light")) ? "iconly" : "lucide";
-  return {
-    name: "ade-icons",
-    enforce: "pre",
-    resolveId(source, importer) {
-      if (source === id) return "\0" + id;
-      if (set === "iconly" && source === "@tabler/icons-react" && importer !== kit) return kit;
-    },
-    load(resolved) {
-      if (resolved === kit) return kitIcons;
-      if (resolved !== "\0" + id) return;
-      const urls: Record<string, string> = {};
-      for (const [name, [file, transform]] of Object.entries(ICONLY) as [IconName, [string, string?]][]) {
-        const svg =
-          set === "iconly" && file
-            ? transformed(readFileSync(join(iconly, file), "utf8"), transform)
-            : readFileSync(join(lucide, `${LUCIDE_TWINS[name] ?? name}.svg`), "utf8");
-        urls[name] = `data:image/svg+xml,${encodeURIComponent(svg)}`;
-      }
-      function entry(name: string, key: IconName) {
-        if (set === "iconly") return JSON.stringify(name) + ": icons[" + JSON.stringify(key) + "]";
-        const svg = readFileSync(join(lucide, name + ".svg"), "utf8").replace(
-          'stroke-width="2"',
-          'stroke-width="1.75"',
-        );
-        return JSON.stringify(name) + ": " + JSON.stringify("data:image/svg+xml," + encodeURIComponent(svg));
-      }
-      const toolbar = TOOLBAR.map((name) =>
-        entry(
-          name,
-          name in TOOLBAR_EQUIVALENTS
-            ? TOOLBAR_EQUIVALENTS[name as keyof typeof TOOLBAR_EQUIVALENTS]
-            : (name as IconName),
-        ),
-      );
-      const surface = Object.entries(SURFACE).map(([name, key]) => entry(name, key));
-      return `export const iconSet = ${JSON.stringify(set)};\nexport const icons = ${JSON.stringify(urls)};\nexport const toolbar = {${toolbar.join(",")}};\nexport const surface = {${surface.join(",")}};\n`;
-    },
-  };
-}
+// Logos belong to their owners and are not ours to restyle: Tabler Icons draws them (MIT, from @tabler/icons-react).
+const logos = {
+  "android-logo":
+    "M4 10v6M20 10v6M7 9h10v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V9a5 5 0 0 1 10 0M8 3l1 2M16 3l-1 2M9 18v3M15 18v3",
+  "apple-logo":
+    "M8.286 7.008c-3.216 0-4.286 3.23-4.286 5.92 0 3.229 2.143 8.072 4.286 8.072 1.165-.05 1.799-.538 3.214-.538 1.406 0 1.607.538 3.214.538S19 17.771 19 15.619c-.03-.011-2.649-.434-2.679-3.23-.02-2.335 2.589-3.179 2.679-3.228-1.096-1.606-3.162-2.113-3.75-2.153-1.535-.12-3.032 1.077-3.75 1.077-.729 0-2.036-1.077-3.214-1.077M12 4a2 2 0 0 0 2-2 2 2 0 0 0-2 2",
+  "brand-bootstrap":
+    "M2 12a2 2 0 0 0 2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2M2 12a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4a2 2 0 0 1 2-2M9 16V8h3.5a2 2 0 1 1 0 4H9h4a2 2 0 1 1 0 4H9",
+  "brand-docker":
+    "M22 12.54c-1.804-.345-2.701-1.08-3.523-2.94-.487.696-1.102 1.568-.92 2.4.028.238-.32 1-.557 1H3c0 5.208 3.164 7 6.196 7 4.124.022 7.828-1.376 9.854-5 1.146-.101 2.296-1.505 2.95-2.46M5 10h3v3H5ZM8 10h3v3H8ZM11 10h3v3h-3ZM8 7h3v3H8ZM11 7h3v3h-3ZM11 4h3v3h-3ZM4.571 18c1.5 0 2.047-.074 2.958-.78M10 16v.01",
+  "brand-git":
+    "M15 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 8a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 16a1 1 0 1 0 2 0 1 1 0 1 0-2 0M12 15V9M15 11l-2-2M11 7 9.1 5.1M13.446 2.6l7.955 7.954a2.045 2.045 0 0 1 0 2.892l-7.955 7.955a2.045 2.045 0 0 1-2.892 0l-7.955-7.955a2.045 2.045 0 0 1 0-2.892l7.955-7.955a2.045 2.045 0 0 1 2.892 0",
+  "brand-kotlin": "M20 20H4V4h16M4 20 20 4M4 12l8-8M12 12l8 8",
+  "brand-nextjs": "M9 15V9l7.745 10.65a9 9 0 1 1 2.255-1.993M15 12V9",
+  "brand-npm": "M1 8h22v7H11v2H7v-2H1ZM7 8v7M14 8v7M17 11v4M4 11v4M11 11v1M20 11v4",
+  "brand-php":
+    "M2 12a10 9 0 1 0 20 0 10 9 0 1 0-20 0M5.5 15l.395-1.974L6.5 10h1.32a1 1 0 0 1 .986 1.164l-.167 1a1 1 0 0 1-.986.836H6M15.5 15l.395-1.974L16.5 10h1.32a1 1 0 0 1 .986 1.164l-.167 1a1 1 0 0 1-.986.836H16M12 7.5 11 13M11.6 10H14l-.5 3",
+  "brand-python":
+    "M12 9H5a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h3M12 15h7a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3M8 9V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-4a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-4M11 6v.01M13 18v.01",
+  "brand-tailwind":
+    "M11.667 6C9.177 6 7.623 7.222 7 9.667c.933-1.223 2.023-1.68 3.267-1.375.71.174 1.217.68 1.778 1.24.916.912 2 1.968 4.288 1.968 2.49 0 4.044-1.222 4.667-3.667-.933 1.223-2.023 1.68-3.267 1.375-.71-.174-1.217-.68-1.778-1.24C15.039 7.056 13.98 6 11.667 6m-4 6.5c-2.49 0-4.044 1.222-4.667 3.667.933-1.223 2.023-1.68 3.267-1.375.71.174 1.217.68 1.778 1.24.916.912 1.975 1.968 4.288 1.968 2.49 0 4.044-1.222 4.667-3.667-.933 1.223-2.023 1.68-3.267 1.375-.71-.174-1.217-.68-1.778-1.24-.916-.912-1.975-1.968-4.288-1.968",
+  "brand-vscode":
+    "M16 3v18l4-2.5v-13ZM9.165 13.903 5 17.5l-2-1L7.333 12M9.068 10.198 16 3v5l-4.795 4.141M16 16.5 5 6.5l-2 1L16 21",
+  "brand-vue": "M16.5 4 12 12 7.5 4M3 4l9 16 9-16",
+  github:
+    "M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21",
+};
 
-// An <svg> filled with the text color behind the glyph's mask: the kit sizes and spins its icons as `svg`. The names
-// KIT lacks, which only the gallery shows, stay Tabler's.
-const kitIcons = `
-import { createElement } from "react";
-import { icons } from "virtual:icons";
-export * from "@tabler/icons-react";
-const glyph = (name) => ({ size = 24, stroke, color = "currentColor", style, ...rest }) =>
-  createElement("svg", { ...rest, width: size, height: size, style: { backgroundColor: color, maskImage: 'url("' + icons[name] + '")', maskSize: "100% 100%", ...style } });
-${Object.entries(KIT)
-  .map(([name, key]) => `export const ${name} = /* @__PURE__ */ glyph("${key}");`)
-  .join("\n")}
-`;
+const shapes = {
+  ...drawings,
+  ...logos,
+  // More names for the same drawing.
+  "app-window": drawings["panel-top"],
+  dash: drawings.minus,
+  "git-pull-request-arrow": drawings["git-pull-request"],
+  "maximize-2": drawings.maximize,
+  "message-square": drawings["message-circle"],
+  "minimize-2": drawings.minimize,
+  "mode-accept-edits": drawings["wand-sparkles"],
+  server: drawings["hard-drive"],
+  "settings-2": drawings.funnel,
+  "shield-check": drawings["mode-auto"],
+  "square-arrow-out-up-right": drawings["external-link"],
+  "undo-2": drawings.undo,
+  "window-restore": drawings.copy,
+  x: drawings.close,
+};
 
-function transformed(svg: string, transform?: string) {
-  if (!transform) return svg;
-  const open = svg.indexOf("<svg");
-  const body = svg.indexOf(">", open) + 1;
-  const close = svg.lastIndexOf("</svg>");
-  return `${svg.slice(0, body)}<g transform="${transform}">${svg.slice(body, close)}</g>${svg.slice(close)}`;
-}
+export type IconName = keyof typeof shapes;
+
+/** Each icon as an SVG in a data URL, black on clear: a mask for the text color. */
+export const icons = Object.fromEntries(
+  Object.entries(shapes).map(([name, d]) => {
+    const fill = name === "star-fill" ? "#000" : "none";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="${fill}" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+    return [name, `data:image/svg+xml,${encodeURIComponent(svg)}`];
+  }),
+) as Record<IconName, string>;

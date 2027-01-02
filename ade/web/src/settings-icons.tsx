@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { surface } from "virtual:icons";
+import { icons } from "../icons";
 
 export type SettingsIconName =
   | "activity"
@@ -51,7 +51,7 @@ export function SettingsIcon({ name, className }: { name: SettingsIconName; clas
       data-glyph=""
       data-settings-icon={name}
       className={cn("inline-block size-4 shrink-0 bg-current", className)}
-      style={{ maskImage: `url("${surface[name]}")`, maskSize: "100% 100%" }}
+      style={{ maskImage: `url("${icons[name]}")`, maskSize: "100% 100%" }}
     />
   );
 }

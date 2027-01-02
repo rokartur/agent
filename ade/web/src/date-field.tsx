@@ -242,7 +242,7 @@ function Segments({
             // The focus stays in the segment, whose column the picker begins at.
             onMouseDown={(event) => event.preventDefault()}
           >
-            <DateGlyph name={kind === "time" ? "time" : "calendar"} />
+            <DateGlyph name={kind === "time" ? "clock" : "calendar"} />
           </PopoverTrigger>
           <PopoverContent
             anchor={group.current}

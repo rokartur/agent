@@ -56,7 +56,6 @@
     "@types/sql.js": "1.16.1",
     "@vitejs/plugin-react": "^6.4.0",
     "@xyflow/react": "13.1.0",
-    "lucide-static": "^1.95.0",
     "oxfmt": "^0.84.0",
     "oxlint": "^1.99.0",
     "tailwindcss": "^4.3.5",
