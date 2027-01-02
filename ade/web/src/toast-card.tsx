@@ -11,58 +11,57 @@ import { arriving, ms } from "./motion";
 /** An error of this many characters is cut to four lines. */
 const LONG_ERROR = 180;
 
-/** What a toast shows. `children` are buttons before its own action. Callers outside React have
- * no translation at hand, so a toast's English text is translated here. */
+/** What a toast shows. `children` are buttons before its own action: with them both sit under the text. Callers
+ * outside React have no translation at hand, so a toast's English text is translated here. */
 export function ToastCard({ onClose, children }: { onClose?: (id: string) => void; children?: ReactNode }) {
   const t = useTranslation();
   const { toast, closeRef, dismiss, runAction } = useToastStackItem();
   const { type, action } = toast;
   const description = t(toast.description ?? "");
   const copied = type === "error" ? description : "";
-  const trailing = !!copied || !!action || !!children;
+  const actionButton = action && (
+    <button type="button" className={cn(buttonClass({ size: "sm" }), TOAST_BUTTON)} onClick={runAction}>
+      {t(action.label)}
+    </button>
+  );
   return (
     <>
-      <button
-        ref={closeRef}
-        type="button"
-        aria-label={t("Dismiss notification")}
-        className="absolute -top-1.5 -right-1.5 z-20 grid size-6 place-items-center rounded-full border border-border/60 bg-surface-raised/92 text-muted shadow-resting backdrop-blur-sm hover:bg-surface-raised hover:text-foreground"
-        onClick={() => {
-          onClose?.(toast.id);
-          dismiss();
-        }}
-      >
-        <Icon name="close" className="size-3" />
-      </button>
-      <div className={cn("flex items-center justify-between gap-1.5 py-3 pl-3.5", trailing ? "pr-6" : "pr-3.5")}>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className={cn("flex min-w-0 gap-2", !trailing && "pr-6")}>
-            <ToastStackIcon className="w-4 [&_svg]:size-4" />
-            <span className="relative min-w-0 font-medium wrap-break-word">
-              <Crossfade text={t(toast.title)} />
-            </span>
-          </div>
-          {type === "error" && description.length >= LONG_ERROR ? (
-            <LongDescription text={description} />
-          ) : (
-            description && (
-              <p className="relative min-w-0 text-muted wrap-break-word select-text">
-                <Crossfade text={description} />
-              </p>
-            )
-          )}
-        </div>
-        {trailing && (
-          <div className="flex shrink-0 items-center gap-1.5">
-            {copied && <CopyError text={copied} />}
+      <ToastStackIcon className="w-4 [&_svg]:size-4" />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-sm leading-5">
+        <span className="relative min-w-0 font-medium wrap-break-word">
+          <Crossfade text={t(toast.title)} />
+        </span>
+        {type === "error" && description.length >= LONG_ERROR ? (
+          <LongDescription text={description} />
+        ) : (
+          description && (
+            <p className="relative min-w-0 text-muted wrap-break-word select-text">
+              <Crossfade text={description} />
+            </p>
+          )
+        )}
+        {children && (
+          <div className="flex gap-1.5 has-[button]:mt-1.5">
             {children}
-            {action && (
-              <button type="button" className={cn(buttonClass({ size: "sm" }), TOAST_BUTTON)} onClick={runAction}>
-                {t(action.label)}
-              </button>
-            )}
+            {actionButton}
           </div>
         )}
+      </div>
+      <div className="-my-0.5 flex shrink-0 items-center gap-1.5">
+        {copied && <CopyError text={copied} />}
+        {!children && actionButton}
+        <button
+          ref={closeRef}
+          type="button"
+          aria-label={t("Dismiss notification")}
+          className={cn(buttonClass({ variant: "ghost", size: "icon-xs" }), "press")}
+          onClick={() => {
+            onClose?.(toast.id);
+            dismiss();
+          }}
+        >
+          <Icon name="close" className="size-3.5" />
+        </button>
       </div>
     </>
   );

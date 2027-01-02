@@ -94,7 +94,7 @@ function DismissButton() {
   const t = useTranslation();
   const { toast, dismiss } = useToastStackItem();
   if (toast.id !== TOAST_ID) return null;
-  if (toast.type === "success") return <span aria-hidden ref={burst} className="absolute top-5.5 left-5.5" />;
+  if (toast.type === "success") return <span aria-hidden ref={burst} className="absolute top-5 left-5" />;
   if (toast.type !== "info") return null;
   return (
     <Button size="sm" variant="secondary" className={TOAST_BUTTON} onClick={dismiss}>
