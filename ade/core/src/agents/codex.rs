@@ -447,7 +447,8 @@ fn open_request(cwd: &str, resume: &str) -> (&'static str, Value) {
 
 fn turn_params(thread: &str, input: Vec<Value>, picked: &Selection) -> Value {
     let Selection { model, effort, mode, .. } = picked;
-    let mut params = json!({"threadId": thread, "input": input});
+    // Codex 0.180.0 asks no model for a summary of its reasoning unless the turn or the user's config does.
+    let mut params = json!({"threadId": thread, "input": input, "summary": "auto"});
     if !model.is_empty() {
         params["model"] = json!(model);
     }
@@ -1459,6 +1460,7 @@ mod tests {
             let unknown = unknown_params(&root, message);
             assert!(unknown.is_empty(), "{} sends {unknown:?}, which its params schema does not name", message["method"]);
         }
+        assert_eq!(turn_params("th", Vec::new(), &Selection::default())["summary"], "auto");
         let mut stray = request("turn/interrupt", interrupt_params("th", "t1"));
         stray["params"]["turn"] = json!("t1");
         assert_eq!(unknown_params(&root, &stray), ["turn"], "the check finds a key the schema does not name");

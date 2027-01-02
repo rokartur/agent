@@ -291,6 +291,8 @@ async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, 
         // The adapter owns the cache TTL, cancellation and pending-input checks.
         let precompute = launch.claude_precompute && !policy.precompute_blocked;
         params["_meta"] = json!({"claudeCode":{"emitRawSDKMessages":tasks::wanted(),"options":{"settings":{"idleCompaction":enabled, "precomputeCompactionEnabled":precompute, "permissions":{"allow":[SUBMIT_OUTPUT]}}}}});
+        // The bridge's `thinking` option would turn thinking on for a user who has it off, and it ignores `showThinkingSummaries`.
+        params["_meta"]["claudeCode"]["options"]["extraArgs"] = json!({"thinking-display": "summarized"});
     }
     if launch.claude_idle_compaction.is_some() && !launch.disabled_agent_mcp.is_empty() {
         let denied: Vec<_> =
@@ -305,7 +307,7 @@ async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, 
     }
     if let Some(enabled) = policy.chrome {
         let flag = if enabled { "chrome" } else { "no-chrome" };
-        params["_meta"]["claudeCode"]["options"]["extraArgs"] = json!({(flag):null});
+        params["_meta"]["claudeCode"]["options"]["extraArgs"][flag] = Value::Null;
     }
     if launch.fx.is_some() {
         params["_meta"]["fx"]["profileMcpServers"] = true.into();
@@ -953,6 +955,19 @@ read -r line"#;
         let error = block_on(start(&["sh".into(), "-c".into(), script.into()], &launch, ".", "", events)).err().unwrap();
         assert!(error.contains("Check its connection in Settings → Providers. Express Mode is not supported"), "{error}");
         assert!(!error.contains("fixture-value"), "{error}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn claude_code_is_asked_for_the_text_of_its_thinking() {
+        let script = r#"read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+read -r line; for arg in '"thinking-display":"summarized"' '"no-chrome":null'; do case "$line" in *"$arg"*) found="$found yes";; *) found="$found no";; esac; done
+echo '{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"found'"$found"'"}}'
+read -r line"#;
+        let launch = Launch { claude_idle_compaction: Some(false), claude_chrome: Some(false), ..Launch::default() };
+        let (events, _received) = async_channel::unbounded();
+        let error = block_on(start(&["sh".into(), "-c".into(), script.into()], &launch, ".", "", events)).err().unwrap();
+        assert!(error.contains("found yes yes"), "{error}");
     }
 
     #[test]
