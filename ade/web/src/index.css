@@ -315,12 +315,11 @@ main header button[aria-pressed="true"]:not([data-value]) {
     background: var(--surface-raised);
   }
 }
-:root[data-high-contrast="true"] .composer-wrap [data-slot="prompt-input"]:not(:focus-within) {
+:root[data-high-contrast="true"] .composer-wrap [data-slot="prompt-input"] {
   border-color: var(--border-strong);
 }
-/* The caret shows where the focus is: neither a ring nor a border, also not the kit's. */
+/* The caret shows where the focus is: no ring, also not the kit's. */
 .composer-wrap [data-slot="prompt-input"]:focus-within {
-  border-color: transparent;
   outline: none;
   box-shadow: var(--composer-shadow);
 }
