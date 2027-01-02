@@ -25,7 +25,10 @@ impl Lab {
     }
 
     fn send(&self, text: &str) -> String {
-        crate::shell::task::block_on(send_prompt(self.app.clone(), "s".into(), text.into(), Vec::new())).unwrap()
+        let reason = crate::shell::task::block_on(send_prompt(self.app.clone(), "s".into(), text.into(), Vec::new())).unwrap();
+        // The state follows the recorder's thread, which the prompt does not wait for.
+        wait_for("the recorder", || !self.live().ends.waiting());
+        reason
     }
 
     fn live(&self) -> Arc<Live> {
