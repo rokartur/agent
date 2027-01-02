@@ -1,6 +1,5 @@
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import type { Edit } from "./composer-markdown";
-import { expandPastes, foldPastes, maskTags, wholeTags, type Pastes } from "./composer-pastes";
 
 const mac = navigator.userAgent.includes("Mac");
 
@@ -9,14 +8,7 @@ export type LineEdit = Edit & { killed?: string };
 
 // Mirror cli/src/tui/editor.rs. Punctuation belongs to the word, and a word
 // motion never crosses a hard line break. Browser offsets are UTF-16 indices.
-// A paste tag is one character of the word it touches, and none of these keys leaves half of one.
-export function lineEdit(
-  event: KeyboardEvent,
-  text: string,
-  from: number,
-  to: number,
-  pastes: Pastes = new Map(),
-): LineEdit | null {
+export function lineEdit(event: KeyboardEvent, text: string, start: number, end: number): LineEdit | null {
   const removes = event.key === "Backspace" || event.key === "Delete";
   if ((event.shiftKey && !(removes && (event.altKey || event.ctrlKey))) || event.isComposing || event.defaultPrevented)
     return null;
@@ -27,8 +19,6 @@ export function lineEdit(
   const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
   if (!ctrl && !alt && !cmd && !plain) return null;
   const key = event.key;
-  const { start, end } = wholeTags(text, from, to, pastes);
-  const words = maskTags(text, pastes);
   const cursor = (at: number) => ({ text, start: at, end: at });
   const remove = (a: number, b: number) => ({
     ...cursor(a),
@@ -53,8 +43,8 @@ export function lineEdit(
   if (forward || wordAhead) {
     const limit = lineEnd();
     let at = end;
-    while (at < limit && /\s/.test(words[at])) at++;
-    while (at < limit && !/\s/.test(words[at])) at++;
+    while (at < limit && /\s/.test(text[at])) at++;
+    while (at < limit && !/\s/.test(text[at])) at++;
     return wordAhead ? remove(start, at) : cursor(at);
   }
   const word =
@@ -70,8 +60,8 @@ export function lineEdit(
   if (back || word) {
     const limit = lineStart();
     let at = start;
-    while (at > limit && /\s/.test(words[at - 1])) at--;
-    while (at > limit && !/\s/.test(words[at - 1])) at--;
+    while (at > limit && /\s/.test(text[at - 1])) at--;
+    while (at > limit && !/\s/.test(text[at - 1])) at--;
     return word ? remove(at, start) : cursor(at);
   }
   return null;
@@ -81,15 +71,14 @@ const KILLS = 32;
 
 /**
  * The removed texts of one field, newest last, as the CLI's editor keeps them: Ctrl+Y writes the newest, then Alt+Y
- * puts the one before it in its place, round and round. A paste is kept written out, because its tag stands for nothing
- * once the message is sent.
+ * puts the one before it in its place, round and round.
  */
-export function createKillRing(pastes: Pastes = new Map()) {
+export function createKillRing() {
   const ring: string[] = [];
   // Where the last yank landed. It holds while the field shows exactly what the yank left.
   let yanked: { text: string; start: number; end: number; index: number } | null = null;
   const write = (text: string, start: number, end: number, index: number): Edit => {
-    const killed = foldPastes(ring[index]!, pastes);
+    const killed = ring[index]!;
     const at = start + killed.length;
     yanked = { text: text.slice(0, start) + killed + text.slice(end), start, end: at, index };
     return { text: yanked.text, start: at, end: at };
@@ -97,13 +86,12 @@ export function createKillRing(pastes: Pastes = new Map()) {
   return {
     push(killed: string) {
       if (!killed) return;
-      ring.push(expandPastes(killed, pastes));
+      ring.push(killed);
       if (ring.length > KILLS) ring.shift();
     },
     yank(text: string, start: number, end: number) {
       if (!ring.length) return null;
-      const over = wholeTags(text, start, end, pastes);
-      return write(text, over.start, over.end, ring.length - 1);
+      return write(text, start, end, ring.length - 1);
     },
     pop(text: string) {
       if (!yanked || yanked.text !== text || ring.length < 2) return null;

@@ -77,7 +77,6 @@ import { indentLines } from "./composer-markdown";
 import { runModelCommand } from "./model-picker";
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { useComposerHotkeys } from "./composer-hotkeys";
-import { dropPastes, expandPastes, foldPastes, pastesOf, type Pastes } from "./composer-pastes";
 import { NARROW_VIEW, collapsesComposer, compactFooter, showsContextRow } from "./composer-layout";
 import { sendAllWaiting } from "./composer-send-now";
 import { MAX_ATTACHMENTS, lengthProblem } from "./composer-limits";
@@ -507,8 +506,7 @@ export function Composer({
     // The new agent starts now, so its pickers show before the next prompt.
     await warmSession(id);
   };
-  const pastes = pastesOf(id);
-  const [text, setText] = useState(() => foldPastes(draft, pastes));
+  const [text, setText] = useState(draft);
   const prediction = usePromptSuggestion(id, text, working);
   const sideQuestion = useServeSideQuestion(id, setText, report);
   const dictation = useRef<DictationHandle>(null);
@@ -932,7 +930,7 @@ export function Composer({
   const explicitShell = useRef<string | null>(null);
   const armShell = () => {
     if (!served || !text.startsWith("!")) return;
-    explicitShell.current = expandPastes(text, pastes);
+    explicitShell.current = text;
     window.setTimeout(() => {
       explicitShell.current = null;
     });
@@ -1214,9 +1212,8 @@ export function Composer({
     setNotice,
   );
   /** What the form does with a submitted message. A rejection puts the message and its uploads back in the field. */
-  const deliver = async ({ text: shown, files: attached }: PromptMessage) => {
-    const full = expandPastes(shown, pastes);
-    const message = served && !attached.length ? canonicalCommand(full) : full;
+  const deliver = async ({ text, files: attached }: PromptMessage) => {
+    const message = served && !attached.length ? canonicalCommand(text) : text;
     const intent = sendIntent.current;
     sendIntent.current = null;
     setProblem("");
@@ -1283,8 +1280,6 @@ export function Composer({
         return;
       }
       await sendSecrets(message, () => route(message, attached, intent, true));
-      // A turn may have run meanwhile, and a new draft may hold the same paste, put back from the kill ring.
-      dropPastes(shown, pastes, [messageField()?.value, queueOf(id).editing?.held.text].join("\n"));
     } catch (error) {
       report(error);
       // PromptInput restores rejected messages and their uploads. A completed turn never rejects here.
@@ -1641,7 +1636,7 @@ export function Composer({
   const saveEdit = () => {
     const editing = queue.editing;
     if (!editing) return;
-    const value = expandPastes(messageField()?.value ?? text, pastes).trim();
+    const value = (messageField()?.value ?? text).trim();
     const over = lengthProblem(value);
     if (over) {
       report(over);
@@ -1677,7 +1672,7 @@ export function Composer({
       void sendAllNow("", []).catch(report);
       return;
     }
-    const over = lengthProblem(expandPastes(input.text, pastes));
+    const over = lengthProblem(input.text);
     if (over) {
       input.announce(over);
       return;
@@ -1724,7 +1719,7 @@ export function Composer({
     if (!taken) return;
     setStashOpen(false);
     setNotice("");
-    const next = restoreInto(input.text, foldPastes(taken.entry.text, pastes));
+    const next = restoreInto(input.text, taken.entry.text);
     flushSync(() => setText(next));
     withField((field) => {
       field.focus();
@@ -1759,7 +1754,7 @@ export function Composer({
       return;
     }
     const refused = stash.add({
-      text: expandPastes(input.text, pastes),
+      text: input.text,
       files: input.files.map((file) => file.file),
       session: id,
       environment: stashEnvironment,
@@ -1865,7 +1860,7 @@ export function Composer({
   const question = request?.kind === "question" && !secretRequest(request.schema) ? request : null;
   const hidden = offline && !question;
   const shortcut = sendShortcutOf(sendShortcut, enterSends);
-  const over = lengthProblem(expandPastes(text, pastes));
+  const over = lengthProblem(text);
   const queued = (
     <>
       <QueueList
@@ -2277,8 +2272,8 @@ export function Composer({
             sending={sending}
             commands={commands}
             busy={waiting}
-            run={(command) => runCommand(canonicalCommand(expandPastes(command, pastes)))}
-            wait={(command) => waitForTurn(expandPastes(command, pastes))}
+            run={(command) => runCommand(canonicalCommand(command))}
+            wait={waitForTurn}
             report={report}
             working={working}
             occupied={busy}
@@ -2315,7 +2310,6 @@ export function Composer({
           }
           id={id}
           served={served}
-          pastes={pastes}
           working={working}
           busy={busy}
           cloneReason={cloneReason}
@@ -2444,7 +2438,6 @@ type SurfaceProps = {
   acceptsAudio: boolean;
   id: string;
   served: boolean;
-  pastes: Pastes;
   /** A turn runs. */
   working: boolean;
   /** A turn runs, or a message is on its way. */
@@ -2523,7 +2516,6 @@ function Surface({
   acceptsAudio,
   id,
   served,
-  pastes,
   working,
   busy,
   cloneReason,
@@ -2759,7 +2751,6 @@ function Surface({
           working={busy}
           pristine={pristine}
           queued={queued}
-          pastes={pastes}
           editing={editing}
           request={request}
           suggestion={suggestion}

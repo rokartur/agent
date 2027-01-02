@@ -39,7 +39,7 @@ Rewizja: gałąź `ade-w3-composer`, baza `32d7a042`.
 Wynik: Wklejka powyżej 3 linii jest jednym znacznikiem w terminalu i w oknie. Okno dostało to w tej fali.
 Test: `thread.e2e.ts` „DYN-15: a long paste is one tag…”, `composer-pastes.test.ts`, `composer-line-keys.test.ts` „DYN-15…”; CLI `a_long_paste_shows_as_a_tag_that_take_expands`, `a_word_key_takes_a_paste_tag_whole_and_the_kill_ring_outlives_the_tag`, `the_same_paste_again_at_its_tag_expands_it_in_one_undo_step`, `a_paste_tag_previews_its_text_and_a_double_click_expands_it`; przebieg w tmux.
 
-- Okno: 12 linii dało `[Pasted text #1 +12 lines]`, a ramka nad polem 6 pierwszych linii i „… 6 more lines”. Odejście kursora chowa ramkę. Przy wysokości okna 440 px ramki nie ma, a znacznik zostaje.
+- Okno: znacznik i ramka zostały usunięte decyzją właściciela z 2027-01-02. Wklejka trafia w całości do pola, a od 32 KiB staje się plikiem, jak w T3 Code.
 - Okno: ta sama wklejka przy znaczniku i dwuklik wstawiają całość, a jedno cofnięcie przywraca znacznik. Backspace usuwa cały znacznik, cofnięcie go oddaje. Zapisany szkic i wysłana wiadomość mają pełny tekst.
 - Terminal: ten sam znacznik i ramka przy 40 wierszach. Przy 7 wierszach ramka pokazała jedną linię i „… 11 more lines”, przy 3 wierszach jej nie było: ma tyle linii, ile czwarta część wysokości, najwyżej 6. Druga taka sama wklejka rozwinęła tekst, a `Ctrl+_` go zwinęło. Dwuklik sprawdza test jednostkowy.
 - Błąd usunięty po przeglądzie: Option+Backspace, Ctrl+W, Option+D i Ctrl+Delete ucinały znacznik w połowie, więc z wiadomości znikał wklejony tekst. Teraz w oknie i w terminalu usuwają cały znacznik, a Ctrl+Y go oddaje. Zaznaczenie, które kończy się w środku znacznika, okno rozszerza do całego.

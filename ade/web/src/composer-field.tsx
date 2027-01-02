@@ -3,7 +3,7 @@
 // the queue on their keys, a predicted prompt as ghost text, and a large paste as a text attachment.
 import { Kbd } from "@rokartur/ui/kbd";
 import { usePromptInput } from "@rokartur/ui/prompt-input";
-import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { CodeLanguagePicker } from "./composer-code-language";
 import { ComposerEditor, applyEdit, caretOnEdge, insertAt } from "./composer-editor";
 import {
@@ -25,9 +25,7 @@ import {
   surround,
 } from "./composer-markdown";
 import type { KnownMentions } from "./composer-mentions";
-import { VIM_START, vimKey, vimNormal, vimOnTags } from "./composer-vim";
-import { expandPastes, pasteAt, pasteEdit, pasteKey, wholeTags, type Pastes } from "./composer-pastes";
-import { PastePreview } from "./composer-paste-preview";
+import { VIM_START, vimKey, vimNormal } from "./composer-vim";
 import { enterIntent, isEditQueuedKey, isStashKey, type EnterIntent, type SendShortcut } from "./composer-send";
 import { sortDropped } from "./file-drop";
 import { useTranslation } from "./internationalization";
@@ -54,8 +52,6 @@ type Props = {
   pristine: boolean;
   /** Messages waiting in the window's queue. */
   queued: number;
-  /** What the `[Pasted text]` tags of the field stand for. */
-  pastes: Pastes;
   /** A queued message is open in the field. */
   editing: boolean;
   /** The agent waits for an answer. */
@@ -111,7 +107,6 @@ export function ComposerField({
   served,
   pristine,
   queued,
-  pastes,
   editing,
   request,
   suggestion,
@@ -134,8 +129,7 @@ export function ComposerField({
   const ghost = suggestion && !text && files.length === 0 && !working && !editing && !request ? suggestion : null;
   const fence = rich ? fenceAt(text, Math.min(caret, text.length)) : null;
 
-  const paste = pasteAt(text, Math.min(caret, text.length), Math.min(caret, text.length), pastes);
-  const [kills] = useState(() => createKillRing(pastes));
+  const [kills] = useState(createKillRing);
   // Until when Ctrl+S after Ctrl+X means "send now", as in the CLI.
   const chord = useRef(0);
 
@@ -206,9 +200,7 @@ export function ComposerField({
     const take = () => event.preventDefault();
     if (normal) {
       const command = event.altKey || event.metaKey || event.ctrlKey;
-      const step = command
-        ? null
-        : vimOnTags(pastes, vim, value, start, (...at) => vimKey(at[0], event.key, at[1], at[2]));
+      const step = command ? null : vimKey(vim, event.key, value, start);
       setVim(step?.vim ?? { ...vim, pending: "" });
       if (step) {
         take();
@@ -224,7 +216,7 @@ export function ComposerField({
       take();
       // Only the next Escape, from NORMAL mode, is the page's.
       event.stopPropagation();
-      const step = vimOnTags(pastes, vim, value, start, vimNormal);
+      const step = vimNormal(vim, value, start);
       setVim(step.vim);
       if (step.edit) applyEdit(field, step.edit);
       return;
@@ -244,7 +236,7 @@ export function ComposerField({
       return;
     }
 
-    const editLine = lineEdit(native, value, start, end, pastes);
+    const editLine = lineEdit(native, value, start, end);
     if (editLine) {
       take();
       kills.push(editLine.killed ?? "");
@@ -260,13 +252,6 @@ export function ComposerField({
     if (isUndoKey(native)) {
       take();
       document.execCommand("undo");
-      return;
-    }
-    const atTag = pasteKey(native, value, start, end, pastes);
-    if (atTag) {
-      if (!atTag.keep) take();
-      if (atTag.text === value) field.setSelectionRange(atTag.start, atTag.end);
-      else applyEdit(field, atTag);
       return;
     }
 
@@ -413,24 +398,13 @@ export function ComposerField({
     }
     const plain = data.getData("text/plain");
     const { value, selectionStart: start, selectionEnd: end } = field;
-    const length = (part: string) => expandPastes(part, pastes).length;
     const disposition = pasteDisposition({
       text: plain,
-      valueLength: length(value),
-      selection: { start: length(value.slice(0, start)), end: length(value.slice(0, end)) },
+      valueLength: value.length,
+      selection: { start, end },
       attachments: files.length,
     });
-    if (disposition === "inline") {
-      const edit = pasteEdit({ text: value, start, end }, plain, pastes);
-      if (!edit) {
-        const over = wholeTags(value, start, end, pastes);
-        if (over.start !== start || over.end !== end) field.setSelectionRange(over.start, over.end);
-        return;
-      }
-      event.preventDefault();
-      insertAt(field, edit.insert, edit.start, edit.end);
-      return;
-    }
+    if (disposition === "inline") return;
     event.preventDefault();
     if (disposition === "reject") {
       report(`${t(PASTE_REJECTED.title)}. ${t(PASTE_REJECTED.description)}`);
@@ -440,29 +414,8 @@ export function ComposerField({
     prompt.addFiles([new File([plain], name, { type: "text/plain;charset=utf-8" })], { pasted: plain });
   };
 
-  // Copy and Cut hand over the pasted text: its tag means nothing in another field.
-  const onCopy = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const field = event.currentTarget;
-    const { value, selectionStart, selectionEnd } = field;
-    if (selectionStart === selectionEnd) return;
-    const { start, end } = wholeTags(value, selectionStart, selectionEnd, pastes);
-    const shown = value.slice(start, end);
-    const full = expandPastes(shown, pastes);
-    if (full === shown) return;
-    event.preventDefault();
-    event.clipboardData.setData("text/plain", full);
-    if (event.type === "cut") insertAt(field, "", start, end);
-  };
-
-  const onDoubleClick = (event: MouseEvent<HTMLTextAreaElement>) => {
-    const field = event.currentTarget;
-    const at = pasteAt(field.value, field.selectionStart, field.selectionEnd, pastes);
-    if (at) insertAt(field, at.text, at.start, at.end);
-  };
-
   return (
     <>
-      {paste && <PastePreview text={paste.text} />}
       <ComposerEditor
         rich={rich}
         known={known}
@@ -470,9 +423,6 @@ export function ComposerField({
         data-suggestion={ghost ? "" : undefined}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
-        onCopy={onCopy}
-        onCut={onCopy}
-        onDoubleClick={onDoubleClick}
       >
         {fence && (
           <div className="composer-code-language-slot">

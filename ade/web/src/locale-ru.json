@@ -697,8 +697,6 @@
   "Don't import": "Не импортировать",
   "Import files": "Импортировать файлы",
   "Pasted text": "Вставленный текст",
-  "… {count} more lines": "… ещё строк: {count}",
-  "Paste again or double-click the tag to expand": "Вставьте ещё раз или дважды щёлкните метку, чтобы развернуть",
   "Needs your decision": "Нужно ваше решение",
   "Answer in the message field.": "Ответьте в поле сообщения.",
   "Crew": "Команда",

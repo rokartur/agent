@@ -8,7 +8,6 @@ import { useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent
 import type { IconName } from "../icons";
 import { isWatched, useComing } from "./coming";
 import type { PrimaryKind } from "./composer-send";
-import { expandPastes, pastesOf } from "./composer-pastes";
 import { Icon, ToolbarGlyph } from "./icon";
 import { IconSwap } from "./icon-swap";
 import { useTranslation } from "./internationalization";
@@ -204,7 +203,7 @@ export function MidTurn({ id, report }: { id: string; report: (error: unknown) =
   const deliver = async (action: "steer" | "queue") => {
     setWaiting(true);
     try {
-      await sessionAction(id, action, expandPastes(text, pastesOf(id)));
+      await sessionAction(id, action, text);
       if (current.current === text) setText("");
     } catch (error) {
       report(error);

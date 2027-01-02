@@ -697,8 +697,6 @@
   "Don't import": "インポートしない",
   "Import files": "ファイルをインポート",
   "Pasted text": "貼り付けたテキスト",
-  "… {count} more lines": "… 残り {count} 行",
-  "Paste again or double-click the tag to expand": "もう一度貼り付けるか、タグをダブルクリックすると展開します",
   "Needs your decision": "判断が必要です",
   "Answer in the message field.": "メッセージ欄で回答してください。",
   "Crew": "クルー",

@@ -697,8 +697,6 @@
   "Don't import": "가져오지 않기",
   "Import files": "파일 가져오기",
   "Pasted text": "붙여넣은 텍스트",
-  "… {count} more lines": "… {count}줄 더 있음",
-  "Paste again or double-click the tag to expand": "다시 붙여넣거나 태그를 두 번 클릭하면 펼쳐집니다",
   "Needs your decision": "결정이 필요합니다",
   "Answer in the message field.": "메시지 입력란에서 답하세요.",
   "Crew": "크루",

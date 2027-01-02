@@ -71,7 +71,7 @@ In a session of `agent`, these work too:
 
 On Windows and Linux the window's own shortcuts come first: Ctrl+P opens a file and Ctrl+N starts a thread. To use them in the message field, remove those shortcuts in **Settings → Keyboard shortcuts**. Ctrl+B belongs to the field during a turn and toggles the sidebar otherwise.
 
-A paste of more than 3 lines shows as one tag, `[Pasted text #1 +12 lines]`, and the message carries the whole text. With the caret at the tag, a box over the field shows the first lines. Paste the same text again or double-click the tag to put it all in the field. A key that deletes a word takes the whole tag, and Copy and Cut give the text it stands for. **Paste as Text** never makes a tag.
+A paste goes into the message field as it is. A paste of 32 KiB or more, or one that would take the message over 120,000 characters, becomes a `pasted-text.txt` attachment. **Paste as Text** always puts it in the field.
 
 ## Answer a question or an approval with the keyboard
 
