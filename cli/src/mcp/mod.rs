@@ -461,6 +461,10 @@ impl Mcp {
     fn exited(&self, name: &str, run: u64, line: &str) {
         let mut state = self.state.lock().unwrap();
         let Some(entry) = state.servers.iter_mut().find(|entry| entry.server.name == name && entry.run == run) else { return };
+        // Before the failure shows: a session started right after it must not offer the tools of a broken server.
+        if matches!(entry.connection, Connection::Connecting) {
+            tool_cache::forget(&self.home, &entry.server);
+        }
         entry.connection = Connection::Failed(if line.is_empty() { "Exited.".into() } else { format!("Exited: {line}") });
         drop(state);
         self.changed();
