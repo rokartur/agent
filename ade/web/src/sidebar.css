@@ -335,6 +335,9 @@ button.sb-pin:focus-visible {
 .sb-tone-danger {
   color: var(--danger);
 }
+.sb-tone-success {
+  color: var(--success);
+}
 .sb-tone-strong {
   color: var(--foreground);
 }

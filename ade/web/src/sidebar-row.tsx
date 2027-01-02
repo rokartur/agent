@@ -78,7 +78,7 @@ const LOOKS: Record<Look, [icon: IconName | null, tone: string]> = {
   working: [null, "sb-tone-muted"],
   starting: ["loader", "sb-tone-strong"],
   needs_you: ["circle-question-mark", "sb-tone-warning"],
-  done: ["circle-check", "sb-tone-strong"],
+  done: ["circle-check", "sb-tone-success"],
   failed: ["circle-x", "sb-tone-danger"],
   waiting: ["bell", "sb-tone-muted"],
   idle: ["message-circle", "sb-tone-muted"],
