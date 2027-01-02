@@ -245,7 +245,7 @@ fn a_profile_takes_skills_by_name_and_by_repo() {
 fn settings_survive_a_save() {
     let home = std::env::temp_dir().join(format!("agent-settings-{}", std::process::id()));
     let mut settings = load(&home).unwrap();
-    assert_eq!((settings.model.as_str(), settings.thinking.as_str(), settings.reserve_tokens), ("claude-opus-5-5", "high", 16_384));
+    assert_eq!((settings.model.as_str(), settings.thinking.as_str(), settings.reserve_tokens), ("claude-opus-5-6", "high", 16_384));
     assert!(settings.on_start.is_empty());
     assert_eq!(settings.shell, "auto");
     settings.shell = "pwsh".into();

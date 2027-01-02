@@ -50,7 +50,7 @@ The agent runs `command` in the plugin directory. The directory name is the plug
 Every message has a `context`:
 
 ```json
-{ "provider": "anthropic", "model": "claude-opus-5-5", "accountId": "…", "accountName": "work", "accountUsage": { "fiveHourPct": 12, "sevenDayPct": 40 }, "cwd": "/repo", "sessionId": "…", "settings": { "verbose": false } }
+{ "provider": "anthropic", "model": "claude-opus-5-6", "accountId": "…", "accountName": "work", "accountUsage": { "fiveHourPct": 12, "sevenDayPct": 40 }, "cwd": "/repo", "sessionId": "…", "settings": { "verbose": false } }
 ```
 
 `settings` holds the value of each setting in `plugin.json`, with the user's changes.

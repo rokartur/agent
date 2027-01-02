@@ -182,10 +182,14 @@ impl App {
         rows.extend(self.memory_rows());
         let (servers, _) = self.mcp.list();
         let ready = servers.iter().filter(|s| matches!(s.status, crate::mcp::Status::Ready { .. })).count();
+        let idle = servers.iter().filter(|s| matches!(s.status, crate::mcp::Status::Idle { .. })).count();
         let off = servers.iter().filter(|s| matches!(s.status, crate::mcp::Status::Off)).count();
         let mut line = vec![span("MCP servers:       ", MUTED), span(format!("{ready} connected"), OK)];
-        if servers.len() > ready + off {
-            line.push(span(format!(", {} pending or failed", servers.len() - ready - off), WARN));
+        if idle > 0 {
+            line.push(span(format!(", {idle} start on first use"), MUTED));
+        }
+        if servers.len() > ready + idle + off {
+            line.push(span(format!(", {} pending or failed", servers.len() - ready - idle - off), WARN));
         }
         if off > 0 {
             line.push(span(format!(", {off} off"), MUTED));

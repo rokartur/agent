@@ -15,6 +15,8 @@ pub struct Server {
     pub launch: Launch,
     pub origins: Vec<String>,
     pub enabled: bool,
+    /// Starts a command server with the session instead of at the first call of one of its tools.
+    pub eager: bool,
     /// Set when a project file chose what runs or where it connects; the server stays off until
     /// this key is in `settings.approved_mcp`. Any change to the entry makes a new key.
     pub approval: Option<String>,
@@ -28,6 +30,12 @@ pub(super) fn locations<'a>(home: &'a Path, cwd: &'a Path) -> [(PathBuf, bool, &
     // Run from ~, the "project" files are the user's own.
     let project = cwd != home;
     [(home.join(".agents/mcp.json"), false, home), (cwd.join(".mcp.json"), project, cwd), (cwd.join(".agents/mcp.json"), project, cwd)]
+}
+
+impl Server {
+    pub fn starts_on_first_use(&self) -> bool {
+        !self.eager && matches!(self.launch, Launch::Stdio { .. })
+    }
 }
 
 /// The servers in name order, and the first error of a file or an entry that was skipped.
@@ -88,6 +96,14 @@ pub fn load(home: &Path, cwd: &Path) -> (Vec<Server>, Option<String>) {
                 continue;
             }
         };
+        let eager = match entry.get("eager") {
+            None => false,
+            Some(Value::Bool(eager)) => *eager,
+            Some(_) => {
+                first_error.get_or_insert(format!("MCP server {name}: eager must be true or false."));
+                continue;
+            }
+        };
         let raw = launch_first(&entry);
         let mut entry = Value::Object(entry);
         // A digest, so header and env secrets from the project file stay out of settings.json.
@@ -100,7 +116,7 @@ pub fn load(home: &Path, cwd: &Path) -> (Vec<Server>, Option<String>) {
             },
         );
         match server(&name, &entry, &base, &|key| std::env::var(key).ok()).and_then(|launch| super::vault::resolve(launch, home, from_project.then_some(cwd), &name)) {
-            Ok(launch) => servers.push(Server { origins: origins.remove(&name).unwrap_or_default(), name, launch, enabled, approval, trusted_hints: false, raw }),
+            Ok(launch) => servers.push(Server { origins: origins.remove(&name).unwrap_or_default(), name, launch, enabled, eager, approval, trusted_hints: false, raw }),
             Err(error) => _ = first_error.get_or_insert(error),
         }
     }
@@ -132,6 +148,8 @@ pub fn client_servers(list: &Value, cwd: &Path) -> Result<Vec<Server>, String> {
             name: name.to_string(),
             launch,
             enabled: true,
+            // Its launch can hold a token of this one session, so no list a session before it saved would fit.
+            eager: true,
             approval: None,
             trusted_hints: entry["_meta"]["agent"]["trustedHints"] == true,
             raw: entry.to_string(),
@@ -299,7 +317,7 @@ mod tests {
         let env = vec![("TOKEN".into(), "${NOT_EXPANDED}".into())];
         assert_eq!(servers[0].launch, Launch::Stdio { command: "fs-server".into(), args: vec!["--ro".into()], env, cwd: "/repo".into() });
         assert_eq!(servers[1].launch, Launch::Http { url: "https://x/mcp".into(), headers: vec![("Authorization".into(), "Bearer t".into())] });
-        assert!(servers.iter().all(|server| server.enabled && server.approval.is_none()));
+        assert!(servers.iter().all(|server| server.enabled && server.approval.is_none() && !server.starts_on_first_use()));
         assert!(client_servers(&serde_json::json!([{"type": "sse", "name": "old", "url": "https://x/sse", "headers": []}]), Path::new("/")).is_err());
         assert!(client_servers(&serde_json::json!([{"command": "x"}]), Path::new("/")).is_err());
     }
@@ -315,6 +333,22 @@ mod tests {
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0].launch, Launch::Stdio { command: "t".into(), args: vec![], env: vec![], cwd: home.join("tools") });
         assert!(error.unwrap().contains("odd"));
+    }
+
+    #[test]
+    fn a_command_server_starts_on_first_use_unless_its_entry_is_eager() {
+        let root = std::env::temp_dir().join(format!("agent-mcp-eager-{}", std::process::id()));
+        let (home, cwd) = (root.join("home"), root.join("project"));
+        write(
+            home.join(".agents/mcp.json"),
+            r#"{"mcpServers": {"lazy": {"command": "l"}, "odd": {"command": "o", "eager": "yes"}, "watch": {"command": "w", "eager": true}, "web": {"url": "https://a.example/mcp"}}}"#,
+        );
+        let (servers, error) = load(&home, &cwd);
+        std::fs::remove_dir_all(&root).unwrap();
+
+        let starts: Vec<_> = servers.iter().map(|server| (server.name.as_str(), server.starts_on_first_use())).collect();
+        assert_eq!(starts, [("lazy", true), ("watch", false), ("web", false)]);
+        assert!(error.unwrap().contains("odd: eager must be true or false"));
     }
 
     #[test]

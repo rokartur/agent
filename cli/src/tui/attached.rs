@@ -287,6 +287,8 @@ impl App {
         let runs = self.subagents.lock().unwrap().list.clone();
         let workflows = self.workflows.lock().unwrap().clone();
         self.stream.agents_changed(&runs, &workflows);
+        let shells = self.terminals.lock().unwrap().list.iter().filter(|terminal| terminal.status() == TerminalStatus::Running).map(|terminal| terminal.id.clone()).collect();
+        self.stream.shells_changed(shells);
     }
 
     /// What this session shows in the session lists of other computers, written when it changes.

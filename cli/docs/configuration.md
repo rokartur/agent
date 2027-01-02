@@ -18,6 +18,7 @@ Everything lives under `~/.agents` (the agent dir) and, per project, under `.age
 | `modes/` | cached ponytail and caveman rule files, `agent/modes.rs` |
 | `plugins/<name>/` | `plugins.rs` |
 | `mcp.json`, `mcp-auth.json` | `mcp/config.rs`, `mcp/oauth.rs` |
+| `cache/mcp-tools/` | the last tool list of each command MCP server, `mcp/tool_cache.rs` |
 | `web-search.json` | optional SearXNG URL and search provider settings, `tools/web/providers.rs` |
 | `workflows/` | saved workflow scripts and run logs, `agent/workflow.rs` |
 | `history.jsonl`, `skill-usage.jsonl` | prompt history, `/skill-usage` |
@@ -31,9 +32,21 @@ A trusted project also layers `settings.json` and `settings.local.json` (yours, 
 
 `.mcp.json` in the project is read in every project but each server runs only once approved in `/mcp` (`approved_mcp`).
 
+### When an MCP server starts
+
+A server with a `command` starts at the first call of one of its tools and then runs until the session ends. Its tools are offered before that from a list kept under `~/.agents/cache/mcp-tools`, per command, arguments, `env` and working directory. A session without a list younger than 4 hours starts the server once to read its tools and stops it again. Pressing `r` in `/mcp` does the same. When the server does not start, the call returns the error with the server's name, and the kept list is dropped.
+
+Set `"eager": true` in its entry to start it with every session instead, for a server that watches files or opens a port:
+
+```json
+{ "mcpServers": { "watcher": { "command": "npx", "args": ["my-watcher"], "eager": true } } }
+```
+
+A server with a `url` connects with the session, and so do the servers an editor passes over ACP.
+
 ### Import MCP servers
 
-- `/mcp import global` copies user servers from `~/.claude.json` and `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) into `~/.agents/mcp.json`. Enabled servers can start immediately.
+- `/mcp import global` copies user servers from `~/.claude.json` and `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) into `~/.agents/mcp.json`. Enabled servers can be used immediately.
 - `/mcp import project` copies the current directory’s local servers from `~/.claude.json` and `.codex/config.toml` into `.agents/mcp.json`. Agent already reads `.mcp.json` directly. Open `/mcp` and press space to approve each project server.
 
 Both commands open a list with nothing selected. Move with ↑/↓, press space to toggle a server or `a` to select or clear all available servers. Enter imports the selection. Esc cancels without writing. In a session window, select the server names and choose **Import selected**.

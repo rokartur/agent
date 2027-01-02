@@ -264,6 +264,7 @@ impl App {
                 Status::Off => "disabled".into(),
                 Status::Connecting => "connecting".into(),
                 Status::LoggingIn => "logging in".into(),
+                Status::Idle { tools } => format!("{tools} tools, starts on first use"),
                 Status::Ready { tools } => format!("{tools} tools"),
                 Status::Failed(_) => "failed".into(),
             };

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::settings::{COMMON_LEVELS, CYBER_ACCESS, THINKING_LEVELS};
+use crate::settings::{COMMON_LEVELS, CYBER_ACCESS, DEFAULT_MODEL, PREVIOUS_DEFAULT_MODEL, THINKING_LEVELS};
 
 /// The Codex model list has no output limit; every Codex model takes this many.
 const CODEX_MAX_TOKENS: u64 = 128_000;
@@ -434,6 +434,11 @@ pub fn from_cache(text: &str) -> Option<Vec<Model>> {
         });
     }
     Some(catalog)
+}
+
+/// The default Claude model, or the one before it when the accounts do not list the new one.
+pub fn default_claude(catalog: &[Model]) -> Option<&Model> {
+    [DEFAULT_MODEL, PREVIOUS_DEFAULT_MODEL].into_iter().find_map(|id| catalog.iter().find(|m| m.id == id))
 }
 
 /// The provider's newest small model (haiku, luna), used for summaries and permission reviews; `model` itself when its provider lists none.

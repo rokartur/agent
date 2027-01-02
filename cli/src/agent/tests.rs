@@ -2637,6 +2637,21 @@ fn a_private_session_neither_offers_nor_runs_the_widget_tools() {
 }
 
 #[test]
+fn a_new_install_starts_on_opus_5_6_and_one_without_it_on_opus_5_5() {
+    let home = std::env::temp_dir().join(format!("agent-default-model-{}", std::process::id()));
+    let mut settings = crate::settings::load(&home).unwrap();
+    let listed = |provider: &str, id: &str| Model { provider: provider.into(), id: id.into(), accounts: vec!["a".into()], ..Default::default() };
+    let (gpt, haiku, previous, newest) = (listed("openai-codex", "gpt"), listed("anthropic", "claude-haiku-5-5"), listed("anthropic", "claude-opus-5-5"), listed("anthropic", "claude-opus-5-6"));
+    let model = |settings: &crate::settings::Settings, catalog: &[Model]| settled_models(settings, catalog).unwrap().0.id;
+
+    assert_eq!(model(&settings, &[gpt.clone(), haiku.clone(), previous.clone(), newest.clone()]), "claude-opus-5-6");
+    assert_eq!(model(&settings, &[gpt.clone(), haiku.clone(), previous.clone()]), "claude-opus-5-5");
+    assert_eq!(model(&settings, &[gpt.clone(), haiku.clone()]), "gpt");
+    settings.model = "claude-opus-5-5".into();
+    assert_eq!(model(&settings, &[gpt, haiku, newest, previous]), "claude-opus-5-5", "a chosen model stays");
+}
+
+#[test]
 fn reviewer_uses_the_small_model_unless_configured_separately() {
     let home = std::env::temp_dir().join(format!("agent-reviewer-default-{}", std::process::id()));
     let mut settings = crate::settings::load(&home).unwrap();

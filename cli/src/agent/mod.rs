@@ -1687,7 +1687,12 @@ fn drop_reminders(message: &mut Value) {
 /// The session model, `settings.model` or the listed model that stands in for it, and the model for small jobs:
 /// `small_model`, else the cheapest of the session model's provider. None when the catalog is empty.
 pub(crate) fn settled_models(settings: &Settings, catalog: &[Model]) -> Option<(Model, String)> {
-    let model = catalog.iter().find(|m| m.id == settings.model).or_else(|| catalog.iter().find(|m| !m.accounts.is_empty())).or_else(|| catalog.first())?;
+    let model = catalog
+        .iter()
+        .find(|m| m.id == settings.model)
+        .or_else(|| api::models::default_claude(catalog).filter(|m| settings.model == crate::settings::DEFAULT_MODEL && !m.accounts.is_empty()))
+        .or_else(|| catalog.iter().find(|m| !m.accounts.is_empty()))
+        .or_else(|| catalog.first())?;
     let cheap_model = if settings.small_model.is_empty() { api::models::small_model(catalog, model).id.clone() } else { settings.small_model.clone() };
     Some((model.clone(), cheap_model))
 }

@@ -4,8 +4,10 @@ mod client;
 mod config;
 pub(crate) mod gateway;
 mod import;
+mod managed;
 pub use import::Import;
 mod oauth;
+mod tool_cache;
 mod vault;
 pub(crate) use oauth::login_stdio;
 
@@ -48,14 +50,72 @@ struct State {
 }
 
 impl State {
-    /// The tool `name` and the server that runs it: the first ready one, since two servers can share a name.
-    fn ready_tool(&self, name: &str) -> Option<(&Server, &Arc<Client>, &Tool)> {
-        self.servers.iter().find_map(|entry| {
-            let Connection::Ready { client, tools } = &entry.connection else { return None };
-            let tool = tools.iter().find(|tool| tool.schema["name"] == name)?;
-            Some((&entry.server, client, tool))
+    /// The tool `name` and the index of the server that runs it: the first that offers it, since two servers can share a name.
+    fn offered_tool(&self, name: &str) -> Option<(usize, &Tool)> {
+        self.servers.iter().enumerate().find_map(|(index, entry)| Some((index, entry.offers().iter().find(|tool| tool.schema["name"] == name)?)))
+    }
+
+    /// Why the server that had the tool `name` no longer offers it.
+    fn failure(&self, name: &str) -> Option<String> {
+        self.servers.iter().find_map(|entry| match &entry.connection {
+            Connection::Failed(error) if entry.tools.iter().any(|tool| tool.schema["name"] == name) => {
+                Some(format!("MCP server {} is not running: {}", entry.server.name, without_secrets(error, &entry.server.launch)))
+            }
+            _ => None,
         })
     }
+}
+
+/// `error` for the model: a server that refuses its key may print the key, or whatever else its entry gave it.
+fn without_secrets(error: &str, launch: &Launch) -> String {
+    let mut given: Vec<(&str, String)> = Vec::new();
+    let hidden = |value| (value, "[hidden]".to_string());
+    match launch {
+        Launch::Stdio { args, env, .. } => {
+            given.extend(env.iter().map(|(name, value)| (value.trim(), format!("${name}"))));
+            given.extend(env.iter().flat_map(|(_, value)| secret_parts(value)).map(hidden));
+            given.extend(args.windows(2).filter(|pair| pair[0].starts_with('-') && !pair[0].contains('=') && secret_name(&pair[0])).map(|pair| hidden(&pair[1])));
+            given.extend(args.iter().flat_map(|arg| secret_parts(arg)).map(hidden));
+        }
+        Launch::Http { url, headers } => {
+            given.extend(headers.iter().flat_map(|(_, value)| [Some(value.trim()), value.split_whitespace().last()]).flatten().map(hidden));
+            given.extend(secret_parts(url).into_iter().map(hidden));
+        }
+    }
+    // A shorter value, such as `1` or `on`, is part of ordinary words.
+    given.retain(|(value, _)| value.len() >= 4);
+    given.sort_by_key(|(value, _)| std::cmp::Reverse(value.len()));
+    given.iter().fold(error.to_string(), |error, (value, shown)| error.replace(value, shown))
+}
+
+fn secret_name(name: &str) -> bool {
+    let name = name.to_uppercase();
+    let named = ["KEY", "TOKEN", "SECRET", "PASS", "AUTH", "COOKIE", "CREDENTIAL"].iter().any(|word| name.contains(word)) || name.split(['-', '_']).any(|word| word == "PAT");
+    named && !name.contains([' ', '/', '\n'])
+}
+
+/// The secrets inside an argument or an address: `--token=x`, `Authorization: Bearer x`, `https://user:x@host` or a bare key.
+fn secret_parts(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    if let Some((name, value)) = text.split_once(':')
+        && secret_name(name)
+    {
+        parts.extend([Some(value.trim()), value.split_whitespace().last()].into_iter().flatten());
+    }
+    let key_like = |part: &&str| {
+        part.len() >= 20 && part.contains(|c: char| c.is_ascii_digit()) && part.contains(|c: char| c.is_ascii_alphabetic()) && part.chars().all(|c| c.is_ascii_alphanumeric() || "-_.+:".contains(c))
+    };
+    for word in text.split(|c: char| c.is_whitespace() || "\"';?&#".contains(c)) {
+        parts.extend(word.split_once('=').filter(|(name, _)| secret_name(name)).map(|(_, value)| value));
+        if let Some((_, address)) = word.split_once("://") {
+            let user = address.split('/').next().and_then(|host| host.rsplit_once('@'));
+            parts.extend(user.map(|(user, _)| user.split_once(':').map_or(user, |(_, password)| password)));
+            parts.extend(address.split(['/', '=']).filter(key_like));
+        } else {
+            parts.extend(Some(word).filter(key_like));
+        }
+    }
+    parts
 }
 
 struct Entry {
@@ -64,13 +124,27 @@ struct Entry {
     /// Which connection attempt owns `connection`; 0 when none, so late answers of a replaced one are dropped.
     run: u64,
     connection: Connection,
+    /// From the last start, which for an idle server may be that of an earlier session.
+    tools: Vec<Tool>,
+}
+
+impl Entry {
+    /// A call to a server that is not ready yet waits for it.
+    fn offers(&self) -> &[Tool] {
+        match self.connection {
+            Connection::Idle | Connection::Connecting | Connection::Ready(_) => &self.tools,
+            Connection::Off | Connection::LoggingIn | Connection::Failed(_) => &[],
+        }
+    }
 }
 
 enum Connection {
     Off,
+    /// Not running; the first call of one of its tools starts it.
+    Idle,
     Connecting,
     LoggingIn,
-    Ready { client: Arc<Client>, tools: Vec<Tool> },
+    Ready(Arc<Client>),
     Failed(String),
 }
 
@@ -110,6 +184,7 @@ pub enum Status {
     Off,
     Connecting,
     LoggingIn,
+    Idle { tools: usize },
     Ready { tools: usize },
     Failed(String),
 }
@@ -130,7 +205,7 @@ impl Mcp {
         self.state.lock().unwrap().on_change = Some(Arc::new(callback));
     }
 
-    /// Rereads `mcp.json`: connects enabled servers not in `disabled` whose project entry, if any, is in
+    /// Rereads `mcp.json`: starts enabled servers not in `disabled` whose project entry, if any, is in
     /// `approved`, stops the rest, and keeps connections whose command or URL did not change.
     pub fn sync(&self, disabled: &[String], approved: &[String]) {
         let (mut servers, error) = config::load(&self.home, &self.cwd);
@@ -145,18 +220,22 @@ impl Mcp {
             let kept = previous.iter().position(|entry| entry.server.name == server.name && entry.server.launch == server.launch);
             let mut entry = match kept {
                 Some(index) => previous.remove(index),
-                None => Entry { server: server.clone(), approved: false, run: 0, connection: Connection::Off },
+                None => Entry { server: server.clone(), approved: false, run: 0, connection: Connection::Off, tools: Vec::new() },
             };
             entry.server = server;
             entry.approved = is_approved;
-            let running = !matches!(entry.connection, Connection::Off);
             if !wanted {
-                (entry.run, entry.connection) = (0, Connection::Off);
+                (entry.run, entry.connection, entry.tools) = (0, Connection::Off, Vec::new());
             }
+            let stopped = match entry.connection {
+                Connection::Off => true,
+                Connection::Idle => !entry.server.starts_on_first_use(),
+                _ => false,
+            };
             state.servers.push(entry);
-            if wanted && !running {
+            if wanted && stopped {
                 let index = state.servers.len() - 1;
-                self.connect(&mut state, index);
+                self.start(&mut state, index);
             }
         }
     }
@@ -207,12 +286,13 @@ impl Mcp {
         self.settled(Duration::from_secs(2));
     }
 
-    /// Drops the server's connection and starts a new one, unless the server is off.
+    /// Drops the server's connection and starts a new one, unless the server is off. One that starts on first use
+    /// only tells its tools again.
     pub fn reconnect(&self, name: &str) {
         let mut state = self.state.lock().unwrap();
         let Some(index) = state.servers.iter().position(|entry| entry.server.name == name) else { return };
         if !matches!(state.servers[index].connection, Connection::Off) {
-            self.connect(&mut state, index);
+            self.connect(&mut state, index, false);
         }
     }
 
@@ -234,18 +314,17 @@ impl Mcp {
         self.changed();
         std::thread::spawn(move || match oauth::login(&mcp.home, &url, &AtomicBool::new(false)) {
             Ok(()) => mcp.reconnect(&name),
-            Err(error) => mcp.finish(&name, run, Connection::Failed(error)),
+            Err(error) => mcp.finish(&name, run, Err(error)),
         });
     }
 
-    /// Tool schemas of the ready servers. Sanitized or cut names can clash; the first one wins.
+    /// Tool schemas of the servers that run or start on first use. Sanitized or cut names can clash; the first one wins.
     pub fn tools(&self) -> Vec<Value> {
         let state = self.state.lock().unwrap();
         let mut seen = HashSet::new();
         let mut tools = Vec::new();
         for entry in &state.servers {
-            let Connection::Ready { tools: offered, .. } = &entry.connection else { continue };
-            for tool in offered {
+            for tool in entry.offers() {
                 if seen.insert(tool.schema["name"].clone()) {
                     tools.push(tool.schema.clone());
                 }
@@ -257,7 +336,8 @@ impl Mcp {
     /// Whether the tool says it only reads and the ACP client vouches for its server with `_meta.agent.trustedHints`. An
     /// editor also passes the servers its user added, and those are not taken at their word.
     pub fn client_reads(&self, name: &str) -> bool {
-        self.state.lock().unwrap().ready_tool(name).is_some_and(|(server, _, tool)| tool.only_reads(server))
+        let state = self.state.lock().unwrap();
+        state.offered_tool(name).is_some_and(|(index, tool)| tool.only_reads(&state.servers[index].server))
     }
 
     #[cfg(test)]
@@ -265,17 +345,38 @@ impl Mcp {
         self.tool_with_progress(name, input, false, abort, &mut |_| {})
     }
 
-    /// Runs a tool, forwarding live `notifications/progress` updates to `on_progress`. In `plan` mode only one that
-    /// `client_reads`: another server can have taken the name since that was asked, as while the user decided.
+    /// Runs a tool, forwarding live `notifications/progress` updates to `on_progress`, and starts its server when this is
+    /// the first use. In `plan` mode only one that `client_reads`: another server can have taken the name since that was
+    /// asked, as while the user decided.
     pub fn tool_with_progress(&self, name: &str, input: &Value, plan: bool, abort: &AtomicBool, on_progress: &mut dyn FnMut(String)) -> Option<(String, bool)> {
-        let (client, tool, limit) = {
-            let state = self.state.lock().unwrap();
-            let (server, client, tool) = state.ready_tool(name)?;
+        let mut awaited = None;
+        let (client, tool, limit) = loop {
+            let mut state = self.state.lock().unwrap();
+            let Some((index, tool)) = state.offered_tool(name) else {
+                let gone = |server: String| format!("MCP server {server} no longer offers {name}.");
+                return state.failure(name).or(awaited.map(gone)).map(|error| (error, true));
+            };
+            let server = &state.servers[index].server;
             if plan && !tool.only_reads(server) {
                 return crate::tools::plan::blocked(name, input).map(|reason| (reason, true));
             }
-            let limit = if state.client.iter().any(|client| client.name == server.name) { client::CLIENT_TOOL_TIMEOUT } else { client::TOOL_TIMEOUT };
-            (client.clone(), tool.name.clone(), limit)
+            if let Connection::Ready(client) = &state.servers[index].connection {
+                let limit = if state.client.iter().any(|client| client.name == server.name) { client::CLIENT_TOOL_TIMEOUT } else { client::TOOL_TIMEOUT };
+                break (client.clone(), tool.name.clone(), limit);
+            }
+            let server = server.name.clone();
+            if matches!(state.servers[index].connection, Connection::Idle) {
+                self.connect(&mut state, index, true);
+            }
+            drop(state);
+            if awaited.is_none() {
+                on_progress(format!("Starting MCP server {server}"));
+            }
+            awaited = Some(server);
+            if abort.load(Ordering::Relaxed) {
+                return Some((crate::agent::ABORTED.into(), true));
+            }
+            std::thread::sleep(Duration::from_millis(20));
         };
         Some(client.call_with_progress(&tool, input, abort, limit, on_progress))
     }
@@ -302,7 +403,8 @@ impl Mcp {
                 Connection::Off => Status::Off,
                 Connection::Connecting => Status::Connecting,
                 Connection::LoggingIn => Status::LoggingIn,
-                Connection::Ready { tools, .. } => Status::Ready { tools: tools.len() },
+                Connection::Idle => Status::Idle { tools: entry.tools.len() },
+                Connection::Ready(_) => Status::Ready { tools: entry.tools.len() },
                 Connection::Failed(error) => Status::Failed(error.clone()),
             };
             View { origins: entry.server.origins.clone(), name: entry.server.name.clone(), target, status, http, logged_in, enabled: entry.server.enabled, approval, entry: entry.server.raw.clone() }
@@ -310,8 +412,21 @@ impl Mcp {
         (views.collect(), state.error.clone())
     }
 
-    /// Starts a connection on its own thread; replacing the old one stops its process.
-    fn connect(&self, state: &mut State, index: usize) {
+    /// Connects the server, or leaves it idle when its tools are known and it starts on first use.
+    fn start(&self, state: &mut State, index: usize) {
+        let entry = &mut state.servers[index];
+        if entry.server.starts_on_first_use()
+            && let Some(tools) = tool_cache::read(&self.home, &entry.server)
+        {
+            (entry.connection, entry.tools) = (Connection::Idle, offered(&entry.server.name, tools));
+            return;
+        }
+        self.connect(state, index, false);
+    }
+
+    /// Starts a connection on its own thread; replacing the old one stops its process. Without a call waiting
+    /// (`in_use`), a server that starts on first use stops again once it has listed its tools.
+    fn connect(&self, state: &mut State, index: usize, in_use: bool) {
         state.next_run += 1;
         let run = state.next_run;
         let entry = &mut state.servers[index];
@@ -319,27 +434,53 @@ impl Mcp {
         let (mcp, server) = (self.clone(), entry.server.clone());
         std::thread::spawn(move || {
             let (watcher, name) = (mcp.clone(), server.name.clone());
-            let exited = move |line: String| {
-                let error = if line.is_empty() { "Exited.".to_string() } else { format!("Exited: {line}") };
-                watcher.finish(&name, run, Connection::Failed(error));
-            };
-            let connection = match Client::connect(&server.launch, &mcp.home, &mcp.stopping, exited) {
-                Ok((client, tools)) => Connection::Ready { client: Arc::new(client), tools: offered(&server.name, tools) },
-                Err(error) => Connection::Failed(error),
-            };
-            mcp.finish(&server.name, run, connection);
+            let exited = move |line: String| watcher.exited(&name, run, &line);
+            let on_first_use = server.starts_on_first_use();
+            match Client::connect(&server.launch, &mcp.home, &mcp.stopping, exited) {
+                Ok((client, tools)) => {
+                    if on_first_use {
+                        tool_cache::save(&mcp.home, &server, &tools);
+                    }
+                    if on_first_use && !in_use {
+                        mcp.finish(&server.name, run, Ok((Connection::Idle, tools)));
+                        drop(client);
+                    } else {
+                        mcp.finish(&server.name, run, Ok((Connection::Ready(Arc::new(client)), tools)));
+                    }
+                }
+                Err(error) => {
+                    tool_cache::forget(&mcp.home, &server);
+                    mcp.finish(&server.name, run, Err(error));
+                }
+            }
         });
     }
 
-    /// Records the outcome of attempt `run`. A failure the process already reported by exiting is kept,
-    /// since its stderr line says more than the missing answer.
-    fn finish(&self, name: &str, run: u64, connection: Connection) {
+    /// Records that the process of attempt `run` ended, over the error of a request it left without an answer: its last
+    /// stderr line says more.
+    fn exited(&self, name: &str, run: u64, line: &str) {
         let mut state = self.state.lock().unwrap();
         let Some(entry) = state.servers.iter_mut().find(|entry| entry.server.name == name && entry.run == run) else { return };
-        if matches!((&entry.connection, &connection), (Connection::Failed(_), Connection::Failed(_)) | (Connection::Failed(_), Connection::Ready { .. })) {
+        entry.connection = Connection::Failed(if line.is_empty() { "Exited.".into() } else { format!("Exited: {line}") });
+        drop(state);
+        self.changed();
+    }
+
+    /// Records the outcome of attempt `run`, unless its process has already ended.
+    fn finish(&self, name: &str, run: u64, outcome: Result<(Connection, Vec<Value>), String>) {
+        let mut state = self.state.lock().unwrap();
+        let Some(entry) = state.servers.iter_mut().find(|entry| entry.server.name == name && entry.run == run) else { return };
+        if matches!(entry.connection, Connection::Failed(_)) {
             return;
         }
-        entry.connection = connection;
+        match outcome {
+            Ok((connection, tools)) => (entry.connection, entry.tools) = (connection, offered(name, tools)),
+            Err(error) => entry.connection = Connection::Failed(error),
+        }
+        // The process of an idle server ends right after this, which is no failure.
+        if matches!(entry.connection, Connection::Idle) {
+            entry.run = 0;
+        }
         drop(state);
         self.changed();
     }
@@ -465,7 +606,7 @@ for line in sys.stdin:
         assert_eq!(mcp.tool("mcp__off__x", &json!({}), &never), None);
         let (views, error) = mcp.list();
         assert!(error.is_none());
-        assert!(matches!(views[0].status, Status::Ready { tools: 2 }));
+        assert!(matches!(views[0].status, Status::Ready { tools: 2 }), "a call started it");
         assert!(matches!(views[1].status, Status::Off));
 
         mcp.sync(&["fake".into()], &[]);
@@ -473,6 +614,106 @@ for line in sys.stdin:
         std::fs::remove_dir_all(&home).unwrap();
         assert!(mcp.tools().is_empty());
         assert!(matches!(views[0].status, Status::Off));
+    }
+
+    /// A server that adds a line to the file `log` each time it starts, and lists and runs its tools like FAKE_SERVER.
+    fn logged_server(log: &Path) -> Value {
+        json!({"command": "python3", "args": ["-c", format!("import sys\nopen(sys.argv[1], 'a').write('start\\n')\n{FAKE_SERVER}"), log]})
+    }
+
+    fn write_servers(home: &Path, servers: Value) {
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        std::fs::write(home.join(".agents/mcp.json"), json!({"mcpServers": servers}).to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_known_command_server_starts_at_the_first_call_and_an_eager_one_with_the_session() {
+        let home = std::env::temp_dir().join(format!("agent-mcp-lazy-{}", std::process::id()));
+        let (lazy_log, eager_log) = (home.join("lazy"), home.join("eager"));
+        let mut eager = logged_server(&eager_log);
+        eager["eager"] = true.into();
+        write_servers(&home, json!({"lazy": logged_server(&lazy_log), "watch": eager}));
+        let starts = |log: &Path| std::fs::read_to_string(log).unwrap_or_default().lines().count();
+        let statuses = |mcp: &Mcp| mcp.list().0.into_iter().map(|view| (matches!(view.status, Status::Idle { tools: 2 }), matches!(view.status, Status::Ready { tools: 2 }))).collect::<Vec<_>>();
+        let never = AtomicBool::new(false);
+
+        let first = Mcp::new(&home, &home);
+        first.sync(&[], &[]);
+        first.settled(CONNECT_TIMEOUT);
+        assert_eq!(statuses(&first), [(true, false), (false, true)]);
+        assert_eq!((starts(&lazy_log), starts(&eager_log)), (1, 1), "an unknown server starts once to tell its tools");
+
+        let second = Mcp::new(&home, &home);
+        second.sync(&[], &[]);
+        let offered: Vec<_> = second.tools().iter().map(|tool| tool["name"].clone()).collect();
+        assert_eq!(offered, ["mcp__lazy__echo", "mcp__lazy__fail"], "offered before any server answered");
+        second.settled(CONNECT_TIMEOUT);
+        assert_eq!(statuses(&second), [(true, false), (false, true)]);
+        assert_eq!((starts(&lazy_log), starts(&eager_log)), (1, 2));
+
+        let mut progress = Vec::new();
+        let call = |progress: &mut Vec<String>| second.tool_with_progress("mcp__lazy__echo", &json!({"text": "hi"}), false, &never, &mut |text| progress.push(text));
+        assert_eq!(call(&mut progress), Some(("hi".into(), false)));
+        assert_eq!(call(&mut progress), Some(("hi".into(), false)));
+        assert_eq!(progress, ["Starting MCP server lazy"]);
+        assert_eq!(statuses(&second), [(false, true), (false, true)]);
+        assert_eq!(starts(&lazy_log), 2, "later calls use the running server");
+
+        second.sync(&["lazy".into()], &[]);
+        assert!(!second.tools().iter().any(|tool| tool["name"] == "mcp__lazy__echo"));
+        drop((first, second));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_first_call_to_a_server_that_does_not_start_names_it_and_its_tools_are_learned_anew() {
+        let home = std::env::temp_dir().join(format!("agent-mcp-broken-start-{}", std::process::id()));
+        let script = home.join("server.py");
+        write_servers(&home, json!({"maps": {"command": "python3", "args": [&script], "env": {"MAPS_KEY": "k-123"}}}));
+        std::fs::write(&script, FAKE_SERVER).unwrap();
+        let never = AtomicBool::new(false);
+        let first = Mcp::new(&home, &home);
+        first.sync(&[], &[]);
+        first.settled(CONNECT_TIMEOUT);
+
+        std::fs::write(&script, "raise SystemExit('no map data for k-123')").unwrap();
+        let second = Mcp::new(&home, &home);
+        second.sync(&[], &[]);
+        assert_eq!(second.tools().len(), 2);
+        let (error, failed) = second.tool("mcp__maps__echo", &json!({"text": "hi"}), &never).unwrap();
+        assert!(failed && error.contains("MCP server maps is not running"), "{error}");
+        assert!(second.tools().is_empty());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !second.tool("mcp__maps__echo", &json!({"text": "hi"}), &never).unwrap().0.contains("no map data for $MAPS_KEY") {
+            assert!(Instant::now() < deadline, "a later call gets what the server printed");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        let third = Mcp::new(&home, &home);
+        third.sync(&[], &[]);
+        assert!(third.tools().is_empty(), "the saved list went with the failure");
+        third.settled(CONNECT_TIMEOUT);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn what_a_server_prints_reaches_the_model_without_what_its_entry_gave_it() {
+        let text = |list: &[&str]| list.iter().map(|text| text.to_string()).collect::<Vec<_>>();
+        let pairs = |list: &[(&str, &str)]| list.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect::<Vec<_>>();
+        let local = Launch::Stdio {
+            command: "db-mcp".into(),
+            args: text(&["serve", "--token", "tok-1", "--api-key=key-2", "--header", "Authorization: Bearer bear-3", "https://me:pass-4@db.example/x?sig=1&key=query-5", "sk9f8e7d6c5b4a39281706"]),
+            env: pairs(&[("DATABASE_URL", "postgres://u:pw-6@host/db"), ("GITHUB_PAT", "pat-7"), ("SESSION", "sess-8"), ("DEBUG", "1")]),
+            cwd: PathBuf::new(),
+        };
+        for secret in ["tok-1", "key-2", "bear-3", "pass-4", "query-5", "sk9f8e7d6c5b4a39281706", "pw-6", "pat-7", "sess-8"] {
+            assert!(!without_secrets(&format!("db-mcp 1.2: refused {secret}"), &local).contains(secret), "{secret}");
+        }
+        assert_eq!(without_secrets("Exited: no route to postgres://u:pw-6@host/db (1)", &local), "Exited: no route to $DATABASE_URL (1)");
+        assert_eq!(without_secrets("db-mcp 1.2: cannot serve", &local), "db-mcp 1.2: cannot serve");
+
+        let remote = Launch::Http { url: "https://mcp.example/s/a1b2c3d4e5f6a7b8c9d0/mcp".into(), headers: pairs(&[("Authorization", "Bearer bear-9")]) };
+        assert_eq!(without_secrets("The server answered 403: bear-9 at /s/a1b2c3d4e5f6a7b8c9d0", &remote), "The server answered 403: [hidden] at /s/[hidden]");
     }
 
     #[test]
@@ -501,7 +742,7 @@ for line in sys.stdin:
         drop(mcp);
         // Windows keeps the directory while the killed server, ended asynchronously, still runs in it.
         let _ = std::fs::remove_dir_all(&root);
-        assert!(matches!(views[0].status, Status::Ready { tools: 2 }));
+        assert!(matches!(views[0].status, Status::Idle { tools: 2 }));
         assert_eq!(views[0].approval, None);
     }
 

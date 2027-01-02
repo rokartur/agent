@@ -2,15 +2,19 @@
 //! launch arguments nor the MCP handshake contains a bearer or refresh token.
 use super::{
     client::{Client, Launch, NEVER},
-    config, oauth, vault,
+    config, managed, oauth, vault,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 const CLOSED: &str = "The MCP gateway is off, the login expired, or this project or server is no longer approved.";
+const MANAGED: &str = "The managed policy of this computer turned the MCP gateway off.";
 
 /// The approved entry's address and its headers as written, before any variable or saved secret is resolved.
 fn approved(home: &Path, cwd: &Path, name: &str) -> Result<(String, Value), String> {
+    if managed::denies_gateway() {
+        return Err(MANAGED.into());
+    }
     let read = |file: &str| -> Result<Value, String> { serde_json::from_slice(&std::fs::read(home.join(".agents").join(file)).map_err(|_| CLOSED)?).map_err(|_| CLOSED.into()) };
     let device = read("app/settings.json")?;
     let settings = read("settings.json")?;

@@ -1129,6 +1129,33 @@ fn a_rejected_codex_tier_retries_once_at_standard_speed() {
 }
 
 #[test]
+fn a_claude_model_without_fast_mode_retries_once_at_standard_speed() {
+    let home = std::env::temp_dir().join(format!("agent-claude-speed-{}", std::process::id()));
+    let mut client = Client::new(&home).unwrap();
+    let refusal = r#"{"type":"error","error":{"type":"invalid_request_error","message":"'claude-opus-5-6' does not support the `speed` parameter."}}"#;
+    let (base, requests) = mock_provider(&[(400, refusal)]);
+    client.anthropic_base = base;
+    client.reload(vec![Account { provider: "anthropic".into(), name: "key".into(), secret: Secret::ApiKey("k".into()) }]);
+    *client.catalog.write().unwrap() = vec![Model { provider: "anthropic".into(), id: "claude-opus-5-6".into(), ..Model::default() }].into();
+    let mut request = plain_request("claude-opus-5-6", "Be brief.", "ping", 10);
+    request["speed"] = json!("fast");
+
+    let mut notices = Vec::new();
+    let sent = client.send(&request, &AtomicBool::new(false), &mut |delta| {
+        if let Delta::Notice(text) = delta {
+            notices.push(text.to_string());
+        }
+    });
+    std::fs::remove_dir_all(&home).ok();
+
+    assert!(sent.is_err_and(|error| error.contains("speed")));
+    assert_eq!(requests.recv().unwrap()["speed"], "fast");
+    assert_eq!(requests.recv_timeout(std::time::Duration::from_secs(5)).unwrap().get("speed"), None);
+    assert!(requests.try_recv().is_err());
+    assert!(notices.iter().any(|n| n.contains("Retrying at standard speed")), "{notices:?}");
+}
+
+#[test]
 fn a_grok_model_that_rejects_the_effort_retries_once_without_it() {
     let home = std::env::temp_dir().join(format!("agent-grok-effort-{}", std::process::id()));
     let mut client = Client::new(&home).unwrap();

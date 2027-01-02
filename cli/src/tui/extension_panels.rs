@@ -155,6 +155,7 @@ impl App {
                 crate::mcp::Status::Off => span("disabled", MUTED),
                 crate::mcp::Status::Connecting => span("connecting", MUTED),
                 crate::mcp::Status::LoggingIn => span("logging in (browser)", WARN),
+                crate::mcp::Status::Idle { tools } => span(format!("{tools} tools, starts on first use"), MUTED),
                 crate::mcp::Status::Ready { tools } => span(format!("{tools} tools"), PLAIN),
                 crate::mcp::Status::Failed(error) => span(error, ERROR),
             }];

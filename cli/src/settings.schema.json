@@ -7,7 +7,7 @@
   "properties": {
     "$schema": { "type": "string" },
     "shell": { "enum": ["auto", "bash", "pwsh", "powershell", "cmd"], "default": "auto", "description": "Windows shell for the shell tool and ! commands. Auto tries Git Bash, PowerShell 7, then Windows PowerShell 5.1. The model sees the tool as Bash, PowerShell or Cmd. Restart after changing." },
-    "model": { "type": "string", "default": "claude-opus-5-5" },
+    "model": { "type": "string", "default": "claude-opus-5-6" },
     "thinking": { "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"], "default": "high" },
     "default_model": { "type": "string", "default": "", "description": "Model each start and /clear begin on; when set, /model picks last until /clear and are not saved." },
     "default_thinking": { "enum": ["", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"], "default": "", "description": "Thinking level each start and /clear begin on; when set, /effort updates it, and other thinking changes last until /clear and are not saved." },
@@ -67,7 +67,7 @@
       "type": "object",
       "additionalProperties": { "type": "integer", "minimum": 1 },
       "default": {},
-      "description": "Keyed by provider (\"anthropic\") or model (\"anthropic/claude-opus-5-5\"); the model key wins."
+      "description": "Keyed by provider (\"anthropic\") or model (\"anthropic/claude-opus-5-6\"); the model key wins."
     },
     "provider_sort": { "enum": ["default", "alphabetical", "manual"], "default": "default", "description": "Order of the provider lists in /account, the context windows panel and web search." },
     "provider_order": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Providers listed first when provider_sort is manual; the rest keep their default order after them." },

@@ -509,10 +509,16 @@ fn stopping_a_shell_waits_for_its_final_status_and_offers_no_stale_stop_button()
         let lines = watch(app, 1);
         let other = watch(app, 2);
         let input = json!({"command":"sleep 5","description":"Local report"});
+        let before = crate::process::now_ms();
         app.terminals.lock().unwrap().start(&input, &app.cwd, None, &app.follow_ups).unwrap();
+        let running = reply(app, &inbox, &lines, json!({"id":7,"method":"command","text":"/tasks"}));
+        let started = running["result"]["tasks"][0]["started"].as_u64().expect("when the shell began");
+        // One millisecond off either way: a clock's reading and the time since it are rounded apart.
+        assert!((before.saturating_sub(1)..=crate::process::now_ms() + 1).contains(&started));
         let result = reply(app, &inbox, &lines, json!({"id":8,"method":"command","text":"/tasks stop shell bt-1"}));
         assert_eq!(result["result"]["text"], "bt-1 · killed · Local report");
         assert!(!result.to_string().contains("/tasks stop"));
+        assert!(result["result"]["tasks"][0]["started"].is_null());
         assert!(receive(&other).is_empty());
         assert_eq!(app.terminals.lock().unwrap().running(), 0);
     });

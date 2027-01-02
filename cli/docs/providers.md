@@ -53,14 +53,14 @@ A turn that runs out of quota before it streamed or ran anything continues on th
    - `start_on` is `order` (the default account, else the first), `soonest-reset` or `least-used`. The last two ignore `accounts.default`, and a session then keeps its account until the percent, because each move loses the prompt cache.
 2. A failed token refresh or a quota error (429) marks the account limited for `LIMITED_FOR` and moves the request to the next account, once per account per request.
 3. `other-provider` with every account over limit moves the request to `accounts.fallback_model`, which must name another provider's model.
-4. A Codex `service_tier` rejection retries once without `speed`.
+4. A Codex `service_tier` rejection, or a Claude one that names `speed` (Claude Opus 5.6 has no fast mode), retries once without `speed`.
 5. A reply that already streamed text to a `--print` stdout is not retried: the text cannot be taken back.
 
 A `--account p=name` flag or `/account` pins one account for the session; the last account used per provider is saved in the journal so a resume keeps it.
 
 ## Models
 
-`load_catalog` fetches each provider's model list once per start and `/model` filters it. `context_windows` in settings overrides a model's window by provider or by `provider/model`; `/context-window` sets it for the session. `pinned_models` go first in `/model` and `Ctrl+P` cycles them.
+`load_catalog` fetches each provider's model list once per start and `/model` filters it. Without a saved `model` a session starts on `claude-opus-5-6`; when no account lists it, on `claude-opus-5-5`, else on the first model an account lists, and a notice says so. A saved `model` stays. Anthropic serves `claude-opus-5-6` only to organizations with 30-day data retention; another one gets the API's error and can pick a model in `/model`. `context_windows` in settings overrides a model's window by provider or by `provider/model`; `/context-window` sets it for the session. `pinned_models` go first in `/model` and `Ctrl+P` cycles them.
 
 ## Headroom
 

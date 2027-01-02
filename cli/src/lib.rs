@@ -87,7 +87,7 @@ Commands:
   status <text>               Show a short status on the ADE sidebar row of the session in this folder
 
 Flags:
-  --model <id>                Model id, e.g. claude-opus-5-5
+  --model <id>                Model id, e.g. claude-opus-5-6
   --thinking, --effort <level> off, minimal, low, medium, high, xhigh, max
   -p, --print                 Run the message, print the answer and exit
   --json                      Non-interactive: suppress streamed text and print one JSON summary

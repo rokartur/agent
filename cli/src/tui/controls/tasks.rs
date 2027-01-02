@@ -29,6 +29,18 @@ impl TaskList {
         self.lines.push(summary);
     }
 
+    fn shell(&mut self, shell: &Terminal) {
+        self.task("shell", &shell.id, shell_summary(shell));
+        self.rows.push(view_shell(&shell.id));
+        if shell.status() != TerminalStatus::Running {
+            return;
+        }
+        if let Some(task) = self.tasks.last_mut() {
+            task["started"] = json!(shell.started_ms());
+        }
+        self.rows.push(choice(format!("Stop {}", shell.id), format!("/tasks stop shell {}", shell.id)));
+    }
+
     /// `id` is `<computer>:<session>` for a session on another computer.
     fn session(&mut self, id: &str, busy: bool, title: &str, may_stop: bool) {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || "-.:".contains(c)) {
@@ -190,11 +202,7 @@ impl App {
         }
         let mut list = TaskList::default();
         for shell in &self.terminals.lock().unwrap().list {
-            list.task("shell", &shell.id, shell_summary(shell));
-            list.rows.push(view_shell(&shell.id));
-            if shell.status() == TerminalStatus::Running {
-                list.rows.push(choice(format!("Stop {}", shell.id), format!("/tasks stop shell {}", shell.id)));
-            }
+            list.shell(shell);
         }
         for run in &self.subagents.lock().unwrap().list {
             list.task("agent", &run.id, privacy::masked(&run.summary()));

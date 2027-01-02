@@ -504,11 +504,17 @@ impl Client {
             // Which plans and models take a Codex tier changes often, so a rejected one retries once at standard speed.
             let pool_id = request["model"].as_str().and_then(models::pool_id);
             let (codex, grok) = (pool_id.is_some_and(|id| !id.starts_with("claude") && !id.starts_with("grok")), pool_id.is_some_and(|id| id.starts_with("grok")));
+            let claude = account.provider == "anthropic" || pool_id.is_some_and(|id| id.starts_with("claude"));
             let responses = self.custom_provider(&account.provider).is_some_and(|custom| custom.api == CustomApi::Responses);
             if (account.provider == "openai-codex" || codex || responses)
                 && error.message.contains("service_tier")
                 && request.as_object_mut().expect("a request is an object").remove("speed").is_some()
             {
+                on_delta(Delta::Notice(&format!("{} Retrying at standard speed.", error.message)));
+                continue;
+            }
+            // Fast mode comes to a new Claude model later than the model: Claude Opus 5.6 rejects `speed`.
+            if claude && error.message.contains("speed") && request.as_object_mut().expect("a request is an object").remove("speed").is_some() {
                 on_delta(Delta::Notice(&format!("{} Retrying at standard speed.", error.message)));
                 continue;
             }
@@ -801,7 +807,7 @@ impl Client {
         let catalog = self.catalog();
         let model = match configured.as_str() {
             "" if provider == "anthropic" => catalog.iter().find(|m| m.provider == "openai-codex"),
-            "" => catalog.iter().find(|m| m.id == "claude-opus-5-5"),
+            "" => models::default_claude(&catalog),
             id => catalog.iter().find(|m| m.id == id),
         };
         model.filter(|m| m.provider != provider).cloned()

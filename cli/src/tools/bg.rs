@@ -414,6 +414,11 @@ impl Terminal {
         }
     }
 
+    /// When it started, in milliseconds since the epoch.
+    pub fn started_ms(&self) -> u64 {
+        crate::process::now_ms().saturating_sub(self.started.elapsed().as_millis() as u64)
+    }
+
     /// Combined size of both logs; the /tasks viewer rereads `log` when it changes.
     pub fn log_size(&self) -> u64 {
         [&self.stdout, &self.stderr].iter().map(|path| std::fs::metadata(path).map_or(0, |m| m.len())).sum()

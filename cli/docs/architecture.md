@@ -15,7 +15,7 @@ One binary, no async runtime: threads and `mpsc` channels. HTTP is `ureq` with r
 | `api/` | `Client`: Anthropic Messages, OpenAI Codex, OpenRouter, GitHub Copilot and OpenAI-compatible custom providers; accounts, OAuth, model catalog, account choice and failover. |
 | `tools/` | Built-in tools, the anchor registry (`hashline.rs`), background shells (`bg.rs`), the bash guard, rtk, web tools. |
 | `tui/` | The interactive session: `App` state, panels, editor, markdown rendering, login flows, voice, and the session server's socket (`server.rs`, `client.rs`, `wire.rs`). |
-| `mcp/` | MCP client over stdio and streamable HTTP, `mcp.json` config, OAuth with PKCE. |
+| `mcp/` | MCP client over stdio and streamable HTTP, `mcp.json` config, kept tool lists so a command server starts at its first use, OAuth with PKCE. |
 | `plugins.rs` | JSON-RPC plugins under `~/.agents/plugins/<name>/`. Protocol in `../../plugins/README.md`. |
 | `acp.rs` | `agent acp`: Agent Client Protocol server for editors. |
 | `headroom.rs` | Installs and syncs the local `headroom proxy` service. |

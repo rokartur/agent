@@ -88,7 +88,7 @@ pub struct Settings {
     /// Provider to account name, chosen in /account and used first while under the limit. The saved ones load only when
     /// `start_on` is the order.
     pub default_accounts: HashMap<String, String>,
-    /// Keyed by provider ("anthropic") or model ("anthropic/claude-opus-5-5"); the model key wins.
+    /// Keyed by provider ("anthropic") or model ("anthropic/claude-opus-5-6"); the model key wins.
     pub context_windows: HashMap<String, u64>,
     /// One of `PROVIDER_SORTS`: the order /account, the context windows panel and web search list providers in.
     pub provider_sort: String,
@@ -267,6 +267,9 @@ pub const THINKING_LEVELS: [&str; 9] = ["off", "minimal", "low", "medium", "high
 /// The levels offered for a model whose list names none.
 pub const COMMON_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 pub const CYBER_ACCESS: [&str; 4] = ["", "standard", "daybreak_blue", "daybreak_red"];
+pub const DEFAULT_MODEL: &str = "claude-opus-5-6";
+/// Stands in for `DEFAULT_MODEL` on accounts that do not list it.
+pub const PREVIOUS_DEFAULT_MODEL: &str = "claude-opus-5-5";
 pub const DEFAULT_VOICE_MODEL: &str = "large-v3-turbo-q5_0";
 pub const CACHE_TTLS: [&str; 2] = ["5m", "1h"];
 pub const SPEEDS: [&str; 3] = ["standard", "fast", "ultrafast"];
@@ -657,7 +660,7 @@ fn from_json(own: &Value) -> Settings {
     };
     Settings {
         shell: level(&own["shell"], &["auto", "bash", "pwsh", "powershell", "cmd"], "auto"),
-        model: models::upgrade_pool_id(own["model"].as_str().unwrap_or("claude-opus-5-5")),
+        model: models::upgrade_pool_id(own["model"].as_str().unwrap_or(DEFAULT_MODEL)),
         thinking: level(&own["thinking"], &THINKING_LEVELS, "high"),
         default_model: models::upgrade_pool_id(own["default_model"].as_str().unwrap_or_default()),
         default_thinking: level(&own["default_thinking"], &THINKING_LEVELS, ""),

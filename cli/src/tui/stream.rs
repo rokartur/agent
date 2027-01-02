@@ -81,6 +81,8 @@ pub struct Stream {
     proposal: Option<u64>,
     /// The last turn ended with background work, and no line has said since that it stopped.
     pub(super) background: bool,
+    /// The ids of the background shells the lines last said run.
+    shells: Vec<String>,
     /// Picker state is transient. A reconnect receives the current snapshot, never a history of past options.
     controls: [Value; 2],
     /// Last live snapshot for changed-value detection only. Never sequenced.
@@ -114,6 +116,7 @@ impl Stream {
             proposal: None,
             typing_window: None,
             background: false,
+            shells: Vec::new(),
             controls: Default::default(),
             plugin_status: None,
             last_mode_epoch: 0,
@@ -303,6 +306,8 @@ impl Stream {
         for watcher in &self.watchers {
             self.replay_to(watcher);
         }
+        let shells = std::mem::take(&mut self.shells);
+        self.shells_changed(shells);
     }
 
     /// A window that names this process and a seq of the lines since the last reset gets the lines after it, and one that
@@ -543,6 +548,14 @@ impl Stream {
         }
     }
 
+    /// The background shells that run, by the ids their tool results gave. A window waits for those the agent names.
+    pub fn shells_changed(&mut self, running: Vec<String>) {
+        if running != self.shells {
+            self.push(json!({"shells": running}));
+            self.shells = running;
+        }
+    }
+
     /// The last job may have been stopped without starting another turn.
     pub fn background_finished(&mut self) {
         self.background = false;
@@ -723,6 +736,25 @@ mod tests {
         assert_eq!(updates[1]["update"]["status"], "in_progress");
         assert_eq!(updates[1]["update"]["content"][0]["content"]["text"], "2:10");
         assert_eq!(updates[2]["update"]["_meta"]["agent"]["followUp"], "bt-1");
+    }
+
+    #[test]
+    fn a_window_hears_which_background_shells_run_when_that_changes_and_after_a_replay() {
+        let mut stream = stream_with_history();
+        let (watcher, lines) = Watcher::fake(1);
+        stream.watch(watcher, None);
+        received(&lines);
+        let shells = |lines: &Receiver<String>| received(lines).iter().filter_map(|line| line.get("shells").cloned()).collect::<Vec<_>>();
+        stream.shells_changed(vec!["bt-1".into()]);
+        stream.shells_changed(vec!["bt-1".into()]);
+        assert_eq!(shells(&lines), [json!(["bt-1"])]);
+        let (late, replay) = Watcher::fake(2);
+        stream.watch(late, None);
+        assert_eq!(shells(&replay), [json!(["bt-1"])]);
+        stream.reset("s2", false, &[], PathBuf::from("/tmp"), 0);
+        assert_eq!(shells(&lines), [json!(["bt-1"])], "a new conversation keeps the shells");
+        stream.shells_changed(Vec::new());
+        assert_eq!(shells(&lines), [json!([])]);
     }
 
     #[test]
