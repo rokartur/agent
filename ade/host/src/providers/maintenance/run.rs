@@ -107,7 +107,8 @@ pub fn in_use(install: &Install) -> Option<PathBuf> {
     if install.source == "own installer" {
         return None;
     }
-    let held = |path: &Path| std::fs::OpenOptions::new().append(true).open(path).is_err_and(|error| error.raw_os_error().is_some_and(|code| HELD.contains(&code)));
+    // `append` would leave out FILE_WRITE_DATA, the one right Windows refuses on a program that runs.
+    let held = |path: &Path| std::fs::OpenOptions::new().write(true).open(path).is_err_and(|error| error.raw_os_error().is_some_and(|code| HELD.contains(&code)));
     let mut folders = vec![install.replaces.clone()];
     while let Some(path) = folders.pop() {
         if path.is_file() {
