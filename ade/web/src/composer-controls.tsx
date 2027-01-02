@@ -173,8 +173,7 @@ function PickerMenu({
   const [open, setOpen] = useState(false);
   const effort = command ? "" : undefined;
   return (
-    // Modal by default: the press that closes it would not reach the next picker.
-    <Menu open={open} onOpenChange={setOpen} modal={false}>
+    <Menu open={open} onOpenChange={setOpen}>
       <Tip label={label ? title : `${title}: ${value}`} command={command} keys={keys} off={open}>
         <MenuTrigger
           disabled={disabled}
