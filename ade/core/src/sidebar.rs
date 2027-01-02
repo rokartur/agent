@@ -258,7 +258,7 @@ fn unfolded(rows: Rows, view: &View, root: &Path) -> Vec<Row> {
         }
         shown.push(Row {
             children: children.get(&meta.id).copied().unwrap_or(0),
-            title: row_title(&meta),
+            title: title(&meta),
             project_label: label_of(meta.project(), root),
             monogram: monogram(meta.project(), root),
             ago: ago(meta.updated),
@@ -650,12 +650,11 @@ pub fn title(meta: &SessionMeta) -> String {
 }
 
 /// The title without the folder the CLI puts before it, `agent｜Fix the queue`: for a scratch session that is an id.
-fn row_title(meta: &SessionMeta) -> String {
-    let title = title(meta);
-    let folder = Path::new(&meta.cwd).file_name().unwrap_or_default().to_string_lossy();
-    match title.strip_prefix(&format!("{folder}｜")) {
+pub(crate) fn without_folder(meta: &SessionMeta) -> String {
+    let folder = Path::new(meta.remote_cwd().unwrap_or(&meta.cwd)).file_name().unwrap_or_default().to_string_lossy();
+    match meta.title.strip_prefix(&format!("{folder}｜")) {
         Some(topic) if !topic.is_empty() => topic.into(),
-        _ => title,
+        _ => meta.title.clone(),
     }
 }
 

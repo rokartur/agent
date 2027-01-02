@@ -1402,6 +1402,7 @@ impl Store {
         sessions.retain(|session| !incompatible.sessions.contains(&session.id));
         for session in &mut sessions {
             session.separate_remote_cwd(root);
+            session.title = crate::sidebar::without_folder(session);
         }
         projects.retain(|project| !incompatible.projects.contains(&project.path));
         if incompatible.layout {
@@ -2079,6 +2080,7 @@ impl Store {
             }
             return Ok(first);
         }
+        meta.title = crate::sidebar::without_folder(&meta);
         let known = self.sessions.iter().position(|session| session.id == meta.id);
         let previous = known.map(|index| &self.sessions[index]);
         if let Some(saved) = previous {
@@ -2383,6 +2385,26 @@ mod tests {
         let (mut log, _) = store.open_session("fixture").unwrap();
         let records: Vec<Record> = EVENT_TYPES.iter().zip(0..).map(|(kind, seq)| Record { seq, at: seq, event: serde_json::from_value(serde_json::json!({"type": kind})).unwrap() }).collect();
         log.append(&records).unwrap();
+    }
+
+    #[test]
+    fn a_title_loses_its_folder_when_saved_and_when_an_old_index_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = |id: &str, cwd: &str, title: &str| SessionMeta { id: id.into(), cwd: cwd.into(), title: title.into(), ..SessionMeta::default() };
+        let (mut index, _) = Log::open::<IndexRecord>(&dir.path().join("index.log")).unwrap();
+        index.append(&[meta("old", "/scratch/1a2c", "1a2c｜Greeting")]).unwrap();
+        drop(index);
+        let mut store = Store::open(dir.path()).unwrap();
+        assert_eq!(store.session("old").unwrap().title, "Greeting");
+        for (title, kept) in [("1a2c｜Greeting", "Greeting"), ("other｜Greeting", "other｜Greeting"), ("1a2c｜", "1a2c｜"), ("1a2c", "1a2c")] {
+            store.save_session(meta("new", "/scratch/1a2c", title)).unwrap();
+            assert_eq!(store.session("new").unwrap().title, kept);
+        }
+        let mut remote = meta("remote", "/scratch/1a2c", "app｜Greeting");
+        remote.command = ["agent", "serve", "--on", "host"].map(String::from).to_vec();
+        remote.extra.insert("remote_cwd".into(), json!("/code/app"));
+        store.save_session(remote).unwrap();
+        assert_eq!(store.session("remote").unwrap().title, "Greeting");
     }
 
     #[test]
