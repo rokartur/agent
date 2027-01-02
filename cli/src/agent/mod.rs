@@ -1074,6 +1074,10 @@ impl Agent {
             self.last_context_tokens = reply.context_tokens;
             self.last_reply_at = Some(Instant::now());
             emit(Event::TurnEnd { usage: reply.usage, context_tokens: reply.context_tokens, stop_reason: reply.stop_reason.clone() });
+            if let Some(title) = self.finished_title() {
+                emit(Event::Titled(title));
+                self.describe_to_peers(true);
+            }
             let aborted = reply.stop_reason == "aborted";
             if aborted {
                 keep_finished_text(&mut reply.message);

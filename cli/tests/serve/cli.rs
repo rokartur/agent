@@ -848,6 +848,38 @@ fn a_delayed_title_updates_an_idle_picker_and_never_takes_back_a_manual_name() {
 }
 
 #[test]
+fn a_title_ready_during_a_turn_shows_before_the_turn_ends() {
+    let home = temporary_repository("title-in-turn");
+    let (sender, titles) = mpsc::channel();
+    let api = api_with_title_gate(
+        vec![
+            reply(&[tool_use("wait", "Bash", json!({"command":"while [ ! -e ready ]; do sleep 0.1; done"}))], "tool_use"),
+            reply(&[tool_use("next", "Bash", json!({"command":"echo next"}))], "tool_use"),
+            reply(&[text("All done.")], "end_turn"),
+        ],
+        Some(sender),
+    );
+    let server = start(&home, &api, &["--full-access"]);
+    let (mut owner, first) = Window::managed(&server.socket, None);
+    let file = home.dir.join(format!(".agents/sessions/{}.jsonl", first[1]["session"].as_str().unwrap()));
+    owner.send(&json!({"id":8,"prompt":[text("Start.")] }));
+    let mut naming = titles.recv_timeout(WAIT).unwrap();
+    let body = reply(&[text("Quick title")], "end_turn");
+    write!(naming, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+    drop(naming);
+    let began = Instant::now();
+    while !fs::read_to_string(&file).unwrap_or_default().contains("Quick title") {
+        assert!(began.elapsed() < WAIT, "the title was not saved");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    fs::write(home.project().join("ready"), "").unwrap();
+    let events = owner.until(|row| row["turn"] == "end");
+    let named = events.iter().position(|row| row["update"]["title"] == "project｜Quick title").expect("a title");
+    let answered = events.iter().position(|row| row["update"]["content"]["text"] == "All done.").expect("an answer");
+    assert!(named < answered, "{events:?}");
+}
+
+#[test]
 fn a_manual_or_generated_title_reaches_connected_windows_the_picker_and_a_restart() {
     let home = temporary_repository("titles");
     let api = fake_api(vec![reply(&[text("Recorded.")], "end_turn"), reply(&[text("Saved.")], "end_turn")]);

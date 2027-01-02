@@ -66,8 +66,8 @@ impl Agent {
         self.pending_title.is_some()
     }
 
-    /// A slow title can arrive after the first turn. Consume it once, either at the end of a
-    /// turn or when the interactive worker is idle. A manual rename already retired its job.
+    /// A slow title can arrive after the first turn. Consume it once: after a model reply, at the end
+    /// of a turn or when the interactive worker is idle. A manual rename already retired its job.
     pub fn finished_title(&mut self) -> Option<String> {
         let pending = self.pending_title.take_if(|naming| naming.job.is_finished())?;
         let title = pending.job.join().ok()?.ok()?;
