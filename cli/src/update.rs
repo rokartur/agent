@@ -318,7 +318,7 @@ fn download(version: &str, path: &Path, report: &dyn Fn(Progress)) -> Result<(),
     let releases = releases();
     let url = format!("{releases}/download/v{version}/{asset}");
     let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(300))).build().into();
-    // Created first, so an unwritable binary directory fails before a transfer of up to 100 MiB.
+    // Created first, so an unwritable binary directory fails before a transfer of up to 200 MiB.
     let mut file = std::fs::File::create(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::PermissionDenied => {
             let dir = path.parent().unwrap_or(path).display();
@@ -331,7 +331,7 @@ fn download(version: &str, path: &Path, report: &dyn Fn(Progress)) -> Result<(),
         e => format!("Cannot download {url}: {e}"),
     })?;
     let total = response.body().content_length();
-    let mut body = response.body_mut().with_config().limit(100 << 20).reader();
+    let mut body = response.body_mut().with_config().limit(200 << 20).reader();
     let mut received = 0;
     let mut chunk = [0u8; 64 << 10];
     report(Progress::Downloading { version, received, total });
