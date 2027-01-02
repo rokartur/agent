@@ -98,7 +98,7 @@ export function FoldedMessage({
     <span className="max-w-1/2 shrink-0 truncate">{thread.label}</span>
   );
   return (
-    <div className="flex justify-end">
+    <div className="flex">
       <div
         className={cn(
           "max-w-[80%] min-w-0 rounded-surface bg-(--transcript-message-surface) text-sm leading-[1.625]",
