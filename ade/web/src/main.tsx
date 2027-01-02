@@ -16,6 +16,8 @@ import { installAppearance } from "./appearance";
 
 import { backOutOfPanel } from "./panel-keys";
 import { setPhones } from "./phones";
+import { UiLanguage } from "./ui-locale";
+import { WindowCaption } from "./window-caption";
 
 installNative();
 document.addEventListener("keydown", backOutOfPanel, true);
@@ -35,10 +37,13 @@ const host = isTauri()
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <UiHostProvider host={host}>
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-        <MemoryEditor />
-      </QueryClientProvider>
+      <UiLanguage>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+          <MemoryEditor />
+          <WindowCaption />
+        </QueryClientProvider>
+      </UiLanguage>
     </UiHostProvider>
   </StrictMode>,
 );

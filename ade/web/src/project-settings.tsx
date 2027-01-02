@@ -1,14 +1,20 @@
 // The project's actions: add, edit and delete them, with every change reviewed before it is written. `ProjectScriptDialog`
-// is the dialog the actions menu opens (for a session, or for a project from an empty thread); `ProjectSettings` is the
-// same editor with the files, the worktree layout and the approvals around it, for a project's settings page. The
-// parts that take plain props are in project-settings-views.tsx; the rules are in project-settings-model.ts.
+// is the dialog the actions menu opens (for a session, or for a project from an empty thread); `ProjectActions` and
+// `ProjectWorktreeLayout` are the sections of a project in Settings → Projects, and `DefaultActions` the actions every
+// project inherits. The parts that take plain props are in project-settings-views.tsx; the rules are in
+// project-settings-model.ts. The sections follow T3 Code, apps/web/src/components/settings/ProjectActionsSettings.tsx
+// and ProjectWorktreeLayoutSettings.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc. Copyright (c) 2026 T3 Tools Inc.
+// MIT license in public/licenses/t3-code-MIT.txt.
 
-import { ProjectIconPicker } from "./project-icon-picker";
+import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useTranslation } from "./internationalization";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { use, useCallback, useEffect, useRef, useState } from "react";
+import { notify } from "./add-project-toasts";
+import { visibleScript } from "./desktop-prompt-link";
+import { msg, useTranslation } from "./internationalization";
+import { ProjectIconRow } from "./project-icon-picker";
 import {
   errorMessage,
   onProjectSettingsChanged,
@@ -19,12 +25,15 @@ import {
   type Target,
 } from "./project-settings-ipc";
 import {
+  actionEntries,
   changeFor,
   emptyForm,
+  entryOfForm,
   formFromScript,
   formToInput,
   isDirty,
   needsFreshReview,
+  scriptOfEntry,
   validateForm,
   type Form,
   type Mode,
@@ -34,8 +43,15 @@ import {
   type Snapshot,
 } from "./project-settings-model";
 import { Alert, LayoutView, ReviewView, ScriptForm, ScriptList, SourcesView } from "./project-settings-views";
+import { KeyRow, SettingKeysContext, useSettingKey } from "./settings-fields";
+import { AdvancedSettings, SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
+import { folderName } from "./settings-scope";
+import { fieldAnchor } from "./settings-sections";
+import type { ScriptStatus } from "./worktrees";
 import { worktreeApprovals, worktreeApprove, worktreeRevoke } from "./worktrees-ipc";
-import { ApprovalsView } from "./worktrees.tsx";
+
+/** As many as `validate_project_scripts` in host/src/settings.rs takes. */
+const MAX_ACTIONS = 50;
 
 /** What the actions menu hands the dialog: a session (its project, or its own folder when it has none), or a project
  *  by its path, which is how an empty thread names the project it will start in. Exactly one of the two. */
@@ -46,10 +62,14 @@ export type ProjectScriptDialogProps = (
   close: () => void;
   /** `add` opens the form for a new action, `manage` the list of them. */
   mode?: "add" | "manage";
+  /** The id of the action whose form opens instead. */
+  edit?: string;
 };
 
 const targetOf = (props: { session?: string; project?: string }): Target =>
   props.session !== undefined ? { session: props.session } : { project: props.project ?? "" };
+const targetProps = (target: Target) =>
+  "session" in target ? { session: target.session } : { project: target.project };
 const targetKey = (target: Target) => ("session" in target ? `session:${target.session}` : `project:${target.project}`);
 
 /** The snapshot of a target, read again when another window saves and when this one regains focus. */
@@ -114,27 +134,51 @@ function editForm(script: ScriptView): Flow {
   };
 }
 
-/**
- * The editor: list, form and review. `onSaved` runs after an action is added or edited (a dialog closes, a page goes
- * back to its list); a deletion returns to the list.
- */
-export function ActionsEditor({
+/** A deletion is asked for in the form of the action it deletes. */
+const backToForm = ({
+  mode,
+  id,
+  form,
+  initial,
+}: {
+  mode: Mode;
+  id: string | null;
+  form: Form;
+  initial: Form;
+}): Flow => ({
+  step: "form",
+  mode: mode.kind === "delete" ? { kind: "update", id: mode.id } : mode,
+  id,
+  form,
+  initial,
+  problem: null,
+  discarding: false,
+});
+
+/** The editor in the dialog: list, form and review. One that opened at a form ends with it, by `onDone`. */
+function ActionsEditor({
   target,
   snapshot,
   start,
-  onSaved,
+  edit,
+  onDone,
   onLeave,
 }: {
   target: Target;
   snapshot: Snapshot;
   start: "add" | "list";
-  onSaved: () => void;
+  edit?: string;
+  onDone: () => void;
   onLeave: (dirty: boolean) => void;
 }) {
   const t = useTranslation();
   const client = useQueryClient();
   const { key } = useSnapshot(target);
-  const [flow, setFlow] = useState<Flow>(start === "add" ? newForm() : LIST);
+  const [flow, setFlow] = useState<Flow>(() => {
+    const script = snapshot.scripts.find(({ id }) => id === edit);
+    if (script) return editForm(script);
+    return start === "add" ? newForm() : LIST;
+  });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const working = useRef(false);
@@ -151,6 +195,11 @@ export function ActionsEditor({
   }, [flow, onLeave]);
 
   const reload = () => client.invalidateQueries({ queryKey: key });
+  const leaveForm = () => {
+    setMessage(null);
+    if (start === "list" && !edit) setFlow(LIST);
+    else onDone();
+  };
 
   // The files moved, or the review is gone: read again, keep what the user typed, and say what happened.
   const stale = async (error: unknown, back: Flow) => {
@@ -167,11 +216,15 @@ export function ActionsEditor({
     const problem =
       mode.kind === "delete"
         ? null
-        : validateForm(formState, {
-            scripts: snapshot.scripts,
-            editing: snapshot.scripts.find((script) => script.id === id) ?? null,
-            max: snapshot.max_scripts,
-          });
+        : validateForm(
+            formState,
+            {
+              scripts: snapshot.scripts,
+              editing: snapshot.scripts.find((script) => script.id === id) ?? null,
+              max: snapshot.max_scripts,
+            },
+            t,
+          );
     if (problem) {
       setFlow({ step: "form", mode, id, form: formState, initial, problem, discarding: false });
       return;
@@ -190,10 +243,7 @@ export function ActionsEditor({
           : snapshot.scripts.find((script) => script.id === id)?.name) ?? "";
       setFlow({ step: "review", mode, id, form: formState, initial, preview, name });
     } catch (error) {
-      const back: Flow =
-        mode.kind === "delete"
-          ? LIST
-          : { step: "form", mode, id, form: formState, initial, problem: null, discarding: false };
+      const back = backToForm({ mode, id, form: formState, initial });
       if (needsFreshReview(errorMessage(error))) await stale(error, back);
       else {
         setMessage(errorMessage(error));
@@ -216,28 +266,13 @@ export function ActionsEditor({
       client.setQueryData(key, saved);
       void client.invalidateQueries({ queryKey: ["worktree-actions"] });
       void client.invalidateQueries({ queryKey: ["worktree-approvals"] });
-      if (current.mode.kind === "delete") {
-        setMessage(`Deleted ${current.name}.`);
-        setFlow(LIST);
-      } else {
-        setFlow(LIST);
-        onSaved();
-      }
+      setFlow(LIST);
+      if (current.mode.kind === "delete" && start === "list" && !edit)
+        setMessage(t("Deleted {name}.", { name: current.name }));
+      else onDone();
     } catch (error) {
       open.current = null;
-      const back: Flow =
-        current.mode.kind === "delete"
-          ? LIST
-          : {
-              step: "form",
-              mode: current.mode,
-              id: current.id,
-              form: current.form,
-              initial: current.initial,
-              problem: null,
-              discarding: false,
-            };
-      if (needsFreshReview(errorMessage(error))) await stale(error, back);
+      if (needsFreshReview(errorMessage(error))) await stale(error, backToForm(current));
       else {
         // The write itself failed: the review is still good, so the same one can be tried again.
         setMessage(errorMessage(error));
@@ -249,43 +284,37 @@ export function ActionsEditor({
     }
   };
 
-  const blocked = snapshot.write_blocked;
   return (
     <div className="flex flex-col gap-3">
       {message && <Alert tone="warning" title={message} />}
       {flow.step === "list" && (
-        <ScriptList
-          scripts={snapshot.scripts}
-          blocked={blocked}
-          full={snapshot.scripts.length >= snapshot.max_scripts}
-          busy={busy}
-          onAdd={() => {
-            setMessage(null);
-            setFlow(newForm());
-          }}
-          onEdit={(script) => {
-            setMessage(null);
-            setFlow(editForm(script));
-          }}
-          onDelete={(script) => void review({ kind: "delete", id: script.id }, emptyForm(), emptyForm(), script.id)}
-        />
+        <SettingsGroup>
+          <ScriptList
+            scripts={snapshot.scripts}
+            blocked={snapshot.write_blocked}
+            full={snapshot.scripts.length >= snapshot.max_scripts}
+            busy={busy}
+            addNote={t("Runs in this checkout or its worktree, with an optional shortcut.")}
+            onAdd={() => {
+              setMessage(null);
+              setFlow(newForm());
+            }}
+            onEdit={(script) => {
+              setMessage(null);
+              setFlow(editForm(script));
+            }}
+          />
+        </SettingsGroup>
       )}
       {flow.step === "form" && (
         <>
           {flow.discarding && (
-            <Alert tone="warning" title="Discard this draft?">
+            <Alert tone="warning" title={t("Discard this draft?")}>
               <div className="mt-2 flex gap-2">
                 <Button size="sm" variant="ghost" onClick={() => setFlow({ ...flow, discarding: false })}>
-                  Keep editing
+                  {t("Keep editing")}
                 </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setMessage(null);
-                    setFlow(LIST);
-                  }}
-                >
+                <Button size="sm" variant="secondary" onClick={leaveForm}>
                   {t("Discard")}
                 </Button>
               </div>
@@ -299,9 +328,14 @@ export function ActionsEditor({
             busy={busy}
             onChange={(change) => setFlow({ ...flow, form: { ...flow.form, ...change }, problem: null })}
             onReview={() => void review(flow.mode, flow.form, flow.initial, flow.id)}
+            onDelete={
+              editing
+                ? () => void review({ kind: "delete", id: editing.id }, flow.form, flow.initial, editing.id)
+                : undefined
+            }
             onCancel={() => {
               if (isDirty(flow.form, flow.initial)) setFlow({ ...flow, discarding: true });
-              else setFlow(LIST);
+              else leaveForm();
             }}
           />
         </>
@@ -315,19 +349,7 @@ export function ActionsEditor({
           onBack={() => {
             drop();
             setMessage(null);
-            setFlow(
-              flow.mode.kind === "delete"
-                ? LIST
-                : {
-                    step: "form",
-                    mode: flow.mode,
-                    id: flow.id,
-                    form: flow.form,
-                    initial: flow.initial,
-                    problem: null,
-                    discarding: false,
-                  },
-            );
+            setFlow(backToForm(flow));
           }}
           onConfirm={() => void confirm(flow)}
         />
@@ -352,16 +374,18 @@ export function ProjectScriptDialog(props: ProjectScriptDialogProps) {
     <Dialog open onOpenChange={(open) => !open && request()}>
       <DialogPopup size="lg">
         <DialogHeader
-          title={props.mode === "manage" ? t("Actions") : "Add action"}
-          description="Actions are project-scoped commands you can run from the actions menu, the palette or a shortcut."
+          title={props.edit ? t("Edit action") : props.mode === "manage" ? t("Actions") : t("Add action")}
+          description={t(
+            "Actions are project-scoped commands you can run from the actions menu, the palette or a shortcut.",
+          )}
         />
         <DialogBody>
           <div className="flex flex-col gap-3">
             {asking && (
-              <Alert tone="warning" title="Discard this draft?">
+              <Alert tone="warning" title={t("Discard this draft?")}>
                 <div className="mt-2 flex gap-2">
                   <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
-                    Keep editing
+                    {t("Keep editing")}
                   </Button>
                   <Button size="sm" variant="secondary" onClick={props.close}>
                     {t("Discard")}
@@ -369,7 +393,7 @@ export function ProjectScriptDialog(props: ProjectScriptDialogProps) {
                 </div>
               </Alert>
             )}
-            {query.isPending && <p className="text-sm text-secondary">Reading the project's files…</p>}
+            {query.isPending && <p className="text-sm text-secondary">{t("Reading the project's files…")}</p>}
             {query.isError && (
               <div className="flex flex-col gap-2">
                 <p role="alert" className="text-sm text-danger">
@@ -393,7 +417,8 @@ export function ProjectScriptDialog(props: ProjectScriptDialogProps) {
                   target={target}
                   snapshot={snapshot}
                   start={props.mode === "manage" ? "list" : "add"}
-                  onSaved={props.close}
+                  edit={props.edit}
+                  onDone={props.close}
                   onLeave={setDirty}
                 />
               </>
@@ -405,97 +430,286 @@ export function ProjectScriptDialog(props: ProjectScriptDialogProps) {
   );
 }
 
-/** A project's actions, files, worktree layout and approvals, for its settings page. */
+/** A folder's icon, actions and worktree layout, for a session whose folder is not in Projects yet. */
 export function ProjectSettings({ project, session }: { project: string; session?: string }) {
-  const t = useTranslation();
-  // A session can have a working directory before it is added to Projects.
   const target: Target = session ? { session } : { project };
-  const { query } = useSnapshot(target);
-  const client = useQueryClient();
-  const snapshot = query.data;
-  const approvals = useQuery({
-    queryKey: ["worktree-approvals", snapshot?.project ?? project],
-    queryFn: () => worktreeApprovals(snapshot?.project ?? project),
-    enabled: Boolean(snapshot),
-  });
-  const refreshApprovals = () => {
-    void client.invalidateQueries({ queryKey: ["worktree-approvals"] });
-    void client.invalidateQueries({ queryKey: ["project-settings"] });
-  };
-  if (query.isPending) return <p className="text-sm text-secondary">Reading the project's files…</p>;
-  if (query.isError || !snapshot) {
-    return (
-      <div className="flex flex-col gap-2">
-        <p role="alert" className="text-sm text-danger">
-          {errorMessage(query.error)}
-        </p>
-        <div>
-          <Button size="sm" variant="secondary" onClick={() => void query.refetch()}>
-            {t("Try again")}
-          </Button>
-        </div>
-      </div>
-    );
-  }
   return (
     <div className="flex flex-col gap-6">
-      <ProjectIconPicker key={project} path={project} label={project.split(/[\\/]/).at(-1) || project} />
-      <section aria-labelledby="ps-actions" className="flex flex-col gap-2">
-        <h2 id="ps-actions" className="text-sm font-medium">
-          {t("Actions")}
-        </h2>
-        {snapshot.write_blocked && (
-          <p role="alert" className="text-sm text-danger">
-            {snapshot.write_blocked}
-          </p>
+      <SettingsGroup>
+        <ProjectIconRow path={project} label={folderName(project)} />
+      </SettingsGroup>
+      <ProjectActions target={target} />
+      <ProjectWorktreeLayout target={target} />
+    </div>
+  );
+}
+
+/** The project's actions as rows; adding one and editing one open `ProjectScriptDialog`. */
+export function ProjectActions({ target }: { target: Target }) {
+  const t = useTranslation();
+  const { query } = useSnapshot(target);
+  const [editing, setEditing] = useState<{ id?: string } | null>(null);
+  const snapshot = query.data;
+  const defaults = fieldAnchor(["defaultProjectScripts"]);
+  return (
+    <SettingsSection id="project-scripts" title={t("Actions")}>
+      <SettingsGroup>
+        {snapshot ? (
+          <>
+            <ScriptList
+              scripts={snapshot.scripts}
+              blocked={snapshot.write_blocked}
+              full={snapshot.scripts.length >= snapshot.max_scripts}
+              addNote={t("Runs in this checkout or its worktree, with an optional shortcut.")}
+              onAdd={() => setEditing({})}
+              onEdit={(script) => setEditing({ id: script.id })}
+            />
+            <AdvancedSettings targetIds={[defaults]}>
+              <SourcesView snapshot={snapshot} />
+              <KeyRow path="defaultProjectScripts" />
+            </AdvancedSettings>
+          </>
+        ) : (
+          <SnapshotState query={query} />
         )}
-        <ActionsEditor
-          target={target}
-          snapshot={snapshot}
-          start="list"
-          onSaved={() => undefined}
-          onLeave={() => undefined}
-        />
-      </section>
-      <section aria-labelledby="ps-sources" className="flex flex-col gap-2">
-        <h2 id="ps-sources" className="text-sm font-medium">
-          Sources
-        </h2>
-        <SourcesView snapshot={snapshot} />
-      </section>
-      <section aria-labelledby="ps-layout" className="flex flex-col gap-2">
-        <h2 id="ps-layout" className="text-sm font-medium">
-          Worktree layout
-        </h2>
-        <LayoutView snapshot={snapshot} />
-      </section>
-      <section aria-labelledby="ps-approvals" className="flex flex-col gap-2">
-        <h2 id="ps-approvals" className="text-sm font-medium">
-          Scripts that run by themselves
-        </h2>
-        <p className="text-sm text-secondary">
-          Approving covers exactly the text shown. Change one byte and you are asked again.
+      </SettingsGroup>
+      {editing && <ProjectScriptDialog {...targetProps(target)} edit={editing.id} close={() => setEditing(null)} />}
+    </SettingsSection>
+  );
+}
+
+const SCRIPT_KINDS: Record<string, { title: string; description: string }> = {
+  setup: {
+    title: msg("Setup script"),
+    description: msg("Runs when a worktree thread starts, and when its folder is restored"),
+  },
+  cleanup: {
+    title: msg("Cleanup script"),
+    description: msg("Runs when a thread's worktree is removed"),
+  },
+  settle: {
+    title: msg("On settle"),
+    description: msg("Runs in the thread's worktree when the thread settles"),
+  },
+};
+
+/** The scripts that run by themselves with their approvals, and the worktree settings in effect. */
+export function ProjectWorktreeLayout({ target }: { target: Target }) {
+  const t = useTranslation();
+  const client = useQueryClient();
+  const { query } = useSnapshot(target);
+  const snapshot = query.data;
+  const project = snapshot?.project ?? "";
+  const approvals = useQuery({
+    queryKey: ["worktree-approvals", project],
+    queryFn: () => worktreeApprovals(project),
+    enabled: Boolean(snapshot),
+  });
+  const save = useMutation({
+    mutationFn: async ({ script, kind, approved }: ScriptStatus) => {
+      await (approved ? worktreeRevoke : worktreeApprove)(project, script, kind);
+    },
+    onError: (error, { approved }) =>
+      notify({
+        type: "error",
+        title: approved ? t("Could not revoke the approval") : t("Could not approve the command"),
+        description: errorMessage(error),
+      }),
+    onSettled: () =>
+      Promise.all(
+        ["worktree-approvals", "project-settings"].map((key) => client.invalidateQueries({ queryKey: [key] })),
+      ),
+  });
+  // The actions above already say why the files could not be read.
+  if (!snapshot) return null;
+  return (
+    <SettingsSection id="project-worktree-layout" title={t("Worktree layout")}>
+      <SettingsGroup>
+        <p className="settings-note py-2.5">
+          {t(
+            "The project's files set up worktree threads with their own commands. They run on this computer with your permissions, and only as approved here: a command whose text changes needs approval again.",
+          )}
         </p>
-        {approvals.isError && (
-          <p role="alert" className="text-sm text-danger">
-            {errorMessage(approvals.error)}
+        {(snapshot.layout_error || approvals.isError) && (
+          <p role="alert" className="settings-note pb-2.5 text-danger">
+            {snapshot.layout_error || errorMessage(approvals.error)}
           </p>
         )}
-        {approvals.data && (
-          <ApprovalsView
-            scripts={approvals.data}
-            onApprove={(script) =>
-              void worktreeApprove(snapshot.project, script.script, script.kind).then(
-                refreshApprovals,
-                refreshApprovals,
-              )
-            }
-            onRevoke={(script) =>
-              void worktreeRevoke(snapshot.project, script.script, script.kind).then(refreshApprovals, refreshApprovals)
-            }
+        {approvals.data?.map((script) => {
+          const words = SCRIPT_KINDS[script.kind];
+          const title = script.kind === "settle" || !words ? script.name : t(words.title);
+          return (
+            <SettingsRow
+              key={`${script.kind}:${script.name}:${script.hash}`}
+              title={
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="min-w-0 truncate">{title}</span>
+                  <Badge tone={script.approved ? "success" : "warning"} size="sm">
+                    {script.approved ? t("Approved") : t("Needs approval")}
+                  </Badge>
+                </span>
+              }
+              description={
+                <>
+                  {words && t(words.description)} · {script.file}
+                </>
+              }
+              control={
+                <Button
+                  size="sm"
+                  variant={script.approved ? "ghost" : "secondary"}
+                  aria-label={
+                    script.approved
+                      ? t("Revoke approval of the {kind} command", { kind: title })
+                      : t("Approve the {kind} command", { kind: title })
+                  }
+                  disabled={save.isPending}
+                  onClick={() => save.mutate(script)}
+                >
+                  {script.approved ? t("Revoke") : t("Approve")}
+                </Button>
+              }
+            >
+              <pre className="max-h-48 overflow-auto rounded-md border border-border bg-surface-muted/40 px-3 py-2 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {visibleScript(script.script)}
+              </pre>
+            </SettingsRow>
+          );
+        })}
+        {snapshot.worktree && (
+          <AdvancedSettings targetIds={[]}>
+            <LayoutView worktree={snapshot.worktree} />
+          </AdvancedSettings>
+        )}
+      </SettingsGroup>
+    </SettingsSection>
+  );
+}
+
+/** What stands in for the project's files while they are read, and when they cannot be. */
+function SnapshotState({ query }: { query: ReturnType<typeof useSnapshot>["query"] }) {
+  const t = useTranslation();
+  if (!query.isError) return <p className="settings-block text-sm text-muted">{t("Reading the project's files…")}</p>;
+  return (
+    <SettingsRow
+      title={t("Could not read the project's files")}
+      description={
+        <span role="alert" className="text-danger">
+          {errorMessage(query.error)}
+        </span>
+      }
+      control={
+        <Button size="sm" variant="secondary" onClick={() => void query.refetch()}>
+          {t("Retry")}
+        </Button>
+      }
+    />
+  );
+}
+
+/** Settings → Projects at every project: the actions a project has while it sets none of its own. */
+export function DefaultActions() {
+  const t = useTranslation();
+  const keys = use(SettingKeysContext);
+  const field = useSettingKey("defaultProjectScripts");
+  const [editing, setEditing] = useState<{ at?: number } | null>(null);
+  if (!keys || !field) return null;
+  const entries = actionEntries(typeof field.value === "string" ? field.value : "");
+  return (
+    <SettingsSection
+      id="project-scripts"
+      title={t("Default actions")}
+      description={t("Inherited by every project on this computer unless overridden.")}
+    >
+      <SettingsGroup>
+        {entries && (
+          <ScriptList
+            scripts={entries.map(scriptOfEntry)}
+            blocked={field.locked ? field.marker : null}
+            full={entries.length >= MAX_ACTIONS}
+            addNote={t("Runs in each project's checkout or worktree, with an optional shortcut.")}
+            onAdd={() => setEditing({})}
+            onEdit={(script) => setEditing({ at: Number(script.id) })}
           />
         )}
-      </section>
-    </div>
+        <AdvancedSettings targetIds={[fieldAnchor(field.path)]} startsOpen={!entries}>
+          <KeyRow path="defaultProjectScripts" />
+        </AdvancedSettings>
+      </SettingsGroup>
+      {editing && entries && (
+        <DefaultActionDialog
+          entries={entries}
+          at={editing.at}
+          save={(next) => keys.type(field, next.length ? JSON.stringify(next) : "")}
+          close={() => setEditing(null)}
+        />
+      )}
+    </SettingsSection>
+  );
+}
+
+type Entries = NonNullable<ReturnType<typeof actionEntries>>;
+
+function DefaultActionDialog({
+  entries,
+  at,
+  save,
+  close,
+}: {
+  entries: Entries;
+  /** The place of the action in the list; none for a new one. */
+  at?: number;
+  save: (entries: Entries) => Promise<boolean>;
+  close: () => void;
+}) {
+  const t = useTranslation();
+  const scripts = entries.map(scriptOfEntry);
+  const editing = at === undefined ? null : scripts[at]!;
+  const [form, setForm] = useState(() => (editing ? formFromScript(editing) : emptyForm()));
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [busy, setBusy] = useState(false);
+  const write = async (next: Entries) => {
+    setBusy(true);
+    const written = await save(next);
+    setBusy(false);
+    if (written) close();
+    else setProblem({ field: "form", message: t("The actions could not be saved.") });
+  };
+  return (
+    <Dialog open onOpenChange={(open) => !open && !busy && close()}>
+      <DialogPopup className="w-[min(96vw,38rem)]">
+        <DialogHeader
+          title={editing ? t("Edit action") : t("Add action")}
+          description={t(
+            "Actions are project-scoped commands you can run from the actions menu, the palette or a shortcut.",
+          )}
+        />
+        <DialogBody>
+          <ScriptForm
+            form={form}
+            editing={null}
+            mode={{ kind: "add" }}
+            problem={problem}
+            busy={busy}
+            submit={editing ? t("Save changes") : t("Save action")}
+            onChange={(change) => {
+              setForm({ ...form, ...change });
+              setProblem(null);
+            }}
+            onReview={() => {
+              const found = validateForm(form, { scripts, editing, max: MAX_ACTIONS }, t);
+              if (found) return setProblem(found);
+              void write(
+                at === undefined
+                  ? [...entries, entryOfForm(form)]
+                  : entries.map((entry, index) => (index === at ? entryOfForm(form, entry) : entry)),
+              );
+            }}
+            onDelete={editing ? () => void write(entries.filter((_, index) => index !== at)) : undefined}
+            onCancel={close}
+          />
+        </DialogBody>
+      </DialogPopup>
+    </Dialog>
   );
 }

@@ -40,6 +40,7 @@ export interface DevicePreferences {
   readonly proactivePanelsEnabled: boolean;
   readonly broadcastMode: boolean;
   readonly threadPopoutWindowsEnabled: boolean;
+  readonly foldBackgroundUpdates: boolean;
   readonly labsWarningAccepted: boolean;
   /** Whether closing a terminal asks first: closing stops its running process and clears its history. */
   readonly confirmQuit: "direct" | "hold" | "double-click";
@@ -86,18 +87,18 @@ export const DEFAULT_DEVICE_PREFERENCES: DevicePreferences = Object.freeze({
   proactivePanelsEnabled: false,
   broadcastMode: false,
   threadPopoutWindowsEnabled: false,
+  foldBackgroundUpdates: false,
   labsWarningAccepted: false,
   confirmQuit: "hold",
   confirmTerminalClose: true,
   diffLayout: "stacked",
   diffColorScheme: "red-green",
-  diffIgnoreWhitespace: false,
-  diffFilesCollapsed: false,
+  diffIgnoreWhitespace: true,
+  diffFilesCollapsed: true,
   usageLimitsShowUsed: false,
   adeNavigationKeys: false,
-  // What the transcript does with no settings (TRANSCRIPT_DEFAULTS of transcript-model.ts), so a device that never
-  // chose reads as before. T3 Code starts on `paragraph`; the other three are its defaults too.
-  responseStreamingMode: "live",
+  // T3 Code's defaults, as TRANSCRIPT_DEFAULTS of transcript-model.ts.
+  responseStreamingMode: "paragraph",
   wordWrap: true,
   math: false,
   openAtLastPrompt: false,
@@ -136,6 +137,7 @@ export function parseDevicePreferences(text: string | null | undefined): {
     proactivePanelsEnabled,
     broadcastMode,
     threadPopoutWindowsEnabled,
+    foldBackgroundUpdates,
     labsWarningAccepted,
     confirmQuit,
     confirmTerminalClose,
@@ -178,14 +180,15 @@ export function parseDevicePreferences(text: string | null | undefined): {
       proactivePanelsEnabled: proactivePanelsEnabled === true,
       broadcastMode: broadcastMode === true,
       threadPopoutWindowsEnabled: threadPopoutWindowsEnabled === true,
+      foldBackgroundUpdates: foldBackgroundUpdates === true,
       labsWarningAccepted: labsWarningAccepted === true,
       // Asking is the safe side: only a stored false turns it off.
       confirmQuit: confirmQuit === "direct" || confirmQuit === "double-click" ? confirmQuit : "hold",
       confirmTerminalClose: confirmTerminalClose !== false,
       diffLayout: diffLayout === "split" ? "split" : "stacked",
       diffColorScheme: diffColorScheme === "blue-orange" ? "blue-orange" : "red-green",
-      diffIgnoreWhitespace: diffIgnoreWhitespace === true,
-      diffFilesCollapsed: diffFilesCollapsed === true,
+      diffIgnoreWhitespace: diffIgnoreWhitespace !== false,
+      diffFilesCollapsed: diffFilesCollapsed !== false,
       usageLimitsShowUsed: usageLimitsShowUsed === true,
       adeNavigationKeys: adeNavigationKeys === true,
       screenReaderAnnouncements:
@@ -339,6 +342,7 @@ const RESTORED: readonly (readonly [keyof DevicePreferences, string])[] = [
   ["proactivePanelsEnabled", "Open the Subagents panel automatically"],
   ["broadcastMode", "Broadcast mode"],
   ["threadPopoutWindowsEnabled", "Thread pop-out windows"],
+  ["foldBackgroundUpdates", "Fold background updates"],
   ["confirmQuit", "Quit shortcut"],
   ["showBots", "Bots"],
   ["confirmTerminalClose", "Terminal close confirmation"],

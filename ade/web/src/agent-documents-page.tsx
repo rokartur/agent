@@ -241,7 +241,7 @@ function Editor({ document, project }: { document: AgentDocument; project: strin
         <p className="min-w-0 flex-1 basis-40 text-xs text-secondary">
           {document.read_only
             ? t("Part of a plugin or the app, whose update would write over an edit.")
-            : t("New sessions read the change. In a running one, type /reload.")}
+            : t("New threads read the change. In a running one, type /reload.")}
         </p>
         {!document.missing && (
           <Button

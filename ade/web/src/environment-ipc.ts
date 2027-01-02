@@ -23,6 +23,7 @@ import type {
   Service,
   SshHost,
 } from "./environment-bindings";
+import { translate } from "./internationalization";
 
 // Rust only sends these, so the page reads them as Rust writes them: every field present.
 export type EnvironmentsView = EnvironmentsView_Serialize;
@@ -89,8 +90,10 @@ export async function environmentLaunch(id: string) {
   if (id !== LOCAL) {
     const view = await environmentsRefresh();
     const host = view.hosts.find((entry) => entry.name === id);
-    if (!host) throw new Error(`${id} is not one of your environments. Choose a computer with /env.`);
-    if (!host.online) throw new Error(`${host.label} is offline. Choose another computer with /env.`);
+    if (!host)
+      throw new Error(translate("{name} is not one of your environments. Choose a computer with /env.", { name: id }));
+    if (!host.online)
+      throw new Error(translate("{name} is offline. Choose another computer with /env.", { name: host.label }));
   }
   return invoke<string[]>("environment_launch", { id });
 }

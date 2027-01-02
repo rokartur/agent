@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { cn } from "cn";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { OpenInPicker } from "./external-editor";
-import { breadcrumbs } from "./file-explorer";
+import type { IconName } from "../icons";
+import { FileBreadcrumbs, fileToolbar } from "./file-breadcrumbs";
 import { ExplorerColumn, FileExplorer } from "./file-explorer-pane";
 import { SaveFile } from "./file-download";
 import {
@@ -31,9 +31,10 @@ import {
   type RenderedMode,
 } from "./file-preview-kind";
 import { LargeTextViewer, TableViewer } from "./file-preview-text";
-import { Icon, IconButton } from "./icon";
+import { IconButton } from "./icon";
 import { useTranslation } from "./internationalization";
 import { watchFiles, type SessionInfo } from "./ipc";
+import { PanelFailure, PanelLoading } from "./panel-loading";
 
 export { fileTree } from "./file-explorer";
 
@@ -101,6 +102,37 @@ function useRenderPreference(mode: RenderedMode | null, inDialog: boolean): [boo
   ];
 }
 
+const FOLDERS_KEY = "ade.files.expanded:";
+/** A checkout with everything open would fill the device's storage. */
+const FOLDERS_KEPT = 500;
+
+function savedFolders(cwd: string): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(FOLDERS_KEY + cwd) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The folders open in the tree of `cwd`, which this device remembers. */
+function useOpenFolders(cwd: string): [string[], (ids: string[]) => void] {
+  const [folders, setFolders] = useState(() => ({ cwd, ids: savedFolders(cwd) }));
+  const current = folders.cwd === cwd ? folders : { cwd, ids: savedFolders(cwd) };
+  if (current !== folders) setFolders(current);
+  return [
+    current.ids,
+    (ids) => {
+      setFolders({ cwd, ids });
+      try {
+        localStorage.setItem(FOLDERS_KEY + cwd, JSON.stringify(ids.slice(0, FOLDERS_KEPT)));
+      } catch {
+        // Kept for this view only.
+      }
+    },
+  ];
+}
+
 export function FilesTab({
   session,
   request,
@@ -134,7 +166,7 @@ export function FilesTab({
     onActiveFileChange?.(open, open && open === request ? "request" : "navigation");
   }, [open, onActiveFileChange, request]);
   const [taken, setTaken] = useState(request);
-  const [expanded, setExpanded] = useState<string[]>([]);
+  const [expanded, setExpanded] = useOpenFolders(cwd);
   const [explorerOpen, setExplorerOpen] = useState(() => !inDialog && enabled(EXPLORER_OPEN_KEY));
   if (request !== taken) {
     setTaken(request);
@@ -176,9 +208,19 @@ export function FilesTab({
     // A crumb or a folder link: back to the tree with that folder and its parents open.
     const parts = folder.split("/").filter(Boolean);
     const ids = parts.map((_, i) => `${parts.slice(0, i + 1).join("/")}/`);
-    setExpanded((current) => [...new Set([...current, ...ids])]);
+    setExpanded([...new Set([...expanded, ...ids])]);
     setOpen(null);
   };
+  const project = cwd.split(/[\\/]/).filter(Boolean).pop() ?? "Project";
+  const crumbs = open && (
+    <FileBreadcrumbs
+      project={project}
+      path={open.path}
+      paths={listing.data && paths}
+      onFolder={openFolder}
+      onOpen={(path) => setOpen({ path })}
+    />
+  );
   const explorer = (
     <FileExplorer
       session={session.id}
@@ -187,7 +229,7 @@ export function FilesTab({
       onMention={onMention}
       openInTab={openInTab}
       onPreview={(path) => setOpen({ path, preview: true })}
-      project={cwd.split(/[\\/]/).filter(Boolean).pop() ?? "Project"}
+      project={project}
       refreshing={listing.isFetching}
       onRefresh={() => {
         setRevision((n) => n + 1);
@@ -218,6 +260,7 @@ export function FilesTab({
         }
         truncated={!!listing.data && "truncated" in listing.data && listing.data.truncated === true}
         inDialog={inDialog}
+        crumbs={crumbs}
         onBack={() => setOpen(null)}
       />
     );
@@ -243,6 +286,7 @@ export function FilesTab({
         }
       }}
       onBack={() => setOpen(null)}
+      crumbs={crumbs}
       onFolder={openFolder}
       onOpenPath={(path, line, column) => setOpen({ path, line, column })}
     />
@@ -262,9 +306,11 @@ function OpenedFile({
   onBack,
   onFolder,
   onOpenPath,
+  crumbs,
 }: {
   session: SessionInfo;
   file: OpenFile;
+  crumbs: ReactNode;
   uncommitted: boolean;
   revision: number;
   explorer: ReactNode;
@@ -323,7 +369,6 @@ function OpenedFile({
     !data.binary &&
     !["image", "video", "audio", "pdf", "font", "archive", "sqlite"].includes(kind);
   const canCopy = textual && !stat.isError && data !== undefined && data.size <= EDITOR_LIMIT;
-  const crumbs = breadcrumbs(session.cwd.split(/[\\/]/).filter(Boolean).pop() ?? "Files", file.path);
   const toggleLabel = mode
     ? {
         html: rendered ? "Show HTML source" : "Show rendered page",
@@ -332,41 +377,12 @@ function OpenedFile({
         mermaid: rendered ? "Show Mermaid source" : "Show rendered diagram",
       }[mode]
     : "";
+  let toggleIcon: IconName = mode === "table" ? "table-2" : "eye";
+  if (rendered) toggleIcon = "code-xml";
   return (
     <div className="relative flex h-full flex-col" data-file-view={file.path}>
-      <div
-        data-file-toolbar=""
-        className="flex min-w-0 h-10 flex-none items-center gap-1 border-b border-border-subtle px-2"
-      >
-        {!inDialog && <IconButton label="Back to the files" icon="chevron-left" onClick={onBack} />}
-        <nav aria-label={t("Breadcrumbs")} className="min-w-0 flex-1 overflow-hidden">
-          <ol className="flex min-w-0 items-center gap-0.5 text-xs">
-            {crumbs.map((crumb, index) => {
-              const last = index === crumbs.length - 1;
-              return (
-                <li
-                  key={crumb.path}
-                  className={cn("flex min-w-0 items-center gap-0.5", last ? "shrink" : "shrink-[2]")}
-                >
-                  {index > 0 && <Icon name="chevron-right" className="size-3 text-muted" />}
-                  {last ? (
-                    <span aria-current="page" className="truncate" title={file.path}>
-                      {crumb.label}
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="truncate rounded-sm px-0.5 text-secondary hover:bg-hover hover:text-foreground active:bg-surface-pressed"
-                      onClick={() => onFolder(crumb.path)}
-                    >
-                      {crumb.label}
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-        </nav>
+      <div data-file-toolbar="" className={fileToolbar(inDialog)}>
+        {crumbs}
         <div className="shrink-0">
           <OpenInPicker
             session={session.id}
@@ -379,9 +395,9 @@ function OpenedFile({
         </div>
         {canCopy && !rendered && kind !== "notebook" && (
           <IconButton
-            label={wrap ? "Disable word wrap" : "Enable word wrap"}
+            label={wrap ? t("Disable word wrap") : t("Enable word wrap")}
             pressed={wrap}
-            icon="redo-2"
+            icon="wrap-text"
             onClick={() => {
               setWrap(!wrap);
               try {
@@ -394,8 +410,8 @@ function OpenedFile({
         )}
         {mode !== null && data && isRenderable(file.path, data.size) && (
           <IconButton
-            label={toggleLabel}
-            icon={rendered ? "file-text" : "eye"}
+            label={t(toggleLabel)}
+            icon={toggleIcon}
             pressed={rendered}
             onClick={() => {
               setRenderPreferred(!rendered);
@@ -405,7 +421,7 @@ function OpenedFile({
         )}
         {canCopy && (
           <IconButton
-            label={copied ? t("Copied") : "Copy contents"}
+            label={copied ? t("Copied") : t("Copy contents")}
             icon={copied ? "check" : "copy"}
             onClick={() => {
               setCopyError(false);
@@ -421,7 +437,7 @@ function OpenedFile({
         )}
         {openDocumentInBrowser && kind === "html" && canCopy && (
           <IconButton
-            label="Open file in preview browser"
+            label={t("Open file in preview browser")}
             icon="globe"
             onClick={() => openDocumentInBrowser(file.path)}
           />
@@ -430,8 +446,8 @@ function OpenedFile({
           <SaveFile session={session.id} path={data.path} />
         )}
         <IconButton
-          label={explorerOpen ? "Hide file explorer" : "Show file explorer"}
-          icon={explorerOpen ? "panel-right-close" : "panel-right-open"}
+          label={explorerOpen ? t("Hide file explorer") : t("Show file explorer")}
+          icon="folder-tree"
           pressed={explorerOpen}
           onClick={onToggleExplorer}
         />
@@ -444,13 +460,9 @@ function OpenedFile({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden" data-file-content="">
           {!data && stat.isError && !missing ? (
-            <p role="alert" className="p-4 text-sm text-danger">
-              {String(stat.error)}
-            </p>
+            <PanelFailure retry={() => void refresh()}>{String(stat.error)}</PanelFailure>
           ) : !data && !missing ? (
-            <p role="status" className="p-4 text-sm text-secondary">
-              {t("Loading…")}
-            </p>
+            <PanelLoading label={t("Loading…")} />
           ) : (
             <FileEvent.Provider value={revision}>
               <Viewer
@@ -534,11 +546,11 @@ function Viewer({
   if (stat.size > EDITOR_LIMIT) {
     if (stat.size > LARGE_TEXT_MAX_BYTES)
       return (
-        <p role="alert" className="p-4 text-sm text-danger">
+        <PanelFailure>
           {t("{path} is over 256 MiB, too large to preview here. Open it in an editor or reveal it.", {
             path: stat.path,
           })}
-        </p>
+        </PanelFailure>
       );
     return <LargeTextViewer session={session} path={stat.path} size={stat.size} revision={revision} line={file.line} />;
   }
@@ -560,13 +572,7 @@ function Viewer({
 function Editor(props: ComponentProps<typeof FileEditor>) {
   const t = useTranslation();
   return (
-    <Suspense
-      fallback={
-        <p role="status" className="p-4 text-sm text-secondary">
-          {t("Loading…")}
-        </p>
-      }
-    >
+    <Suspense fallback={<PanelLoading label={t("Loading…")} />}>
       <FileEditor {...props} />
     </Suspense>
   );

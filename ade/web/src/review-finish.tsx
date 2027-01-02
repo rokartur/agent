@@ -59,11 +59,13 @@ export function useFinish(id: string, onRemoved: (repo: string) => void) {
     >
       <DialogPopup>
         <DialogHeader
-          title={preview?.merge ? "Merge and remove worktree?" : "Discard worktree?"}
+          title={preview?.merge ? t("Merge and remove worktree?") : t("Discard worktree?")}
           description={
             preview && preview.data.threads > 1
-              ? `This removes the checkout and archives all ${preview.data.threads} threads using it.`
-              : "This removes the checkout and archives this thread."
+              ? t("This removes the checkout and archives all {count} threads using it.", {
+                  count: preview.data.threads,
+                })
+              : t("This removes the checkout and archives this thread.")
           }
         />
         <DialogBody>
@@ -75,12 +77,12 @@ export function useFinish(id: string, onRemoved: (repo: string) => void) {
               {preview.data.notice && <p role="status">{preview.data.notice}</p>}
               {preview.data.risk.length > 0 && (
                 <div>
-                  Changes that will be lost
+                  {t("Changes that will be lost")}
                   <pre
                     tabIndex={0}
                     role="group"
-                    aria-label="Changes that will be lost"
-                    className="mt-1 max-h-28 overflow-auto rounded-control bg-surface-muted p-2 text-xs"
+                    aria-label={t("Changes that will be lost")}
+                    className="max-h-28 overflow-auto text-xs"
                   >
                     {preview.data.risk.join("\n")}
                   </pre>
@@ -88,12 +90,12 @@ export function useFinish(id: string, onRemoved: (repo: string) => void) {
               )}
               {preview.data.ignored.length > 0 && (
                 <div>
-                  Ignored files that will be deleted
+                  {t("Ignored files that will be deleted")}
                   <pre
                     tabIndex={0}
                     role="group"
-                    aria-label="Ignored files that will be deleted"
-                    className="mt-1 max-h-28 overflow-auto rounded-control bg-surface-muted p-2 text-xs"
+                    aria-label={t("Ignored files that will be deleted")}
+                    className="max-h-28 overflow-auto text-xs"
                   >
                     {preview.data.ignored.join("\n")}
                   </pre>
@@ -101,12 +103,12 @@ export function useFinish(id: string, onRemoved: (repo: string) => void) {
               )}
               {preview.data.cleanup && (
                 <div>
-                  Run this cleanup script from {preview.data.file}
+                  {t("Run this cleanup script from {file}", { file: preview.data.file ?? "" })}
                   <pre
                     tabIndex={0}
                     role="group"
-                    aria-label="Cleanup script"
-                    className="mt-1 max-h-40 overflow-auto rounded-control bg-surface-muted p-2 text-xs"
+                    aria-label={t("Cleanup script")}
+                    className="max-h-40 overflow-auto rounded bg-background p-2 text-xs"
                   >
                     {visibleScript(preview.data.cleanup)}
                   </pre>
@@ -116,8 +118,8 @@ export function useFinish(id: string, onRemoved: (repo: string) => void) {
                 <Button variant="ghost" disabled={pending} onClick={() => setPreview(undefined)}>
                   {t("Cancel")}
                 </Button>
-                <Button variant={preview.merge ? "primary" : "danger-solid"} disabled={pending} onClick={confirm}>
-                  {preview.merge ? "Merge and remove" : "Discard and remove"}
+                <Button disabled={pending} onClick={confirm}>
+                  {preview.merge ? t("Merge and remove") : t("Discard and remove")}
                 </Button>
               </div>
             </div>

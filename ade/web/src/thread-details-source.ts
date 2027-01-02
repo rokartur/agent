@@ -75,7 +75,7 @@ export function agentRuns(rows: Thread["rows"]): AgentRun[] {
   return roots;
 }
 
-function runOf(call: Call, steps: Call[], open: boolean): AgentRun {
+export function runOf(call: Call, steps: Call[], open: boolean): AgentRun {
   const { group } = call;
   const input = call.input as { model?: unknown } | null;
   const run: AgentRun = {

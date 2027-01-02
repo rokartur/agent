@@ -1,4 +1,5 @@
 import { holdEditorQuit } from "./editor-drafts";
+import { translate } from "./internationalization";
 
 // Remote text must never reach the local draft store. Independent tabs can
 // edit one file. Only a detached, unsaved buffer is eligible for recovery.
@@ -68,7 +69,9 @@ export function openRemoteDraft(scope: string, save: () => Promise<void>, resume
         await current.save?.();
         if (pending.has(current))
           throw new Error(
-            "An unsaved remote edit remains in this window. Reopen the file to save it or review the unsaved edit here.",
+            translate(
+              "An unsaved remote edit remains in this window. Reopen the file to save it or review the unsaved edit here.",
+            ),
           );
       });
       pending.add(current);

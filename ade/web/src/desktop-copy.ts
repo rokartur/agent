@@ -11,6 +11,7 @@ import {
   trimMessageText,
   type PromptLinkRepository,
 } from "./desktop-prompt-link";
+import { translate } from "./internationalization";
 
 /** What the copy commands read and write. */
 export type CopyWorld = {
@@ -24,8 +25,7 @@ export type CopyWorld = {
   notify: (notice: ToastOptions) => void;
 };
 
-const PROMPT_COPY_FAILED = "Could not copy the prompt link";
-const NOTHING_COPIED = "Nothing was copied.";
+const nothingCopied = (reason: string) => `${reason} ${translate("Nothing was copied.")}`;
 /** How long T3 Code shows what "Copy thread reference" copied. */
 export const REFERENCE_TOAST_MS = 2_500;
 
@@ -40,9 +40,14 @@ export function linkRepository(
 export function promptLinkProblem(text: string): string | null {
   const trimmed = trimMessageText(text);
   if (trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) {
-    return `This prompt is ${trimmed.length.toLocaleString("en-US")} characters long, and a link holds ${PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US")}. Shorten it, then copy again. ${NOTHING_COPIED}`;
+    return nothingCopied(
+      translate("This prompt is {count} characters long, and a link holds {limit}. Shorten it, then copy again.", {
+        count: trimmed.length.toLocaleString("en-US"),
+        limit: PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US"),
+      }),
+    );
   }
-  return promptLinkFor(trimmed) === null ? `Write a prompt in the composer first. ${NOTHING_COPIED}` : null;
+  return promptLinkFor(trimmed) === null ? nothingCopied(translate("Write a prompt in the composer first.")) : null;
 }
 
 /**
@@ -50,10 +55,11 @@ export function promptLinkProblem(text: string): string | null {
  * the agent and the model when `withContext`. The link never carries a permission mode or a branch.
  */
 export async function copyPromptLink(session: string | null, withContext: boolean, world: CopyWorld): Promise<void> {
-  const failed = (description: string) => world.notify({ type: "error", title: PROMPT_COPY_FAILED, description });
+  const failed = (reason: string) =>
+    world.notify({ type: "error", title: translate("Could not copy the prompt link"), description: reason });
   const draft = session === null ? null : world.draft(session);
   if (session === null || draft === null) {
-    return failed(`Open a session and write a prompt in its composer first. ${NOTHING_COPIED}`);
+    return failed(nothingCopied(translate("Open a thread and write a prompt in its composer first.")));
   }
   const problem = promptLinkProblem(draft.text);
   if (problem !== null) return failed(problem);
@@ -62,8 +68,9 @@ export async function copyPromptLink(session: string | null, withContext: boolea
   if (withContext) {
     repository = linkRepository(await world.remote(session).catch(() => null));
     if (repository === null) {
-      note =
-        "This session has no repository on a host Agent's links can name, so the link carries the prompt and the model only.";
+      note = translate(
+        "This thread has no repository on a host Agent's links can name, so the link carries the prompt and the model only.",
+      );
     }
   }
   const link = withContext
@@ -73,13 +80,13 @@ export async function copyPromptLink(session: string | null, withContext: boolea
         model: draft.provider === null ? null : draft.model,
       })
     : promptLinkFor(draft.text);
-  if (link === null) return failed(`Write a prompt in the composer first. ${NOTHING_COPIED}`);
+  if (link === null) return failed(nothingCopied(translate("Write a prompt in the composer first.")));
   try {
     await world.write(link);
   } catch (error) {
-    return failed(`${String(error)} ${NOTHING_COPIED}`);
+    return failed(nothingCopied(String(error)));
   }
-  if (note) world.notify({ type: "info", title: "Prompt link copied", description: note });
+  if (note) world.notify({ type: "info", title: translate("Prompt link copied"), description: note });
 }
 
 /** What "Copy session reference" copies: the session's pull request when it has one, else the link that opens it. */
@@ -98,8 +105,8 @@ export async function copySessionReference(session: string | null, world: CopyWo
   if (session === null) {
     return world.notify({
       type: "error",
-      title: "Failed to copy session",
-      description: `Open a session first. ${NOTHING_COPIED}`,
+      title: translate("Failed to copy thread"),
+      description: nothingCopied(translate("Open a thread first.")),
     });
   }
   const reference = await sessionReference(session, world.links);
@@ -109,13 +116,13 @@ export async function copySessionReference(session: string | null, world: CopyWo
   } catch (error) {
     return world.notify({
       type: "error",
-      title: pullRequest ? "Failed to copy PR link" : "Failed to copy session",
-      description: `${String(error)} ${NOTHING_COPIED}`,
+      title: pullRequest ? translate("Failed to copy PR link") : translate("Failed to copy thread"),
+      description: nothingCopied(String(error)),
     });
   }
   world.notify({
     type: "success",
-    title: pullRequest ? "PR link copied" : "Session copied",
+    title: pullRequest ? translate("PR link copied") : translate("Thread copied"),
     description: reference.value,
     duration: REFERENCE_TOAST_MS,
   });

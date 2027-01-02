@@ -1,159 +1,9 @@
-/* Settings → Tools in T3's settings geometry (WorkspacePageContainer "readable", SettingsSection, SettingsRow): a
-   column of at most 56rem with 20px gutters (24px from 40rem), sections 32px apart, a 16px semibold title over a
-   rounded group whose rows sit 12px/16px in and are split by a hairline. Colors come from the design system's tokens. */
-.tool-settings-page {
-  color: var(--foreground);
-}
-.tool-settings-page h1:focus {
-  outline: none;
-}
-.tool-settings-scroll {
-  scrollbar-gutter: stable both-edges;
-}
-.tool-settings-column {
-  display: flex;
-  flex-direction: column;
-  gap: 32px;
-  width: 100%;
-  max-width: 56rem;
-  margin-inline: auto;
-  padding: 24px 20px 48px;
-}
-@media (min-width: 40rem) {
-  .tool-settings-column {
-    padding-inline: 24px;
-  }
-}
-
-.tool-settings-section {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.tool-settings-section:focus {
-  outline: none;
-}
-.tool-settings-section-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  column-gap: 16px;
-  row-gap: 4px;
-  min-height: 28px;
-  padding-inline: 12px;
-}
-@media (min-width: 40rem) {
-  .tool-settings-section-head {
-    padding-inline: 16px;
-  }
-}
-.tool-settings-section-head h2 {
-  display: flex;
-  align-items: center;
-  min-height: 28px;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 600;
-}
-.tool-settings-section-action {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-height: 28px;
-}
-.tool-settings-section-description {
-  width: 100%;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--text-secondary);
-}
-
-.tool-settings-group {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-surface);
-  background: var(--surface);
-  box-shadow: var(--shadow-resting);
-}
-.tool-settings-group > * + * {
-  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-}
-
-.tool-settings-row {
-  container: tool-settings-row / inline-size;
-  padding: 12px;
-}
-@media (min-width: 40rem) {
-  .tool-settings-row {
-    padding-inline: 16px;
-  }
-}
-.tool-settings-row-main {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-@container tool-settings-row (min-width: 32rem) {
-  .tool-settings-row-main {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 32px;
-  }
-  .tool-settings-row-control {
-    justify-content: flex-end;
-    width: auto;
-  }
-}
-.tool-settings-row-text {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 4px;
-}
-.tool-settings-row-text h3 {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-height: 20px;
-  min-width: 0;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-.tool-settings-row-text > p {
-  max-width: 42rem;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--text-secondary);
-  text-wrap: pretty;
-  overflow-wrap: anywhere;
-}
-.tool-settings-row-status {
-  padding-top: 2px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--text-secondary);
-}
-.tool-settings-row-control {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-}
-
+/* The parts of Settings → Tools and Maintenance that the settings page's own rows do not have. */
 .tool-settings-note {
   padding: 10px 12px;
   font-size: 12px;
   line-height: 18px;
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 @media (min-width: 40rem) {
   .tool-settings-note {
@@ -161,7 +11,7 @@
   }
 }
 .tool-settings-note[data-tone="warning"] {
-  color: var(--color-tone-amber, var(--text-secondary));
+  color: var(--color-tone-amber, var(--text-muted));
 }
 
 .tool-settings-mono {
@@ -179,7 +29,7 @@
   white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 .tool-settings-entry {
   max-height: 16rem;
@@ -192,7 +42,9 @@
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 18px;
-  white-space: pre;
+  /* A row of spaces must not push the end of a command out of sight. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Pairs in the server dialog: name, value, the remove button. */

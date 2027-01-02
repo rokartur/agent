@@ -5,19 +5,19 @@ import { SelectControl, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import type { TerminalCommand } from "./providers";
 
 type Connection = { transport: string; url: string; configured: boolean; background: boolean | null };
 const transports = [
-  { value: "acp", label: "CLI over ACP" },
-  { value: "managed", label: "Managed local server" },
-  { value: "external", label: "Server URL" },
+  { value: "acp", label: msg("CLI over ACP") },
+  { value: "managed", label: msg("Managed local server") },
+  { value: "external", label: msg("Server URL") },
 ];
 const labs = [
-  { value: "default", label: "Use OpenCode settings" },
-  { value: "on", label: "On" },
-  { value: "off", label: "Off" },
+  { value: "default", label: msg("Use OpenCode settings") },
+  { value: "on", label: msg("On") },
+  { value: "off", label: msg("Off") },
 ];
 
 export function OpenCodeServer({ locked, onUpdate }: { locked: boolean; onUpdate: (cmd: TerminalCommand) => void }) {
@@ -63,12 +63,12 @@ export function OpenCodeServer({ locked, onUpdate }: { locked: boolean; onUpdate
   const valid = !reference || /^(?:keychain:|op:\/\/)\S/.test(reference);
   const external = form.transport === "external";
   return (
-    <section aria-label="OpenCode connection" className="space-y-3 border-t py-3">
-      <h3 className="text-sm font-semibold">OpenCode connection</h3>
+    <section aria-label={t("OpenCode connection")} className="space-y-3 border-t py-3">
+      <h3 className="text-sm font-medium">{t("OpenCode connection")}</h3>
       <fieldset disabled={locked || save.isPending || install.isPending} className="flex flex-col gap-3">
         <SelectRoot
-          label="Transport"
-          options={transports}
+          label={t("Transport")}
+          options={transports.map(({ value, label }) => ({ value, label: t(label) }))}
           value={form.transport}
           onValueChange={(transport) => {
             edit({ transport, url: "", configured: false });
@@ -76,19 +76,20 @@ export function OpenCodeServer({ locked, onUpdate }: { locked: boolean; onUpdate
           }}
         >
           <SelectControl>
-            <SelectTrigger className="w-auto gap-1 px-2" aria-label="OpenCode transport" />
+            <SelectTrigger className="w-auto gap-1 px-2" aria-label={t("OpenCode transport")} />
             <SelectPopup />
           </SelectControl>
         </SelectRoot>
         {form.transport !== "acp" && (
           <>
             <p className="text-xs text-muted">
-              Requires Node.js 22+ and OpenCode 2.0.18+ or 1.14.19+ with limited support. Existing ACP conversations
-              stay on the CLI until a portable restart.
+              {t(
+                "Requires Node.js 22+ and OpenCode 2.0.18+ or 1.14.19+ with limited support. Existing ACP conversations stay on the CLI until a portable restart.",
+              )}
             </p>
             {external && (
               <Input
-                label="Server URL"
+                label={t("Server URL")}
                 value={form.url}
                 placeholder="https://opencode.example.com"
                 onChange={(event) => {
@@ -98,11 +99,11 @@ export function OpenCodeServer({ locked, onUpdate }: { locked: boolean; onUpdate
               />
             )}
             <Input
-              label="Server password reference"
+              label={t("Server password reference")}
               autoComplete="off"
               maxLength={512}
               placeholder={
-                form.configured ? "Configured · leave unchanged" : "keychain:service or op://vault/item/field"
+                form.configured ? t("Configured · leave unchanged") : t("keychain:service or op://vault/item/field")
               }
               value={password ?? ""}
               onChange={(event) => {
@@ -126,23 +127,21 @@ export function OpenCodeServer({ locked, onUpdate }: { locked: boolean; onUpdate
                   setPassword("");
                 }}
               >
-                Remove password reference
+                {t("Remove password reference")}
               </Button>
             )}
-            {!valid && (
-              <p role="alert" className="text-sm break-words text-danger">
-                Use a secret reference. Do not paste the password.
-              </p>
-            )}
+            {!valid && <p role="alert">{t("Use a secret reference. Do not paste the password.")}</p>}
             <p className="text-xs text-muted">
               {external
-                ? "Only this server’s reference is used. Setting a different URL clears it. External servers manage their own compaction policy."
-                : "If no reference is set, the managed server uses the local password or a generated one."}
+                ? t(
+                    "Only this server’s reference is used. Setting a different URL clears it. External servers manage their own compaction policy.",
+                  )
+                : t("If no reference is set, the managed server uses the local password or a generated one.")}
             </p>
             {!external && (
               <SelectRoot
-                label="Labs · Background compaction"
-                options={labs}
+                label={t("Labs · Background compaction")}
+                options={labs.map(({ value, label }) => ({ value, label: t(label) }))}
                 value={form.background === null ? "default" : form.background ? "on" : "off"}
                 onValueChange={(value) => edit({ background: value === "default" ? null : value === "on" })}
               >
@@ -154,36 +153,33 @@ export function OpenCodeServer({ locked, onUpdate }: { locked: boolean; onUpdate
             )}
             {!external && (
               <p className="text-xs text-muted">
-                Background compaction requires OpenCode 2.3.1 or later. Send /compact to compact now.
+                {t("Background compaction requires OpenCode 2.3.1 or later. Send /compact to compact now.")}
               </p>
             )}
           </>
         )}
         <div className="flex flex-wrap gap-2">
           <Button disabled={!draft || !valid || (external && !form.url.trim())} onClick={() => save.mutate(form)}>
-            Save connection
+            {t("Save connection")}
           </Button>
           {!draft && form.transport !== "acp" && (
             <Button variant="secondary" onClick={() => setConfirm(!confirm)}>
-              {confirm ? t("Cancel") : "Update local service"}
+              {confirm ? t("Cancel") : t("Update local service")}
             </Button>
           )}
         </div>
         {confirm && (
           <>
             <p>
-              Update the installed npm major version and restart the matching local service? Active service turns and
-              terminals may stop. Remote servers are excluded.
+              {t(
+                "Update the installed npm major version and restart the matching local service? Active service turns and terminals may stop. Remote servers are excluded.",
+              )}
             </p>
-            <Button onClick={() => install.mutate()}>Update and restart</Button>
+            <Button onClick={() => install.mutate()}>{t("Update and restart")}</Button>
           </>
         )}
-        {save.isSuccess && !draft && <p role="status">Connection saved.</p>}
-        {(save.error || install.error) && (
-          <p role="alert" className="text-sm break-words text-danger">
-            {String(save.error ?? install.error)}
-          </p>
-        )}
+        {save.isSuccess && !draft && <p role="status">{t("Connection saved.")}</p>}
+        {(save.error || install.error) && <p role="alert">{String(save.error ?? install.error)}</p>}
       </fieldset>
     </section>
   );

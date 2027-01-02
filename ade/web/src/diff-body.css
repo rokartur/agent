@@ -1,0 +1,190 @@
+/* The lines of a diff after T3 Code's: 13/20 px code, one number a line, a tint of the change behind it. */
+:root {
+  --diff-add: #18a46c;
+  --diff-remove: #d52c36;
+  --diff-add-text: oklch(0.508 0.118 165.612);
+  --diff-remove-text: oklch(0.505 0.213 27.518);
+  --diff-modified: color-mix(in srgb, oklch(0.488 0.243 264.376) 50%, var(--text-muted));
+  --diff-tint: 7%;
+  --diff-word: 15%;
+}
+:root[data-theme="dark"] {
+  --diff-add: #07c480;
+  --diff-remove: #ff2e3f;
+  --diff-add-text: oklch(0.765 0.177 163.223);
+  --diff-remove-text: oklch(0.704 0.191 22.216);
+  --diff-modified: color-mix(in srgb, oklch(0.707 0.165 254.624) 50%, var(--text-muted));
+  --diff-tint: 8.5%;
+  --diff-word: 20%;
+}
+[data-diff-colors="blue-orange"] {
+  --diff-add: oklch(0.546 0.245 262.881);
+  --diff-remove: oklch(0.646 0.222 41.116);
+  --diff-add-text: oklch(0.546 0.245 262.881);
+  --diff-remove-text: oklch(0.553 0.195 38.402);
+}
+:root[data-theme="dark"] [data-diff-colors="blue-orange"] {
+  --diff-add: oklch(0.707 0.165 254.624);
+  --diff-remove: oklch(0.75 0.183 55.934);
+  --diff-add-text: oklch(0.707 0.165 254.624);
+  --diff-remove-text: oklch(0.75 0.183 55.934);
+}
+
+.diff-body [style*="--code-gutter"] {
+  --code-gutter: calc(var(--code-number-width) + 3ch) !important;
+}
+.diff-body .font-mono:has(> [data-line]),
+.diff-body .font-mono:has(> div > [data-line]) {
+  padding-block: 0;
+  font-size: var(--appearance-font-size-code, 13px);
+  line-height: 20px;
+}
+.diff-body [data-line] {
+  padding-inline-end: 1ch;
+}
+.diff-body [data-kind="add"] {
+  --diff-change: var(--diff-add);
+}
+.diff-body [data-kind="remove"] {
+  --diff-change: var(--diff-remove);
+}
+.diff-body :is([data-kind="add"], [data-kind="remove"]) {
+  background: color-mix(in srgb, var(--diff-change) var(--diff-tint), transparent);
+}
+.diff-body :is([data-kind="add"], [data-kind="remove"]):hover {
+  background: color-mix(in srgb, var(--diff-change) 15%, transparent);
+}
+.diff-body [data-kind="code"]:hover {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+.diff-body [data-line] [data-mark] {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--diff-change) var(--diff-word), transparent);
+}
+.diff-body [data-slot="code-line-content"] {
+  min-height: 20px;
+  padding-inline-start: 1ch;
+}
+.diff-body .min-h-6 {
+  min-height: 20px;
+}
+/* Two columns of lines that do not wrap: diff-split-bar.tsx moves the text of both. */
+.diff-body[data-split-scroll] [data-line] > [data-slot="code-line-content"] {
+  min-width: 0;
+  overflow: clip;
+  white-space: pre;
+  text-indent: calc(-1 * var(--diff-x, 0px));
+}
+
+.diff-body [data-slot="code-line-gutter"] {
+  padding-inline: 2ch 1ch;
+  border-inline-end: 2px solid var(--background);
+  box-shadow: none;
+  color: var(--text-muted);
+}
+.diff-body :is([data-kind="add"], [data-kind="remove"]) > [data-slot="code-line-gutter"] {
+  background: color-mix(in srgb, var(--diff-change) var(--diff-tint), var(--background));
+  color: var(--diff-change);
+}
+.diff-body [data-slot="code-line-gutter"] > [aria-hidden="true"]:not([data-slot]) {
+  width: var(--code-number-width);
+  min-width: 2ch;
+}
+/* The sign, and in one column the number of the side the line is not on. */
+.diff-body [data-slot="code-line-gutter"] > [aria-hidden="true"]:last-child,
+.diff-body [data-line^="unified:"]:not([data-kind="remove"]) > [data-slot="code-line-gutter"] > :nth-last-child(3),
+.diff-body [data-line^="unified:"][data-kind="remove"] > [data-slot="code-line-gutter"] > :nth-last-child(2) {
+  display: none;
+}
+/* The button that comments on the line stands in the room before the number. */
+.diff-body [data-line] > [data-slot="code-line-gutter"] > :nth-last-child(4):not([data-slot], [aria-hidden]),
+.diff-body [data-line^="old:"] > [data-slot="code-line-gutter"] > :nth-last-child(3):not([data-slot], [aria-hidden]),
+.diff-body [data-line^="new:"] > [data-slot="code-line-gutter"] > :nth-last-child(3):not([data-slot], [aria-hidden]) {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 1;
+  width: 16px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+}
+.diff-body [data-slot="code-line-bar"] {
+  width: 4px;
+}
+.diff-body [data-kind="add"] > * > [data-slot="code-line-bar"] {
+  border-color: var(--diff-add);
+  border-inline-start-width: 4px;
+}
+.diff-body [data-kind="remove"] > * > [data-slot="code-line-bar"] {
+  --color-danger: var(--diff-remove);
+}
+.diff-body [data-agent-mark] {
+  inset-block-start: 7px;
+  inset-inline-start: 6px;
+}
+
+.diff-body [data-opened] {
+  animation: diff-body-in var(--duration-fast) var(--ease-enter);
+}
+@keyframes diff-body-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A group of choices of which one is on: T3 Code's segmented toggles. */
+.segments {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--segment-input) 40%, transparent);
+  --segment-input: oklch(0.871 0.006 286.286);
+}
+:root[data-theme="dark"] .segments {
+  --segment-input: rgb(255 255 255 / 11%);
+}
+.segments > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.segments > button:is(:hover, [aria-pressed="true"], [aria-selected="true"]) {
+  color: var(--foreground);
+}
+.segments > button:hover {
+  background: color-mix(in srgb, var(--background) 55%, transparent);
+}
+.segments > .sliding-fill {
+  border-radius: 6px;
+  background: var(--background);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+}
+:root[data-theme="dark"] .segments > button:hover {
+  background: color-mix(in srgb, var(--segment-input) 32%, transparent);
+}
+:root[data-theme="dark"] .segments > .sliding-fill {
+  background: color-mix(in srgb, var(--segment-input) 72%, transparent);
+  box-shadow: none;
+}
+:root .segments > button:is([aria-pressed="true"], [aria-selected="true"]) {
+  background: transparent;
+}
+@media (forced-colors: active) {
+  .segments > button:is([aria-pressed="true"], [aria-selected="true"]) {
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
+  }
+}

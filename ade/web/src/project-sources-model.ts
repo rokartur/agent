@@ -1,5 +1,6 @@
 import { cloneHosts, type Offers } from "./forge-offers";
 import type { Provider } from "./forge-ipc";
+import { msg, translate, type Translate } from "./internationalization";
 // What the Add project palette decides without the app: paths typed and browsed, folder filtering and Tab
 // completion, clone URLs and destinations, new project folder names, the Sources rows and clone progress text.
 // Ported from T3 Code 0.1.18-nightly.20261220.6517 (packages/shared/src/path.ts, cloneUrl.ts, searchRanking.ts,
@@ -768,18 +769,21 @@ export function tildePath(path: string, home: string): string {
 // Clone progress
 
 const CLONE_STAGE_LABELS: Record<CloneStage, string> = {
-  connecting: "Connecting",
-  counting: "Counting objects",
-  receiving: "Receiving objects",
-  resolving: "Resolving deltas",
-  checkout: "Checking out files",
+  connecting: msg("Connecting"),
+  counting: msg("Counting objects"),
+  receiving: msg("Receiving objects"),
+  resolving: msg("Resolving deltas"),
+  checkout: msg("Checking out files"),
 };
 
-export function cloneProgressSummary(snapshot: Pick<CloneSnapshot, "stage" | "percent" | "detail" | "stalled">) {
-  const parts = [CLONE_STAGE_LABELS[snapshot.stage]];
+export function cloneProgressSummary(
+  snapshot: Pick<CloneSnapshot, "stage" | "percent" | "detail" | "stalled">,
+  t: Translate,
+) {
+  const parts = [t(CLONE_STAGE_LABELS[snapshot.stage])];
   if (snapshot.percent !== null) parts.push(`${snapshot.percent}%`);
   // The detail carries git's last transfer speed, which a stall makes a lie.
-  if (snapshot.stalled) parts.push("Stalled");
+  if (snapshot.stalled) parts.push(t("Stalled"));
   else if (snapshot.detail) parts.push(snapshot.detail);
   return parts.join(" · ");
 }
@@ -794,7 +798,7 @@ export function cloneDisplayName(snapshot: Pick<CloneSnapshot, "repository" | "p
 /** Why a session in this project cannot start yet, or null. */
 export function cloneSendBlockReason(snapshot: Pick<CloneSnapshot, "phase"> | null | undefined): string | null {
   if (!snapshot || snapshot.phase === "done") return null;
-  return snapshot.phase === "running" ? "Cloning repository" : "Repository not cloned";
+  return snapshot.phase === "running" ? msg("Cloning repository") : msg("Repository not cloned");
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -814,33 +818,36 @@ export type SourceItem = {
 
 export type GithubReadiness = { ready: boolean; hint: string | null };
 
-export const SETUP_FALLBACK_HINT = "Open Settings -> Source control & issues to configure this provider.";
+export const SETUP_FALLBACK_HINT = msg("Open Settings -> Source control & issues to configure this provider.");
 
 /** New project, Local folder, Git URL, then GitHub repository; GitHub is off until `gh` is installed and signed in. */
 export function sourceItems(github: GithubReadiness | null, settings?: Offers): SourceItem[] {
   const ready = github?.ready ?? false;
-  const hint = github === null ? "Provider status unavailable. Open Source Control settings and rescan." : github.hint;
+  const hint =
+    github === null
+      ? translate("Provider status unavailable. Open Source Control settings and rescan.")
+      : github.hint && translate(github.hint);
   return [
     {
       id: "new",
-      title: "New project",
-      description: "Start a new Git repository from a name",
+      title: translate("New project"),
+      description: translate("Start a new Git repository from a name"),
       searchTerms: ["new project", "create", "empty", "repository", "git init"],
       disabled: false,
       hint: null,
     },
     {
       id: "folder",
-      title: "Local folder",
-      description: "Browse a folder on disk",
+      title: translate("Local folder"),
+      description: translate("Browse a folder on disk"),
       searchTerms: ["local", "folder", "directory", "browse"],
       disabled: false,
       hint: null,
     },
     {
       id: "url",
-      title: "Git URL",
-      description: "Clone from a remote URL",
+      title: translate("Git URL"),
+      description: translate("Clone from a remote URL"),
       searchTerms: ["clone", "remote", "repository", "repo", "git", "Git URL"],
       disabled: false,
       hint: null,
@@ -849,18 +856,18 @@ export function sourceItems(github: GithubReadiness | null, settings?: Offers): 
       id === "github"
         ? {
             id: "github",
-            title: "GitHub repository",
-            description: "Clone GitHub owner/repo",
+            title: translate("{host} repository", { host: label }),
+            description: translate("Clone GitHub owner/repo"),
             searchTerms: ready
               ? ["clone", "remote", "repository", "repo", "git", "GitHub"]
               : ["clone", "remote", "repository", "repo", "git", "GitHub", "setup required"],
             disabled: !ready,
-            hint: ready ? null : (hint ?? SETUP_FALLBACK_HINT),
+            hint: ready ? null : (hint ?? translate(SETUP_FALLBACK_HINT)),
           }
         : {
             id,
-            title: label + " repository",
-            description: "Clone from " + host,
+            title: translate("{host} repository", { host: label }),
+            description: translate("Clone from {host}", { host }),
             searchTerms: ["clone", "git", label, host],
             disabled: false,
             hint: null,

@@ -1,4 +1,5 @@
 import { useLayoutEffect, type RefObject } from "react";
+import { translate } from "./internationalization";
 import type { DiffSearchMatch } from "./review-model";
 
 const fold = (text: string) => text.replace(/[A-Z]+/g, (part) => part.toLowerCase());
@@ -124,8 +125,8 @@ export function useDiffDecoration(
             const dot = document.createElement("span");
             dot.dataset.agentMark = "";
             dot.setAttribute("role", "img");
-            dot.setAttribute("aria-label", "Written by the agent");
-            dot.title = "Written by the agent";
+            dot.title = translate("Written by the agent");
+            dot.setAttribute("aria-label", dot.title);
             dot.className = "absolute start-1 top-2.5 size-1.5 rounded-full bg-accent forced-colors:border";
             gutter.prepend(dot);
           }
@@ -141,10 +142,11 @@ export function useDiffDecoration(
         if (last !== element) {
           last = element;
           element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
-          const scroll = element.closest<HTMLElement>(".overflow-x-auto");
+          const own = element.closest<HTMLElement>(".overflow-x-auto");
+          const scroll = own ?? list!.querySelector<HTMLElement>("[data-split-bar]");
           if (scroll) {
             const box = active.getBoundingClientRect();
-            const bounds = scroll.getBoundingClientRect();
+            const bounds = (own ?? row).getBoundingClientRect();
             const left = bounds.left + gutter.getBoundingClientRect().width;
             if (box.left < left || box.right > bounds.right) scroll.scrollLeft += box.left - left;
           }

@@ -8,6 +8,14 @@
   height: 24px;
   border-radius: var(--radius-md);
 }
+:is(.panel-button, .panel-launch, .panel-strip [data-tab]) {
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.panel-strip [role="group"] > .panel-button {
+  border-radius: 8px;
+}
 .panel-button:enabled:hover {
   color: var(--foreground);
   background: var(--state-hover);
@@ -20,6 +28,7 @@
   opacity: 0.5;
 }
 .panel-strip {
+  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -29,7 +38,8 @@
 .panel-strip [data-strip] {
   flex: 0 1 auto;
   height: 40px;
-  padding: 0;
+  margin-right: calc(-1 * var(--sliding-in, 0px));
+  padding: 0 var(--sliding-in, 0px) 0 0;
   border: none;
   background: transparent;
   scrollbar-width: none;
@@ -54,8 +64,24 @@
 .panel-strip [data-tab]:is(:hover, [aria-selected="true"]) {
   color: var(--foreground);
 }
-.panel-strip [data-tab]:not([aria-selected="true"]):hover {
+.panel-strip [data-tab]:hover {
   background: var(--state-hover);
+}
+.panel-strip [data-tab][aria-selected="true"] {
+  background: transparent;
+}
+/* In a drag, and as it closes, the active tab takes its fill along. */
+:is([data-sorting] > [data-tab], [data-settling] > [data-tab], [data-tab][data-ghost])[aria-selected="true"] {
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+.panel-strip
+  :is([data-sorting] > [data-tab], [data-settling] > [data-tab], [data-tab][data-ghost])[aria-selected="true"]:not(
+    [data-in-range]
+  ) {
+  background: var(--state-selected);
+}
+:is([data-sorting], [data-settling]) > .sliding-fill {
+  visibility: hidden;
 }
 .panel-strip [data-tab][data-in-range] {
   background: var(--accent-subtle);
@@ -74,13 +100,19 @@
   height: 16px;
   border-radius: var(--radius-sm);
 }
+/* A drag moves the other tabs of its strip out of the way. */
+.panel-strip [data-strip][data-sorting] [data-tab] {
+  transition: transform var(--duration-layout) var(--ease-spring);
+}
+.panel-strip [data-strip][data-sorting] [data-tab][data-lifted] {
+  z-index: 1;
+  transition: none;
+}
 button.panel-tab-mark:hover {
   background: var(--surface-pressed);
 }
 .panel-tab-mark > * {
-  transition:
-    opacity var(--duration-fast) var(--ease-standard),
-    scale var(--duration-spring) var(--ease-lively);
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 .panel-tab-mark > .panel-tab-close {
   position: absolute;
@@ -104,6 +136,42 @@ button.panel-tab-mark:focus-visible > .panel-tab-close {
   height: 6px;
   border-radius: 50%;
   background: var(--text-muted);
+}
+/* The line under the browser's buttons, after T3 Code's `preview-loading-progress`. */
+.browser-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  border-radius: 0 1px 1px 0;
+  box-shadow: 0 0 6px 1px var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: left;
+  transition:
+    transform var(--duration-standard) var(--ease-enter),
+    opacity var(--duration-standard) var(--ease-enter) var(--duration-layout);
+}
+.browser-progress[data-loading="true"] {
+  opacity: 1;
+  animation: browser-progress 5.3s cubic-bezier(0.1, 0.5, 0.2, 1) forwards;
+}
+@keyframes browser-progress {
+  from {
+    transform: scaleX(0.04);
+  }
+  to {
+    transform: scaleX(0.9);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .browser-progress,
+  .browser-progress[data-loading="true"] {
+    animation: none;
+    transition: none;
+  }
+  .browser-progress[data-loading="true"] {
+    transform: scaleX(0.9);
+  }
 }
 .panel-launcher {
   display: flex;

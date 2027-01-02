@@ -1,15 +1,15 @@
 import { buttonClass } from "@rokartur/ui/button";
 import { cn } from "cn";
 import { useLayoutEffect, useRef } from "react";
-import { useTranslation } from "./internationalization";
+import { msg, translate, useTranslation } from "./internationalization";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 
 const groups = [
-  ["shell", "Shells"],
-  ["agent", "Agents"],
-  ["session", "Sessions"],
-  ["job", "Scheduled"],
+  ["shell", msg("Shells")],
+  ["agent", msg("Agents")],
+  ["session", msg("Sessions")],
+  ["job", msg("Scheduled")],
 ] as const;
 
 export type BackgroundTarget = { command: string; reply: SessionReply; scope?: string };
@@ -32,7 +32,8 @@ export async function backgroundRows(session: string): Promise<Row[]> {
   const rows: Row[] = [];
   for (const [scope, label] of groups) {
     const count = entries.filter((task) => task.kind === scope && live(task)).length;
-    if (count) rows.push({ label: label + " · " + count, target: () => ({ command: "/tasks", reply, scope }) });
+    if (count)
+      rows.push({ label: translate(label) + " · " + count, target: () => ({ command: "/tasks", reply, scope }) });
   }
   if (flows)
     for (const run of runs) {

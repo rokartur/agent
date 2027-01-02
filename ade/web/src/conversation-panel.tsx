@@ -15,6 +15,8 @@ interface Props {
   active: boolean;
   close?: () => void;
   openSession?: (id: string) => void;
+  openBeside?: (id: string) => void;
+  beside?: readonly string[];
   /** Puts a task for the agent in the session's composer. */
   handOff?: (session: string, text: string) => void;
 }
@@ -25,6 +27,8 @@ export default function ConversationPanel({
   active,
   close,
   openSession,
+  openBeside,
+  beside,
   request,
   linked,
   handOff,
@@ -41,7 +45,14 @@ export default function ConversationPanel({
   useEffect(() => () => setTabItem(id, undefined), [id, detail]);
   if (kind === "subagents")
     return active ? (
-      <SubagentsPanel key={session.id} id={session.id} request={request} openSession={openSession} />
+      <SubagentsPanel
+        key={session.id}
+        id={session.id}
+        request={request}
+        openSession={openSession}
+        openBeside={openBeside}
+        beside={beside}
+      />
     ) : null;
   if (kind === "linked_items" && !detail)
     return <LinkedPanel session={session.id} open={(kind, number) => setDetail({ kind, number })} />;

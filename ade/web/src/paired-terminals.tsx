@@ -68,25 +68,23 @@ export function PairedTerminals() {
     );
   const { terminals, idle_minutes } = query.data;
   return (
-    <section aria-label={t("Device terminals")} className="grid gap-2">
+    <section aria-label={t("Device terminals")} className="grid gap-2 text-xs">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">{t("Device terminals ({count})", { count: terminals.length })}</h3>
+        <h4 className="font-medium">{t("Device terminals ({count})", { count: terminals.length })}</h4>
         {terminals.length > 1 && (
           <Button size="sm" variant="secondary" onClick={() => choose("all")}>
             {t("End all terminals")}
           </Button>
         )}
       </div>
-      <p className="text-sm text-secondary">
-        {t("Idle shells close after {minutes} minutes.", { minutes: idle_minutes })}
-      </p>
+      <p className="text-muted">{t("Idle shells close after {minutes} minutes.", { minutes: idle_minutes })}</p>
       {terminals.map((row) => (
         <div key={row.terminal} className="flex items-center gap-2">
-          <div className="min-w-0 flex-1 text-sm break-words">
+          <div className="min-w-0 flex-1 break-words">
             <p>
               {row.device} · {row.label}
             </p>
-            <p className="text-secondary">
+            <p className="text-muted">
               {row.title || row.folder} · {row.running ? t("Running") : row.how}
             </p>
           </div>
@@ -113,8 +111,8 @@ export function PairedTerminals() {
                 error={end.isError ? String(end.error) : ""}
                 note={
                   target === "all" || target.running
-                    ? "This stops the shell and may lose unsaved work. The devices stay paired."
-                    : "This removes the saved terminal output. The device stays paired."
+                    ? t("This stops the shell and may lose unsaved work. The devices stay paired.")
+                    : t("This removes the saved terminal output. The device stays paired.")
                 }
                 action={t(target === "all" ? "End all terminals" : target.running ? "End terminal" : "Dismiss")}
                 onConfirm={() => end.mutate(target)}

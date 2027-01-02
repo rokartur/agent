@@ -25,7 +25,7 @@ export const job = (id: string, of: string, patch: Partial<Job> = {}): Job => ({
 export const session = (id: string, of: string, patch: Partial<BotSession> = {}): BotSession => ({
   id,
   bot: of,
-  title: `Session ${id}`,
+  title: `Thread ${id}`,
   said: "",
   project: "",
   updated: NOW,

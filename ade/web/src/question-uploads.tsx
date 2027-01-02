@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { hasFiles, sortDropped } from "./file-drop";
 import { Icon, ToolbarGlyph } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { unconfirmedAttachmentAnswer, type Reply } from "./question";
 import { questionDrafts, type Address } from "./question-drafts";
 import {
@@ -18,10 +18,10 @@ import {
   type QuestionAttachment,
 } from "./question-files";
 
-const unavailable = "This agent cannot receive files with an answer. You can still answer without files.";
-const interrupted = "The upload did not finish. Check your connection and upload again.";
-const unsupported = "Private answers accept only images and UTF-8 text.";
-const discard = "The agent did not confirm removal. The file is excluded from your answer.";
+const unavailable = msg("This agent cannot receive files with an answer. You can still answer without files.");
+const interrupted = msg("The upload did not finish. Check your connection and upload again.");
+const unsupported = msg("Private answers accept only images and UTF-8 text.");
+const discard = msg("The agent did not confirm removal. The file is excluded from your answer.");
 
 function requestId(address?: Address): string | null {
   if (!address) return null;
@@ -58,6 +58,7 @@ export function useQuestionUploads({
   edit: () => void;
   busy: boolean;
 }) {
+  const t = useTranslation();
   const request = policy && requestId(address);
   const owner = address?.owner;
   const [files, setFiles] = useState<QuestionAttachment[]>(initial ?? []);
@@ -174,7 +175,7 @@ export function useQuestionUploads({
     const uploads: QuestionAttachment[] = [];
     let warning = "";
     for (const file of input) {
-      const problem = fileProblem(file, next, policy);
+      const problem = fileProblem(file, next, policy, t);
       if (problem) {
         warning ||= problem;
         continue;
@@ -193,7 +194,7 @@ export function useQuestionUploads({
       if (state !== "done" || !ticket) throw new Error(interrupted);
       return { question, ticket };
     });
-    if (!attachments.length || result.action !== "accept") throw new Error("Review your answer and try again.");
+    if (!attachments.length || result.action !== "accept") throw new Error(msg("Review your answer and try again."));
     try {
       const reply = await command<{ answered: boolean }>({ operation: "answer", result, attachments });
       if (reply.answered) return;
@@ -250,9 +251,10 @@ export function AnswerFileButton({
   disabled: boolean;
   onOpen: () => void;
 }) {
+  const t = useTranslation();
   const input = useRef<HTMLInputElement>(null);
   const [explain, setExplain] = useState(false);
-  const label = "Attach files to answer";
+  const label = t("Attach files to answer");
   return (
     <>
       {uploads.enabled && (
@@ -261,7 +263,7 @@ export function AnswerFileButton({
           multiple
           type="file"
           ref={input}
-          aria-label="Answer files"
+          aria-label={label}
           disabled={disabled}
           onChange={(event) => {
             const source = event.currentTarget;
@@ -276,7 +278,7 @@ export function AnswerFileButton({
         variant="ghost"
         className="text-secondary"
         aria-label={label}
-        title={uploads.enabled ? label : unavailable}
+        title={uploads.enabled ? label : t(unavailable)}
         disabled={disabled}
         aria-disabled={!uploads.enabled}
         onFocus={() => setExplain(!uploads.enabled)}
@@ -291,7 +293,7 @@ export function AnswerFileButton({
       </Button>
       {explain && !uploads.enabled && (
         <span role="status" className="max-w-64 text-xs text-secondary">
-          {unavailable}
+          {t(unavailable)}
         </span>
       )}
     </>
@@ -320,24 +322,25 @@ export function AnswerFiles({ uploads, index, disabled }: { uploads: Uploads; in
   return (
     <div className="max-h-28 overflow-y-auto px-2 py-1">
       {visible.length > 0 && (
-        <div role="group" aria-label="Attachments for this answer" className="flex flex-wrap gap-1">
+        <div role="group" aria-label={t("Attachments for this answer")} className="flex flex-wrap gap-1">
           {visible.map((item) => (
             <Attachment key={item.id} state={item.state} progress={item.progress} size="xs">
               <FilePreview file={item.file} />
               <AttachmentContent
                 title={item.file.name}
                 description={
-                  item.error ??
-                  (item.state === "uploading"
-                    ? t("Uploading {progress}%", { progress: item.progress ?? 0 })
-                    : "Uploaded")
+                  item.error
+                    ? t(item.error)
+                    : item.state === "uploading"
+                      ? t("Uploading {progress}%", { progress: item.progress ?? 0 })
+                      : t("Uploaded")
                 }
               />
               {item.state === "error" && item.error !== unsupported && (
                 <AttachmentAction
                   disabled={disabled}
-                  aria-label={`Upload ${item.file.name} again`}
-                  title="Upload again"
+                  aria-label={t("Upload {name} again", { name: item.file.name })}
+                  title={t("Upload again")}
                   onClick={() => uploads.retry(item)}
                 >
                   <Icon name="refresh-cw" className="size-3.5" />
@@ -357,7 +360,7 @@ export function AnswerFiles({ uploads, index, disabled }: { uploads: Uploads; in
       )}
       {uploads.notice && (
         <div role="alert" className="flex items-center justify-between gap-2 text-xs">
-          {uploads.notice}
+          {t(uploads.notice)}
           <Button variant="ghost" size="sm" onClick={uploads.clearNotice}>
             {t("Dismiss")}
           </Button>

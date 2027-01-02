@@ -1,510 +1,78 @@
-import { GeneratorChoice, useTextGenerators } from "./text-generators";
 // The Voice page of Settings, and where the composer's `/voice settings` leads: the engine voice input uses on this
 // device, the CLI's `/voice settings` (the language and the local model, with its downloads) and how replies are read
 // aloud. The language and a whisper model live in ~/.agents/settings.json, so the CLI and the app share them; a model
 // the CLI cannot run is the app's own setting, and the engine and the read-aloud choices are this device's own
-// (media-prefs.ts).
+// (media-prefs.ts). The rows, their text and order are T3 Code's,
+// apps/web/src/components/settings/VoiceSettingsPanel.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
+// Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
-import { Switch } from "@rokartur/ui/switch";
+import { Textarea } from "@rokartur/ui/textarea";
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
+import { ChoiceSelect } from "./choice-select";
+import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import {
   mediaOpenPrivacy,
-  voiceSilenceModel,
   voiceCleanupModels,
   voiceModelCancel,
   voiceModelDelete,
+  voiceModelDownload,
   voiceModelImport,
   voiceModelUnload,
-  voiceModelDownload,
   voiceSettingsSet,
+  voiceSilenceModel,
   voiceStatus,
-  type PrivacyPane,
+  type VoiceModel,
   type VoiceStatus,
 } from "./media-ipc";
-import { savePrefs, useMediaPrefs, unloadTimes, type MediaPrefs } from "./media-prefs";
-import { VoiceDestination } from "./voice-settings-destination";
-import { Choose, ModelLine } from "./voice-settings-parts";
-import { ReadAloudVoice } from "./voice-settings-reading";
+import { DEFAULT_PREFS, savePrefs, unloadTimes, useMediaPrefs, type MediaPrefs } from "./media-prefs";
+import { MicrophoneOrderRow, MicrophoneTestRow } from "./microphone-tests";
+import { AdvancedSettings, SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
+import { ChoiceRow, SwitchRow } from "./settings-rows";
 import { SpeechDictionary } from "./settings-speech-dictionary";
-import { MicrophoneTests } from "./microphone-tests";
-import { useTranslation } from "./internationalization";
-import { readAloud } from "./read-aloud";
+import { useControls, useTextGenerators } from "./text-generators";
+import { DestinationRows } from "./voice-settings-destination";
 import {
-  SPEED_CHOICES,
-  engineChoices,
-  engineLine,
   filterChoices,
   languageChoices,
   languageNote,
   modelRows,
+  modelSize,
+  percent,
   type ModelAction,
+  type ModelSort,
 } from "./voice-settings-model";
+import { AdvancedGroup, IconAction, ModelLine } from "./voice-settings-parts";
+import { ReadAloudSettings } from "./voice-settings-reading";
 
-/** What the page asks for; each is one press or one choice. */
-export type VoiceSettingsActions = {
-  engine(id: string): void;
-  translate(on: boolean): void;
-  rawAudio(on: boolean): void;
-  runtime(
-    change: Partial<Pick<MediaPrefs, "speechAcceleration" | "speechModelUnloadTimeout" | "speechStreaming">>,
-  ): void;
-  importing: boolean;
-  importModel(): void;
-  unload(): void;
-  shortcut(mode: MediaPrefs["voiceShortcutMode"]): void;
-  look(look: MediaPrefs["voiceLook"]): void;
-  language(code: string): void;
-  model(action: ModelAction, name: string): void;
-  rate(rate: number): void;
-  skipCode(skip: boolean): void;
-  privacy(pane: PrivacyPane): void;
-};
+const ADVANCED = [
+  "voice-input",
+  "voice-microphones",
+  "microphone-test",
+  "dictation-shortcut-mode",
+  "voice-look",
+  "speech-translate-to-english",
+  "speech-silence-filtering",
+  "remove-filler-words",
+  "voice-streaming",
+  "voice-acceleration",
+  "voice-unload",
+  "speech-models",
+  "speech-project-dictionary",
+  "speech-cleanup",
+];
 
-function Cleanup({ apple }: { apple: boolean }) {
-  const generators = useTextGenerators().data;
-  const t = useTranslation();
-  const prefs = useMediaPrefs();
-  const vad = useQuery({
-    queryKey: ["voice-silence-model"],
-    queryFn: () => voiceSilenceModel(false),
-    retry: false,
-    enabled: !apple,
-  });
-  const models = useQuery({
-    queryKey: ["voice-cleanup-models"],
-    queryFn: voiceCleanupModels,
-    enabled: false,
-    retry: false,
-  });
-  const [installing, setInstalling] = useState(false);
-  const [problem, setProblem] = useState("");
-  const model = prefs.speechPostProcessingModelSelection || "";
-  const choices = Array.from(new Set([...(models.data ?? []), ...(model ? [model] : [])])).filter(
-    (v) => v !== "ade:text-generator",
-  );
-  const install = () => {
-    setInstalling(true);
-    setProblem("");
-    void voiceSilenceModel(true)
-      .then(
-        () => vad.refetch(),
-        (error: unknown) => setProblem(String(error)),
-      )
-      .finally(() => setInstalling(false));
-  };
-  return (
-    <section aria-label={t("Transcript cleanup")} className="flex flex-col gap-2">
-      <h2 className="text-sm font-medium">{t("Transcript cleanup")}</h2>
-      {apple && (
-        <p className="text-xs text-secondary">
-          {t("Apple Speech skips filtering and only uses dictionaries with cleanup.")}
-        </p>
-      )}
-      <Switch
-        label={t("Filter silence")}
-        checked={!apple && !!vad.data && prefs.speechSilenceFiltering !== false}
-        disabled={apple || !vad.data}
-        onCheckedChange={(speechSilenceFiltering) => {
-          savePrefs({ speechSilenceFiltering });
-          void voiceModelUnload().catch(() => {});
-        }}
-      />
-      {!apple && !vad.data && (
-        <Button size="sm" variant="secondary" disabled={installing || vad.isFetching} onClick={install}>
-          {installing ? t("Installing…") : t("Install Silero VAD (885 KB)")}
-        </Button>
-      )}
-      {problem && <p role="alert">{problem}</p>}
-      <Switch
-        label={t("Remove filler words")}
-        checked={!apple && prefs.speechRemoveFillerWords !== false}
-        disabled={apple}
-        onCheckedChange={(speechRemoveFillerWords) => savePrefs({ speechRemoveFillerWords })}
-      />
-      <p className="text-xs text-secondary">
-        {t("Choose an installed Ollama model to edit transcripts locally. Skip keeps the original text.")}
-      </p>
-      <Button variant="secondary" size="sm" disabled={models.isFetching} onClick={() => void models.refetch()}>
-        {t("Find local Ollama models")}
-      </Button>
-      {models.error && <p role="alert">{String(models.error)}</p>}
-      {models.data?.length === 0 && <p role="status">{t("No local GGUF models found.")}</p>}
-      <GeneratorChoice task="voice" />
-      <Choose
-        label={t("Cleanup model")}
-        value={model || "off"}
-        choices={[
-          { value: "off", label: t("Off") },
-          ...(generators?.voice || generators?.default || model === "ade:text-generator"
-            ? [{ value: "ade:text-generator", label: "Text generator" }]
-            : []),
-          ...choices.map((value) => ({ value, label: value })),
-        ]}
-        onChange={(value) => savePrefs({ speechPostProcessingModelSelection: value === "off" ? "" : value })}
-      />
-      {model && (
-        <>
-          <Input
-            label={t("Cleanup instructions")}
-            maxLength={2048}
-            value={prefs.speechPostProcessingPrompt ?? "Correct punctuation and spelling without changing meaning."}
-            onChange={(e) => savePrefs({ speechPostProcessingPrompt: e.currentTarget.value })}
-          />
-          <Input
-            label={t("Correction word")}
-            maxLength={64}
-            value={prefs.speechCorrectionWord ?? ""}
-            onChange={(e) => savePrefs({ speechCorrectionWord: e.currentTarget.value })}
-          />
-        </>
-      )}
-    </section>
-  );
-}
+const unload = () => void voiceModelUnload().catch(() => {});
 
-/** The page itself, given what the app answered: every label and state is here, and nothing that asks the app. */
-export function VoiceSettingsView({
-  project,
-  status,
-  prefs,
-  problem,
-  privacy,
-  microphone,
-  destination,
-  actions,
-}: {
-  status: VoiceStatus;
-  project?: string;
-  prefs: MediaPrefs;
-  /** Why the last change was refused; empty for none. */
-  problem: string;
-  /** Whether this system has privacy pages to open for the microphone and for speech recognition. */
-  privacy: boolean;
-  microphone?: React.ReactNode;
-  /** What the chosen place away from this device needs. */
-  destination?: React.ReactNode;
-  actions: VoiceSettingsActions;
-}) {
-  const [query, setQuery] = useState("");
-  /** The model whose Delete was pressed once. */
-  const [confirmation, setConfirmation] = useState<{ name: string; action: ModelAction } | null>(null);
-  const [notice, setNotice] = useState("");
-  const [filter, setFilter] = useState("auto");
-  const rows = modelRows(status, query, filter);
-  const model = status.models.find((model) => model.name === status.model);
-  const note = model && languageNote(model, status.language);
-  const act = (action: ModelAction, name: string) => {
-    // A model is hundreds of megabytes that take minutes to fetch again, so deleting takes a second press.
-    if (action === "delete" && (confirmation?.name !== name || confirmation.action !== action))
-      return setConfirmation({ name, action });
-    setConfirmation(null);
-    actions.model(action, name);
-  };
-  const t = useTranslation();
-  const canTranslate = !!model?.translates;
-  const heading = "text-sm font-medium";
-  return (
-    <div className="flex flex-col gap-6" data-voice-settings="">
-      {problem && (
-        <p role="alert" className="text-sm break-words text-danger">
-          {problem}
-        </p>
-      )}
-      <section aria-label={t("Voice input")} className="flex flex-col gap-3">
-        <h2 className={heading}>{t("Voice input")}</h2>
-        <Choose
-          label={t("Transcribe with")}
-          description="What listens when you press the microphone or run /voice. Saved on this device."
-          choices={[
-            ...engineChoices(status, prefs.voiceEngine === "off" ? "auto" : prefs.voiceEngine).map((choice) => ({
-              ...choice,
-              label: t(choice.label),
-            })),
-            { value: "off", label: t("Off") },
-          ]}
-          value={prefs.voiceEngine}
-          onChange={actions.engine}
-        />
-        {destination}
-        <ul aria-label="Voice engines" className="flex flex-col gap-1 text-sm">
-          {status.engines.map((engine) => (
-            <li key={engine.id} data-available={engine.available}>
-              <span className="font-medium">{engine.label}</span>
-              <span className="text-secondary">
-                {" "}
-                — {engineLine(engine.id === "whisper" ? { ...engine, live: prefs.speechStreaming } : engine)}
-              </span>
-            </li>
-          ))}
-        </ul>
-        <Switch label={t("Raw audio")} checked={prefs.rawAudio} onCheckedChange={actions.rawAudio} />
-        <p className="text-sm text-secondary">
-          {t("Attach a WAV recording instead of transcribing. Models without audio input use dictation.")}
-        </p>
-        {status.recorder && <p className="text-sm text-secondary">Audio recordings: {status.recorder}</p>}
-        {privacy && (
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="ghost" onClick={() => actions.privacy("microphone")}>
-              Open Microphone settings
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => actions.privacy("speech_recognition")}>
-              Open Speech Recognition settings
-            </Button>
-          </div>
-        )}
-      </section>
-      {microphone}
-      <SpeechDictionary />
-      <section aria-label={t("Advanced")} className="flex flex-col gap-3">
-        <h2 className={heading}>{t("Advanced")}</h2>
-        <Choose
-          label={t("Dictation shortcut")}
-          description={
-            prefs.voiceShortcutMode === "auto"
-              ? t("Tap to toggle, hold to talk.")
-              : prefs.voiceShortcutMode === "hold"
-                ? t("Record while held.")
-                : t("Tap to start, tap to stop.")
-          }
-          choices={[
-            { value: "auto", label: t("Auto") },
-            { value: "hold", label: t("Hold") },
-            { value: "toggle", label: t("Toggle") },
-          ]}
-          value={prefs.voiceShortcutMode}
-          onChange={(mode) => {
-            if (mode === "hold" || mode === "toggle" || mode === "auto") actions.shortcut(mode);
-          }}
-        />
-        <Choose
-          label={t("Recording effect")}
-          description={t("What your voice is drawn with in the message field.")}
-          choices={[
-            { value: "characters", label: t("Characters") },
-            { value: "dots", label: t("Dots") },
-          ]}
-          value={prefs.voiceLook}
-          onChange={(look) => {
-            if (look === "characters" || look === "dots") actions.look(look);
-          }}
-        />
-        {project && <SpeechDictionary key={project} project={project} />}
-      </section>
-      <section aria-label={t("Local models")} className="flex flex-col gap-3">
-        <h2 className={heading}>{t("Local models")}</h2>
-        <Choose
-          label={t("Speech acceleration")}
-          description={t("If acceleration fails, the model runs once more on CPU.")}
-          choices={[
-            { value: "auto", label: t("Auto") },
-            { value: "gpu:default", label: t("GPU") },
-            { value: "cpu", label: t("CPU") },
-          ]}
-          value={prefs.speechAcceleration}
-          onChange={(v) => {
-            if (v === "auto" || v === "gpu:default" || v === "cpu") actions.runtime({ speechAcceleration: v });
-          }}
-        />
-        <Choose
-          label={t("Unload model")}
-          choices={unloadTimes.map((value, i) => ({
-            value,
-            label: [
-              t("Immediately"),
-              t("2 minutes"),
-              t("5 minutes"),
-              t("10 minutes"),
-              t("15 minutes"),
-              t("1 hour"),
-              t("Never"),
-            ][i]!,
-          }))}
-          value={prefs.speechModelUnloadTimeout}
-          onChange={(v) => {
-            const timeout = unloadTimes.find((t) => t === v);
-            if (timeout) actions.runtime({ speechModelUnloadTimeout: timeout });
-          }}
-        />
-        <div>
-          <Button size="sm" variant="secondary" onClick={() => actions.unload()}>
-            {t("Unload now")}
-          </Button>
-        </div>
-        <Switch
-          label={t("Streaming transcription")}
-          checked={prefs.speechStreaming}
-          onCheckedChange={(speechStreaming) => actions.runtime({ speechStreaming })}
-        />
-        <p className="text-sm text-secondary">
-          {t(
-            "The language and a Whisper model are shared with /voice in Agent CLI. A Parakeet, Canary or Moonshine model is used by this app only. Models are kept in ~/.agents/models.",
-          )}
-        </p>
-        <Choose
-          label={t("Language")}
-          description={
-            model?.languages.length
-              ? t("The language the model listens for.")
-              : t(
-                  "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.",
-                )
-          }
-          choices={languageChoices(status.language, model)}
-          value={status.language}
-          onChange={actions.language}
-        />
-        <Switch
-          label={t("Translate to English")}
-          disabled={!canTranslate}
-          checked={canTranslate && prefs.speechTranslateToEnglish}
-          onCheckedChange={actions.translate}
-        />
-        <p className="text-xs text-secondary">
-          {t("Translation requires a multilingual Whisper model other than Turbo, or a Canary model.")}
-        </p>
-        {note && (
-          <p role="status" className="text-sm text-secondary">
-            {t(...note)}
-          </p>
-        )}
-        <p className="text-sm">
-          Model in use: <span className="font-mono text-xs">{status.model}</span>
-        </p>
-        <Button size="sm" variant="secondary" disabled={actions.importing} onClick={actions.importModel}>
-          {actions.importing ? t("Checking model…") : t("Use existing")}
-        </Button>
-        <p className="text-xs text-secondary">
-          {t(
-            "Select a file of a model in the list: Whisper as GGML (.bin), or Parakeet, Canary or Moonshine as GGUF (.gguf). Downloads check Handy and Hugging Face caches first.",
-          )}
-        </p>
-        <Choose
-          label={t("Filter by language")}
-          choices={[{ value: "auto", label: t("All languages") }, ...filterChoices(status.models)]}
-          value={filter}
-          onChange={setFilter}
-        />
-        <div
-          className="flex flex-col gap-2"
-          onBlur={() => {
-            setConfirmation(null);
-            setNotice("");
-          }}
-          onKeyDown={(event) => {
-            // Releasing and pressing Control again between the two strokes is normal.
-            if (event.nativeEvent.isComposing || event.defaultPrevented || event.key === "Control") return;
-            const target = event.target as HTMLElement;
-            const list = event.currentTarget.querySelector("ul");
-            const item = target.closest("li");
-            const index = item && list ? Array.from(list.children).indexOf(item) : -1;
-            const row = rows[Math.max(0, index)];
-            const remove = matchesKeyboardEvent(event.nativeEvent, "Control+D");
-            if (remove && event.repeat) {
-              event.preventDefault();
-              return;
-            }
-            setNotice("");
-            if (!remove) setConfirmation(null);
-            if (event.key === "Escape" && (item || confirmation)) {
-              event.preventDefault();
-              event.stopPropagation();
-              event.currentTarget.querySelector("input")?.focus();
-              return;
-            }
-            if (!row) return;
-            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              event.preventDefault();
-              const next = Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)));
-              (list?.children[next] as HTMLElement | undefined)?.focus();
-            } else if (remove) {
-              event.preventDefault();
-              event.stopPropagation();
-              const name = row.model.name;
-              if (row.inUse) {
-                setConfirmation(null);
-                setNotice("In use: pick another model first");
-                return;
-              }
-              const action = row.actions.find((a) => a === "cancel" || a === "delete");
-              if (!action) return setConfirmation(null);
-              if (confirmation?.name !== name || confirmation.action !== action) {
-                setConfirmation({ name, action });
-                setNotice(
-                  action === "cancel"
-                    ? `Press Ctrl+D again to cancel the download of ${name}.`
-                    : `Press Ctrl+D again to delete ${name}.`,
-                );
-              } else act(action, name);
-            } else if (event.key === "Enter" && !target.closest("button")) {
-              event.preventDefault();
-              const primary = row.actions.find((a) => a === "use" || a === "download" || a === "resume");
-              if (primary && !event.repeat) act(primary, row.model.name);
-            }
-          }}
-        >
-          <Input
-            label="Find a model"
-            type="search"
-            value={query}
-            onChange={(event) => {
-              setConfirmation(null);
-              setNotice("");
-              setQuery(event.target.value);
-            }}
-            placeholder="tiny, large, q5, parakeet, canary, moonshine"
-          />
-          <p className="text-xs text-secondary">
-            ↑ ↓ to select · Enter to use or download · Ctrl+D twice to delete or cancel
-          </p>
-          {notice && (
-            <p role="status" className="text-sm text-secondary">
-              {notice}
-            </p>
-          )}
-          <ul aria-label={t("Local models")} data-voice-models="" className="flex flex-col">
-            {rows.map((row) => (
-              <ModelLine
-                key={row.model.name}
-                row={row}
-                confirming={confirmation?.name === row.model.name && confirmation.action === "delete"}
-                onAction={(action) => act(action, row.model.name)}
-              />
-            ))}
-          </ul>
-          {rows.length === 0 && <p className="text-sm text-secondary">No matching models.</p>}
-        </div>
-      </section>
-      <section id="read-aloud" aria-label={t("Read aloud")} className="flex flex-col gap-3">
-        <h2 className={heading}>{t("Read aloud")}</h2>
-        <ReadAloudVoice prefs={prefs} />
-        <Choose
-          label={t("Speed")}
-          choices={SPEED_CHOICES}
-          value={String(prefs.readAloudRate)}
-          onChange={(rate) => actions.rate(Number(rate))}
-        />
-        <Switch
-          label="Skip code blocks"
-          checked={prefs.skipCodeBlocks}
-          onCheckedChange={(skip) => actions.skipCode(skip)}
-        />
-      </section>
-    </div>
-  );
-}
+/** Runs a change of the app's own voice settings and shows the state it answers with, or why it was refused. */
+type Change = (change: Promise<VoiceStatus | null>) => Promise<void>;
 
-/** How many models are on their way. */
-const fetches = (status: VoiceStatus | undefined) =>
-  status?.models.filter((model) => model.state === "downloading").length ?? 0;
-
-/** The page with the app behind it. While a model is fetched it asks the app how far it is once a second. */
 export function VoiceSettingsPanel({ project }: { project?: string }) {
   const t = useTranslation();
   const client = useQueryClient();
-  const prefs = useMediaPrefs();
   const [problem, setProblem] = useState("");
   const status = useQuery({
     queryKey: ["voice-status"],
@@ -517,95 +85,671 @@ export function VoiceSettingsPanel({ project }: { project?: string }) {
     // A model that has arrived may be the one voice input waited for: the composers' microphones ask again.
     if (fetching === 0) void client.invalidateQueries({ queryKey: ["dictation-available"] });
   }, [fetching, client]);
-
-  /** Runs a change and shows the state the app answers with, or why it was refused. */
-  const apply = async (change: Promise<VoiceStatus>) => {
+  const apply: Change = async (change) => {
     try {
-      client.setQueryData(["voice-status"], await change);
+      const next = await change;
+      if (next) client.setQueryData(["voice-status"], next);
       setProblem("");
       void client.invalidateQueries({ queryKey: ["dictation-available"] });
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error));
     }
   };
-  const unload = () => {
-    void voiceModelUnload().then(
+  return (
+    <>
+      {problem && (
+        <p role="alert" className="settings-alert text-sm break-words">
+          {problem}
+        </p>
+      )}
+      <SettingsSection id="voice-transcription" title={t("Transcription")}>
+        {status.data ? (
+          <Transcription project={project} status={status.data} apply={apply} />
+        ) : (
+          <SettingsGroup>
+            <p role={status.isPending ? "status" : "alert"} className="settings-block text-sm text-muted">
+              {status.isPending
+                ? t("Reading voice settings…")
+                : t("Voice settings could not be read: {reason}", { reason: String(status.error) })}
+            </p>
+          </SettingsGroup>
+        )}
+      </SettingsSection>
+      <ReadAloudSettings />
+    </>
+  );
+}
+
+/** How many models are on their way. */
+const fetches = (status: VoiceStatus | undefined) =>
+  status?.models.filter((model) => model.state === "downloading").length ?? 0;
+
+function Transcription({ project, status, apply }: { project?: string; status: VoiceStatus; apply: Change }) {
+  const t = useTranslation();
+  const prefs = useMediaPrefs();
+  const engine = prefs.voiceEngine === "auto" ? status.engine : prefs.voiceEngine;
+  const apple = engine === "apple";
+  const model = status.models.find((one) => one.name === status.model);
+  const note = model && engine === "whisper" && languageNote(model, status.language);
+  return (
+    <SettingsGroup>
+      <DestinationRows status={status} engine={prefs.voiceEngine} />
+      {engine === "whisper" && model && <ModelSummary model={model} apply={apply} />}
+      <ChoiceRow
+        id="speech-language"
+        title={t("Language")}
+        description={
+          model?.languages.length
+            ? t("The language the model listens for.")
+            : t(
+                "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.",
+              )
+        }
+        status={note && t(...note)}
+        value={status.language}
+        options={languageChoices(status.language, model).map((one) => ({ ...one, label: t(one.label) }))}
+        onChange={(language) => void apply(voiceSettingsSet({ language }))}
+      />
+      <SpeechDictionary />
+      <CleanupRow />
+      <SwitchRow
+        id="voice-raw-audio"
+        title={t("Raw audio")}
+        description={t("Attach a recording instead of transcribing it when the model supports audio.")}
+        status={status.recorder}
+        checked={prefs.rawAudio}
+        onChange={(rawAudio) => savePrefs({ rawAudio })}
+      />
+      <AdvancedSettings targetIds={ADVANCED}>
+        <AdvancedGroup id="voice-input" title={t("Microphone")}>
+          <MicrophoneOrderRow />
+          <MicrophoneTestRow project={project} blocked={status.recorder} />
+          <ShortcutRow />
+          <ChoiceRow
+            id="voice-look"
+            title={t("Recording effect")}
+            description={t("What your voice is drawn with in the message field.")}
+            value={prefs.voiceLook}
+            options={[
+              { value: "characters", label: t("Characters") },
+              { value: "dots", label: t("Dots") },
+            ]}
+            onChange={(voiceLook) => savePrefs({ voiceLook })}
+            reset={
+              prefs.voiceLook !== DEFAULT_PREFS.voiceLook && {
+                label: t("Reset recording effect to default"),
+                run: () => savePrefs({ voiceLook: DEFAULT_PREFS.voiceLook }),
+              }
+            }
+          />
+          {/Mac/.test(navigator.userAgent) && <PrivacyRow />}
+        </AdvancedGroup>
+        <AdvancedGroup title={t("Recognition")}>
+          <Recognition prefs={prefs} apple={apple} model={model} />
+        </AdvancedGroup>
+        <AdvancedGroup title={t("Models")}>
+          <UnloadRow />
+          <ModelBrowser status={status} apply={apply} />
+        </AdvancedGroup>
+        {project && (
+          <AdvancedGroup title={t("Dictionary")}>
+            <SpeechDictionary key={project} project={project} />
+          </AdvancedGroup>
+        )}
+        {prefs.speechPostProcessingModelSelection && (
+          <AdvancedGroup id="speech-cleanup" title={t("Cleanup")}>
+            <Cleanup prefs={prefs} />
+          </AdvancedGroup>
+        )}
+      </AdvancedSettings>
+    </SettingsGroup>
+  );
+}
+
+/** One line on the model in use, so the list under Advanced is only for choosing another. */
+function ModelSummary({ model, apply }: { model: VoiceModel; apply: Change }) {
+  const t = useTranslation();
+  const state = {
+    installed: t("Ready"),
+    downloading: t("{percent}% downloaded", { percent: percent(model) }),
+    partial: t("Paused at {percent}%", { percent: percent(model) }),
+    missing: t("Not downloaded"),
+  }[model.state];
+  const fetchable = model.state === "partial" || (model.state === "missing" && model.known);
+  return (
+    <SettingsRow
+      title={t("Model")}
+      description={
+        <span aria-live="polite">{[model.name, modelSize(model.bytes), state].filter(Boolean).join(" · ")}</span>
+      }
+      control={
+        fetchable && (
+          <Button size="sm" variant="secondary" onClick={() => void apply(voiceModelDownload(model.name))}>
+            <Icon name="download" className="size-4" />
+            {t("Download")}
+          </Button>
+        )
+      }
+    />
+  );
+}
+
+function ShortcutRow() {
+  const t = useTranslation();
+  const { voiceShortcutMode } = useMediaPrefs();
+  return (
+    <ChoiceRow
+      id="dictation-shortcut-mode"
+      title={t("Dictation shortcut")}
+      description={
+        {
+          auto: t("Tap to toggle, hold to talk."),
+          hold: t("Record while held."),
+          toggle: t("Tap to start, tap to stop."),
+        }[voiceShortcutMode]
+      }
+      value={voiceShortcutMode}
+      options={[
+        { value: "auto", label: t("Auto") },
+        { value: "hold", label: t("Hold") },
+        { value: "toggle", label: t("Toggle") },
+      ]}
+      onChange={(mode) => savePrefs({ voiceShortcutMode: mode })}
+    />
+  );
+}
+
+function PrivacyRow() {
+  const t = useTranslation();
+  const [problem, setProblem] = useState("");
+  const open = (pane: "microphone" | "speech_recognition") =>
+    void mediaOpenPrivacy(pane).then(
       () => setProblem(""),
       (error: unknown) => setProblem(String(error)),
     );
-  };
-  const [importing, setImporting] = useState(false);
-  const actions: VoiceSettingsActions = {
-    importing,
-    importModel: () => {
-      setImporting(true);
-      void voiceModelImport()
-        .then(
-          (next) => {
-            if (!next) return;
-            client.setQueryData(["voice-status"], next);
-            setProblem("");
-            void client.invalidateQueries({ queryKey: ["dictation-available"] });
-          },
-          (error: unknown) => setProblem(String(error)),
-        )
-        .finally(() => setImporting(false));
-    },
-    unload,
-    runtime: (change) => {
-      savePrefs(change);
-      if (change.speechAcceleration || change.speechModelUnloadTimeout) unload();
-    },
-    rawAudio: (rawAudio) => void savePrefs({ rawAudio }),
-    shortcut: (voiceShortcutMode) => void savePrefs({ voiceShortcutMode }),
-    look: (voiceLook) => void savePrefs({ voiceLook }),
-    translate: (speechTranslateToEnglish) => void savePrefs({ speechTranslateToEnglish }),
-    engine: (id) => {
-      savePrefs({ voiceEngine: id });
-      if (id !== "auto" && id !== "whisper") unload();
-    },
-    language: (language) => void apply(voiceSettingsSet({ language })),
-    model: (action, name) => {
-      if (action === "use") return void apply(voiceSettingsSet({ model: name }));
-      if (action === "cancel") return void apply(voiceModelCancel(name));
-      if (action === "delete") return void apply(voiceModelDelete(name));
-      // A download and its resuming are one command: it goes on from the part that is there.
-      void apply(voiceModelDownload(name));
-    },
-    rate: (rate) => readAloud().setRate(rate),
-    skipCode: (skip) => void savePrefs({ skipCodeBlocks: skip }),
-    privacy: (pane) => void mediaOpenPrivacy(pane).catch((error: unknown) => setProblem(String(error))),
-  };
-
-  if (status.isPending) {
-    return (
-      <p role="status" className="text-sm text-secondary">
-        {t("Reading voice settings…")}
-      </p>
-    );
-  }
-  if (!status.data) {
-    return (
-      <p role="alert" className="text-sm break-words text-danger">
-        Voice settings could not be read: {String(status.error)}
-      </p>
-    );
-  }
   return (
-    <VoiceSettingsView
-      project={project}
-      status={status.data}
-      microphone={
+    <SettingsRow
+      title={t("System permissions")}
+      description={t("macOS decides whether Agent may hear the microphone and use speech recognition.")}
+      status={problem && <span role="alert">{problem}</span>}
+      control={
         <>
-          <MicrophoneTests blocked={status.data.recorder} project={project} />
-          <Cleanup apple={(prefs.voiceEngine === "auto" ? status.data.engine : prefs.voiceEngine) === "apple"} />
+          <Button size="sm" variant="secondary" onClick={() => open("microphone")}>
+            {t("Microphone")}
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => open("speech_recognition")}>
+            {t("Speech recognition")}
+          </Button>
         </>
       }
-      destination={<VoiceDestination engine={prefs.voiceEngine} engines={status.data.engines} />}
-      prefs={prefs}
-      problem={problem}
-      privacy={/Mac/.test(navigator.userAgent)}
-      actions={actions}
     />
+  );
+}
+
+function Recognition({ prefs, apple, model }: { prefs: MediaPrefs; apple: boolean; model?: VoiceModel }) {
+  const t = useTranslation();
+  const detector = useQuery({
+    queryKey: ["voice-silence-model"],
+    queryFn: () => voiceSilenceModel(false),
+    retry: false,
+    enabled: !apple,
+  });
+  const [installing, setInstalling] = useState(false);
+  const [problem, setProblem] = useState("");
+  const install = async () => {
+    setInstalling(true);
+    setProblem("");
+    try {
+      await voiceSilenceModel(true);
+      await detector.refetch();
+    } catch (error) {
+      setProblem(String(error));
+    } finally {
+      setInstalling(false);
+    }
+  };
+  const missing = !apple && !detector.data;
+  return (
+    <>
+      <SwitchRow
+        id="speech-translate-to-english"
+        title={t("Translate to English")}
+        description={
+          model?.translates
+            ? t("Speak any language and get English text.")
+            : t("Translation requires a multilingual Whisper model other than Turbo, or a Canary model.")
+        }
+        disabled={!model?.translates}
+        checked={!!model?.translates && prefs.speechTranslateToEnglish}
+        onChange={(speechTranslateToEnglish) => savePrefs({ speechTranslateToEnglish })}
+      />
+      {missing ? (
+        <SettingsRow
+          id="speech-silence-filtering"
+          title={t("Silence filtering")}
+          description={t("Skip silence and background noise before transcribing.")}
+          status={problem && <span role="alert">{problem}</span>}
+          control={
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={installing || detector.isFetching}
+              onClick={() => void install()}
+            >
+              {installing ? t("Installing…") : t("Install Silero VAD (885 KB)")}
+            </Button>
+          }
+        />
+      ) : (
+        <SwitchRow
+          id="speech-silence-filtering"
+          title={t("Silence filtering")}
+          description={
+            apple
+              ? t("Apple Speech handles silence itself.")
+              : t("Skip silence and background noise before transcribing.")
+          }
+          disabled={apple}
+          checked={!apple && prefs.speechSilenceFiltering !== false}
+          onChange={(speechSilenceFiltering) => {
+            savePrefs({ speechSilenceFiltering });
+            unload();
+          }}
+        />
+      )}
+      <SwitchRow
+        id="remove-filler-words"
+        title={t("Remove filler words")}
+        description={apple ? t("Not available with Apple Speech.") : t("Drop “um” and “uh” from transcripts.")}
+        disabled={apple}
+        checked={!apple && prefs.speechRemoveFillerWords !== false}
+        onChange={(speechRemoveFillerWords) => savePrefs({ speechRemoveFillerWords })}
+      />
+      <SwitchRow
+        id="voice-streaming"
+        title={t("Streaming transcription")}
+        description={t(
+          "Transcribe while recording. Either way, the draft updates after you stop. Turn off to transcribe after stopping, which may help when transcription falls behind.",
+        )}
+        checked={prefs.speechStreaming}
+        onChange={(speechStreaming) => savePrefs({ speechStreaming })}
+      />
+      <ChoiceRow
+        id="voice-acceleration"
+        title={t("Hardware")}
+        description={t("Auto uses this computer’s GPU when it has one. If it fails, the model runs once more on CPU.")}
+        value={prefs.speechAcceleration}
+        options={[
+          { value: "auto", label: t("Auto") },
+          { value: "cpu", label: t("CPU") },
+          { value: "gpu:default", label: t("GPU") },
+        ]}
+        onChange={(speechAcceleration) => {
+          savePrefs({ speechAcceleration });
+          unload();
+        }}
+      />
+    </>
+  );
+}
+
+function UnloadRow() {
+  const t = useTranslation();
+  const { speechModelUnloadTimeout } = useMediaPrefs();
+  const [problem, setProblem] = useState("");
+  const labels = [
+    t("Immediately"),
+    t("2 minutes"),
+    t("5 minutes"),
+    t("10 minutes"),
+    t("15 minutes"),
+    t("1 hour"),
+    t("Never"),
+  ];
+  return (
+    <SettingsRow
+      id="voice-unload"
+      title={t("Unload model")}
+      description={t("Release the model’s memory after it sits idle. It loads again the next time you transcribe.")}
+      status={problem && <span role="alert">{problem}</span>}
+      control={
+        <>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() =>
+              void voiceModelUnload().then(
+                () => setProblem(""),
+                (error: unknown) => setProblem(String(error)),
+              )
+            }
+          >
+            {t("Unload now")}
+          </Button>
+          <ChoiceSelect
+            label={t("Unload model")}
+            value={speechModelUnloadTimeout}
+            options={unloadTimes.map((value, index) => ({ value, label: labels[index]! }))}
+            onChange={(timeout) => {
+              savePrefs({ speechModelUnloadTimeout: timeout });
+              unload();
+            }}
+          />
+        </>
+      }
+    />
+  );
+}
+
+/** The local models of the CLI's `/voice settings`. In the list ↑ and ↓ move, Enter uses or downloads and Ctrl+D
+ * pressed twice deletes or cancels, as there. */
+function ModelBrowser({ status, apply }: { status: VoiceStatus; apply: Change }) {
+  const t = useTranslation();
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("auto");
+  const [sort, setSort] = useState<ModelSort>("recommended");
+  const [importing, setImporting] = useState(false);
+  /** The model whose Delete or Ctrl+D was pressed once. */
+  const [confirmation, setConfirmation] = useState<{ name: string; action: ModelAction } | null>(null);
+  const [notice, setNotice] = useState("");
+  const rows = modelRows(status, query, filter, sort);
+  const act = (action: ModelAction, name: string) => {
+    // A model is hundreds of megabytes that take minutes to fetch again, so deleting takes a second press.
+    if (action === "delete" && (confirmation?.name !== name || confirmation.action !== action)) {
+      setConfirmation({ name, action });
+      return;
+    }
+    setConfirmation(null);
+    if (action === "use") void apply(voiceSettingsSet({ model: name }));
+    else if (action === "cancel") void apply(voiceModelCancel(name));
+    else if (action === "delete") void apply(voiceModelDelete(name));
+    // A download and its resuming are one command: it goes on from the part that is there.
+    else void apply(voiceModelDownload(name));
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Releasing and pressing Control again between the two strokes is normal.
+    if (event.nativeEvent.isComposing || event.defaultPrevented || event.key === "Control") return;
+    const target = event.target as HTMLElement;
+    const list = event.currentTarget.querySelector("ul");
+    const item = target.closest("li");
+    const index = item && list ? Array.from(list.children).indexOf(item) : -1;
+    const row = rows[Math.max(0, index)];
+    const remove = matchesKeyboardEvent(event.nativeEvent, "Control+D");
+    if (remove && event.repeat) {
+      event.preventDefault();
+      return;
+    }
+    setNotice("");
+    if (!remove) setConfirmation(null);
+    if (event.key === "Escape" && (item || confirmation)) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.querySelector("input")?.focus();
+      return;
+    }
+    if (!row) return;
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !target.closest("button")) {
+      event.preventDefault();
+      const next = Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)));
+      (list?.children[next] as HTMLElement | undefined)?.focus();
+    } else if (remove) {
+      event.preventDefault();
+      event.stopPropagation();
+      const { name } = row.model;
+      if (row.inUse) {
+        setConfirmation(null);
+        setNotice(t("In use: pick another model first."));
+        return;
+      }
+      const action = row.actions.find((one) => one === "cancel" || one === "delete");
+      if (!action) return setConfirmation(null);
+      if (confirmation?.name === name && confirmation.action === action) return act(action, name);
+      setConfirmation({ name, action });
+      setNotice(
+        action === "cancel"
+          ? t("Press Ctrl+D again to cancel the download of {name}.", { name })
+          : t("Press Ctrl+D again to delete {name}.", { name }),
+      );
+    } else if (event.key === "Enter" && !target.closest("button")) {
+      event.preventDefault();
+      const primary = row.actions.find((one) => one === "use" || one === "download" || one === "resume");
+      if (primary && !event.repeat) act(primary, row.model.name);
+    }
+  };
+  const importModel = async () => {
+    setImporting(true);
+    await apply(voiceModelImport());
+    setImporting(false);
+  };
+  return (
+    <SettingsRow
+      id="speech-models"
+      title={t("Models")}
+      description={t(
+        "The language and a Whisper model are shared with /voice in Agent CLI. A Parakeet, Canary or Moonshine model is used by this app only. Models are kept in ~/.agents/models.",
+      )}
+    >
+      <div
+        onBlur={() => {
+          setConfirmation(null);
+          setNotice("");
+        }}
+        onKeyDown={onKeyDown}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-40 flex-1">
+            <Input
+              label={t("Search transcription models")}
+              hideLabel
+              type="search"
+              value={query}
+              placeholder={t("Search transcription models")}
+              onChange={(event) => {
+                setConfirmation(null);
+                setNotice("");
+                setQuery(event.target.value);
+              }}
+            />
+          </div>
+          <ChoiceSelect
+            label={t("Filter by language")}
+            value={filter}
+            options={[
+              { value: "auto", label: t("All languages") },
+              ...filterChoices(status.models).map((one) => ({ ...one, label: t(one.label) })),
+            ]}
+            onChange={setFilter}
+          />
+          <ChoiceSelect
+            label={t("Sort models")}
+            value={sort}
+            options={[
+              { value: "recommended", label: t("Recommended") },
+              { value: "size", label: t("Smallest") },
+              { value: "accuracy", label: t("Most accurate") },
+              { value: "speed", label: t("Fastest") },
+            ]}
+            onChange={setSort}
+          />
+        </div>
+        {notice && (
+          <p role="status" className="mt-2 text-xs text-muted">
+            {notice}
+          </p>
+        )}
+        <ul aria-label={t("Transcription models")} data-voice-models="" className="voice-list voice-models">
+          {rows.map((row) => (
+            <ModelLine
+              key={row.model.name}
+              row={row}
+              confirming={confirmation?.name === row.model.name && confirmation.action === "delete"}
+              onAction={(action) => act(action, row.model.name)}
+            />
+          ))}
+        </ul>
+        {rows.length === 0 && <p className="py-3 text-sm text-muted">{t("No models match.")}</p>}
+      </div>
+      <div className="mt-2 flex items-center justify-between gap-3">
+        <p className="text-xs leading-normal text-muted">
+          {t(
+            "Already downloaded elsewhere? Select a file of a model in the list: Whisper as GGML (.bin), or Parakeet, Canary or Moonshine as GGUF (.gguf). Downloads check Handy and Hugging Face caches first.",
+          )}
+        </p>
+        <Button
+          size="sm"
+          variant="secondary"
+          className="shrink-0"
+          disabled={importing}
+          onClick={() => void importModel()}
+        >
+          {importing ? t("Checking model…") : t("Use existing")}
+        </Button>
+      </div>
+    </SettingsRow>
+  );
+}
+
+const TEXT_GENERATOR = "ade:text-generator";
+
+/** The models of the local Ollama, asked for only when the user turns cleanup on or looks for one. */
+const useCleanupModels = () =>
+  useQuery({ queryKey: ["voice-cleanup-models"], queryFn: voiceCleanupModels, enabled: false, retry: false });
+
+function CleanupRow() {
+  const t = useTranslation();
+  const { speechPostProcessingModelSelection: model } = useMediaPrefs();
+  const generators = useTextGenerators().data;
+  const local = useCleanupModels();
+  const [problem, setProblem] = useState("");
+  const turn = async (on: boolean) => {
+    setProblem("");
+    if (!on) return savePrefs({ speechPostProcessingModelSelection: "" });
+    if (generators?.voice || generators?.default)
+      return savePrefs({ speechPostProcessingModelSelection: TEXT_GENERATOR });
+    const { data, error } = await local.refetch();
+    const first = data?.[0];
+    if (first) savePrefs({ speechPostProcessingModelSelection: first });
+    else
+      setProblem(
+        error
+          ? String(error)
+          : t("There is no cleanup model yet: add a text generator in Providers or a model in Ollama."),
+      );
+  };
+  return (
+    <SwitchRow
+      id="speech-post-processing"
+      title={t("Clean up transcripts")}
+      description={t("Off by default. Sends the transcript, never audio, to the cleanup model.")}
+      status={problem && <span role="alert">{problem}</span>}
+      disabled={local.isFetching}
+      checked={!!model}
+      onChange={(on) => void turn(on)}
+    />
+  );
+}
+
+function Cleanup({ prefs }: { prefs: MediaPrefs }) {
+  const t = useTranslation();
+  const generators = useTextGenerators().data;
+  const { run, busy, error } = useControls();
+  const local = useCleanupModels();
+  const model = prefs.speechPostProcessingModelSelection ?? "";
+  const custom = prefs.speechPostProcessingPrompt !== undefined;
+  const generator = (id: string) => `generator:${id}`;
+  const locals = [...new Set([...(local.data ?? []), ...(model === TEXT_GENERATOR ? [] : [model])])];
+  const pick = (value: string) => {
+    if (!value.startsWith("generator:")) return savePrefs({ speechPostProcessingModelSelection: value });
+    savePrefs({ speechPostProcessingModelSelection: TEXT_GENERATOR });
+    void run("choose", { task: "voice", id: value.slice("generator:".length) });
+  };
+  return (
+    <>
+      <ChoiceRow
+        title={t("Instructions")}
+        description={
+          custom
+            ? t("Your own instructions for cleanup.")
+            : t("Correct punctuation and spelling without changing meaning.")
+        }
+        value={custom ? "custom" : "default"}
+        options={[
+          { value: "default", label: t("Built-in") },
+          { value: "custom", label: t("Custom") },
+        ]}
+        onChange={(mode) =>
+          savePrefs({
+            speechPostProcessingPrompt:
+              mode === "custom" ? "Correct punctuation and spelling without changing meaning." : undefined,
+          })
+        }
+      >
+        {custom && (
+          <Textarea
+            label={t("Custom cleanup instructions")}
+            hideLabel
+            maxLength={2048}
+            value={prefs.speechPostProcessingPrompt}
+            onChange={(event) => savePrefs({ speechPostProcessingPrompt: event.currentTarget.value })}
+          />
+        )}
+      </ChoiceRow>
+      <SettingsRow
+        title={t("Cleanup model")}
+        description={t("A text generator from Providers, or an Ollama model that edits transcripts on this device.")}
+        status={
+          error || local.error ? (
+            <span role="alert">{error || String(local.error)}</span>
+          ) : (
+            local.data?.length === 0 && t("No local GGUF models found.")
+          )
+        }
+        control={
+          <>
+            <IconAction
+              icon="refresh-cw"
+              label={t("Find local Ollama models")}
+              disabled={local.isFetching}
+              onClick={() => void local.refetch()}
+            />
+            <ChoiceSelect
+              label={t("Cleanup model")}
+              disabled={busy || generators?.locked}
+              value={model === TEXT_GENERATOR ? generator(generators?.voice ?? "") : model}
+              options={[
+                ...(generators?.default || model === TEXT_GENERATOR
+                  ? [{ value: generator(""), label: t("Text generation model") }]
+                  : []),
+                ...(generators?.items ?? [])
+                  .filter((one) => one.enabled)
+                  .map((one) => ({ value: generator(one.id), label: `${one.kind} · ${one.model}` })),
+                ...locals.map((value) => ({ value, label: value })),
+              ]}
+              onChange={pick}
+            />
+          </>
+        }
+      />
+      <SettingsRow
+        title={t("Correction cue")}
+        description={t("The phrase you say to fix a mistake, like “scratch that”.")}
+        control={
+          <div className="w-40">
+            <Input
+              key={prefs.speechCorrectionWord}
+              label={t("Correction cue")}
+              hideLabel
+              maxLength={64}
+              placeholder={t("sorry")}
+              defaultValue={prefs.speechCorrectionWord ?? ""}
+              onBlur={(event) => {
+                const next = event.target.value.trim();
+                if (next !== (prefs.speechCorrectionWord ?? "")) savePrefs({ speechCorrectionWord: next });
+              }}
+            />
+          </div>
+        }
+      />
+    </>
   );
 }

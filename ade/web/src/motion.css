@@ -1,0 +1,86 @@
+@theme static {
+  --ease-panel: cubic-bezier(0, 0, 0.2, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-pop: cubic-bezier(0.3, 1.6, 0.6, 1);
+  --animate-spin: spin 0.8s linear infinite;
+  --animate-grow: grow var(--duration-standard) var(--ease-spring) 1ms;
+  --animate-rise: rise var(--duration-spring) var(--ease-enter);
+  --animate-skeleton: skeleton 2.4s infinite;
+}
+:root {
+  --duration-travel: 320ms;
+}
+/* Safari before 17.2 drops a whole transition whose variable holds linear(). */
+@supports not (transition-timing-function: linear(0, 1)) {
+  :root {
+    --ease-spring: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes grow {
+  from {
+    scale: 0.96;
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+/* T3 Code's: long holds and steps, so a page of bars is drawn a few times a cycle and not at every frame. */
+@keyframes skeleton {
+  0%,
+  42%,
+  100% {
+    opacity: 1;
+    animation-timing-function: steps(4);
+  }
+  50%,
+  92% {
+    opacity: 0.55;
+    animation-timing-function: steps(4);
+  }
+}
+
+/* Kept by `pauseOffscreen` (motion.ts). */
+[data-offscreen],
+[data-offscreen] *,
+[data-offscreen]::before,
+[data-offscreen]::after {
+  animation-play-state: paused !important;
+}
+
+:root[data-reduced-motion="true"] :is(:active, button:active [data-glyph]) {
+  scale: none !important;
+}
+/* The kit's button is pressed by the motion library, which reads the setting only as the button mounts. */
+:root[data-reduced-motion="true"] button[data-variant]:active {
+  transform: none !important;
+}
+
+.sliding-fill {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+.sliding-fill[data-slides] {
+  transition:
+    translate var(--duration-layout) var(--ease-spring),
+    width var(--duration-layout) var(--ease-spring);
+}
+:root[data-high-contrast="true"] .sliding-fill {
+  outline: 1px solid var(--border-strong);
+}
+@media (forced-colors: active) {
+  .sliding-fill {
+    outline: 1px solid Highlight;
+  }
+}

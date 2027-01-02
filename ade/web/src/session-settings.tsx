@@ -1,15 +1,17 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
-import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
-import { Tabs, TabsList, TabsTrigger } from "@rokartur/ui/tabs";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 
-const tabs = ["Status", "Config", "Usage", "Stats", "Skill Profiles"] as const;
+const tabs = [msg("Status"), msg("Config"), msg("Usage"), msg("Stats"), msg("Skill Profiles")] as const;
+const listTabs = [msg("Models"), msg("Web search")];
+const usagePeriods = [msg("Day"), msg("Week")];
+const statPeriods = [msg("All time"), msg("Last 7 days"), msg("Last 30 days")];
+const statTabs = [msg("Overview"), msg("Models")];
 const profiles = "/settings --profiles";
 const order = "/settings --order ";
 const info = "/settings --info ";
@@ -249,9 +251,9 @@ export function SessionSettings({
   async function copy() {
     try {
       await navigator.clipboard.writeText(page.text);
-      report("Copied to clipboard.");
+      report(t("Copied to clipboard."));
     } catch {
-      report("Could not write to the clipboard.");
+      report(t("Could not write to the clipboard."));
     }
   }
   function onKey(event: KeyboardEvent) {
@@ -356,13 +358,13 @@ export function SessionSettings({
           title="/settings"
           description={
             list
-              ? "Provider order"
+              ? t("Provider order")
               : naming !== null
                 ? naming
                   ? t("Rename {name}", { name: naming })
-                  : "New skill profile"
+                  : t("New skill profile")
                 : editing
-                  ? "Skills in " + editing
+                  ? t("Skills in {name}", { name: editing })
                   : t(tabs[tab]!)
           }
         />
@@ -383,7 +385,7 @@ export function SessionSettings({
               >
                 <Input
                   ref={field}
-                  label="Profile name"
+                  label={t("Profile name")}
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                 />
@@ -397,25 +399,27 @@ export function SessionSettings({
             ) : (
               <>
                 {!editing && (
-                  <Tabs
-                    className="max-w-full self-start"
-                    value={list || String(tab)}
-                    onValueChange={(value) => (list ? providers(value) : open(Number(value)))}
-                  >
-                    <TabsList aria-label={list ? "Provider order" : "/settings"}>
-                      {(list ? ["Models", "Web search"] : tabs).map((text, i) => (
-                        <TabsTrigger key={text} value={list ? (i ? "web" : "models") : String(i)} disabled={busy}>
-                          {t(text)}
-                        </TabsTrigger>
-                      ))}
-                    </TabsList>
-                  </Tabs>
+                  <div role="tablist" className="flex flex-wrap gap-1">
+                    {(list ? listTabs : tabs).map((text, i) => (
+                      <Button
+                        key={text}
+                        variant="secondary"
+                        role="tab"
+                        aria-selected={list ? list === (i ? "web" : "models") : i === tab}
+                        className="aria-selected:bg-surface-muted aria-selected:font-bold"
+                        disabled={busy}
+                        onClick={() => (list ? providers(i ? "web" : "models") : open(i))}
+                      >
+                        {t(text)}
+                      </Button>
+                    ))}
+                  </div>
                 )}
                 {searching && (
                   <Input
                     ref={field}
-                    placeholder={editing ? "Filter skills" : "Filter choices"}
-                    label={editing ? "Filter skills" : "Filter choices"}
+                    placeholder={editing ? t("Filter skills") : t("Filter choices")}
+                    label={editing ? t("Filter skills") : t("Filter choices")}
                     value={query}
                     onClick={() => {
                       if (config) search(true);
@@ -430,7 +434,7 @@ export function SessionSettings({
                 {config || list || tab === 4 ? (
                   <>
                     <div ref={scroller} className="h-[42vh] shrink overflow-y-auto">
-                      {!rows.length && <p>No matches.</p>}
+                      {!rows.length && <p>{t("No matches.")}</p>}
                       <div className="relative" style={{ height: virtual.getTotalSize() }}>
                         {virtual.getVirtualItems().map((item) => {
                           const row = rows[item.index];
@@ -442,7 +446,7 @@ export function SessionSettings({
                               key={row.command}
                               aria-current={index === item.index}
                               disabled={busy}
-                              className="absolute inset-x-0 top-0 flex items-center justify-between truncate rounded-md px-3 text-left [--focus-outline-offset:-2px] hover:bg-hover active:bg-surface-pressed aria-current:bg-selected aria-current:font-medium"
+                              className="absolute inset-x-0 top-0 flex items-center justify-between truncate rounded-md px-3 text-left hover:bg-surface-muted aria-current:bg-surface-muted aria-current:font-semibold"
                               style={{ height: item.size, transform: "translateY(" + item.start + "px)" }}
                               onFocus={() => {
                                 search(false);
@@ -461,62 +465,55 @@ export function SessionSettings({
                       </div>
                     </div>
                     {list ? (
-                      <p>Shift + ↑ / ↓ to move · Tab to switch lists</p>
+                      <p>{t("Shift + ↑ / ↓ to move · Tab to switch lists")}</p>
                     ) : editing ? (
-                      <p>Space toggles a skill · Enter toggles its repository</p>
+                      <p>{t("Space toggles a skill · Enter toggles its repository")}</p>
                     ) : tab === 4 && selected ? (
                       <p>
                         {confirm
-                          ? "Press D again to delete " + confirm
-                          : "Space toggles the profile · R renames · D deletes"}
+                          ? t("Press D again to delete {name}", { name: confirm })
+                          : t("Space toggles the profile · R renames · D deletes")}
                       </p>
                     ) : null}
                   </>
                 ) : (
                   <>
                     {tab === 2 && (
-                      <SegmentedControlRoot
-                        data-report-options=""
-                        className="self-start"
-                        label={t("Usage")}
-                        options={[
-                          { value: "day", label: t("Day") },
-                          { value: "week", label: t("Week") },
-                        ]}
-                        value={period ? "week" : "day"}
-                        onValueChange={(value) => showReport(value === "week" ? 1 : 0, false)}
-                      >
-                        <SegmentedControlList />
-                      </SegmentedControlRoot>
+                      <div className="flex gap-1">
+                        {usagePeriods.map((label, i) => (
+                          <Button
+                            key={label}
+                            variant="secondary"
+                            aria-pressed={i === period}
+                            onClick={() => showReport(i, false)}
+                          >
+                            {t(label)}
+                          </Button>
+                        ))}
+                      </div>
                     )}
                     {tab === 3 && (
-                      <div
-                        className={
-                          "flex flex-wrap items-center gap-2 rounded-control " + (focused ? "ring-2 ring-ring" : "")
-                        }
-                      >
-                        <Button size="sm" variant="secondary" onClick={() => showReport((period + 1) % 3, models)}>
-                          {["All time", "Last 7 days", "Last 30 days"][period]}
+                      <div className={"flex gap-1 rounded-md " + (focused ? "ring-2 ring-ring" : "")}>
+                        <Button variant="secondary" onClick={() => showReport((period + 1) % 3, models)}>
+                          {t(statPeriods[period]!)}
                         </Button>
-                        <SegmentedControlRoot
-                          data-report-options=""
-                          label={t("Stats")}
-                          options={[
-                            { value: "overview", label: t("Overview") },
-                            { value: "models", label: t("Models") },
-                          ]}
-                          value={models ? "models" : "overview"}
-                          onValueChange={(value) => showReport(period, value === "models")}
-                        >
-                          <SegmentedControlList />
-                        </SegmentedControlRoot>
+                        {statTabs.map((label, i) => (
+                          <Button
+                            key={label}
+                            variant="secondary"
+                            aria-pressed={!!i === models}
+                            onClick={() => showReport(period, !!i)}
+                          >
+                            {t(label)}
+                          </Button>
+                        ))}
                       </div>
                     )}
                     <pre ref={summary} className="max-h-[48vh] overflow-auto font-mono text-xs leading-5 select-text">
                       {page.text}
                     </pre>
-                    <Button size="sm" variant="secondary" className="self-start" onClick={() => void copy()}>
-                      Copy · Ctrl+S
+                    <Button variant="secondary" onClick={() => void copy()}>
+                      {t("Copy")} · Ctrl+S
                     </Button>
                   </>
                 )}

@@ -60,7 +60,10 @@ import {
   type OpenComment,
   type QuoteBlock,
 } from "./composer-citations";
-import { CollapsedComposer } from "./composer-collapsed";
+import { BannerButton, ComposerBanner, ComposerBanners } from "./composer-banner";
+import { useChatSize } from "./chat-size";
+import { useSettled } from "./coming";
+import { CollapsedComposer, usePillMotion } from "./composer-collapsed";
 import { ParallelSummary, useParallelModels, type Parallel } from "./parallel-models";
 import { useChatGptPlan } from "./chatgpt-plan";
 import { ComposerControls, effortChoice, harnessChoices, openEffort } from "./composer-controls";
@@ -96,11 +99,13 @@ import { registerRestart } from "./session-restart";
 import { dispatchQueue, nextQueueId, queueOf, useQueue } from "./composer-queue-store";
 import {
   followUp,
+  isBusyRefusal,
   isLostAttachment,
   primaryAction,
   requiresModifier,
   sendFollowUp,
   sendShortcutOf,
+  steeredAgent,
   type FollowUp,
   type SendShortcut,
 } from "./composer-send";
@@ -116,6 +121,7 @@ import { useFreshStart } from "./fresh-start";
 import { flushDrafts } from "./drafts";
 import { FILE_MENTION_DRAG_TYPE, dataTransferHasFileMention, mentionSuffix } from "./file-explorer";
 import { HostQueue } from "./host-queue";
+import { PeerQueue } from "./peer-queue";
 import { Icon, ToolbarGlyph } from "./icon";
 import {
   agentsOnPath,
@@ -143,9 +149,8 @@ import { providersView } from "./providers-ipc";
 import { ReadAloudBar } from "./read-aloud-bar";
 import { useServeSideQuestion } from "./serve-side-question";
 import { FilePreviews } from "./composer-image-preview";
-import { PermissionCard } from "./permission-card";
+import { declineWith, useDeclinePlaceholder } from "./permission-feedback";
 import { secretRequest } from "./secret-request";
-import { SecretRequestCard } from "./secret-request-card";
 import { pluginField } from "./session-plugin-setting";
 import { SessionReplyDialog } from "./session-reply";
 import { RELATIONS_KEY } from "./side-chat-actions";
@@ -153,9 +158,12 @@ import { branchRelations } from "./side-chat-ipc";
 import { MENTION, mentionChoices, withMention } from "./side-chat-model";
 import { createPressGuard, useComposerMouse } from "./composer-mouse";
 import { ChildApprovals } from "./child-approvals";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import type { openRequest, Row, Thread } from "./thread";
+import { DropOverlay } from "./thread-alert";
 import type { Citation } from "./transcript-model";
+import { useAddSecret } from "./add-secret-dialog";
+import { namesForgottenSecret, sendSecrets, sentSecrets } from "./unsent-secrets";
 import { ComposerAddMenu } from "./window-snapshot";
 import { WorkspaceCompletion } from "./workspace-completion";
 
@@ -226,8 +234,14 @@ type Props = {
   /** The agent's context window, once it reported one. */
   usage: { used: number; size: number } | null;
   cost: number | null;
-  /** The permission request or question the agent waits on. */
+  /** The permission request or question the agent waits on. A question is asked here, a permission at its row. */
   request: ReturnType<typeof openRequest>;
+  /** Where the messages that wait show: the end of the thread. Without it they are over the field. */
+  queueHost?: HTMLElement | null;
+  /** The window's own banners over the field. */
+  banners?: ReactNode;
+  /** The user pressed Stop. */
+  onStopping?: () => void;
   /** Whether Markdown is styled and edited as it is typed (T3 Code's `composerRichTextEnabled`). On unless said. */
   richText?: boolean;
   /** The key that sends (T3 Code's `sendShortcut`). Without it `enterSends` decides between Enter and mod+Enter. */
@@ -278,43 +292,6 @@ type Props = {
 type Prompt = ReturnType<typeof usePromptInput>;
 
 // A turn's footer moves before its rows on completion. CLI notices on either side are not an answer.
-function ComposerTodos({ rows }: { rows?: readonly Row[] }) {
-  const t = useTranslation();
-  const plan = useMemo(() => rows?.findLast((row) => row.kind === "plan"), [rows]);
-  if (!plan?.entries.length) return null;
-  const { entries } = plan;
-  const completed = entries.filter((entry) => entry.status === "completed").length;
-  const next =
-    entries.find((entry) => entry.status === "in_progress") ?? entries.find((entry) => entry.status !== "completed");
-  return (
-    <details data-slot="composer-todos" className="mx-3 mb-1 text-sm text-secondary">
-      <summary className="cursor-pointer truncate rounded-md px-2 py-1 transition-colors duration-(--duration-fast) hover:bg-hover">
-        <span className="font-medium tabular-nums">
-          {t("Tasks")} {completed}/{entries.length}
-        </span>
-        {next && <span className="ml-2">{next.content}</span>}
-      </summary>
-      <ol className="max-h-[min(9rem,20dvh)] overflow-auto px-2">
-        {entries.map((entry, index) => (
-          <li key={index} className="flex items-start gap-2 py-1">
-            <Icon
-              name={
-                entry.status === "completed"
-                  ? "circle-check"
-                  : entry.status === "in_progress"
-                    ? "loader-circle"
-                    : "square"
-              }
-            />
-            <span className="sr-only">{entry.status}</span>
-            <span className="min-w-0 wrap-anywhere">{entry.content}</span>
-          </li>
-        ))}
-      </ol>
-    </details>
-  );
-}
-
 function unansweredTurn(rows: readonly Row[] | undefined, text: string) {
   if (!rows) return;
   let footer: Extract<Row, { kind: "footer" }> | undefined;
@@ -337,7 +314,7 @@ const NO_SKILLS: readonly string[] = [];
 const mac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
 /** The type of a session row dragged from the sidebar (`SESSION_MIME` of `sidebar-list.tsx`): it carries the id. */
 const SESSION_DRAG_TYPE = "application/x-ade-session";
-const PLACEHOLDER = "Ask Agent…  @ files, / commands, $ skills";
+const PLACEHOLDER = msg("Ask Agent…  @ files, / commands, $ skills");
 
 /** A stored attachment as the form passes its own files around: only where it is and what it is called are known. */
 function storedFile(path: string, at: number): PromptFile {
@@ -394,6 +371,9 @@ export function Composer({
   usage,
   cost,
   request,
+  queueHost,
+  banners,
+  onStopping,
   richText = true,
   sendShortcut,
   followUp: followUpOverride,
@@ -425,9 +405,7 @@ export function Composer({
     [branches, commands, served],
   );
   const followUpSetting = followUpOverride ?? "steer";
-  const claudeSteer =
-    (!served && (agent[0] === "ade-grok" || agent[0] === "opencode" || agent[0] === "kiro-cli")) ||
-    (!served && agent.some((arg) => /(?:^|[\\/])claude-(?:agent|code)-acp(?:\.exe)?$/i.test(arg)));
+  const steers = served ? null : steeredAgent(agent);
   const { bots, ask: askBot } = useBotsToAsk(id, agent.includes("--no-session"));
   const active = useRef(true);
   useEffect(() => {
@@ -466,7 +444,7 @@ export function Composer({
     try {
       const receipt = await invoke<string>("codex_upload_feedback", { id, reason: feedback, confirmed: true });
       setFeedback(null);
-      setNotice("Feedback sent to OpenAI · " + receipt);
+      setNotice(t("Feedback sent to OpenAI · {receipt}", { receipt }));
     } catch (cause) {
       setFeedbackFailure(String(cause));
     } finally {
@@ -492,7 +470,7 @@ export function Composer({
     setProblem("");
     setPanel(null);
   };
-  const report = (error: unknown) => setProblem(String(error));
+  const report = (error: unknown) => setProblem(error instanceof Error ? error.message : String(error));
   useEffect(() => {
     if (!dangerous) return;
     const shown = dangerous.option;
@@ -534,8 +512,8 @@ export function Composer({
   const prediction = usePromptSuggestion(id, text, working);
   const sideQuestion = useServeSideQuestion(id, setText, report);
   const dictation = useRef<DictationHandle>(null);
-  // A question answered in writing lends a place in its footer to the pickers and voice input. The form calls this
-  // from an effect that depends on it: it must stay the same function.
+  // A question answered in writing lends a place in its footer to voice input. The form calls this from an effect that
+  // depends on it: it must stay the same function.
   const [slot, setSlot] = useState<AnswerSlot>(NO_SLOT);
   const controlsSlot = useCallback(
     (host: AnswerSlot["host"], field: AnswerSlot["field"]) => setSlot((now) => placeSlot(now, host, field)),
@@ -547,6 +525,7 @@ export function Composer({
   useFileDrops(root, id, setDropping);
   const [presses] = useState(createPressGuard);
   const requestKey = request ? JSON.stringify(request.request) : null;
+  const declinePlaceholder = useDeclinePlaceholder(id, request);
   // What the form's own parts share: the files, the menu that has the keys, `submit`. Set while the form renders.
   const prompt = useRef<Prompt | null>(null);
   // A field nobody has put the caret in reports a selection at its start: a mention then belongs at its end.
@@ -616,6 +595,8 @@ export function Composer({
       insertText(field, prefix + value, start, field.selectionEnd);
     }),
   );
+  const secrets = useAddSecret(id, messageField, withField, report);
+  const addSecret = stashEnvironment === "local" ? secrets.add : undefined;
   const fresh = useFreshStart(id, draftFresh, onSession, () => withField((field) => field.focus()), report);
   // What the handle does with what is defined further down, as it is on the latest render.
   const acts = useRef<Pick<ComposerHandle, "busy" | "cite" | "retry" | "effort">>({
@@ -780,7 +761,7 @@ export function Composer({
   );
   const visit = async (target: { host: string | null; session: string }, current = startCommand(), fresh = false) => {
     try {
-      if (!onSession) throw new Error("Open this conversation in the main window to switch sessions.");
+      if (!onSession) throw new Error("Open this conversation in the main window to switch threads.");
       await flushDrafts();
       if (!current()) return;
       const next = await openCliSession(
@@ -924,7 +905,7 @@ export function Composer({
       if (!blob || !type) return setNotice("No image in the clipboard");
       const number = input.files.filter((file) => file.type.startsWith("image/")).length + 1;
       const image = new File([blob], "clipboard-" + number + "." + type.slice(6), { type });
-      const refused = checkAttachments([...input.files], [image]).rejected[0];
+      const refused = checkAttachments([...input.files], [image], false, t).rejected[0];
       if (refused) return setNotice(refused.reason);
       const tag = "[Image #" + number + "] ";
       setNotice("");
@@ -938,11 +919,11 @@ export function Composer({
     }
   };
   const uploadWithinLimits = (file: File, options: UploadOptions) => {
-    const refused = admissions.admit(file, { name: file.name || "This file", size: file.size, type: file.type });
+    const refused = admissions.admit(file, { name: file.name || t("This file"), size: file.size, type: file.type }, t);
     // Refused, it stays in the message with why, and the message waits: nothing is left out without a word. Room can
     // be made and the upload tried again, so a draft restored over the limits loses none of its files.
     if (refused) return Promise.reject(new UploadError(refused, { retryable: true }));
-    return upload(id, file, (prepared) => admissions.admit(file, prepared), options);
+    return upload(id, file, (prepared) => admissions.admit(file, prepared, t), options);
   };
 
   // The window's queue of this session: messages that wait for the agent, kept while another session is shown.
@@ -968,11 +949,11 @@ export function Composer({
     if (served ? !commands.some(({ name }) => name === "reload") : privateSession || agent[0] === "terminal") return;
     return registerRestart(id, () => {
       if (waiting || busy || panel || fresh.pending()) {
-        report("Wait for the current command to finish before restarting.");
+        report(msg("Wait for the current command to finish before restarting."));
         return;
       }
       if (queueOf<PromptFile>(id).entries.length) {
-        report("Wait for queued messages to run or remove them before restarting.");
+        report(msg("Wait for queued messages to run or remove them before restarting."));
         return;
       }
       if (served) void runCommand("/reload").catch(report);
@@ -1028,12 +1009,14 @@ export function Composer({
   const sendNow = async (message: string, attached: readonly PromptFile[]) => {
     setSending(true);
     try {
-      if (cloneReason) throw new Error(cloneReason + ". Your draft is still here.");
+      if (cloneReason) throw new Error(t("{reason}. Your draft is still here.", { reason: t(cloneReason) }));
       if (served && message.trimStart().startsWith("!"))
         throw new Error("Enter shell commands directly in the composer without attachments.");
       if (missingAgent && !isCommand(message)) {
         throw new Error(
-          "Agent is unavailable. Your draft is still here. Choose an installed agent or open provider settings, then retry.",
+          msg(
+            "Agent is unavailable. Your draft is still here. Choose an installed agent or open provider settings, then retry.",
+          ),
         );
       }
       const goal = providerGoal(message, attached.length);
@@ -1102,7 +1085,7 @@ export function Composer({
    * question leaves, a fresh start begins, an idle session starts a turn, a running one is steered or the message
    * waits. Rejects with why it was not taken.
    */
-  const route = async (message: string, attached: PromptFile[], intent: SendIntent | null) => {
+  const route = async (message: string, attached: PromptFile[], intent: SendIntent | null, typed = false) => {
     if (served && message.trimStart().startsWith("!"))
       throw new Error("Enter shell commands directly in the composer without attachments.");
     if (served && /^\s*\/usagefleet\s+\S/i.test(message))
@@ -1125,7 +1108,7 @@ export function Composer({
       throw new Error("Wait for /clear to finish before sending. Your draft is still here.");
     }
     if (!command && fresh.armed) {
-      if (cloneReason) throw new Error(cloneReason + ". Your draft is still here.");
+      if (cloneReason) throw new Error(t("{reason}. Your draft is still here.", { reason: t(cloneReason) }));
       await fresh.send(
         message,
         attached.map((file) => file.result as string),
@@ -1150,7 +1133,7 @@ export function Composer({
           queueOf<PromptFile>(id).entries.length > 0 || (followUpSetting === "queue") !== (intent === "alternate");
         if (interrupt && !queued && !request) {
           if (goals === "codex") await codexGoal("check_" + goal.action, goal.objective);
-          if (!active.current) throw new Error("The session changed before the goal could start.");
+          if (!active.current) throw new Error("The thread changed before the goal could start.");
           await cancelTurn(id, true);
         }
         enqueue(message, attached);
@@ -1158,6 +1141,13 @@ export function Composer({
       }
     }
     const after = intent === "background" || intent === "new" || intent === "next" ? intent : null;
+    // What is typed while a permission request is open declines it. A prompt sent again or a crew's answer does not.
+    const declines =
+      typed && request?.kind === "permission" && intent !== "alternate" && !message.trimStart().startsWith("/");
+    if (declines && (await declineWith(id, request, message, attached.length))) {
+      if (after) latest.current.onSendIntent?.(after);
+      return;
+    }
     if (!busy) {
       // The messages that wait go first: a new one continues a held queue, behind them. A command is no message.
       if (queueOf<PromptFile>(id).entries.length > 0 && !command) {
@@ -1182,11 +1172,11 @@ export function Composer({
       return;
     }
     if (
-      !request &&
+      (!request || declines) &&
       !attached.length &&
       !message.trimStart().startsWith("/") &&
       !queueOf<PromptFile>(id).entries.length &&
-      claudeSteer &&
+      steers &&
       (followUpSetting === "steer") !== (intent === "alternate")
     ) {
       if (await invoke<boolean>("claude_steer", { id, text: message })) {
@@ -1234,8 +1224,13 @@ export function Composer({
     setLostRetry(null);
     setLostStash(null);
     try {
+      if (addSecret && message.trim() === "/secret" && !attached.length) {
+        addSecret();
+        return;
+      }
       if (queueOf<PromptFile>(id).editing)
         throw new Error("A queued message is open in the composer. Update or cancel it first.");
+      if (namesForgottenSecret(message)) throw new Error("A secret of this message was removed. Add it again.");
       const over = lengthProblem(message);
       if (over) throw new Error(over);
       if (parallel.values.length) {
@@ -1282,11 +1277,12 @@ export function Composer({
           fresh.pending() ||
           queueOf<PromptFile>(id).entries.some((entry) => entry.text.trim() === "/clear")
         )
-          throw new Error("Wait for the session to finish switching before running a command.");
+          throw new Error("Wait for the thread to finish switching before running a command.");
+        sentSecrets(message);
         dispatch({ type: "enqueue", entry: { id: nextQueueId(), text: message, files: [], shell: true } });
         return;
       }
-      await route(message, attached, intent);
+      await sendSecrets(message, () => route(message, attached, intent, true));
       // A turn may have run meanwhile, and a new draft may hold the same paste, put back from the kill ring.
       dropPastes(shown, pastes, [messageField()?.value, queueOf(id).editing?.held.text].join("\n"));
     } catch (error) {
@@ -1427,7 +1423,7 @@ export function Composer({
     setNotice("");
     const { session, row } = quote.source;
     if (session !== id) {
-      onOpenMention?.({ kind: "thread", label: known.sessions?.get(session) || t("Session"), value: session });
+      onOpenMention?.({ kind: "thread", label: known.sessions?.get(session) || t("Thread"), value: session });
       return;
     }
     if (onRevealCitation?.(row) === false) setNotice("The quoted response is no longer shown in this thread.");
@@ -1450,7 +1446,7 @@ export function Composer({
       try {
         if (entry.shell) {
           if (!served || entry.files.length || !entry.text.startsWith("!"))
-            throw new Error("Review the shell command in the original local session.");
+            throw new Error("Review the shell command in the original local thread.");
           const before = turnRows?.findLast((row) => row.kind === "footer")?.id ?? -1;
           await pump.current.shell.ask(entry.text);
           if (active.current && turnRows) setShellAfter(before);
@@ -1469,8 +1465,7 @@ export function Composer({
           deferredCommand.current !== entry.id &&
           !entry.files.length &&
           (entry.shell || (isCommand(entry.text) && waitsForTurn(entry.text, commands))) &&
-          (error instanceof Error ? error.message : String(error)) ===
-            "The session is busy. Wait for the turn to finish, steer it or queue your message."
+          isBusyRefusal(error)
         ) {
           deferredCommand.current = entry.id;
           dispatchQueue<PromptFile>(id, { type: "defer", entry });
@@ -1490,6 +1485,7 @@ export function Composer({
 
   /** thread.stop: the turn ends, and the messages that wait stay until Resume. */
   const stopTurn = () => {
+    onStopping?.();
     dispatch({ type: "pause" });
     const sent = submitted.current;
     const footer = sent && unansweredTurn(turnRows, sent.text);
@@ -1513,10 +1509,10 @@ export function Composer({
     served && entry.files.length === 0 && !isCommand(entry.text) && !entry.text.trimStart().startsWith("!");
   const sendNowTitle = (entry: Entry) =>
     !busy
-      ? "Start a turn with this message"
+      ? msg("Start a turn with this message")
       : steerable(entry)
-        ? "Send into the current turn"
-        : "Stop the turn and send this message";
+        ? msg("Send into the current turn")
+        : msg("Stop the turn and send this message");
   const steering = useRef(new Set<string>());
   const sendEntryNow = (entry: Entry) => {
     setProblem("");
@@ -1603,17 +1599,19 @@ export function Composer({
           dispatchQueue<PromptFile>(id, {
             type: "restore",
             entry: { id: nextQueueId(), text: draft, files: [] },
-            error: "Withdrawn messages are ready to edit.",
+            error: t("Withdrawn messages are ready to edit."),
           });
         return;
       }
       const files = waiting.entries.flatMap((entry) => entry.files);
-      const refused = checkAttachments([...input.files], files, largeAttachmentsAllowed()).rejected[0];
+      const refused = checkAttachments([...input.files], files, largeAttachmentsAllowed(), t).rejected[0];
       const unavailable = files.some((file) => !file.file.size && file.size === 0);
       let next = draft ? restoreInto(input.text, draft) : input.text;
       if (refused || unavailable) {
         setNotice(
-          "Queued attachments were left in the queue. " + (refused?.reason ?? "Open the queued message to edit it."),
+          t("Queued attachments were left in the queue. {reason}", {
+            reason: refused?.reason ?? t("Open the queued message to edit it."),
+          }),
         );
         if (!draft) return;
       } else {
@@ -1706,7 +1704,9 @@ export function Composer({
       setNotice(
         entry.files.length
           ? "Restore this prompt on the original host to use its attachments."
-          : "This prompt names a key saved on another computer. Secure the key again on this one, or restore the prompt on the original host.",
+          : msg(
+              "This prompt names a key saved on another computer. Secure the key again on this one, or restore the prompt on the original host.",
+            ),
       );
       return;
     }
@@ -1714,6 +1714,7 @@ export function Composer({
     const misfit = restoreProblem(
       input.files.filter((file) => file.state !== "error"),
       stash.hasFiles(entry.id) ? entry.files : [],
+      t,
     );
     if (misfit) {
       setNotice(misfit);
@@ -1771,7 +1772,7 @@ export function Composer({
     setNotice("");
     for (const file of input.files) input.removeFile(file.id);
     input.setText("");
-    input.announce("Prompt stashed.");
+    input.announce(t("Prompt stashed."));
   };
 
   // The host can take longer than the user takes to press Enter. Do not send
@@ -1837,6 +1838,8 @@ export function Composer({
     return () => observer.disconnect();
   }, []);
   const narrow = useNarrowView();
+  useSettled(root);
+  useChatSize(root);
   const [tray, setTray] = useState<HTMLElement | null>(null);
   const [rack, setRack] = useState<HTMLElement | null>(null);
   const expand = () => {
@@ -1859,9 +1862,115 @@ export function Composer({
 
   // A question stays on screen while the session is offline: the answer being written is only here, and sending it says
   // why it did not go out.
-  const hidden = offline && request?.kind !== "question";
+  const question = request?.kind === "question" && !secretRequest(request.schema) ? request : null;
+  const hidden = offline && !question;
   const shortcut = sendShortcutOf(sendShortcut, enterSends);
   const over = lengthProblem(expandPastes(text, pastes));
+  const queued = (
+    <>
+      <QueueList
+        state={queue}
+        sendNowTitle={sendNowTitle}
+        shortcut={mac ? (live ? "mod+shift+enter" : "ctrl+enter") : "ctrl+shift+enter"}
+        onSendNow={sendEntryNow}
+        onEdit={editEntry}
+        onCancelEdit={cancelEdit}
+        onRemove={removeEntry}
+        onMove={(entry, by) => dispatch({ type: "move", id: entry, by })}
+        onResume={() => dispatch({ type: "resume" })}
+      />
+      <HostQueue session={id} />
+      <PeerQueue
+        session={id}
+        onOpen={onOpenMention && ((value) => onOpenMention({ kind: "thread", label: value, value }))}
+      />
+    </>
+  );
+  const cards = (
+    <>
+      <ReadAloudBar />
+      {banners}
+      {preparing && queue.entries.length > 0 && !queue.paused && (
+        <ComposerBanner
+          icon={<Icon name="clock" className="size-3" />}
+          title={
+            preparing === "clone"
+              ? t("Your message will send when cloning finishes.")
+              : t("Your message will send when the worktree is ready.")
+          }
+        />
+      )}
+      {destination && (
+        <ComposerBanner
+          icon={<Icon name="info" className="size-3" />}
+          title={t("Thread {thread} is saved.", { thread: destination.session })}
+          actions={
+            <BannerButton
+              disabled={waiting}
+              onClick={() => void visit(destination, startCommand(), destination.fresh ?? false)}
+            >
+              {t("Retry opening")}
+            </BannerButton>
+          }
+          onDismiss={() => setDestination(null)}
+        />
+      )}
+      {lostRetry && (
+        <ComposerBanner
+          data-composer-retry-lost=""
+          variant="error"
+          icon={<Icon name="circle-alert" className="size-3" />}
+          title={t(
+            "The attachments of that prompt are no longer available, so it was not sent again. Your draft is unchanged.",
+          )}
+          actions={
+            <BannerButton onClick={() => void retryPrompt(lostRetry.prompt, lostRetry.nth)}>
+              {t("Send without attachments")}
+            </BannerButton>
+          }
+          onDismiss={() => setLostRetry(null)}
+        />
+      )}
+      {lostStash !== null && (
+        <ComposerBanner
+          variant="warning"
+          icon={<Icon name="paperclip" className="size-3" />}
+          title={t("Attachments unavailable after a restart or 24 hours: {names}", { names: lostStash })}
+          actions={<BannerButton onClick={() => prompt.current?.openFileDialog()}>{t("Attach again")}</BannerButton>}
+          onDismiss={() => setLostStash(null)}
+          dismissLabel={t("Remove unavailable attachments")}
+        />
+      )}
+      {saveError && (
+        <ComposerBanner
+          variant="error"
+          icon={<Icon name="circle-alert" className="size-3" />}
+          title={t(saveError)}
+          actions={
+            <BannerButton onClick={() => void flushDrafts().catch((error: unknown) => setSaveError(String(error)))}>
+              {t("Retry saving")}
+            </BannerButton>
+          }
+        />
+      )}
+      {notice && (
+        <ComposerBanner
+          data-composer-notice=""
+          icon={<Icon name="info" className="size-3" />}
+          title={t(notice)}
+          onDismiss={() => setNotice("")}
+        />
+      )}
+      {problem && !panel && (
+        <ComposerBanner
+          variant="error"
+          icon={<Icon name="circle-alert" className="size-3" />}
+          title={t(problem)}
+          onDismiss={() => setProblem("")}
+        />
+      )}
+    </>
+  );
 
   return (
     <div
@@ -1906,85 +2015,20 @@ export function Composer({
         {
           display: hidden ? "none" : undefined,
           "--attach-icon": 'url("' + toolbar.plus + '")',
-          ...(request ? { maxHeight: "85%", overflowY: "auto", overscrollBehavior: "contain" } : {}),
+          ...(question ? { maxHeight: "85%", overflowY: "auto", overscrollBehavior: "contain" } : {}),
         } as React.CSSProperties
       }
     >
-      <ReadAloudBar />
-      {destination && (
-        <div role="status" className="flex items-center gap-2 text-sm">
-          {t("Session {session} is saved.", { session: destination.session })}
-          <Button
-            size="sm"
-            disabled={waiting}
-            onClick={() => void visit(destination, startCommand(), destination.fresh ?? false)}
-          >
-            Retry opening
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setDestination(null)}>
-            {t("Dismiss")}
-          </Button>
-        </div>
-      )}
-      {problem && !panel && (
-        <p role="alert" className="activity-note break-words text-danger">
-          {problem}
-        </p>
-      )}
-      {lostRetry && (
-        <div role="alert" data-composer-retry-lost="" className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="min-w-0 flex-1 break-words text-danger">
-            {t(
-              "The attachments of that prompt are no longer available, so it was not sent again. Your draft is unchanged.",
-            )}
-          </span>
-          <Button size="sm" variant="secondary" onClick={() => void retryPrompt(lostRetry.prompt, lostRetry.nth)}>
-            Send without attachments
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setLostRetry(null)}>
-            {t("Dismiss")}
-          </Button>
-        </div>
-      )}
-      {lostStash !== null && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="min-w-0 flex-1 break-words">
-            {t("Attachments unavailable after a restart or 24 hours: {names}", { names: lostStash })}
-          </span>
-          <Button size="sm" onClick={() => prompt.current?.openFileDialog()}>
-            Attach again
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setLostStash(null)}>
-            Remove unavailable attachments
-          </Button>
-        </div>
-      )}
-      {notice && (
-        <p role="status" data-composer-notice="" className="activity-note break-words">
-          {notice}
-        </p>
-      )}
-      {saveError && (
-        <p role="alert" className="activity-note break-words text-danger">
-          {saveError}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => void flushDrafts().catch((error: unknown) => setSaveError(String(error)))}
-          >
-            Retry saving
-          </Button>
-        </p>
-      )}
-      {!privateSession && !offline && <ChildApprovals key={id} parent={id} rows={turnRows} open={request} />}
-      {request && (
-        <Request
-          key={requestKey}
-          id={id}
-          request={request}
-          enterSends={enterSends}
-          onStop={stopTurn}
-          controlsSlot={controlsSlot}
+      {dropping &&
+        root.current?.closest(".chat-body") &&
+        createPortal(<DropOverlay />, root.current.closest(".chat-body")!)}
+      {!privateSession && !offline && (
+        <ChildApprovals
+          key={id}
+          parent={id}
+          rows={turnRows}
+          open={request}
+          onOpen={onOpenMention && ((value, label) => onOpenMention({ kind: "thread", label, value }))}
         />
       )}
       {sideQuestion.dialog}
@@ -1998,11 +2042,12 @@ export function Composer({
           run={(command) => void runCommand(command).catch(report)}
           close={closePanel}
           pending={waiting}
-          error={problem}
+          error={t(problem)}
         />
       )}
       {shell.dialog}
       {pastedKeys.dialog}
+      {secrets.dialog}
       {feedback !== null && (
         <Dialog
           open
@@ -2013,7 +2058,9 @@ export function Composer({
           <DialogPopup>
             <DialogHeader
               title={t("Send feedback to OpenAI?")}
-              description="Codex will upload this conversation, Codex logs and your description to OpenAI. They may include private data."
+              description={t(
+                "Codex will upload this conversation, Codex logs and your description to OpenAI. They may include private data.",
+              )}
             />
             <DialogBody>
               {feedback && <p className="max-h-48 overflow-auto whitespace-pre-wrap break-words">{feedback}</p>}
@@ -2023,7 +2070,7 @@ export function Composer({
                   {t("Cancel")}
                 </Button>
                 <Button variant="primary" disabled={posting} onClick={() => void submitFeedback()}>
-                  {posting ? "Sending…" : "Send to OpenAI"}
+                  {posting ? t("Sending…") : t("Send to OpenAI")}
                 </Button>
               </div>
             </DialogBody>
@@ -2055,34 +2102,31 @@ export function Composer({
           </DialogPopup>
         </Dialog>
       )}
-      {preparing && queue.entries.length > 0 && !queue.paused && (
-        <p role="status" className="px-3 py-2 text-sm text-secondary">
-          {preparing === "clone"
-            ? "Your message will send when cloning finishes."
-            : "Your message will send when the worktree is ready."}
-        </p>
-      )}
-      {served && <ComposerTodos key={id} rows={turnRows} />}
       <ParallelSummary selection={parallel} />
       <ReviewChips session={id} />
-      <QueueList
-        state={queue}
-        sendNowTitle={sendNowTitle}
-        shortcut={mac ? (live ? "mod+shift+enter" : "ctrl+enter") : "ctrl+shift+enter"}
-        onSendNow={sendEntryNow}
-        onEdit={editEntry}
-        onCancelEdit={cancelEdit}
-        onRemove={removeEntry}
-        onMove={(entry, by) => dispatch({ type: "move", id: entry, by })}
-        onResume={() => dispatch({ type: "resume" })}
-      />
-      <HostQueue session={id} />
-      {fresh.banner}
-      <div ref={setRack} className="composer-rack" />
+      {queueHost ? createPortal(queued, queueHost) : queued}
+      <div ref={setRack} className="flex flex-col items-center empty:hidden" />
       {stashed.length > 0 && (
         <div data-slot="composer-dock" className="composer-dock">
           <StashBadge count={stashed.length} open={stashOpen} onToggle={() => setStashOpen((open) => !open)} />
         </div>
+      )}
+      {!pristine && <ComposerBanners>{cards}</ComposerBanners>}
+      {fresh.banner}
+      {question && (
+        <Suspense fallback={<p role="status">{t("Loading the question…")}</p>}>
+          <QuestionForm
+            key={requestKey}
+            owner={id}
+            requestKey={requestKey!}
+            message={question.message}
+            schema={question.schema}
+            onReply={(value) => answer(id, question.request, value)}
+            enterSends={shortcut !== "mod-enter"}
+            onStop={stopTurn}
+            controlsSlot={controlsSlot}
+          />
+        </Suspense>
       )}
       <PromptInput
         aria-label={t("Composer")}
@@ -2111,7 +2155,8 @@ export function Composer({
         pasteLimit={false}
         upload={uploadWithinLimits}
         onReject={(_, reason) => setProblem(reason)}
-        dragging={dropping}
+        // DropOverlay marks the whole conversation.
+        dragging={false}
         onKeyDownCapture={(event) => {
           const key = event.nativeEvent;
           if (
@@ -2199,7 +2244,7 @@ export function Composer({
           ) {
             event.preventDefault();
             event.stopPropagation();
-            prompt.current?.announce("Still attaching the pull request. Send again when it is ready.");
+            prompt.current?.announce(t("Still attaching the pull request. Send again when it is ready."));
             return;
           }
           // A queued message open in the field is updated, not sent, and a prompt over the limit stays where it is.
@@ -2252,6 +2297,8 @@ export function Composer({
           // `/workspace add` and `/workspace remove` complete folders with a menu of their own.
           suspended={served && /^\/workspace (?:add|remove) /u.test(text)}
           onPullRequest={attachPullRequest}
+          onSecret={addSecret}
+          onWrapped={windowAction && (() => void runCommand("/wrapped").catch(report))}
           report={report}
         />
         <Surface
@@ -2274,6 +2321,7 @@ export function Composer({
           cloneReason={cloneReason}
           missingAgent={missingAgent}
           providers={providers}
+          declines={declinePlaceholder}
           addProvider={served && windowAction ? () => void runCommand("/login") : providers}
           retry={retry}
           // The window says "no request" with undefined (`openRequest`), not with null.
@@ -2281,7 +2329,7 @@ export function Composer({
           rich={richText}
           known={known}
           shortcut={shortcut}
-          claudeSteer={claudeSteer}
+          steers={steers}
           followUp={followUpSetting}
           pristine={pristine}
           queue={queue}
@@ -2314,6 +2362,9 @@ export function Composer({
             else void select(option, value);
           }}
           onOpenMention={onOpenMention}
+          onAddSecret={addSecret}
+          onChangeSecret={addSecret && secrets.change}
+          onRemoveSecret={secrets.remove}
           canOpenCitation={canOpenCitation}
           onOpenCitation={openCitation}
           comment={comment}
@@ -2358,6 +2409,8 @@ export function Composer({
         )}
         <div ref={setTray} className="composer-pickers" />
       </div>
+      {/* A new thread's composer keeps its place: what is said to it stands under it. */}
+      {pristine && <ComposerBanners detached>{cards}</ComposerBanners>}
       {!!background.length && (
         <ComposerBackground
           rows={background}
@@ -2379,9 +2432,10 @@ export function Composer({
 type SurfaceProps = {
   /** Where the pickers show: the tray under the field, outside the form. */
   tray: HTMLElement | null;
-  /** Where voice input says what went wrong: the row of pills over the field. */
+  /** Where voice input says what went wrong, over the field. */
   rack: HTMLElement | null;
-  claudeSteer: boolean;
+  /** The agent a message can steer during its turn, by name. A served one has its own way. */
+  steers: string | null;
   /** Where the composer reads the form's shared state from, outside the form. */
   handle: RefObject<Prompt | null>;
   /** The composer: the stash drawer takes its keys from it. */
@@ -2398,6 +2452,8 @@ type SurfaceProps = {
   cloneReason: string | null;
   missingAgent: boolean;
   providers?: () => void;
+  /** The placeholder while what is sent declines a permission request, else null. */
+  declines: string | null;
   /** Adds an account beside the thread; another agent's thread goes to the settings instead. */
   addProvider?: () => void;
   retry: () => void;
@@ -2411,7 +2467,7 @@ type SurfaceProps = {
   stashed: readonly StashEntry[];
   stashOpen: boolean;
   compact: boolean;
-  /** Where an open question shows the pickers and voice input in place of the footer. */
+  /** Where an open question shows voice input. */
   slot: AnswerSlot;
   narrow: boolean;
   forcedCollapse: boolean;
@@ -2431,6 +2487,10 @@ type SurfaceProps = {
   parallel: Parallel;
   onOption: (option: ConfigOption, value: string) => void;
   onOpenMention?: (chip: Chip) => void;
+  /** Left out with the next one where a secret saved here would not reach the agent. */
+  onAddSecret?: () => void;
+  onChangeSecret?: (chip: Chip) => void;
+  onRemoveSecret: (chip: Chip) => void;
   /** Whether the window can show where a quote of the draft came from. */
   canOpenCitation: (quote: CitedQuote) => boolean;
   onOpenCitation: (quote: CitedQuote) => void;
@@ -2469,13 +2529,14 @@ function Surface({
   cloneReason,
   missingAgent,
   providers,
+  declines,
   addProvider,
   retry,
   request,
   rich,
   known,
   shortcut,
-  claudeSteer,
+  steers,
   followUp: followUpSetting,
   pristine,
   queue,
@@ -2500,6 +2561,9 @@ function Surface({
   onOption,
   parallel,
   onOpenMention,
+  onAddSecret,
+  onChangeSecret,
+  onRemoveSecret,
   canOpenCitation,
   onOpenCitation,
   comment,
@@ -2537,7 +2601,7 @@ function Surface({
   const editing = queue.editing !== null;
   const queued = queue.entries.length;
   const command = isCommand(text) || (served && text.startsWith("!"));
-  const trySteer = claudeSteer && !text.trimStart().startsWith("/") && !queued && !request;
+  const trySteer = !!steers && !text.trimStart().startsWith("/") && !queued && !request;
   const action = primaryAction({
     cloneReason,
     missingAgent,
@@ -2583,10 +2647,12 @@ function Surface({
     dictating: dictation.current?.recording() ?? false,
     editing,
   });
-  const placeholder = missingAgent ? t("Enable a provider in Settings to send a message") : t(PLACEHOLDER);
+  usePillMotion(scope, collapsed);
+  const placeholder = missingAgent ? t("Enable a provider in Settings to send a message") : t(declines ?? PLACEHOLDER);
   const modifier = mac ? "⌘" : "Ctrl";
   const bothWays = (served || trySteer) && files.length === 0;
-  if (trySteer && action.kind === "steer") action.label = "Steer Claude or queue message";
+  const label =
+    trySteer && action.kind === "steer" ? t("Steer {agent} or queue message", { agent: steers }) : t(action.label);
   const hint =
     action.kind === "steer"
       ? t("Click to steer, {modifier}-click to queue", { modifier })
@@ -2596,7 +2662,7 @@ function Surface({
   const sendKey = requiresModifier(shortcut, text) ? (mac ? "mod+enter" : "ctrl+enter") : "enter";
   const primary = (
     <PrimaryAction
-      action={{ ...action, label: t(action.label) }}
+      action={{ ...action, label }}
       working={busy}
       hint={hint}
       shortcut={sendKey}
@@ -2607,7 +2673,7 @@ function Surface({
       onRetry={retry}
     />
   );
-  // While a question is answered in writing its form shows these in its own footer, by the same fold.
+  // While a question is answered in writing, voice input is in its form.
   const answering = slot.host !== null;
   const chatgpt = useChatGptPlan(id, agent);
   const pickers = (
@@ -2634,6 +2700,7 @@ function Surface({
     if (next === field.value) return;
     const caret = Math.min(field.selectionStart, next.length);
     applyEdit(field, { text: next, start: caret, end: caret });
+    if (chip.kind === "secret") onRemoveSecret(chip);
   };
   /** The field, while it still holds the quote a chip was drawn from: a draft that changed since has none there. */
   const fieldWith = (quote: QuoteBlock) => {
@@ -2681,7 +2748,7 @@ function Surface({
           onComment={commentCitation}
           onRemove={removeCitation}
         />
-        <ChipsRow text={text} known={known} onOpen={onOpenMention} onRemove={removeChip} />
+        <ChipsRow text={text} known={known} onOpen={onOpenMention} onSecret={onChangeSecret} onRemove={removeChip} />
         <ComposerField
           served={served}
           rich={rich}
@@ -2720,6 +2787,7 @@ function Surface({
       <PromptInputFooter hidden={collapsed}>
         <PromptInputTools>
           <ComposerAddMenu sessionId={id} remote={remote}>
+            {onAddSecret && <MenuItem onSelect={onAddSecret}>{t("Add secret")}</MenuItem>}
             {mentionableAttachments(files).map((file) => (
               <MenuItem
                 key={file.id}
@@ -2755,21 +2823,10 @@ function Surface({
           </div>
         </PromptInputActions>
       </PromptInputFooter>
-      {!answering &&
-        tray &&
-        createPortal(
-          <span hidden={collapsed} className="contents">
-            {pickers}
-            {usage && usage.size > 0 && (
-              <PromptInputContextUsage used={usage.used} limit={usage.size} cost={cost ?? undefined} />
-            )}
-          </span>,
-          tray,
-        )}
-      {/* Moved, not drawn twice: the pickers' keys and the recording have one owner. */}
-      {slot.host &&
+      {tray &&
         createPortal(
           <span
+            hidden={collapsed}
             className="contents"
             onClick={answerFocus}
             onKeyDown={(event) => {
@@ -2777,11 +2834,16 @@ function Surface({
             }}
           >
             {pickers}
-            {/* A recording belongs to one placement: the next question's field never gets its words. */}
-            <DictationControls key={slot.placement} ref={dictation} target={slot.field} />
+            {usage && usage.size > 0 && (
+              <PromptInputContextUsage used={usage.used} limit={usage.size} cost={cost ?? undefined} />
+            )}
           </span>,
-          slot.host,
+          tray,
         )}
+      {/* Moved, not drawn twice: the recording has one owner. It belongs to one placement, so the next question's field
+          never gets its words. */}
+      {slot.host &&
+        createPortal(<DictationControls key={slot.placement} ref={dictation} target={slot.field} />, slot.host)}
       {/* The drawer gives way to the menu of a trigger: one list over the field at a time. */}
       {stashOpen && form && scope.current && !prompt.menu && (
         <StashDrawer
@@ -2806,43 +2868,6 @@ function UploadLimits({ admissions }: { admissions: Admissions<File> }) {
   // In the commit, not after it: no upload can start between a render and this.
   useLayoutEffect(() => admissions.sync(files), [admissions, files]);
   return null;
-}
-
-/** The agent's open permission request or question, answered with one of its options. */
-function Request({
-  id,
-  request,
-  enterSends,
-  onStop,
-  controlsSlot,
-}: {
-  id: string;
-  request: NonNullable<Props["request"]>;
-  enterSends: boolean;
-  onStop: () => void;
-  /** Told where a question answered in writing shows the composer's controls, and which field the answer is. */
-  controlsSlot: (host: AnswerSlot["host"], field: AnswerSlot["field"]) => void;
-}) {
-  const reply = (value: unknown) => answer(id, request.request, value);
-  const secret = request.kind === "question" ? secretRequest(request.schema) : null;
-  if (secret && request.kind === "question")
-    return <SecretRequestCard session={id} reason={request.message} request={secret} onReply={reply} />;
-  if (request.kind === "question")
-    return (
-      <Suspense fallback={<p role="status">Loading the question…</p>}>
-        <QuestionForm
-          owner={id}
-          requestKey={JSON.stringify(request.request)}
-          message={request.message}
-          schema={request.schema}
-          onReply={reply}
-          enterSends={enterSends}
-          onStop={onStop}
-          controlsSlot={controlsSlot}
-        />
-      </Suspense>
-    );
-  return <PermissionCard request={request} onReply={reply} />;
 }
 
 // A slash command is a private control, even when a model is streaming. Do not put
@@ -2961,7 +2986,7 @@ function CommandInput({
         }
         if (queued) {
           disarm();
-          report("Send or remove queued messages before closing the session.");
+          report(msg("Send or remove queued messages before closing the thread."));
           return;
         }
         if (copy && performance.now() >= armedUntil) {
@@ -3023,7 +3048,7 @@ function CommandInput({
       event.stopPropagation();
       if (handling.current || busy || prompt.disabled) return;
       if (text.trim() === "/detach" && queued) {
-        report("There are messages still queued in this window. Send or remove them before detaching.");
+        report(msg("There are messages still queued in this window. Send or remove them before detaching."));
         return;
       }
       handling.current = true;

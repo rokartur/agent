@@ -3,23 +3,21 @@
 // through the GitHub CLI's sign-in and opens the repository's page when that cannot star. Any way of closing the
 // prompt dismisses it for good, in every window: Agent records it (`onboarding.json`) and says so to all windows.
 // The toast takes no focus, so it never interrupts typing.
+import { Button } from "@rokartur/ui/button";
 import {
-  ToastStackAction,
-  ToastStackClose,
-  ToastStackIcon,
   ToastStackProvider,
-  ToastStackText,
   ToastStackViewport,
   useToastStack,
   useToastStackItem,
   type ToastOptions,
 } from "@rokartur/ui/toast-stack";
-import { Button } from "@rokartur/ui/button";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "./internationalization";
+import { burst } from "./onboarding-burst";
 import { onboardingError, onboardingState, starPrompt } from "./onboarding-ipc";
 import { starPromptSession } from "./onboarding-model";
 import { useOnboarding } from "./onboarding-route";
+import { TOAST_BUTTON, ToastCard } from "./toast-card";
 
 /** How long the focused window goes without input before the prompt asks. */
 const IDLE_MS = 30_000;
@@ -77,27 +75,29 @@ export function recordPromptSent(): Promise<void> {
 
 /** Hosts the prompt, once per window, in a stack of its own that takes no focus and no shortcut. */
 export function GitHubStarPrompt() {
+  const t = useTranslation();
   return (
     <ToastStackProvider limit={1}>
       <StarPromptHost />
-      <ToastStackViewport label="Agent on GitHub" hotkey={false} className="z-60">
-        <ToastStackIcon />
-        <ToastStackText />
-        <ToastStackAction />
-        <DismissButton />
-        <ToastStackClose />
+      <ToastStackViewport label={t("Agent on GitHub")} hotkey={false}>
+        <ToastCard>
+          <DismissButton />
+        </ToastCard>
       </ToastStackViewport>
     </ToastStackProvider>
   );
 }
 
-/** The prompt's own Dismiss, beside Star, as T3 Code shows it; the close button and Escape dismiss as well. */
+/** The prompt's own Dismiss, beside Star, as T3 Code shows it; the close button and Escape dismiss as well. The thanks
+ * for a star have the pixels that fly off their check in its place. */
 function DismissButton() {
   const t = useTranslation();
   const { toast, dismiss } = useToastStackItem();
-  if (toast.id !== TOAST_ID || toast.type !== "info") return null;
+  if (toast.id !== TOAST_ID) return null;
+  if (toast.type === "success") return <span aria-hidden ref={burst} className="absolute top-5.5 left-5.5" />;
+  if (toast.type !== "info") return null;
   return (
-    <Button variant="ghost" size="sm" className="-mt-1 flex-none" onClick={dismiss}>
+    <Button size="sm" variant="secondary" className={TOAST_BUTTON} onClick={dismiss}>
       {t("Dismiss")}
     </Button>
   );

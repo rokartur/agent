@@ -10,13 +10,11 @@ export const MENU_COMMANDS = {
   "desktop::ZoomOut": "zoom-out",
   "desktop::ToggleFullScreen": "toggle-full-screen",
   "desktop::PasteAsText": "paste-as-text",
-  "desktop::CustomFrontend": "custom-frontend",
 } as const;
 
 /** Those and the ones the page carries out itself. */
 const SHOWN = {
   ...MENU_COMMANDS,
-  "desktop::RestoreFrontend": "restore-frontend",
   "ade::OpenSettings": "settings",
   "ade::Quit": "quit",
 } as const;

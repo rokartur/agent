@@ -7,11 +7,13 @@ import { HandoffWindow } from "./handoff-window";
 import { rememberSession } from "./navigation";
 import { EnvironmentsPage } from "./environment-page";
 import { EnvironmentPicker } from "./environment-picker";
+import { useTranslation } from "./internationalization";
 import { sessions, startSession, type SessionInfo } from "./ipc";
 
 import type { EnvironmentsSearch } from "./environment-search";
 
 export function EnvironmentsRoute({ search, close }: { search: EnvironmentsSearch; close: () => void }) {
+  const t = useTranslation();
   const [picking, setPicking] = useState(Boolean(search.pick));
   const [moving, setMoving] = useState(search.move ?? "");
   const client = useQueryClient();
@@ -36,7 +38,9 @@ export function EnvironmentsRoute({ search, close }: { search: EnvironmentsSearc
     <>
       {started && (
         <p role="status" data-testid="environment-started" data-session={started.id} className="px-4 pt-3 text-sm">
-          Started a session on {started.environment === "local" ? "this computer" : started.environment}.
+          {started.environment === "local"
+            ? t("Started a thread on this computer.")
+            : t("Started a thread on {name}.", { name: started.environment })}
         </p>
       )}
       {error && (
@@ -53,7 +57,7 @@ export function EnvironmentsRoute({ search, close }: { search: EnvironmentsSearc
         <p role="alert">
           {list.isError
             ? String(list.error)
-            : "This conversation is no longer available. Open a conversation and try again."}
+            : t("This conversation is no longer available. Open a conversation and try again.")}
         </p>
       )}
       {source && (
@@ -64,7 +68,7 @@ export function EnvironmentsRoute({ search, close }: { search: EnvironmentsSearc
           close={() => setMoving("")}
           onOpen={(id) => {
             const destination = client.getQueryData<SessionInfo[]>(["sessions"])?.find((item) => item.id === id);
-            if (!destination) return setError("The destination is unavailable. Reconnect and open it again.");
+            if (!destination) return setError(t("The destination is unavailable. Reconnect and open it again."));
             rememberSession(destination);
             close();
           }}

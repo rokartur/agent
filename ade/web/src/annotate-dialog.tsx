@@ -34,10 +34,10 @@ import {
   type Tool,
 } from "./annotate";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { titledKey } from "./key-title";
 
-const COLOR_NAMES = ["Accent", "Red", "Amber", "Green", "White", "Black"];
+const COLOR_NAMES = [msg("Accent"), msg("Red"), msg("Amber"), msg("Green"), msg("White"), msg("Black")];
 const TOOL_ICONS = {
   rectangle: () => <Icon name="square" className="size-4" />,
   draw: () => <Icon name="pencil" className="size-4" />,
@@ -81,10 +81,8 @@ export function AnnotateToolbar({
             <Button
               key={entry.tool}
               type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={entry.label}
-              title={`${entry.label} (${entry.key})`}
+              aria-label={t(entry.label)}
+              title={`${t(entry.label)} (${entry.key})`}
               aria-pressed={tool === entry.tool}
               disabled={!ready}
               onClick={() => onTool(entry.tool)}
@@ -99,8 +97,8 @@ export function AnnotateToolbar({
           <button
             key={value}
             type="button"
-            aria-label={COLOR_NAMES[ix]}
-            title={COLOR_NAMES[ix]}
+            aria-label={t(COLOR_NAMES[ix]!)}
+            title={t(COLOR_NAMES[ix]!)}
             aria-pressed={color === value}
             disabled={!ready}
             onClick={() => onColor(value)}

@@ -2,6 +2,7 @@
 // "Replying to" banner of `ChatComposer.tsx` at 3f4e5a2: the chip leads back to what it quotes, its pencil opens the
 // comment on the quote, and its close button takes the quote out of the draft.
 import { useMemo } from "react";
+import { ChipItem, useOtherCount } from "./composer-chips";
 import { quotesOf, type CitedQuote, type QuoteSource } from "./composer-citations";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
@@ -33,7 +34,7 @@ export function CitationChip({ quote, onOpen, onComment, onRemove }: ChipProps) 
       </span>
     </>
   );
-  const comment = quote.commented ? "Edit citation comment" : "Add comment to citation";
+  const comment = quote.commented ? t("Edit citation comment") : t("Add comment to citation");
   return (
     <span
       data-chip="citation"
@@ -43,7 +44,11 @@ export function CitationChip({ quote, onOpen, onComment, onRemove }: ChipProps) 
       {onOpen ? (
         <button
           type="button"
-          aria-label={reply ? `Go to the response this replies to: ${label}` : `View cited assistant text: ${label}`}
+          aria-label={
+            reply
+              ? t("Go to the response this replies to: {label}", { label })
+              : t("View cited assistant text: {label}", { label })
+          }
           className="press inline-flex min-w-0 items-center gap-1 hover:text-foreground"
           onClick={() => onOpen(quote)}
         >
@@ -66,7 +71,7 @@ export function CitationChip({ quote, onOpen, onComment, onRemove }: ChipProps) 
       )}
       <button
         type="button"
-        aria-label={reply ? t("Cancel reply") : `Remove citation: ${label}`}
+        aria-label={reply ? t("Cancel reply") : t("Remove citation: {label}", { label })}
         title={reply ? t("Cancel reply") : t("Remove citation")}
         className={`-me-1 ${ACTION}`}
         onClick={() => onRemove(quote)}
@@ -97,6 +102,7 @@ export function CitationsRow({
 }) {
   const t = useTranslation();
   const quotes = useMemo(() => quotesOf(text, sourceOf), [text, sourceOf]);
+  const when = useOtherCount(quotes.length);
   if (quotes.length === 0) return null;
   return (
     <ul
@@ -104,16 +110,19 @@ export function CitationsRow({
       aria-label={t("Quotes")}
       className="order-first flex min-w-0 basis-full flex-wrap gap-1 px-1 pb-1"
     >
-      {quotes.map((quote) => (
-        // A quote is where it is written: two of the same lines are two chips.
-        <li key={quote.start} className="flex min-w-0">
+      {quotes.map((quote, index) => (
+        // Two quotes of the same lines are two chips.
+        <ChipItem
+          key={`${quote.markdown} ${quotes.slice(0, index).filter((one) => one.markdown === quote.markdown).length}`}
+          when={when}
+        >
           <CitationChip
             quote={quote}
             onOpen={canOpen(quote) ? onOpen : undefined}
             onComment={onComment}
             onRemove={onRemove}
           />
-        </li>
+        </ChipItem>
       ))}
     </ul>
   );

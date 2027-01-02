@@ -14,7 +14,7 @@ import { RenderFailure } from "./render-error-boundary";
 import type { Tab } from "./ipc";
 import { PopOut } from "./pop-out";
 import { Streams } from "./streams";
-import { StandaloneQuit, WorkspacePage } from "./workspace";
+import { PopOutQuit, StandaloneQuit, WorkspacePage } from "./workspace";
 import { environmentsSearch } from "./environment-search";
 import { FirstRunGate, validateWelcomeSearch } from "./onboarding-route";
 import { appearanceSnapshot, subscribeAppearance } from "./appearance";
@@ -30,6 +30,7 @@ const rootRoute = createRootRoute({
     setReducedMotion(useSyncExternalStore(subscribeAppearance, () => appearanceSnapshot().reducedMotion));
     return (
       <>
+        {path === "/pop-out" && <PopOutQuit />}
         {path !== "/" && path !== "/pop-out" && <StandaloneQuit />}
         <Outlet />
       </>

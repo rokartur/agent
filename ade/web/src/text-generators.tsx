@@ -9,6 +9,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { useTranslation } from "./internationalization";
+import { SettingResetButton, SettingsLockContext, SettingsRow } from "./settings-layout";
+import { ChoiceRow } from "./settings-rows";
 
 type Task = "default" | "voice" | "vcs";
 type Generator = {
@@ -31,7 +33,7 @@ export function useTextGenerators(project?: string) {
     staleTime: 60_000,
   });
 }
-function useControls() {
+export function useControls() {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -76,33 +78,26 @@ function Choice({
     </div>
   );
 }
-export function GeneratorChoice({ task }: { task: Task }) {
+function DefaultGenerator() {
+  const t = useTranslation();
   const { data } = useTextGenerators();
   const { run, busy, error } = useControls();
   if (!data || data.locked || !data.items.length) return null;
-  const label = { default: "Text generation model", vcs: "Source control generator", voice: "Voice generator" }[task];
   const values = [
-    { value: "inherit", label: task === "default" ? "Coding agent" : "Use default" },
+    { value: "inherit", label: t("Coding agent") },
     ...data.items.filter((g) => g.enabled).map((g) => ({ label: g.kind + " · " + g.model, value: g.id })),
   ];
   return (
     <div className="space-y-2">
       <Choice
-        label={label}
-        current={data[task] || "inherit"}
+        label={t("Text generation model")}
+        current={data.default || "inherit"}
         disabled={busy}
         values={values}
-        onChange={(v) => void run("choose", { task, id: v === "inherit" ? "" : v })}
+        onChange={(v) => void run("choose", { task: "default", id: v === "inherit" ? "" : v })}
       />
       <p className="text-xs text-secondary">
-        {
-          {
-            default:
-              "Choosing a generator sends the first message for titles and, by default, VCS text to its endpoint.",
-            vcs: "Commit and pull request drafts can send diffs to this model. Review guides always use a coding agent.",
-            voice: "Choose Text generator under Cleanup model to send transcripts to this model.",
-          }[task]
-        }
+        {t("Choosing a generator sends the first message for titles and, by default, VCS text to its endpoint.")}
       </p>
       {error && (
         <p role="alert" className="break-words text-danger">
@@ -113,10 +108,11 @@ export function GeneratorChoice({ task }: { task: Task }) {
   );
 }
 function KeyField({ value, set }: { value: string; set: (v: string) => void }) {
+  const t = useTranslation();
   return (
     <>
       <Input
-        label="API key or secret reference"
+        label={t("API key or secret reference")}
         type="password"
         autoComplete="off"
         maxLength={4096}
@@ -125,8 +121,9 @@ function KeyField({ value, set }: { value: string; set: (v: string) => void }) {
       />
       <SecretSource value={value} set={set} />
       <p className="text-xs text-secondary">
-        API keys last until the app exits. To reuse a key, enter a keychain: or op:// reference. Local servers can use
-        an empty key.
+        {t(
+          "API keys last until the app exits. To reuse a key, enter a keychain: or op:// reference. Local servers can use an empty key.",
+        )}
       </p>
     </>
   );
@@ -147,17 +144,17 @@ function Entry({ g }: { g: Generator }) {
         <Switch
           disabled={busy}
           checked={g.enabled}
-          aria-label={"Enable " + g.model}
+          aria-label={t("Enable {name}", { name: g.model })}
           onCheckedChange={() => void run("toggle", { id: g.id })}
         />
       </div>
       <p className="break-all text-xs text-secondary">
         {g.base} ·{" "}
         {g.credential === "temporary"
-          ? "Temporary API key"
+          ? t("Temporary API key")
           : g.credential === "reference"
-            ? "Secret reference"
-            : "No key"}
+            ? t("Secret reference")
+            : t("No key")}
       </p>
       <div className="flex flex-wrap gap-2">
         <Button
@@ -177,7 +174,7 @@ function Entry({ g }: { g: Generator }) {
           disabled={busy || !g.enabled}
           onClick={() => void run("models", { id: g.id }, (list) => setModels(list as string[]))}
         >
-          Show models
+          {t("Show models")}
         </Button>
         <Button
           variant="secondary"
@@ -188,10 +185,10 @@ function Entry({ g }: { g: Generator }) {
             setKey("");
           }}
         >
-          Change key
+          {t("Change key")}
         </Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run("remove", { id: g.id })}>
-          Remove generator
+          {t("Remove generator")}
         </Button>
       </div>
       {editing && (
@@ -212,10 +209,10 @@ function Entry({ g }: { g: Generator }) {
           </Button>
         </>
       )}
-      {passed && <p role="status">Generator responded.</p>}
+      {passed && <p role="status">{t("Generator responded.")}</p>}
       {models.length > 0 && (
         <Choice
-          label="Available models"
+          label={t("Available models")}
           values={Array.from(new Set([g.model, ...models])).map((value) => ({ value, label: value }))}
           current={g.model}
           disabled={busy}
@@ -247,29 +244,25 @@ export function TextGenerators() {
   };
   return (
     <details className="mx-3 space-y-3 text-sm sm:mx-4">
-      <summary className="cursor-pointer font-medium">Text generators</summary>
-      {readError && (
-        <p role="alert" className="break-words text-danger">
-          {String(readError)}
-        </p>
-      )}
+      <summary className="cursor-pointer font-medium">{t("Text generators")}</summary>
+      {readError && <p role="alert">{String(readError)}</p>}
       {data?.locked ? (
         <ManagedBy />
       ) : (
         data && (
           <>
-            <GeneratorChoice task="default" />
+            <DefaultGenerator />
             {data.items.map((g) => (
               <Entry g={g} key={g.id} />
             ))}
             {!adding ? (
               <Button size="sm" variant="secondary" onClick={() => add(true)}>
-                Add generator
+                {t("Add generator")}
               </Button>
             ) : (
               <>
                 <Choice
-                  label="Generator type"
+                  label={t("Generator type")}
                   values={["OpenAI", "Anthropic", "OpenRouter", "Custom"].map((value) => ({ label: t(value), value }))}
                   current={kind}
                   disabled={busy}
@@ -281,7 +274,7 @@ export function TextGenerators() {
                 />
                 {kind === "Custom" && (
                   <Input
-                    label="OpenAI-compatible base URL"
+                    label={t("OpenAI-compatible base URL")}
                     placeholder="http://127.0.0.1:11434/v1"
                     value={base}
                     onChange={(e) => {
@@ -291,7 +284,7 @@ export function TextGenerators() {
                   />
                 )}
                 <Input
-                  label="Generator model ID"
+                  label={t("Generator model ID")}
                   maxLength={256}
                   value={model}
                   onChange={(e) => setModel(e.currentTarget.value)}
@@ -303,7 +296,7 @@ export function TextGenerators() {
                     disabled={busy || !model.trim() || (kind !== "Custom" ? !key.trim() : !base.trim())}
                     onClick={() => void run("add", { kind, model, base, key }, close)}
                   >
-                    Save generator
+                    {t("Save generator")}
                   </Button>
                   <Button size="sm" variant="ghost" disabled={busy} onClick={close}>
                     {t("Cancel")}
@@ -322,37 +315,82 @@ export function TextGenerators() {
     </details>
   );
 }
-export function ThreadGenerator({ project }: { project?: string }) {
+/** Threads → Text generation: the row of T3 Code's "Text generation model". */
+export function TextGenerationModelRow() {
+  const t = useTranslation();
+  const { data } = useTextGenerators();
+  const { run, busy, error } = useControls();
+  if (!data) return null;
+  return (
+    <ChoiceRow
+      id="text-generation-model"
+      title={t("Text generation model")}
+      description={t(
+        "For thread titles and other generated text. Source control has its own setting. Text generators from Providers also appear here.",
+      )}
+      status={error && <span role="alert">{error}</span>}
+      managed={data.locked}
+      disabled={busy || data.locked}
+      value={data.default}
+      options={[
+        { value: "", label: t("Coding agent") },
+        ...data.items.filter((g) => g.enabled).map((g) => ({ value: g.id, label: g.kind + " · " + g.model })),
+      ]}
+      onChange={(id) => void run("choose", { task: "default", id })}
+      reset={
+        !!data.default &&
+        !data.locked && {
+          label: t("Reset text generation model to default"),
+          run: () => void run("choose", { task: "default", id: "" }),
+        }
+      }
+    />
+  );
+}
+
+/** Threads → Text generation → Advanced. Each project has instructions of its own, so one has to be picked. */
+export function ThreadTitleInstructionsRow({ project }: { project: string | undefined }) {
+  const t = useTranslation();
   const { data } = useTextGenerators(project);
   const { run, busy, error } = useControls();
   const [draft, setDraft] = useState<string>();
-  if (!data || data.locked || !data.items.length) return null;
+  if (!data) return null;
+  const save = (text: string) => void run("instructions", { project, text: text.trim() }, () => setDraft(undefined));
   return (
-    <section className="space-y-3 py-3">
-      <GeneratorChoice task="default" />
-      {project && (
-        <>
-          <Textarea
-            label="Thread title instructions for this project"
-            value={draft ?? data.instructions}
-            maxLength={2048}
-            onChange={(e) => setDraft(e.currentTarget.value)}
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy || draft === undefined}
-            onClick={() => void run("instructions", { project, text: draft }, () => setDraft(undefined))}
-          >
-            Save title instructions
-          </Button>
-          {error && (
-            <p role="alert" className="break-words text-danger">
-              {error}
-            </p>
-          )}
-        </>
-      )}
-    </section>
+    // The one setting of the page a project holds itself.
+    <SettingsLockContext value="">
+      <SettingsRow
+        id="thread-title-instructions"
+        title={t("Thread title instructions")}
+        description={t("Appended to the prompt for new and regenerated thread titles.")}
+        status={
+          error ? (
+            <span role="alert">{error}</span>
+          ) : (
+            !project && t("Select a project above: each has its own instructions.")
+          )
+        }
+        managed={data.locked}
+        reset={
+          !!project &&
+          !!data.instructions &&
+          !data.locked && (
+            <SettingResetButton label={t("Reset thread title instructions to default")} onReset={() => save("")} />
+          )
+        }
+      >
+        <Textarea
+          label={t("Thread title instructions")}
+          hideLabel
+          rows={4}
+          maxLength={2048}
+          placeholder={t("Keep titles to a few words. Lead with the main subject.")}
+          disabled={!project || busy || data.locked}
+          value={draft ?? (project ? data.instructions : "")}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onBlur={() => draft !== undefined && draft.trim() !== data.instructions && save(draft)}
+        />
+      </SettingsRow>
+    </SettingsLockContext>
   );
 }

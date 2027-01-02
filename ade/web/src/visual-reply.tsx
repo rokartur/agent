@@ -1,22 +1,15 @@
 import { Dialog, DialogPopup, DialogHeader } from "@rokartur/ui/dialog";
+import { cn } from "cn";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { inertDocument, localImagePaths } from "./file-html";
-import { IconButton } from "./icon";
 import { useAppearance } from "./appearance";
 import { useTranslation } from "./internationalization";
+import { MessageButton } from "./message-button";
 
-type Mini = { back: () => void; close: () => void };
-
-export default function VisualReply({
-  html,
-  mini,
-  localSession,
-}: {
-  html: string;
-  mini?: Mini;
-  localSession?: string;
-}) {
+/** An agent's page in the thread, as T3 Code's HtmlRenderFrame: no frame around it, one button over its corner. It has
+ * no scripts and no origin, so its height cannot be read and stays the same for every page. */
+export default function VisualReply({ html, localSession }: { html: string; localSession?: string }) {
   const t = useTranslation();
   const host = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
@@ -64,37 +57,41 @@ export default function VisualReply({
       return null;
     }
   }, [render, waiting, html, dark, resolved]);
+  const title = t("HTML preview");
   const frame = source ? (
     <iframe
-      title={mini ? "Mini preview" : "Agent frame"}
+      title={title}
       sandbox=""
       referrerPolicy="no-referrer"
       srcDoc={source}
       className="block min-h-0 w-full flex-1 border-0"
     />
   ) : render && !waiting ? (
-    <p role="alert">Could not display this preview.</p>
+    <p role="alert" className="text-sm text-danger">
+      {t("Unable to load {title}", { title })}
+    </p>
   ) : null;
-  const width = { chat: "max-w-[46rem]", wide: "max-w-[68rem]", full: "max-w-none" }[htmlPreviewWidth];
+  const width = { chat: "max-w-[46rem]", wide: "max-w-[72rem]", full: "max-w-none" }[htmlPreviewWidth];
   return (
     <div
       ref={host}
-      data-visual-reply={mini ? "mini" : htmlPreviewWidth}
-      className={
-        mini
-          ? "absolute right-4 bottom-4 z-20 flex h-48 w-80 max-w-[90%] flex-col overflow-hidden rounded-panel border bg-surface-raised shadow-raised transition-[opacity,translate] duration-(--duration-standard) ease-enter starting:translate-y-2 starting:opacity-0"
-          : "mx-auto flex h-[360px] flex-col overflow-hidden rounded-panel border " + width
-      }
+      data-visual-reply={htmlPreviewWidth}
+      className={cn("group/preview relative mx-auto flex h-[360px] flex-col overflow-hidden rounded-control", width)}
     >
-      <div className="flex items-center justify-end gap-1 border-b border-border-subtle p-1">
-        {mini && <IconButton label="Scroll to preview" icon="arrow-up" onClick={mini.back} />}
-        <IconButton label={t("Expand preview")} icon="maximize" onClick={() => setExpanded(true)} />
-        {mini && <IconButton label="Close mini preview" icon="close" onClick={mini.close} />}
-      </div>
       {!expanded && frame}
+      {source && (
+        <div className="transcript-glass absolute end-2 top-2 rounded-md opacity-0 shadow-resting transition-opacity group-hover/preview:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
+          <MessageButton
+            label={t("Open full screen")}
+            icon="maximize"
+            iconClass="size-3.5"
+            onClick={() => setExpanded(true)}
+          />
+        </div>
+      )}
       <Dialog open={expanded} onOpenChange={setExpanded}>
         <DialogPopup initialFocus="content" className="flex h-[90dvh] w-[94vw] max-w-none flex-col">
-          <DialogHeader title="HTML preview" />
+          <DialogHeader title={title} />
           {expanded && frame}
         </DialogPopup>
       </Dialog>

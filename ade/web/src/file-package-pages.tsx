@@ -283,24 +283,25 @@ export function Pages({ view, assets, size }: { view: PageSet; assets: Media; si
       )}
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle px-3 py-1 text-xs text-secondary">
         <span role="status" className="min-w-0 flex-1 tabular-nums">
-          {book && "Chapter " + (index + 1) + " of " + view.pages.length + " · "}
+          {book &&
+            `${t("{name} {number} of {total}", { name: t(name), number: index + 1, total: view.pages.length })} · `}
           {formatBytes(size)}
         </span>
         <DocumentButton
-          label={book ? "Decrease reading size" : "Zoom out"}
+          label={book ? t("Decrease reading size") : t("Zoom out")}
           icon="minus"
           disabled={zoom <= 0.5}
           click={() => setZoom(zoom - 0.25)}
         />
         <span className="min-w-10 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
         <DocumentButton
-          label={book ? "Increase reading size" : "Zoom in"}
+          label={book ? t("Increase reading size") : t("Zoom in")}
           icon="plus"
           disabled={zoom >= 2}
           click={() => setZoom(zoom + 0.25)}
         />
         <DocumentButton
-          label={book ? "Reset reading size" : t("Reset zoom")}
+          label={book ? t("Reset reading size") : t("Reset zoom")}
           icon="refresh-cw"
           disabled={zoom === 1}
           click={() => setZoom(1)}

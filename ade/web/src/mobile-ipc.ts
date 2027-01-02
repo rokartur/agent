@@ -3,6 +3,7 @@
 // one. It answers each command from one explicit table: a call the computer offers under a scope, a call this device
 // answers itself, or a refusal made here, without a request. Whatever the table leaves out, desktop-only work such as
 // files, windows, settings and updates, is refused (plans/ade-t3-evidence/mobile.md, "Nigdy przez sieć").
+import type { ForgeItem } from "./forge-ipc";
 import type { Filed, Listing, Row, Section, Update } from "./ipc";
 import {
   DIAGNOSTICS,
@@ -103,6 +104,9 @@ export const REMOTE: Record<string, Remote> = {
   forge_issue_create: { scope: SOURCE_CONTROL },
 
   session_files: { scope: FILES },
+  review_snapshot: { scope: FILES },
+  review_image: { scope: FILES },
+  review_prompt: { scope: OPERATE },
 };
 
 /** Calls this device answers without the computer. */
@@ -113,6 +117,7 @@ export const LOCAL = new Set([
   "system_accent",
   "dictation_available",
   "project_clones",
+  "review_checkouts",
   "keybindings",
   "environment_device_name",
   "open_link",
@@ -151,6 +156,7 @@ export const NEVER = [
   "add_project",
   "project_pick_folder",
   "provider_auth_command",
+  "provider_copilot_sign_out",
   "provider_change",
   "settings_view",
   "set_setting",
@@ -159,6 +165,9 @@ export const NEVER = [
   "environment_run",
   "worktree_remove",
   "review_commit",
+  "review_stage_file",
+  "review_discard_file",
+  "review_apply_hunk",
   "write_text_file",
   "read_text_file",
   "save_editor_draft",
@@ -358,11 +367,16 @@ export function createMobileIpc(options: MobileIpcOptions) {
           (info) => !hidden(info.id) && !privateCommand(info.command),
         );
       case "sidebar": {
-        const listing = value as { groups: { rows: { id: string }[] }[]; notices: { id: string }[] };
+        const listing = value as {
+          groups: { rows: { id: string }[] }[];
+          notices: { id: string }[];
+          awaiting?: string[];
+        };
         return {
           ...listing,
           groups: listing.groups.map((group) => ({ ...group, rows: group.rows.filter((row) => !hidden(row.id)) })),
           notices: listing.notices.filter((notice) => !hidden(notice.id)),
+          awaiting: listing.awaiting?.filter((id) => !hidden(id)) ?? [],
         };
       }
       case "activity":
@@ -568,7 +582,8 @@ export function createMobileIpc(options: MobileIpcOptions) {
         throw error;
       }
       if (isNetworkError(error) || (error instanceof TransportError && error.code === "busy")) {
-        if (error instanceof TransportError && error.code === "busy") waitingTurn.add(id);
+        // With a time to ask again no turn has to end first: the flush the queue starts asks by the clock.
+        if (error instanceof TransportError && error.code === "busy" && !error.retryAfter) waitingTurn.add(id);
         return queue();
       }
       throw error;
@@ -769,7 +784,7 @@ export function createMobileIpc(options: MobileIpcOptions) {
         continue;
       }
       const answer = landed.get(was.id);
-      if (!answer) throw new TransportError("refused", "The session changed since. Nothing was undone.");
+      if (!answer) throw new TransportError("refused", "The thread changed since. Nothing was undone.");
       sent.push(...answer);
     }
     if (!sent.length) return null;
@@ -807,7 +822,7 @@ export function createMobileIpc(options: MobileIpcOptions) {
     const file = (args as { file?: File }).file;
     const blob = file instanceof Blob ? file : new Blob([args as ArrayBuffer], { type: mimeOf(name) });
     // The computer takes a file only for a session it names.
-    if (!owner) throw new TransportError("invalid", "A file is sent for a session. Open the session, then attach it.");
+    if (!owner) throw new TransportError("invalid", "A file is sent for a thread. Open the thread, then attach it.");
     let begun: string | undefined;
     if (online()) {
       try {
@@ -956,6 +971,18 @@ export function createMobileIpc(options: MobileIpcOptions) {
         else if (!offers(me(), "cancel_rewind")) throw notOffered(command);
         break;
       }
+      case "forge_item": {
+        // The computer refuses a commit's diff to a paired device, so the item does not offer one.
+        const item = (await read(command, args, rule)) as ForgeItem;
+        return { ...item, can: item.can.filter((name) => name !== "commit_diff") };
+      }
+      case "review_snapshot":
+      case "review_image": {
+        // A paired device reads the session's own checkout, so the computer takes the name of none.
+        const { checkout: _own, ...rest } = args;
+        args = rest;
+        break;
+      }
       case "forge_ci": {
         // Logs are a read; a rerun is a write the computer's own window makes.
         if ((args.action as { type?: string } | undefined)?.type !== "logs") throw refusal("forge_ci");
@@ -980,6 +1007,7 @@ export function createMobileIpc(options: MobileIpcOptions) {
       case "dictation_available":
         return false;
       case "project_clones":
+      case "review_checkouts":
         return [];
       case "keybindings":
         return {};
@@ -1028,9 +1056,9 @@ export function createMobileIpc(options: MobileIpcOptions) {
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   /** A call was lost while the stream still stands, so no new connection will send the queue: try again soon. */
-  function retryFlush() {
+  function retryFlush(ms = FLUSH_RETRY_MS) {
     clearTimeout(retry);
-    retry = setTimeout(() => void flush(), FLUSH_RETRY_MS);
+    retry = setTimeout(() => void flush(), ms);
   }
 
   /**
@@ -1113,7 +1141,8 @@ export function createMobileIpc(options: MobileIpcOptions) {
           return;
         }
         if (error instanceof TransportError && error.code === "busy") {
-          waitingTurn.add(item.session);
+          if (error.retryAfter) retryFlush(error.retryAfter * 1000);
+          else waitingTurn.add(item.session);
           await offline.update({ ...item, state: "waiting", problem: "" });
         } else {
           await offline.update({ ...item, state: "failed", problem: String(error) });
@@ -1305,13 +1334,13 @@ const SECTIONS = ["Drafts", "Pinned", "Working", "Active", "Settled", "Snoozed",
 
 const PRIVATE_MESSAGES = {
   queue:
-    "This is a private session: nothing of it is kept on this device, so a message cannot wait for the connection. Send it once the computer is connected.",
+    "This is a private thread: nothing of it is kept on this device, so a message cannot wait for the connection. Send it once the computer is connected.",
   attachment:
-    "Attachments are off in this private session: the computer does not promise to keep the file only in memory, and this device keeps nothing of it.",
+    "Attachments are off in this private thread: the computer does not promise to keep the file only in memory, and this device keeps nothing of it.",
   filing:
-    "Nothing of a private session is kept on this device, so this change cannot wait for the connection. Make it once the computer is connected.",
+    "Nothing of a private thread is kept on this device, so this change cannot wait for the connection. Make it once the computer is connected.",
   unknown:
-    "This device cannot tell yet whether this session is private, so nothing of it waits here. Send it once the computer is connected.",
+    "This device cannot tell yet whether this thread is private, so nothing of it waits here. Send it once the computer is connected.",
 };
 
 /** A session the computer runs through `agent serve --no-session`: as `attach::private_command` decides. */

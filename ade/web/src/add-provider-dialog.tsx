@@ -173,7 +173,7 @@ function Wizard({
     } catch {
       notify({
         type: "error",
-        title: t("The session could not reload accounts. Reopen the session to use the changes."),
+        title: t("The thread could not reload accounts. Reopen the thread to use the changes."),
       });
     }
   };

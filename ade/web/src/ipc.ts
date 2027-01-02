@@ -1,4 +1,5 @@
 import type { UploadOptions } from "@rokartur/ui/prompt-input";
+import { translate } from "./internationalization";
 import { platformContext } from "./keys-context";
 import { ATTACHMENT_LIMITS, MIB } from "./media";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -17,6 +18,7 @@ import type {
   ForgeRow,
   Stop,
   Found,
+  Matching,
   SessionHit,
   SettingField,
   ManagedPolicy,
@@ -290,7 +292,8 @@ const titleWrites = new Map<string, "manual" | "generate">();
 export const regeneratingTitle = (id: string) => titleWrites.get(id) === "generate";
 
 async function writeTitle(id: string, title: string | null, remote = false, localGenerator = false) {
-  if (titleWrites.has(id)) throw new Error("A title change is already in progress. Try again when it finishes.");
+  if (titleWrites.has(id))
+    throw new Error(translate("A title change is already in progress. Try again when it finishes."));
   titleWrites.set(id, title === null ? "generate" : "manual");
   try {
     if (title === null && localGenerator) {
@@ -301,7 +304,7 @@ async function writeTitle(id: string, title: string | null, remote = false, loca
       await sessionAction(id, "command", "/rename-title-ai");
     } else if (remote) {
       // The remote CLI owns the journal. A local alias would disappear on reattach.
-      if (!title.trim() || /[\r\n]/.test(title)) throw new Error("Enter a title on one line.");
+      if (!title.trim() || /[\r\n]/.test(title)) throw new Error(translate("Enter a title on one line."));
       await sessionAction(id, "command", "/rename-title " + title.trim());
     } else {
       await invoke("rename_session", { id, title });
@@ -382,8 +385,9 @@ export function watchFiles(id: string, notify: (listed: boolean) => void) {
 }
 export const sessionListing = (id: string) => invoke<FileListing>("session_listing", { id });
 
-/** The lines of session `id`'s files that hold `query`, case aside. */
-export const searchFiles = (id: string, query: string) => invoke<Found[]>("search_files", { id, query });
+/** The lines of session `id`'s files that hold `query`. */
+export const searchFiles = (id: string, query: string, matching: Matching) =>
+  invoke<Found[]>("search_files", { id, query, matching });
 
 /** The sessions whose prompts or replies hold `query`, with the first line that does. */
 export const searchSessions = (query: string) => invoke<SessionHit[]>("search_sessions", { query });
@@ -485,6 +489,11 @@ export const projects = () => invoke<import("./bindings").ProjectEntry[]>("proje
 export const archivedProjects = () => invoke<import("./bindings").ProjectEntry[]>("projects", { archived: true });
 export const setProjectArchived = (path: string, archived: boolean) =>
   invoke<boolean>("set_project_archived", { path, archived });
+/** What `removeProject` deletes, for the user to confirm. */
+export const projectThreads = (path: string) =>
+  invoke<import("./bindings").ProjectThreads>("project_threads", { path });
+/** Deletes the project with its `threads`; its files stay. */
+export const removeProject = (path: string, threads: string[]) => invoke("remove_project", { path, threads });
 export const hiddenProjects = () => invoke<string[]>("hidden_projects");
 
 export const projectForm = (path: string) => invoke<Form>("project_form", { path });
@@ -505,6 +514,15 @@ export const setKeybinding = (id: string, key: string | null, isDefault: boolean
 
 /** The sessions not archived, the most recently updated first. */
 export const sessions = () => invoke<SessionInfo[]>("sessions");
+
+/** The archived threads' rows, as a query's options: `sessions` leaves them out. */
+export const ARCHIVED_ROWS = {
+  queryKey: ["sidebar", "archive"],
+  queryFn: () =>
+    sidebar({ by_project: false, folded: [], crew_shown: [], query: "", show_archived: true, show_hidden: true }),
+  select: (listing: Awaited<ReturnType<typeof sidebar>>) =>
+    listing.groups.flatMap((group) => group.rows.filter((row) => row.archived)),
+};
 
 /** Shows `tab` in a window of its own; it comes back as a `popped_in` event when that window closes. */
 export const popOut = (tab: Tab, title: string, session: string | null) =>

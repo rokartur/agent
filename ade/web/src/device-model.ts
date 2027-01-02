@@ -13,6 +13,7 @@ import type {
   TextSize,
   ToolVersion_Serialize as ToolVersion,
 } from "./device-bindings";
+import { msg, type Translate } from "./internationalization";
 
 /** One image of a device's screen, as `ade/host/src/devices/frame.rs` frames it. */
 export type Frame = { seq: number; width: number; height: number; type: "image/png" | "image/jpeg"; bytes: Uint8Array };
@@ -113,12 +114,18 @@ export type Section = { title: string; devices: DeviceSummary[] };
 /** A host's devices as T3 Code groups them. */
 export function sections(devices: DeviceSummary[]): Section[] {
   return [
-    { title: "iOS Simulators", devices: devices.filter((device) => device.platform === "ios" && !device.physical) },
     {
-      title: "Android Emulators",
+      title: msg("iOS Simulators"),
+      devices: devices.filter((device) => device.platform === "ios" && !device.physical),
+    },
+    {
+      title: msg("Android Emulators"),
       devices: devices.filter((device) => device.platform === "android" && !device.physical),
     },
-    { title: "Android Devices", devices: devices.filter((device) => device.platform === "android" && device.physical) },
+    {
+      title: msg("Android Devices"),
+      devices: devices.filter((device) => device.platform === "android" && device.physical),
+    },
   ].filter((section) => section.devices.length > 0);
 }
 
@@ -140,46 +147,46 @@ export function platformName(platform: Platform) {
 }
 
 /** What a host is doing, in a word or two. */
-export function hostStatus(host: HostSummary) {
+export function hostStatus(host: HostSummary, t: Translate) {
   switch (host.status) {
     case "disabled":
-      return "Off";
+      return t("Off");
     case "idle":
-      return "Not listed yet";
+      return t("Not listed yet");
     case "starting":
-      return "Finding devices…";
+      return t("Finding devices…");
     case "ready":
-      return "Ready";
+      return t("Ready");
     case "failed":
-      return "Can't connect";
+      return t("Can't connect");
   }
 }
 
 /** T3 Code's warning for a list a tool answered with an error. */
-export function incompleteNote(host: HostSummary) {
-  const names = host.incomplete.map(platformName);
-  if (names.length === 0) return null;
-  if (names.length === 1) return `${names[0]} list on ${host.label} may be incomplete.`;
-  return `${names[0]} and ${names[1]} lists on ${host.label} may be incomplete.`;
+export function incompleteNote(host: HostSummary, t: Translate) {
+  const [one, other] = host.incomplete.map(platformName);
+  if (!one) return null;
+  if (!other) return t("{platform} list on {host} may be incomplete.", { platform: one, host: host.label });
+  return t("{one} and {other} lists on {host} may be incomplete.", { one, other, host: host.label });
 }
 
-export function screenLabel(device: DeviceSummary) {
-  if (device.platform === "ios") return "iOS Simulator screen";
-  return device.physical ? "Android device screen" : "Android Emulator screen";
+export function screenLabel(device: DeviceSummary, t: Translate) {
+  if (device.platform === "ios") return t("iOS Simulator screen");
+  return device.physical ? t("Android device screen") : t("Android Emulator screen");
 }
 
 export const TEXT_SIZES: { value: TextSize; label: string }[] = [
-  { value: "small", label: "Small" },
-  { value: "default", label: "Default" },
-  { value: "large", label: "Large" },
-  { value: "extra_large", label: "Extra large" },
+  { value: "small", label: msg("Small") },
+  { value: "default", label: msg("Default") },
+  { value: "large", label: msg("Large") },
+  { value: "extra_large", label: msg("Extra large") },
 ];
 
 export const ORIENTATIONS: { value: Orientation; label: string }[] = [
-  { value: "portrait", label: "Portrait" },
-  { value: "landscape_left", label: "Landscape left" },
-  { value: "portrait_upside_down", label: "Upside down" },
-  { value: "landscape_right", label: "Landscape right" },
+  { value: "portrait", label: msg("Portrait") },
+  { value: "landscape_left", label: msg("Landscape left") },
+  { value: "portrait_upside_down", label: msg("Upside down") },
+  { value: "landscape_right", label: msg("Landscape right") },
 ];
 
 /** The next orientation a quarter turn on. */
@@ -192,35 +199,35 @@ export function rotated(orientation: Orientation | null | undefined): Orientatio
 export function permissions(platform: Platform): { value: Permission; label: string }[] {
   if (platform === "android")
     return [
-      { value: "camera", label: "Camera" },
-      { value: "microphone", label: "Microphone" },
-      { value: "photos", label: "Photos" },
-      { value: "contacts", label: "Contacts" },
-      { value: "calendar", label: "Calendar" },
-      { value: "location", label: "Location" },
-      { value: "notifications", label: "Notifications" },
-      { value: "motion", label: "Physical activity" },
+      { value: "camera", label: msg("Camera") },
+      { value: "microphone", label: msg("Microphone") },
+      { value: "photos", label: msg("Photos") },
+      { value: "contacts", label: msg("Contacts") },
+      { value: "calendar", label: msg("Calendar") },
+      { value: "location", label: msg("Location") },
+      { value: "notifications", label: msg("Notifications") },
+      { value: "motion", label: msg("Physical activity") },
     ];
   return [
-    { value: "camera", label: "Camera" },
-    { value: "microphone", label: "Microphone" },
-    { value: "photos", label: "Photos" },
-    { value: "contacts", label: "Contacts" },
-    { value: "calendar", label: "Calendar" },
-    { value: "reminders", label: "Reminders" },
-    { value: "location", label: "Location" },
-    { value: "motion", label: "Motion" },
-    { value: "media_library", label: "Media library" },
+    { value: "camera", label: msg("Camera") },
+    { value: "microphone", label: msg("Microphone") },
+    { value: "photos", label: msg("Photos") },
+    { value: "contacts", label: msg("Contacts") },
+    { value: "calendar", label: msg("Calendar") },
+    { value: "reminders", label: msg("Reminders") },
+    { value: "location", label: msg("Location") },
+    { value: "motion", label: msg("Motion") },
+    { value: "media_library", label: msg("Media library") },
     { value: "faceid", label: "Face ID" },
   ];
 }
 
 export const LOCATION_PRESETS = [
-  { label: "San Francisco", latitude: 37.7749, longitude: -122.4194 },
-  { label: "New York", latitude: 40.7128, longitude: -74.006 },
-  { label: "London", latitude: 51.5074, longitude: -0.1278 },
-  { label: "Stockholm", latitude: 59.3293, longitude: 18.0686 },
-  { label: "Tokyo", latitude: 35.6762, longitude: 139.6503 },
+  { label: msg("San Francisco"), latitude: 37.7749, longitude: -122.4194 },
+  { label: msg("New York"), latitude: 40.7128, longitude: -74.006 },
+  { label: msg("London"), latitude: 51.5074, longitude: -0.1278 },
+  { label: msg("Stockholm"), latitude: 59.3293, longitude: 18.0686 },
+  { label: msg("Tokyo"), latitude: 35.6762, longitude: 139.6503 },
 ] as const;
 
 /** Latitude and longitude typed into the Location fields, when both are numbers on the globe. */
@@ -245,17 +252,18 @@ export function validUrl(url: string) {
 
 /** A new SSH source as typed: what is wrong, or null. Rust checks it again. */
 export function sshDraftError(draft: { label: string; target: string; port: string; identity: string }) {
-  if (draft.label.trim() === "" || draft.label.trim().length > 64) return "Give the host a name of 1 to 64 characters.";
+  if (draft.label.trim() === "" || draft.label.trim().length > 64)
+    return msg("Give the host a name of 1 to 64 characters.");
   const target = draft.target.trim();
   if (target === "" || target.length > 255 || target.startsWith("-") || /[\s'"`$;&|<>()\\*?!]/.test(target))
-    return "Enter an SSH alias or user@host, without spaces or shell characters.";
+    return msg("Enter an SSH alias or user@host, without spaces or shell characters.");
   if (draft.port.trim() !== "") {
     const port = Number(draft.port);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) return "The port is a number from 1 to 65535.";
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return msg("The port is a number from 1 to 65535.");
   }
   const identity = draft.identity.trim();
   if (identity !== "" && !(identity.startsWith("/") || identity.startsWith("~/")))
-    return "The key file is a full path, or one that starts with ~/.";
+    return msg("The key file is a full path, or one that starts with ~/.");
   return null;
 }
 

@@ -1,0 +1,164 @@
+/* The shine over what an agent does now, from T3 Code's `live-activity-focus` (apps/web/src/index.css).
+   Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt. A bright copy of the text lies over
+   it; a mask window runs along the copy while the copy runs back, so the text stands still and only the light moves. */
+.work-shine {
+  --shine: 4.5rem;
+  --shine-mask: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 12%) 0.675rem,
+    rgb(0 0 0 / 55%) 1.575rem,
+    black 2.25rem,
+    rgb(0 0 0 / 55%) 2.925rem,
+    rgb(0 0 0 / 12%) 3.825rem,
+    transparent var(--shine)
+  );
+
+  position: absolute;
+  color: var(--foreground);
+  inset-block: 0;
+  inset-inline: calc(-1 * var(--shine));
+  pointer-events: none;
+  -webkit-mask: var(--shine-mask) no-repeat;
+  mask: var(--shine-mask) no-repeat;
+  animation: work-shine 2.2s steps(30) infinite;
+}
+
+.work-shine > span {
+  display: block;
+  width: 100%;
+  animation: work-shine-back 2.2s steps(30) infinite;
+}
+
+.work-shine > span > * {
+  margin-inline: var(--shine);
+}
+
+/* The spinner of a step that is done gives way to its check, drawn from its start. */
+.work-check-drawn {
+  animation: work-check var(--duration-layout) var(--ease-enter);
+}
+
+@keyframes work-check {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
+.work-failed {
+  color: rgb(239 68 68 / 40%);
+}
+
+:root[data-theme="dark"] .work-failed {
+  color: rgb(252 165 165 / 40%);
+}
+
+/* What a tool ran or read, in T3 Code's fonts for code or in the user's own. */
+.work-code {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 13px;
+  line-height: 1.625;
+}
+
+:root[data-code-font="true"] .work-code {
+  font-family: var(--appearance-font-code, var(--font-mono));
+  font-size: var(--appearance-font-size-code, 13px);
+}
+
+/* The palette of the design system's terminal. */
+.work-ansi {
+  --ansi-0: rgb(36 41 47);
+  --ansi-1: rgb(207 34 46);
+  --ansi-2: rgb(17 99 41);
+  --ansi-3: rgb(77 45 0);
+  --ansi-4: rgb(9 105 218);
+  --ansi-5: rgb(130 80 223);
+  --ansi-6: rgb(27 124 131);
+  --ansi-7: rgb(110 119 129);
+  --ansi-8: rgb(87 96 106);
+  --ansi-9: rgb(164 14 38);
+  --ansi-10: rgb(26 127 55);
+  --ansi-11: rgb(99 60 1);
+  --ansi-12: rgb(33 139 255);
+  --ansi-13: rgb(164 117 249);
+  --ansi-14: rgb(49 146 170);
+  --ansi-15: rgb(140 149 159);
+}
+
+:root[data-theme="dark"] .work-ansi {
+  --ansi-0: rgb(72 79 88);
+  --ansi-1: rgb(255 123 114);
+  --ansi-2: rgb(63 185 80);
+  --ansi-3: rgb(210 153 34);
+  --ansi-4: rgb(88 166 255);
+  --ansi-5: rgb(188 140 255);
+  --ansi-6: rgb(57 197 207);
+  --ansi-7: rgb(177 186 196);
+  --ansi-8: rgb(110 118 129);
+  --ansi-9: rgb(255 161 152);
+  --ansi-10: rgb(86 211 100);
+  --ansi-11: rgb(227 179 65);
+  --ansi-12: rgb(121 192 255);
+  --ansi-13: rgb(210 168 255);
+  --ansi-14: rgb(86 212 221);
+  --ansi-15: rgb(255 255 255);
+}
+
+/* The calls of an open group: ten rows, and as much more as its open rows take. `--slack` lets a group that is barely
+   longer show whole. */
+.work-list {
+  max-height: calc(min(18rem, 50vh) + var(--opened, 0px) + var(--slack, 0px));
+  overflow: hidden auto;
+  scroll-padding-block: 1.5rem;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--fade-top, 0px),
+    black calc(100% - var(--fade-bottom, 0px)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--fade-top, 0px),
+    black calc(100% - var(--fade-bottom, 0px)),
+    transparent
+  );
+}
+
+.work-list[data-above] {
+  --fade-top: 1.5rem;
+}
+
+.work-list[data-below] {
+  --fade-bottom: 1.5rem;
+}
+
+[data-finding] .work-list {
+  max-height: none;
+}
+
+@keyframes work-shine {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes work-shine-back {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+:root:is([data-reduced-motion="true"], [data-high-contrast="true"]) .work-shine {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .work-shine {
+    display: none;
+  }
+}

@@ -1,3 +1,4 @@
+import { interpolate, translate, type Translate } from "./internationalization";
 import { copiedFile, copiedFiles } from "./ipc";
 import { ATTACHMENT_LIMITS as limits, MIB as MiB, mediaKind, mimeFor } from "./media";
 const chunkSize = 256 * 1024;
@@ -32,6 +33,7 @@ export function fileProblem(
   file: File,
   active: readonly QuestionAttachment[],
   policy: AnswerFilePolicy,
+  t: Translate = interpolate,
 ): string | null {
   const name = file.name.trim();
   if (
@@ -41,27 +43,28 @@ export function fileProblem(
     /[/:\\\p{Cc}\u202A-\u202E\u2066-\u2069]/u.test(file.name) ||
     new TextEncoder().encode(file.name).length > 255
   ) {
-    return "Choose a file with a valid name.";
+    return t("Choose a file with a valid name.");
   }
-  if (active.length >= limits.files) return `You can attach up to ${limits.files} files across all questions.`;
+  if (active.length >= limits.files)
+    return t("You can attach up to {count} files across all questions.", { count: limits.files });
   const image = isAnswerImage(file);
-  if (image && file.size > limits.image) return "Choose an image up to 10 MiB.";
-  if (file.size > limits.other) return "Choose a file up to 50 MiB.";
+  if (image && file.size > limits.image) return t("Choose an image up to 10 MiB.");
+  if (file.size > limits.other) return t("Choose a file up to 50 MiB.");
   if (file.size + active.reduce((sum, item) => sum + item.file.size, 0) > policy.maxTotalBytes) {
-    return `Attachments across all questions must fit within ${policy.maxTotalBytes / MiB} MiB.`;
+    return t("Attachments across all questions must fit within {size} MiB.", { size: policy.maxTotalBytes / MiB });
   }
   if (
     image &&
     file.size + active.reduce((sum, item) => sum + (isAnswerImage(item.file) ? item.file.size : 0), 0) > limits.images
   ) {
-    return "Images can total up to 80 MiB across all questions. Choose smaller images or remove some.";
+    return t("Images can total up to 80 MiB across all questions. Choose smaller images or remove some.");
   }
   if (
     policy.private &&
     !image &&
     file.size + active.reduce((sum, item) => sum + (isAnswerImage(item.file) ? 0 : item.file.size), 0) > MiB
   ) {
-    return "Private answers accept images and up to 1 MiB of UTF-8 text across all questions.";
+    return t("Private answers accept images and up to 1 MiB of UTF-8 text across all questions.");
   }
   return null;
 }
@@ -150,7 +153,7 @@ export async function uploadAnswerFile(
       (ticket !== undefined && ticket !== reply.ticket) ||
       reply.offset !== end
     ) {
-      throw new Error("The agent did not confirm the upload. Try again.");
+      throw new Error(translate("The agent did not confirm the upload. Try again."));
     }
     offset = end;
     ticket = reply.ticket;

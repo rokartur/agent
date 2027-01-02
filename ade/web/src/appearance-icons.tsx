@@ -12,17 +12,21 @@ import {
   SHAPE_NAMES,
   TONE_NAMES,
   type AppIcon,
+  type IconDistance,
   type IconParts,
   type IconTone,
 } from "./app-icons";
-import { Choice, Ring, Row } from "./appearance-controls";
-import { ACCENTS, type Accent } from "./appearance-model";
-import { useTranslation } from "./internationalization";
+import { Choice, Ring } from "./appearance-controls";
+import { ACCENTS, ROWS, type Accent } from "./appearance-model";
+import { msg, useTranslation, type Translate } from "./internationalization";
+import { SettingsRow } from "./settings-layout";
 
 const STEPS: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
-const TONE_LABEL: Partial<Record<IconTone, string>> = { white: "White on black", black: "Black on white" };
+const TONE_LABEL: Partial<Record<IconTone, string>> = { white: msg("White on black"), black: msg("Black on white") };
 const capital = (name: string) => name[0]!.toUpperCase() + name.slice(1);
 const labelOf = (tone: IconTone) => TONE_LABEL[tone] ?? capital(tone);
+const distanceName = (distance: IconDistance, t: Translate) =>
+  t(distance === "close" ? "Close|distance" : capital(distance));
 const paintOf = (tone: IconTone) => ({ background: `linear-gradient(${ICON_TONES[tone].join(", ")})` });
 
 function Radios<Id extends string>({
@@ -50,6 +54,7 @@ function Radios<Id extends string>({
           role="radio"
           aria-label={name(id)}
           title={name(id)}
+          className="press"
           aria-checked={id === current}
           tabIndex={id === current ? 0 : -1}
           onClick={() => choose(id)}
@@ -73,40 +78,61 @@ const ANY_COLOR = { background: "conic-gradient(red, yellow, lime, aqua, blue, m
 
 export function AccentPicker({ current, choose }: { current: Accent; choose: (accent: Accent, name: string) => void }) {
   const t = useTranslation();
+  const name = (accent: Accent) => t(capital(accent));
   return (
     <Radios
       label={t("Accent color")}
       options={ACCENTS}
       current={current}
-      name={capital}
-      choose={(accent) => choose(accent, capital(accent))}
+      name={name}
+      choose={(accent) => choose(accent, name(accent))}
     >
       {(accent) => <span className="appearance-icon-tone" style={accent === "auto" ? ANY_COLOR : paintOf(accent)} />}
     </Radios>
   );
 }
 
-export function AppIconPicker({
+export function AppIconRow({
   current,
+  reset,
   choose,
 }: {
   current: AppIcon;
+  reset: ReactNode;
   choose: (icon: AppIcon, name: string) => void;
 }) {
   const t = useTranslation();
   const parts = partsOf(current);
+  const name = (part: string) => t(capital(part));
+  const tone = (id: IconTone) => t(labelOf(id));
   const change = (part: Partial<IconParts>) => {
     const next = { ...parts, ...part };
-    choose(iconOf(next), `${capital(next.shape)}, ${labelOf(next.tone)}, ${next.mood}, ${next.distance}`);
+    choose(
+      iconOf(next),
+      [name(next.shape), tone(next.tone), name(next.mood), distanceName(next.distance, t)].join(", "),
+    );
   };
   return (
-    <>
-      <div className="appearance-row" data-stack="true">
+    <SettingsRow
+      id={ROWS.appIcon}
+      title={t("App icon")}
+      description={t("Choose the figure, its color, its eyes, and how near it stands.")}
+      reset={reset}
+      control={
+        <Choice
+          label={t("App icon distance")}
+          options={DISTANCES.map((value) => ({ value, label: distanceName(value, t) }))}
+          value={parts.distance}
+          onChange={(distance) => change({ distance })}
+        />
+      }
+    >
+      <div className="flex flex-col gap-2">
         <Radios
           label={t("App icon")}
           options={SHAPE_NAMES}
           current={parts.shape}
-          name={capital}
+          name={name}
           choose={(shape) => change({ shape })}
         >
           {(shape) => (
@@ -117,19 +143,19 @@ export function AppIconPicker({
           )}
         </Radios>
         <Radios
-          label="App icon color"
+          label={t("App icon color")}
           options={TONE_NAMES}
           current={parts.tone}
-          name={labelOf}
+          name={tone}
           choose={(tone) => change({ tone })}
         >
           {(tone) => <span className="appearance-icon-tone" style={paintOf(tone)} />}
         </Radios>
         <Radios
-          label="App icon eyes"
+          label={t("App icon eyes")}
           options={MOODS}
           current={parts.mood}
-          name={capital}
+          name={name}
           choose={(mood) => change({ mood })}
         >
           {(mood) => (
@@ -139,14 +165,6 @@ export function AppIconPicker({
           )}
         </Radios>
       </div>
-      <Row title="Distance" description="How near the figure stands.">
-        <Choice
-          label="App icon distance"
-          options={DISTANCES.map((value) => ({ value, label: capital(value) }))}
-          value={parts.distance}
-          onChange={(distance) => change({ distance })}
-        />
-      </Row>
-    </>
+    </SettingsRow>
   );
 }

@@ -1,5 +1,6 @@
 // What the capture dialogs show and return, apart from the dialogs themselves: the list of sources, the notices, and
 // the bridge to the window commands the app had before `media_sources` (plans/ade-t3-evidence/media.md, CP-01…CP-07).
+import { msg } from "./internationalization";
 import type { CaptureSource, MediaClip, MediaPermissions, MediaSources, PrivacyPane } from "./media-ipc";
 
 export type SourceOption = { key: string; group: "Windows" | "Devices"; label: string; source: CaptureSource };
@@ -41,7 +42,7 @@ export function missingCommand(error: unknown) {
 export function noteOnlyNotice(files: { name: string }[]) {
   const pictured = files.some((file) => /\.(png|jpe?g)$/i.test(file.name));
   return files.length && !pictured
-    ? "Attached the window note only. Check Screen Recording permission in System Settings, Privacy & Security."
+    ? msg("Attached the window note only. Check Screen Recording permission in System Settings, Privacy & Security.")
     : "";
 }
 
@@ -54,13 +55,13 @@ export function permissionHint(permissions: MediaPermissions): { pane: PrivacyPa
   if (permissions.screen_recording === "denied") {
     return {
       pane: "screen_recording",
-      text: "Allow Screen Recording for Agent to capture pictures and recordings of windows.",
+      text: msg("Allow Screen Recording for Agent to capture pictures and recordings of windows."),
     };
   }
   if (permissions.accessibility === "denied") {
     return {
       pane: "accessibility",
-      text: "Allow Accessibility for Agent to include the text of a window in its snapshot.",
+      text: msg("Allow Accessibility for Agent to include the text of a window in its snapshot."),
     };
   }
   return null;

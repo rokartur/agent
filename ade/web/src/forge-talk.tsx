@@ -4,24 +4,39 @@
 // T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
-import { Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuTrigger } from "@rokartur/ui/menu";
+import { Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuTrigger } from "@rokartur/ui/menu";
 import { Textarea } from "@rokartur/ui/textarea";
 import { cn } from "cn";
 import { useState, type ReactNode } from "react";
 import type { IconName } from "../icons";
+import { useEditDraft, usePrivateTo } from "./forge-drafts";
 import type { ForgeEvent, ForgeItem } from "./forge-ipc";
 import { isWeb } from "./forge-model";
+import { turnOrder, useNewestFirst } from "./forge-order";
 import {
   can,
   conversations,
   filtered,
+  issueSentence,
   itemOf,
   moment,
+  saidQuote,
+  threadPrompt,
   type GhComment,
-  type GhThread,
+  type IssueEvent,
   type Said,
 } from "./forge-panel-model";
-import { ago, Face, GlyphButton, LineField, Section, SmallButton, type Shown } from "./forge-panel-parts";
+import {
+  ago,
+  Face,
+  GlyphButton,
+  LineField,
+  pictureOf,
+  Section,
+  SmallButton,
+  StaleEdit,
+  type Shown,
+} from "./forge-panel-parts";
 import { Body } from "./forge-parts";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
@@ -52,10 +67,11 @@ export function CommentsError({ shown }: { shown: ForgeItem }) {
   );
 }
 
-function OrderButton({ newest, turn }: { newest: boolean; turn: () => void }) {
+function OrderButton() {
   const t = useTranslation();
+  const newest = useNewestFirst();
   return (
-    <SmallButton icon={newest ? "sort-descending" : "sort-ascending"} onClick={turn}>
+    <SmallButton icon={newest ? "sort-descending" : "sort-ascending"} onClick={turnOrder}>
       {t(newest ? "Newest first" : "Oldest first")}
     </SmallButton>
   );
@@ -76,8 +92,8 @@ function MoreRows({ left, more }: { left: number; more: () => void }) {
 export function CommentsSection(props: Shown) {
   const { shown } = props;
   const t = useTranslation();
-  const [open, setOpen] = useState(false);
-  const [newest, setNewest] = useState(true);
+  const [open, setOpen] = useState(true);
+  const newest = useNewestFirst();
   const [many, setMany] = useState(PAGE);
   // Those of apps and the resolved ones are left out at first.
   const [shows, setShows] = useState({ bots: false, resolved: false });
@@ -96,24 +112,32 @@ export function CommentsSection(props: Shown) {
     <span className="flex items-center gap-1">
       <Menu>
         <MenuTrigger
+          aria-label={t("Filter comments")}
           render={
             <SmallButton icon="funnel">{hidden > 0 ? t("{count} hidden", { count: hidden }) : t("Filter")}</SmallButton>
           }
         />
         <MenuContent align="end">
-          <MenuCheckboxItem value="bots" checked={shows.bots} onCheckedChange={(bots) => setShows({ ...shows, bots })}>
-            {t("Bot comments")}
-          </MenuCheckboxItem>
-          <MenuCheckboxItem
-            value="resolved"
-            checked={shows.resolved}
-            onCheckedChange={(resolved) => setShows({ ...shows, resolved })}
-          >
-            {t("Resolved threads")}
-          </MenuCheckboxItem>
+          <MenuGroup>
+            <MenuLabel>{t("Show")}</MenuLabel>
+            <MenuCheckboxItem
+              value="bots"
+              checked={shows.bots}
+              onCheckedChange={(bots) => setShows({ ...shows, bots })}
+            >
+              {t("Bot comments")}
+            </MenuCheckboxItem>
+            <MenuCheckboxItem
+              value="resolved"
+              checked={shows.resolved}
+              onCheckedChange={(resolved) => setShows({ ...shows, resolved })}
+            >
+              {t("Resolved or dismissed")}
+            </MenuCheckboxItem>
+          </MenuGroup>
         </MenuContent>
       </Menu>
-      <OrderButton newest={newest} turn={() => setNewest(!newest)} />
+      <OrderButton />
     </span>
   );
   return (
@@ -135,7 +159,7 @@ export function CommentsSection(props: Shown) {
 }
 
 /** What the Timeline tab says at the end of the tabs. */
-export function TimelineLine({ shown, newest, turn }: { shown: ForgeItem; newest: boolean; turn: () => void }) {
+export function TimelineLine({ shown }: { shown: ForgeItem }) {
   const commits = shown.timeline.filter((event) => event.kind === "commit").length;
   const count = (icon: IconName, many: number) => (
     <span className="flex flex-none items-center gap-1">
@@ -147,7 +171,7 @@ export function TimelineLine({ shown, newest, turn }: { shown: ForgeItem; newest
     <span className="flex min-w-0 items-center gap-2 text-xs text-muted tabular-nums">
       {count("message-circle", conversations(itemOf(shown)).length)}
       {count("git-commit-horizontal", commits)}
-      <OrderButton newest={newest} turn={turn} />
+      <OrderButton />
     </span>
   );
 }
@@ -165,23 +189,31 @@ function eventWords({ kind, state }: ForgeEvent): [words: string, icon: IconName
   return ["reviewed", "eye"];
 }
 
-export function Timeline(props: Shown & { newest: boolean }) {
-  const { shown, newest } = props;
+export function Timeline(
+  props: Shown & {
+    /** Opens the diff of one commit, where its host gives it. */
+    openCommit?: (oid: string) => void;
+  },
+) {
+  const { shown, openCommit } = props;
   const t = useTranslation();
+  const newest = useNewestFirst();
   const [many, setMany] = useState(3 * PAGE);
-  type Entry = { key: string; at: number; icon: IconName; row: ReactNode };
+  type Entry = { key: string; at: number; icon: IconName; login?: string; row: ReactNode };
   const events = shown.timeline
     .filter((event) => event.kind !== "comment")
     .map((event, at): Entry => ({
       key: `event-${at}`,
       at: moment(event.at),
       icon: eventWords(event)[1],
-      row: <Event session={props.session} event={event} />,
+      login: event.kind === "review" || event.kind === "commit" ? event.author : "",
+      row: <Event session={props.session} event={event} openCommit={openCommit} />,
     }));
   const talk = conversations(itemOf(shown)).map((said): Entry => ({
     key: said.key,
     at: said.at,
     icon: "message-circle",
+    login: (said.type === "comment" ? said.comment : said.thread.comments?.nodes?.[0])?.author?.login,
     row: <Card {...props} said={said} />,
   }));
   const entries = [...events, ...talk].sort((a, b) => a.at - b.at);
@@ -191,11 +223,15 @@ export function Timeline(props: Shown & { newest: boolean }) {
       <div className="max-w-3xl px-4 pt-3 pb-12">
         <CommentsError shown={shown} />
         <ol aria-label={t("Timeline")} className="forge-timeline">
-          {entries.slice(0, many).map(({ key, icon, row }) => (
+          {entries.slice(0, many).map(({ key, icon, login, row }) => (
             <li key={key}>
-              <span aria-hidden className="forge-timeline-mark">
-                <Icon name={icon} className="size-3.5" />
-              </span>
+              {login ? (
+                <Face login={login} size={28} picture={pictureOf(props, login)} className="forge-timeline-mark" />
+              ) : (
+                <span aria-hidden className="forge-timeline-mark bg-background">
+                  <Icon name={icon} className="size-3.5" />
+                </span>
+              )}
               {row}
             </li>
           ))}
@@ -206,7 +242,15 @@ export function Timeline(props: Shown & { newest: boolean }) {
   );
 }
 
-function Event({ session, event }: { session: string; event: ForgeEvent }) {
+function Event({
+  session,
+  event,
+  openCommit,
+}: {
+  session: string;
+  event: ForgeEvent;
+  openCommit?: (oid: string) => void;
+}) {
   const t = useTranslation();
   const at = moment(event.at);
   const when = at > 0 && (
@@ -214,15 +258,30 @@ function Event({ session, event }: { session: string; event: ForgeEvent }) {
       {ago(at, t)}
     </time>
   );
-  if (event.kind === "commit")
-    return (
-      <div className="flex min-h-7 items-center gap-2 text-xs">
-        <span className="min-w-0 truncate font-medium">{event.text}</span>
-        <span className="flex-1" />
-        <span className="flex-none font-mono text-2xs text-muted">{event.id.slice(0, 7)}</span>
-        {when}
-      </div>
+  if (event.kind === "commit") {
+    const lines = (
+      <>
+        <span className="block truncate text-xs font-semibold group-hover/commit:text-accent">
+          {event.text || t("Untitled commit")}
+        </span>
+        <span className="mt-1 flex items-center gap-2 text-[10px] leading-4 text-muted">
+          <span className="font-mono">{event.id.slice(0, 7)}</span>
+          {when}
+        </span>
+      </>
     );
+    if (!openCommit) return <div>{lines}</div>;
+    return (
+      <button
+        type="button"
+        aria-label={t("View commit {sha}", { sha: event.id.slice(0, 7) })}
+        className="group/commit block w-full min-w-0 rounded-sm text-left"
+        onClick={() => openCommit(event.id)}
+      >
+        {lines}
+      </button>
+    );
+  }
   return (
     <>
       <div className="flex min-h-7 items-center gap-1 text-xs">
@@ -232,7 +291,7 @@ function Event({ session, event }: { session: string; event: ForgeEvent }) {
         {when}
       </div>
       {event.text && (
-        <div className={cn(CARD, "px-3 py-2")}>
+        <div className="rounded-control border border-border/60 px-3 py-2">
           <Body session={session} text={event.text} />
         </div>
       )}
@@ -242,43 +301,118 @@ function Event({ session, event }: { session: string; event: ForgeEvent }) {
 
 const CARD = "overflow-hidden rounded-panel border border-border bg-surface";
 function Card({ said, ...props }: Shown & { said: Said }) {
-  if (said.type === "thread") return <Thread {...props} thread={said.thread} />;
+  if (said.type === "thread") return <Thread {...props} said={said} />;
   return (
     <div className={CARD}>
-      <Comment {...props} comment={said.comment} />
+      <Comment {...props} comment={said.comment} tools={<AddToChat {...props} said={said} />} />
     </div>
   );
 }
 
-/** The comments of an issue, as they were written. */
-export function CommentList(props: Shown) {
+const TOOL = "h-6 min-h-6 px-1.5 text-xs text-muted hover:text-foreground";
+
+/** Quotes what was said in the composer, for the user to write their own words under. */
+function AddToChat({ shown, number, handOff, said }: Shown & { said: Said }) {
   const t = useTranslation();
+  if (!handOff) return null;
   return (
-    <ul aria-label={t("Comments")} className="flex flex-col gap-2">
-      {(itemOf(props.shown).comments ?? []).map((comment, at) => (
-        <li key={comment.id ?? at} className={CARD}>
+    <Button variant="ghost" size="sm" className={TOOL} onClick={() => handOff(saidQuote(shown, number, said))}>
+      {t("Add to chat")}
+    </Button>
+  );
+}
+
+/** What was said and done on an issue, as it happened. */
+export function Activity({ follow, ...props }: Shown & { follow: (url: string) => void }) {
+  const { comments = [], events = [] } = itemOf(props.shown);
+  const t = useTranslation();
+  const entries = [
+    ...comments.map((comment, at) => ({
+      key: comment.id ?? `comment-${at}`,
+      at: moment(comment.createdAt),
+      row: (
+        <div className={CARD}>
           <Comment {...props} comment={comment} />
-        </li>
+        </div>
+      ),
+    })),
+    ...events.map((event) => ({
+      key: event.id,
+      at: moment(event.createdAt),
+      row: <IssueEventLine {...props} event={event} follow={follow} />,
+    })),
+  ].sort((a, b) => a.at - b.at);
+  return (
+    <ul aria-label={t("Activity")} className="flex flex-col gap-3">
+      {entries.map(({ key, row }) => (
+        <li key={key}>{row}</li>
       ))}
     </ul>
   );
 }
 
-function Thread({ thread, ...props }: Shown & { thread: GhThread }) {
-  const { shown, busy, act } = props;
+function IssueEventLine({ event, follow, ...panel }: Shown & { event: IssueEvent; follow: (url: string) => void }) {
+  const t = useTranslation();
+  const [sentence, detail] = issueSentence(event);
+  const { source } = event;
+  const login = event.actor?.login ?? "ghost";
+  // The words around the detail, which is a link where it names a page.
+  const [before, after = ""] = t(sentence).split("{detail}");
+  return (
+    <p className="flex flex-wrap items-center gap-x-1.5 px-1 text-xs text-muted">
+      <Face login={login} size={16} picture={pictureOf(panel, login)} />
+      <span className="font-medium text-foreground">{login}</span>
+      <span>
+        {before}
+        {source ? (
+          <button
+            type="button"
+            title={source.title}
+            className="rounded-sm underline underline-offset-2 hover:text-foreground"
+            onClick={() => follow(source.url)}
+          >
+            {detail}
+          </button>
+        ) : (
+          // A reason is one of the app's words; a label or a title is not.
+          <>{event.kind === "closed" ? t(detail) : detail}</>
+        )}
+        {after}
+      </span>
+      <time dateTime={event.createdAt}>{ago(moment(event.createdAt), t)}</time>
+    </p>
+  );
+}
+
+function Thread({ said, ...props }: Shown & { said: Said & { type: "thread" } }) {
+  const { shown, number, busy, act, handOff } = props;
+  const { thread } = said;
   const t = useTranslation();
   const resolved = thread.isResolved;
   return (
     <div className={cn(CARD, "flex flex-col", resolved && "opacity-60")}>
-      <div className="flex items-center gap-2 border-b border-border-subtle px-3 py-1.5 text-xs text-muted">
-        <Icon name="file-code" className="size-3.5" />
-        <span className="min-w-0 flex-1 truncate font-mono">
-          {thread.line ? `${thread.path}:${thread.line}` : thread.path}
+      <div className="flex items-center gap-2 border-b border-border/60 bg-foreground/2 px-3 py-1.5 text-xs text-muted">
+        <Icon name={thread.path ? "file-code" : "check"} className="size-3.5" />
+        <span className={cn("min-w-0 flex-1 truncate", thread.path && "font-mono")}>
+          {thread.line ? `${thread.path}:${thread.line}` : thread.path || t("Task")}
         </span>
+        {!resolved && handOff && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className={TOOL}
+            onClick={() => handOff(threadPrompt(shown, number, thread))}
+          >
+            <Icon name="hammer" className="size-3" />
+            {t("Fix")}
+          </Button>
+        )}
+        <AddToChat {...props} said={said} />
         {can(shown, "resolve") ? (
           <Button
             variant="ghost"
-            size="xs"
+            size="sm"
+            className={TOOL}
             disabled={busy}
             onClick={() => void act({ type: resolved ? "unresolve" : "resolve", thread: thread.id })}
           >
@@ -296,7 +430,7 @@ function Thread({ thread, ...props }: Shown & { thread: GhThread }) {
       {can(shown, "reply") && (
         <div className="px-3 pt-1 pb-3">
           <LineField
-            label={t("Reply on {path}", { path: thread.path })}
+            label={thread.path ? t("Reply on {path}", { path: thread.path }) : t("Reply")}
             action={t("Reply")}
             busy={busy}
             send={(body, taken) => act({ type: "reply", thread: thread.id, body }, taken)}
@@ -310,15 +444,23 @@ function Thread({ thread, ...props }: Shown & { thread: GhThread }) {
 /** Who said it and when, its text, and its reactions; a host that takes no edits is a click away. */
 function Comment({
   session,
+  scope,
+  page,
   comment,
   inline = false,
+  tools,
   shown,
   busy,
   act,
-}: Shown & { comment: GhComment; inline?: boolean }) {
+}: Shown & { comment: GhComment; inline?: boolean; tools?: ReactNode }) {
   const t = useTranslation();
-  const [draft, setDraft] = useState<string>();
   const { id } = comment;
+  const { draft, stale, begin, change, close } = useEditDraft(
+    page,
+    `comment ${id}`,
+    comment.body ?? "",
+    usePrivateTo(session),
+  );
   const url = itemOf(shown).url ?? "";
   const idle = busy || !id;
   const login = comment.author?.login ?? "";
@@ -335,7 +477,7 @@ function Comment({
   return (
     <div className="flex flex-col gap-2 px-3 py-2">
       <div className="flex min-h-6 items-center gap-2 text-xs text-muted">
-        <Face login={login} size={18} />
+        <Face login={login} size={18} picture={pictureOf({ scope, shown }, login)} />
         <span className="min-w-0 truncate font-medium text-foreground">{login}</span>
         {at > 0 && (
           <time
@@ -347,6 +489,7 @@ function Comment({
           </time>
         )}
         <span className="flex-1" />
+        {tools}
         {can(shown, "reactions") && (
           <Menu>
             <MenuTrigger disabled={idle} render={<GlyphButton icon="thumbs-up" label={t("React")} disabled={idle} />} />
@@ -362,37 +505,26 @@ function Comment({
         )}
         {can(shown, "edit_comment")
           ? comment.viewerCanUpdate !== false && (
-              <GlyphButton
-                icon="pencil"
-                label={t("Edit")}
-                disabled={idle}
-                onClick={() => setDraft(comment.body ?? "")}
-              />
+              <GlyphButton icon="pencil" label={t("Edit")} disabled={idle} onClick={begin} />
             )
           : isWeb(url) && (
               <GlyphButton icon="pencil" label={t("Edit on the host")} onClick={() => void openLink(session, url)} />
             )}
       </div>
       {draft !== undefined && id ? (
-        <div data-unsaved className="flex flex-col gap-2">
-          <Textarea
-            label={t("Edit comment")}
-            rows={4}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-          />
+        <div className="flex flex-col gap-2">
+          {stale && <StaleEdit load={begin} />}
+          <Textarea label={t("Edit comment")} rows={4} value={draft} onChange={(event) => change(event.target.value)} />
           <span className="flex gap-2">
             <Button
               variant="secondary"
               size="sm"
               disabled={busy || !draft.trim()}
-              onClick={() =>
-                void act({ type: "edit_comment", comment: id, body: draft, inline }, () => setDraft(undefined))
-              }
+              onClick={() => void act({ type: "edit_comment", comment: id, body: draft, inline }, close)}
             >
               {t("Save comment")}
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setDraft(undefined)}>
+            <Button variant="ghost" size="sm" onClick={close}>
               {t("Cancel")}
             </Button>
           </span>

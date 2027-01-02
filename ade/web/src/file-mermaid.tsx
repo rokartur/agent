@@ -1,8 +1,8 @@
 import DOMPurify from "dompurify";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useEffect, useState } from "react";
-import { subscribeAppearance } from "./appearance";
 import { useTranslation } from "./internationalization";
+import { onThemePainted } from "./theme";
 
 const unsupported =
   /%%\s*\{|^\s*---|<[/!a-z?]|@\s*\{|\b(?:img|image)\s*:|url\s*\(|@import|(?:https?|data|file|blob):/im;
@@ -86,7 +86,7 @@ export default function FileMermaid({ text }: { text: string }) {
         }
       };
       redraw();
-      release = subscribeAppearance(redraw);
+      release = onThemePainted(redraw);
     };
     worker.postMessage(text);
     return () => {
@@ -98,7 +98,7 @@ export default function FileMermaid({ text }: { text: string }) {
   if (problem)
     return (
       <p role="alert" className="p-6 text-xs text-secondary">
-        {problem}
+        {t(problem)}
       </p>
     );
   if (!url)
@@ -126,7 +126,12 @@ export default function FileMermaid({ text }: { text: string }) {
         <Dialog open onOpenChange={setExpanded}>
           <DialogPopup className="max-h-[94vh] max-w-[94vw] w-max">
             <DialogHeader title={t("Mermaid diagram")} />
-            <DialogBody tabIndex={0} role="group" aria-label="Expanded diagram" className="max-h-[78vh] overflow-auto">
+            <DialogBody
+              tabIndex={0}
+              role="group"
+              aria-label={t("Expanded diagram")}
+              className="max-h-[78vh] overflow-auto"
+            >
               <img src={url} alt={t("Mermaid diagram")} className="max-w-none" />
             </DialogBody>
           </DialogPopup>

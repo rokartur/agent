@@ -1,6 +1,6 @@
 // While an agent's question is answered in writing, its form takes the composer's place and offers a place in its own
-// footer for the composer's pickers and voice input, naming the field the words go to (SES-01; T3 Code draws the same
-// footer under a pending question, `ChatComposer.tsx` at 6517).
+// footer for the composer's voice input, naming the field the words go to (SES-01; T3 Code draws the same footer under
+// a pending question, `ChatComposer.tsx` at 6517).
 
 export type QuestionSlot<Host, Field> = {
   /** Where the controls are drawn, or null while no written answer is open. */

@@ -30,6 +30,14 @@ describe("device preferences", () => {
     expect(written.timestampFormat).toBe("12-hour");
   });
 
+  test("folding of background updates starts off and is read again after a restart", () => {
+    const storage = memory();
+    const store = createDevicePreferencesStore(storage);
+    expect(store.get().foldBackgroundUpdates).toBe(false);
+    store.set({ foldBackgroundUpdates: true });
+    expect(createDevicePreferencesStore(storage).get().foldBackgroundUpdates).toBe(true);
+  });
+
   test("a file link opens in the dialog until this device picks the side panel", () => {
     const opens = (stored: unknown) =>
       parseDevicePreferences(JSON.stringify({ fileLinkOpenTarget: stored })).preferences;

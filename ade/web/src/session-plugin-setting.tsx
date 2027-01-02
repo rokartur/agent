@@ -53,7 +53,7 @@ export function PluginSetting({
       }}
     >
       <DialogPopup initialFocus={() => input.current}>
-        <DialogHeader title={field.plugin} description="Use the terminal for private settings." />
+        <DialogHeader title={field.plugin} description={t("Use the terminal for private settings.")} />
         <DialogBody>
           <form
             className="flex flex-col gap-3"

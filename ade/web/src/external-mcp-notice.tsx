@@ -14,11 +14,11 @@ export function ExternalMcpNotice({ review }: { review: (request?: string) => vo
   return (
     <div
       role="status"
-      className="flex flex-wrap items-center gap-2 rounded-panel border border-border bg-surface px-3 py-2 text-sm"
+      className="flex flex-wrap items-center gap-2 rounded-control border border-border px-3 py-2 text-sm"
     >
-      <span className="min-w-0 flex-1 break-words">{noticeLine(waiting)}</span>
+      <span className="min-w-0 flex-1 break-words">{noticeLine(waiting, t)}</span>
       <Button size="sm" variant="primary" onClick={() => review(waiting.length === 1 ? first.id : undefined)}>
-        {t("Review")}
+        {t("Review|button")}
       </Button>
     </div>
   );

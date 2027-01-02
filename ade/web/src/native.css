@@ -80,10 +80,34 @@
     }
   }
 
-  /* On macOS the system's own scroll bars, which follow "Show scroll bars" of its settings. */
-  :root[data-mac]:is([data-desktop], [data-tauri]) * {
+  /* On macOS the system's own scroll bars, which follow "Show scroll bars" of its settings. Elsewhere T3 Code's, which
+     WebKit and Chromium draw only while both properties are auto. */
+  :root:is([data-desktop], [data-tauri]) * {
     scrollbar-width: auto;
     scrollbar-color: auto;
+  }
+  :root[data-native]:not([data-mac]) {
+    --scrollbar-thumb: rgb(217 217 217);
+    --scrollbar-thumb-hover: rgb(191 191 191);
+    &[data-theme="dark"] {
+      --scrollbar-thumb: rgb(255 255 255 / 36%);
+      --scrollbar-thumb-hover: rgb(255 255 255 / 45%);
+    }
+    /* WebKit resizes an iframe in a loop when its owner has these (webkit.org/b/324485). */
+    :not(iframe)::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    :not(iframe)::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    :not(iframe)::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 3px;
+    }
+    :not(iframe)::-webkit-scrollbar-thumb:hover {
+      background: var(--scrollbar-thumb-hover);
+    }
   }
 }
 
@@ -97,12 +121,11 @@
   --window-inset: 90px;
 }
 
-/* A window without the keyboard steps back: its title bar fades and what is selected in it turns gray. */
+/* What is selected in a window without the keyboard turns gray. */
 :root[data-inactive] {
   --selection: color-mix(in srgb, var(--foreground) 16%, transparent);
 }
-:root[data-inactive] :is(.window-titlebar, .sidebar-header) > *,
-:root[data-inactive] [data-window-title] {
+:root[data-inactive] .sidebar-header > * {
   opacity: 0.55;
 }
 

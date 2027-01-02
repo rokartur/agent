@@ -4,15 +4,18 @@
 // public/licenses/t3-code-MIT.txt.
 import { Switch } from "@rokartur/ui/switch";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import { invoke } from "@tauri-apps/api/core";
 import { cn } from "cn";
 import { useState } from "react";
 import { notify } from "./add-project-toasts";
+import type { ProviderRouting } from "./bindings";
 import { browserServers, stopBrowserServer, type LocalServer } from "./browser-ipc";
 import { openLink, type SessionInfo } from "./ipc";
 import { AUTOMATIONS_KEY, automationsView, enableTask, runTask, type Task } from "./automations-ipc";
 import { describeTrigger, relativeTime } from "./automations-model";
-import { Icon, SurfaceGlyph } from "./icon";
-import { useTranslation } from "./internationalization";
+import { Icon } from "./icon";
+import { msg, useTranslation, type Translate } from "./internationalization";
+import { platformContext } from "./keys-context";
 import {
   Glyph,
   IconAction,
@@ -25,7 +28,8 @@ import {
   Tip,
   TitledSection,
 } from "./thread-details-section";
-import { useDetailsSource } from "./thread-details-source";
+import { useDetailsSource, useThreadLimits } from "./thread-details-source";
+import { compactTokens } from "./thread-usage-model";
 import { DetailsSection, UsageRow, UsageRows } from "./thread-usage-rows";
 
 const SERVERS_SHOWN = 4;
@@ -49,7 +53,7 @@ export function DetailsServers({ id, open }: { id: string; open?: (url: string) 
   if (!servers.length && !stop.error) return null;
   const hidden = Math.max(0, servers.length - shown);
   return (
-    <TitledSection title="Servers">
+    <TitledSection title={t("Servers")}>
       <ul>
         {servers.slice(0, shown).map((server, index) => {
           const url = "http://localhost:" + server.port;
@@ -59,7 +63,7 @@ export function DetailsServers({ id, open }: { id: string; open?: (url: string) 
               data-details-list={index >= SERVERS_SHOWN || undefined}
               className="group relative flex items-center rounded-control"
             >
-              <Tip label="Open in the browser panel">
+              <Tip label={t("Open in the browser panel")}>
                 <button
                   type="button"
                   className={cn(ROW, "h-12")}
@@ -75,7 +79,7 @@ export function DetailsServers({ id, open }: { id: string; open?: (url: string) 
               </Tip>
               {!!server.pid && (
                 <StopAction
-                  label={"Stop server on port " + server.port}
+                  label={t("Stop server on port {port}", { port: server.port })}
                   disabled={stop.isPending}
                   onClick={() => {
                     stop.reset();
@@ -94,16 +98,14 @@ export function DetailsServers({ id, open }: { id: string; open?: (url: string) 
         />
       )}
       {picked && (
-        <div role="group" aria-label="Confirm stopping server" className="px-2.5 pt-1 text-xs">
-          <p>
-            {t("Stop")} {picked.command} on port {picked.port}?
-          </p>
+        <div role="group" aria-label={t("Confirm stopping server")} className="px-2.5 pt-1 text-xs">
+          <p>{t("Stop {command} on port {port}?", { command: picked.command, port: picked.port })}</p>
           <div className="flex justify-end gap-1 pt-1">
             <button type="button" className={PILL} disabled={stop.isPending} onClick={() => ask(undefined)}>
               {t("Cancel")}
             </button>
             <button type="button" className={PILL_DANGER} disabled={stop.isPending} onClick={() => stop.mutate(picked)}>
-              Stop server
+              {t("Stop server")}
             </button>
           </div>
         </div>
@@ -118,9 +120,9 @@ export function DetailsServers({ id, open }: { id: string; open?: (url: string) 
 }
 
 const STEP = {
-  completed: { label: "Completed", icon: "check", mark: "text-success", text: "text-muted" },
+  completed: { label: msg("Completed"), icon: "check", mark: "text-success", text: "text-muted/70" },
   in_progress: { label: "Running", icon: "circle-dot", mark: "text-info", text: "text-foreground/90" },
-  pending: { label: "Pending", icon: "circle", mark: "text-muted/40", text: "text-muted" },
+  pending: { label: msg("Pending"), icon: "circle", mark: "text-muted/40", text: "text-muted" },
 } as const;
 
 /** The agent's latest task list; collapsed, or in a short card, it keeps only the current step. */
@@ -143,7 +145,7 @@ export function DetailsTasks({ id, compact = false }: { id: string; compact?: bo
       <TitledSection title={t("Tasks")} showHeading={false}>
         <div className="flex h-6 min-w-0 items-center gap-2 px-2.5 text-xs">
           <span className="shrink-0 text-muted">{t("Tasks")}</span>
-          <span className="min-w-0 flex-1 truncate text-foreground/80">{current?.content ?? "All done"}</span>
+          <span className="min-w-0 flex-1 truncate text-foreground/80">{current?.content ?? t("All done")}</span>
           {count}
         </div>
       </TitledSection>
@@ -156,8 +158,12 @@ export function DetailsTasks({ id, compact = false }: { id: string; compact?: bo
         <button
           type="button"
           aria-expanded={expanded}
-          aria-label={`${expanded ? "Collapse" : "Expand"} tasks, ${done} of ${total} completed`}
-          className="press flex h-6 items-center gap-1 rounded-md px-1.5 text-muted hover:bg-hover"
+          aria-label={
+            expanded
+              ? t("Collapse tasks, {done} of {total} completed", { done, total })
+              : t("Expand tasks, {done} of {total} completed", { done, total })
+          }
+          className="flex h-6 items-center gap-1 rounded-md px-1.5 text-muted hover:bg-hover"
           onClick={() => setExpanded(!expanded)}
         >
           {count}
@@ -169,7 +175,7 @@ export function DetailsTasks({ id, compact = false }: { id: string; compact?: bo
       }
     >
       <ul data-details-list className="flex max-h-48 flex-col overflow-y-auto text-xs font-normal">
-        {!expanded && !current && <li className="px-2.5 py-1 text-muted">All done</li>}
+        {!expanded && !current && <li className="px-2.5 py-1 text-muted">{t("All done")}</li>}
         {shown.map((entry, index) => {
           const step = STEP[entry.status as keyof typeof STEP] ?? STEP.pending;
           return (
@@ -189,21 +195,37 @@ export function DetailsTasks({ id, compact = false }: { id: string; compact?: bo
   );
 }
 
+/** The tokens at which Agent compacts a context of `size`; an agent of its own does not say. */
+function useCompactsAt(id: string, size: number) {
+  const own = !!useThreadLimits(id)?.agent_cli && platformContext().isDesktop;
+  const behavior = useQuery({
+    queryKey: ["provider-routing"],
+    queryFn: () => invoke<ProviderRouting>("provider_routing", { change: null }),
+    enabled: own,
+    retry: false,
+  }).data?.behavior;
+  return own && behavior?.auto_compact ? Math.max(0, size - Number(behavior.reserve_tokens)) : null;
+}
+
 export function DetailsContext({ id }: { id: string }) {
   const t = useTranslation();
   const usage = useDetailsSource(id)?.usage;
+  const compactsAt = useCompactsAt(id, usage?.size ?? 0);
   if (!usage || usage.size <= 0) return null;
   const percent = Math.round(Math.max(0, Math.min(100, (usage.used / usage.size) * 100)));
   return (
     <DetailsSection label={t("Context window")}>
       <UsageRows>
         <UsageRow
-          icon={<SurfaceGlyph name="gauge" className="size-4 text-muted" />}
-          label="Context"
+          label={t("Context")}
           percent={percent}
-          value={`${percent}%`}
-          title={`Context: ${percent}% used`}
-          details={[`${usage.used.toLocaleString()} of ${usage.size.toLocaleString()} tokens`]}
+          mark={compactsAt === null ? undefined : (compactsAt / usage.size) * 100}
+          value={`${compactTokens(usage.used)} / ${compactTokens(usage.size)}`}
+          title={t("Context: {percent}% used", { percent })}
+          details={[
+            t("{used} of {total} tokens", { used: usage.used.toLocaleString(), total: usage.size.toLocaleString() }),
+            ...(compactsAt === null ? [] : [t("Compacts at {tokens}", { tokens: compactTokens(compactsAt) })]),
+          ]}
         />
       </UsageRows>
     </DetailsSection>
@@ -211,6 +233,7 @@ export function DetailsContext({ id }: { id: string }) {
 }
 
 export function DetailsPace({ id }: { id: string }) {
+  const t = useTranslation();
   const pace = useDetailsSource(id)?.pace;
   if (!pace) return null;
   const speed = pace.seconds >= 1 && pace.output > 0 ? pace.output / pace.seconds : null;
@@ -218,21 +241,22 @@ export function DetailsPace({ id }: { id: string }) {
   if (speed === null && cache === null) return null;
   const row = (label: string, value: string, title: string) => (
     <Tip label={title}>
-      <div className="flex h-8 items-center justify-between gap-3 rounded-control px-2.5 text-sm hover:bg-hover">
+      <div className="flex h-6 items-center justify-between gap-3 rounded-control px-2.5 text-xs hover:bg-hover">
         <span className="font-normal text-muted">{label}</span>
         <span className="tabular-nums">{value}</span>
       </div>
     </Tip>
   );
   return (
-    <DetailsSection label="Speed and cache">
+    <DetailsSection label={t("Speed and cache")}>
       {speed !== null &&
         row(
-          "Average speed",
-          `${speed < 10 ? speed.toFixed(1) : Math.round(speed)} tok/s`,
-          "Last turn: output tokens over the whole turn, with the time its tools took",
+          t("Average speed"),
+          t("{count} tok/s", { count: speed < 10 ? speed.toFixed(1) : Math.round(speed) }),
+          t("Last turn: output tokens over the whole turn, with the time its tools took"),
         )}
-      {cache !== null && row("Cache hits", `${cache}%`, "Last turn: the part of the input read from the prompt cache")}
+      {cache !== null &&
+        row(t("Cache hits"), `${cache}%`, t("Last turn: the part of the input read from the prompt cache"))}
     </DetailsSection>
   );
 }
@@ -245,15 +269,15 @@ const DOT = {
   never: "bg-muted/40",
 } as const;
 const taskState = (task: Task): keyof typeof DOT => (task.active_runs ? "running" : (task.last_status ?? "never"));
-function taskLine(task: Task, now: number) {
+function taskLine(task: Task, now: number, t: Translate) {
   const when = task.blocked
     ? task.blocked
     : !task.enabled
-      ? "paused"
+      ? t("paused")
       : task.next_run_at
-        ? `next ${relativeTime(task.next_run_at, now)}`
+        ? t("next {when}", { when: relativeTime(task.next_run_at, now, t) })
         : "";
-  return [describeTrigger(task.trigger), when].filter(Boolean).join(" · ");
+  return [describeTrigger(task.trigger, t), when].filter(Boolean).join(" · ");
 }
 
 export function DetailsAutomations({ session, manage }: { session: SessionInfo; manage?: () => void }) {
@@ -271,7 +295,7 @@ export function DetailsAutomations({ session, manage }: { session: SessionInfo; 
     onError: (error, { act }) =>
       notify({
         type: "error",
-        title: act === "run" ? "Could not run automation" : "Could not update automation",
+        title: act === "run" ? t("Could not run automation") : t("Could not update automation"),
         description: String(error),
       }),
   });
@@ -285,7 +309,7 @@ export function DetailsAutomations({ session, manage }: { session: SessionInfo; 
       title={t("Automations")}
       actions={
         manage && (
-          <IconAction label="Manage scheduled tasks" onClick={manage}>
+          <IconAction label={t("Manage scheduled tasks")} onClick={manage}>
             <Icon name="settings-2" className="size-3.5" />
           </IconAction>
         )
@@ -293,7 +317,7 @@ export function DetailsAutomations({ session, manage }: { session: SessionInfo; 
     >
       <ul data-details-list className="max-h-[13.5rem] overflow-y-auto">
         {tasks.map((task) => {
-          const line = taskLine(task, now);
+          const line = taskLine(task, now, t);
           return (
             <li key={task.id} className="flex items-center gap-2.5 rounded-control px-2.5 py-1.5">
               <span className="relative inline-flex size-4 shrink-0 text-muted">
@@ -312,19 +336,19 @@ export function DetailsAutomations({ session, manage }: { session: SessionInfo; 
                   </span>
                 }
               >
-                <div className="min-w-0 flex-1">
+                <div role="group" aria-label={task.title} className="min-w-0 flex-1">
                   <span className="block truncate text-sm text-foreground/80">{task.title}</span>
                   <p className={cn("truncate font-normal", SMALL_TEXT)}>{line}</p>
                 </div>
               </Tip>
               {manage && (
-                <IconAction label={"Edit " + task.title} onClick={manage}>
+                <IconAction label={t("Edit {name}", { name: task.title })} onClick={manage}>
                   <Icon name="pencil" className="size-3.5" />
                 </IconAction>
               )}
               {task.trigger.type !== "webhook" && (
                 <IconAction
-                  label={`Run ${task.title} now`}
+                  label={t("Run {name} now", { name: task.title })}
                   disabled={change.isPending || !!task.blocked || task.active_runs > 0}
                   onClick={() => change.mutate({ task, act: "run" })}
                 >
@@ -333,7 +357,9 @@ export function DetailsAutomations({ session, manage }: { session: SessionInfo; 
               )}
               <Switch
                 className="min-h-0 shrink-0"
-                aria-label={(task.enabled ? "Pause " : "Resume ") + task.title}
+                aria-label={
+                  task.enabled ? t("Pause {name}", { name: task.title }) : t("Resume {name}", { name: task.title })
+                }
                 checked={task.enabled}
                 disabled={change.isPending}
                 onCheckedChange={() => change.mutate({ task, act: "enable" })}

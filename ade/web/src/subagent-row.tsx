@@ -6,7 +6,7 @@ import { ago } from "./environment-model";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 import { compactTime, doneOf } from "./side-chat-list";
-import { IconAction } from "./thread-details-section";
+import { IconAction, Tip } from "./thread-details-section";
 import type { AgentRun } from "./thread-details-source";
 import { brandOf, ProviderMark } from "./usage-mark";
 
@@ -52,6 +52,8 @@ export function summaryOf(statuses: readonly Status[]) {
 export type RowFacts = {
   title: string;
   status: Status;
+  /** What it waits on the user for, which it says instead of its status. */
+  attention?: string;
   /** How many of its members are done. */
   done?: string;
   /** How long it has worked, in milliseconds. */
@@ -59,6 +61,8 @@ export type RowFacts = {
   ended?: number;
   model?: string;
   preview?: string;
+  /** The last it said, for the card. */
+  text?: string;
 };
 
 /** What a row says of an agent. `open` leaves out the step that is listed under it. */
@@ -74,6 +78,7 @@ export function factsOf(agent: AgentRun, open: boolean, now: number): RowFacts {
     ended: running ? undefined : agent.ended,
     model: agent.model,
     preview: open ? undefined : running ? agent.step : (result ?? agent.step),
+    text: (agent.result ?? agent.step)?.slice(0, 400),
   };
 }
 
@@ -84,6 +89,8 @@ export function SubagentRow({
   railed = false,
   now,
   stop,
+  openMain,
+  shown = false,
   ...button
 }: {
   facts: RowFacts;
@@ -93,13 +100,19 @@ export function SubagentRow({
   railed?: boolean;
   now: number;
   stop?: { disabled: boolean; onClick: () => void };
+  /** For an agent with a session of its own. */
+  openMain?: () => void;
+  /** Its session has a tab in the panel. */
+  shown?: boolean;
 } & Omit<ComponentProps<"button">, "children">) {
   const t = useTranslation();
-  const { title, status, done, took, ended, model, preview } = facts;
+  const { title, status, attention, done, took, ended, model, preview } = facts;
   const failed = status === "failed";
-  const tone = status === "running" ? "text-info" : failed ? "text-danger" : undefined;
-  const word = status === "running" || failed || took === undefined ? t(WORD[status]) : undefined;
-  const yields = stop && "group-hover:opacity-0";
+  const tone = attention || status === "running" ? "text-info" : failed ? "text-danger" : undefined;
+  const state = t(attention ?? WORD[status]);
+  const word = attention || status === "running" || failed || took === undefined ? state : undefined;
+  const yields = (stop || openMain) && "group-hover:opacity-0";
+  const unfolds = button["aria-expanded"] !== undefined;
   return (
     <div
       className={cn("group relative flex w-full items-center gap-2.5 rounded-md py-1.5 pr-1.5", ROW_HOVER)}
@@ -116,56 +129,91 @@ export function SubagentRow({
           />
         )
       )}
-      <button type="button" {...button} className="flex min-w-0 flex-1 items-center gap-2.5 text-start">
-        <span className="relative flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-surface-muted text-muted">
-          {brandOf(provider) ? (
-            <ProviderMark provider={provider} className="size-3.5" />
-          ) : (
-            <Icon name="bot" className="size-3.5" />
-          )}
-          <span aria-hidden className="absolute -right-[3px] -bottom-[3px] size-3 rounded-full bg-background p-0.5">
-            <span className={cn("block size-full rounded-full", DOT[status])} />
-          </span>
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="min-w-0 truncate text-sm/5 font-medium text-foreground">{title}</span>
-            {done && (
-              <span className={cn("flex shrink-0 items-center gap-0.5 tabular-nums", TINY)}>
-                <Icon name="git-fork" className="size-3" />
-                {done}
-              </span>
+      <Tip label={<About facts={facts} state={state} />}>
+        <button type="button" {...button} className="flex min-w-0 flex-1 items-center gap-2.5 text-start">
+          <span className="relative flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-surface-muted text-muted">
+            {brandOf(provider) ? (
+              <ProviderMark provider={provider} className="size-3.5" />
+            ) : (
+              <Icon name="bot" className="size-3.5" />
             )}
-            <span className={cn("ml-auto flex shrink-0 gap-1 tabular-nums", TINY, tone, yields)}>
-              {word}
-              {word && took !== undefined && <span>·</span>}
-              {took !== undefined && <span className="text-muted">{compactTime(took)}</span>}
+            <span aria-hidden className="absolute -right-[3px] -bottom-[3px] size-3 rounded-full bg-background p-0.5">
+              <span className={cn("block size-full rounded-full", DOT[status])} />
             </span>
           </span>
-          {(model || preview || ended !== undefined) && (
-            <span className={cn("flex min-w-0 items-center gap-1.5", TINY)}>
-              {model && <span className="shrink-0">{model}</span>}
-              {preview && (
-                <span className={cn("min-w-0 flex-1 truncate", failed ? "text-danger/90" : "text-muted")}>
-                  {model && "· "}
-                  {preview}
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="min-w-0 truncate text-sm/5 font-medium text-foreground">{title}</span>
+              {shown && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent/70" />}
+              {done && (
+                <span className={cn("flex shrink-0 items-center gap-0.5 tabular-nums", TINY)}>
+                  <Icon name="git-fork" className="size-3" />
+                  {done}
                 </span>
               )}
-              {ended !== undefined && (
-                <span className={cn("ml-auto shrink-0 tabular-nums", yields)}>{ago(ended, now)}</span>
-              )}
+              <span className={cn("ml-auto flex shrink-0 gap-1 tabular-nums", TINY, tone, yields)}>
+                {attention ? <span className="font-medium">{word}</span> : word}
+                {word && took !== undefined && <span>·</span>}
+                {took !== undefined && <span className="text-muted">{compactTime(took)}</span>}
+              </span>
+            </span>
+            {(model || preview || ended !== undefined) && (
+              <span className={cn("flex min-w-0 items-center gap-1.5", TINY)}>
+                {model && <span className="shrink-0">{model}</span>}
+                {preview && (
+                  <span className={cn("min-w-0 flex-1 truncate", failed ? "text-danger/90" : "text-muted/85")}>
+                    {model && "· "}
+                    {preview}
+                  </span>
+                )}
+                {ended !== undefined && (
+                  <span className={cn("ml-auto shrink-0 tabular-nums", yields)}>{ago(ended, now, t)}</span>
+                )}
+              </span>
+            )}
+          </span>
+          {unfolds && (
+            <span aria-hidden className={cn("flex size-5 shrink-0 items-center justify-center text-muted", yields)}>
+              <Icon
+                name="chevron-down"
+                className={cn(
+                  "size-3.5 transition-transform motion-reduce:transition-none",
+                  button["aria-expanded"] === true && "rotate-180",
+                )}
+              />
             </span>
           )}
-        </span>
-      </button>
-      {stop && (
+        </button>
+      </Tip>
+      {(stop || openMain) && (
         <span className="absolute inset-y-0 right-1 flex items-center opacity-0 group-hover:opacity-100 has-focus-visible:opacity-100">
-          <IconAction label={`Stop subagent ${title}`} danger size="icon-2xs" {...stop}>
-            <span aria-hidden className="size-2.5 rounded-[2px] bg-current" />
-          </IconAction>
+          {stop && (
+            <IconAction label={t("Stop subagent {title}", { title })} danger {...stop}>
+              <span aria-hidden className="size-2.5 rounded-[2px] bg-current" />
+            </IconAction>
+          )}
+          {openMain && (
+            <IconAction label={t("Open in main view")} onClick={openMain}>
+              <Icon name="arrow-up-right" className="size-3.5" />
+            </IconAction>
+          )}
         </span>
       )}
     </div>
+  );
+}
+
+/** The card beside a row under the pointer: what the row has no room for. */
+function About({ facts, state }: { facts: RowFacts; state: string }) {
+  const { title, model, took, text } = facts;
+  return (
+    <span className="flex max-w-72 flex-col gap-1 py-1">
+      <span className="font-medium">{title}</span>
+      <span className="text-muted tabular-nums">
+        {[model, state, took !== undefined && compactTime(took)].filter(Boolean).join(" · ")}
+      </span>
+      {text && <span className="line-clamp-6 wrap-anywhere text-muted">{text}</span>}
+    </span>
   );
 }
 

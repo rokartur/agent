@@ -67,9 +67,9 @@ export function ComposerAddMenu({ sessionId, remote = false, children }: Props) 
 
   /** Adds what fits into one message and says which files did not, and why. */
   const add = (files: File[], extra = "") => {
-    const { accepted, rejected } = checkAttachments(prompt.files, files, largeAttachmentsAllowed());
+    const { accepted, rejected } = checkAttachments(prompt.files, files, largeAttachmentsAllowed(), t);
     if (accepted.length) prompt.addFiles(accepted);
-    const said = [extra, ...rejected.map((entry) => entry.reason)].filter(Boolean).join(" ");
+    const said = [extra && t(extra), ...rejected.map((entry) => entry.reason)].filter(Boolean).join(" ");
     setNotice(said);
     if (said) prompt.announce(said);
     return accepted;
@@ -93,11 +93,11 @@ export function ComposerAddMenu({ sessionId, remote = false, children }: Props) 
   const close = () => setOpen(null);
   return (
     <>
-      <PromptInputAddMenu>
+      <PromptInputAddMenu label={t("Add files and more")}>
         {sessionId && isTauri() && <MenuItem onSelect={() => void folder.choose()}>{t("Folder…")}</MenuItem>}
         {mac && <MenuItem onSelect={() => setOpen("window")}>{t("Attach a window snapshot")}</MenuItem>}
         {modern && phones && <MenuItem onSelect={() => setOpen("device")}>{t("Capture a device screen")}</MenuItem>}
-        {modern && (mac || phones) && <MenuItem onSelect={() => setOpen("record")}>{recordTitle(phones)}</MenuItem>}
+        {modern && (mac || phones) && <MenuItem onSelect={() => setOpen("record")}>{t(recordTitle(phones))}</MenuItem>}
         {voice.data === true && <MenuItem onSelect={() => setOpen("audio")}>{t("Record audio")}</MenuItem>}
         <MenuItem
           disabled={!images.length}
@@ -173,6 +173,7 @@ export function ComposerAddMenu({ sessionId, remote = false, children }: Props) 
               marked,
               prompt.files.filter((file) => file.id !== target.id),
               largeAttachmentsAllowed(),
+              t,
             );
             if (problem) setNotice(problem);
             else {

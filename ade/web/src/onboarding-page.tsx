@@ -4,26 +4,24 @@
 import { Button } from "@rokartur/ui/button";
 import { Checkbox } from "@rokartur/ui/checkbox";
 import { ScrollArea } from "@rokartur/ui/scroll-area";
-import {
-  ToastStackAction,
-  ToastStackClose,
-  ToastStackIcon,
-  ToastStackProvider,
-  ToastStackText,
-  ToastStackViewport,
-  useToastStack,
-} from "@rokartur/ui/toast-stack";
+import { ToastStackProvider, ToastStackViewport, useToastStack } from "@rokartur/ui/toast-stack";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
 import { cn } from "cn";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { notify } from "./add-project-toasts";
+import { Fold } from "./fold";
 import { Brand, Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { IconSwap } from "./icon-swap";
+import { useLocale, useTranslation } from "./internationalization";
 import { projects } from "./ipc";
+import { arriving, fadesToContent, leaving, ms } from "./motion";
+import { burst } from "./onboarding-burst";
 import { usePhones } from "./phones";
 import { pickFolder } from "./project-sources-ipc";
+import { ToastCard } from "./toast-card";
 import {
   AgentsSection,
   InlineButton,
@@ -77,24 +75,28 @@ import {
 import { brandOf } from "./providers";
 import { setUsageAccess, usageAccess, type UsageAgent } from "./usage-ipc";
 
-const CHEVRON = "size-3.5 shrink-0 text-secondary transition-[rotate] duration-(--duration-spring) ease-lively";
-
+const TURN = "transition-[rotate] duration-(--duration-spring) ease-spring";
 const SCAN_LIMIT_MESSAGE = "Scan limit reached. Some projects or conversations may be missing.";
 /** A scan stays this fresh: reopening the list within it does not read the history again. */
 const SCAN_FRESH_MS = 30_000;
 /** The agents whose usage Usage can read, by the history they keep. */
 const USAGE_AGENTS: Partial<Record<ImportSource, UsageAgent>> = { claudeAgent: "claude", codex: "codex" };
 
+/** The projects step goes one way: its question leaves to the left, and what was found comes from the right. */
+const step = {
+  initial: { opacity: 0, x: 16 },
+  animate: { opacity: 1, x: 0, transition: { ...arriving, duration: ms.spring / 1000 } },
+  exit: { opacity: 0, x: -16, transition: leaving },
+};
+
 /** The `/welcome` route's page, with its own toaster: the workspace's mounts only with the workspace. */
 export function WelcomePage() {
+  const t = useTranslation();
   return (
     <ToastStackProvider limit={3}>
       <Welcome />
-      <ToastStackViewport label="Welcome notifications">
-        <ToastStackIcon />
-        <ToastStackText />
-        <ToastStackAction />
-        <ToastStackClose />
+      <ToastStackViewport label={t("Welcome notifications")}>
+        <ToastCard />
       </ToastStackViewport>
     </ToastStackProvider>
   );
@@ -106,11 +108,11 @@ function Welcome() {
   const navigate = useNavigate();
   if (onboarding.data) return <WelcomeContent stored={onboarding.data} />;
   return (
-    <main aria-label="Welcome" className="flex h-dvh flex-col bg-background text-foreground">
+    <main aria-label={t("Welcome")} className="flex h-dvh flex-col bg-background text-foreground">
       <div data-tauri-drag-region className="h-10 flex-none" />
       {onboarding.isError ? (
         <div className="mx-auto flex max-w-sm flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-          <h1 className="text-lg font-semibold">Could not read the welcome state</h1>
+          <h1 className="text-lg font-semibold">{t("Could not read the welcome state")}</h1>
           <p role="alert" className="text-sm text-secondary">
             {onboardingError(onboarding.error)}
           </p>
@@ -119,7 +121,7 @@ function Welcome() {
               {t("Retry")}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => void navigate({ to: "/", replace: true })}>
-              Open the app
+              {t("Open the app")}
             </Button>
           </div>
         </div>
@@ -163,7 +165,7 @@ function WelcomeContent({ stored }: { readonly stored: OnboardingState }) {
   useBlocker({
     shouldBlockFn: () => {
       if (!hold.current) return false;
-      toast({ id: "welcome-finishing", type: "info", title: "Finishing setup", description: "One moment." });
+      toast({ id: "welcome-finishing", type: "info", title: t("Finishing setup"), description: t("One moment.") });
       return true;
     },
     enableBeforeUnload: false,
@@ -171,6 +173,7 @@ function WelcomeContent({ stored }: { readonly stored: OnboardingState }) {
   const finishing = useRef<Promise<boolean> | null>(null);
   // Starting before the project list loads, or while it is hidden, keeps saved picks, such as an import a quit cut short.
   const keepChoices = useRef(false);
+  const startButton = useRef<HTMLButtonElement>(null);
 
   const phones = usePhones();
   const [pairPhone, setPairPhone] = useState(false);
@@ -188,10 +191,16 @@ function WelcomeContent({ stored }: { readonly stored: OnboardingState }) {
         client.setQueryData(ONBOARDING_KEY, state);
         // Release before leaving, so the page's own navigation is not blocked.
         hold.current = false;
+        if (!review) burst(startButton.current);
         // The workspace's toaster shows these as soon as it mounts.
         if (warning)
-          notify({ type: "warning", title: "Some history was not imported", description: warning, duration: Infinity });
-        else if (imported > 0) notify({ type: "success", title: importedTitle(imported) });
+          notify({
+            type: "warning",
+            title: t("Some history was not imported"),
+            description: warning,
+            duration: Infinity,
+          });
+        else if (imported > 0) notify({ type: "success", title: importedTitle(imported, t) });
         await leave(project !== undefined ? { project, pairPhone } : pairPhone ? { pairPhone } : null);
         return true;
       })
@@ -200,8 +209,8 @@ function WelcomeContent({ stored }: { readonly stored: OnboardingState }) {
         toast({
           id: "welcome-finish-error",
           type: "error",
-          title: "Could not finish setup",
-          description: onboardingError(error) || "Your settings could not be saved. Try again.",
+          title: t("Could not finish setup"),
+          description: onboardingError(error) || t("Your settings could not be saved. Try again."),
         });
         return false;
       })
@@ -236,7 +245,7 @@ function WelcomeContent({ stored }: { readonly stored: OnboardingState }) {
         await finish(folder);
       }
     } catch (error) {
-      say({ type: "error", title: "Could not choose a folder", description: onboardingError(error) });
+      say({ type: "error", title: t("Could not choose a folder"), description: onboardingError(error) });
     } finally {
       hold.current = false;
       setImporting(false);
@@ -271,48 +280,67 @@ function WelcomeContent({ stored }: { readonly stored: OnboardingState }) {
   }, [back !== undefined, navigate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <main aria-label="Welcome" className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground">
+    <main
+      aria-label={t("Welcome")}
+      className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground [--text-secondary:var(--text-muted)]"
+    >
       {/* The window moves only where the page opts in, so the page keeps a title bar strip. */}
       <div data-tauri-drag-region className="h-10 flex-none" />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
           <AgentsSection agents={agents} setupId={search.setup} notify={say} />
-          {projectsOpen ? (
-            scanRequested ? (
-              <ProjectsSection
-                sources={sources}
-                scan={scan}
-                projectImport={projectImport}
-                importing={importing}
-                initiallyReviewing={review}
-              />
-            ) : (
-              <FindProjectsSection
-                sources={sources}
-                disabled={importing}
-                onFind={() => setScanRequested(true)}
-                say={say}
-              />
-            )
-          ) : null}
+          <AnimatePresence mode="wait" initial={false}>
+            {projectsOpen ? (
+              <motion.div key={scanRequested ? "projects" : "find"} {...step}>
+                {scanRequested ? (
+                  <ProjectsSection
+                    sources={sources}
+                    scan={scan}
+                    projectImport={projectImport}
+                    importing={importing}
+                    initiallyReviewing={review}
+                  />
+                ) : (
+                  <FindProjectsSection
+                    sources={sources}
+                    disabled={importing}
+                    onFind={() => setScanRequested(true)}
+                    say={say}
+                  />
+                )}
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
           {phones && !review && (
-            <WelcomeSection title="Phone">
-              <Checkbox
-                checked={pairPhone}
-                disabled={importing}
-                onCheckedChange={setPairPhone}
-                label="Open Sharing & access after setup to pair a phone"
-              />
-              <p className="mt-1 ps-6 text-sm text-secondary">
-                Pair directly with a code or QR code. Access stays off until you turn it on.
-              </p>
+            <WelcomeSection title={t("Phone")}>
+              <div className="flex min-h-10 items-center gap-3 py-1">
+                <RowIcon>
+                  <Icon name="smartphone" className="size-4" />
+                </RowIcon>
+                <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
+                  {t("Use Agent on your phone")}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-pressed={pairPhone}
+                  disabled={importing}
+                  className="text-secondary hover:text-foreground"
+                  onClick={() => setPairPhone(!pairPhone)}
+                >
+                  {pairPhone ? t("Will open after setup") : t("Set up")}
+                  <IconSwap at={pairPhone}>
+                    <Icon name={pairPhone ? "check" : "chevron-right"} className="size-3.5" />
+                  </IconSwap>
+                </Button>
+              </div>
             </WelcomeSection>
           )}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
             {projectsOpen ? (
               <span />
             ) : (
-              <span className="text-sm text-muted">Projects · after your first agent is ready</span>
+              <span className="text-sm text-muted">{t("Projects · after your first agent is ready")}</span>
             )}
             <div className="flex items-center gap-3">
               {back ? (
@@ -322,16 +350,16 @@ function WelcomeContent({ stored }: { readonly stored: OnboardingState }) {
               ) : null}
               {!review && selected.length === 0 ? (
                 <InlineButton disabled={importing} onClick={() => void chooseFolder()}>
-                  Choose folder…
+                  {t("Choose folder…")}
                 </InlineButton>
               ) : null}
               {agentReady ? null : (
                 <InlineButton disabled={importing} onClick={start}>
-                  Start without an agent
+                  {t("Start without an agent")}
                 </InlineButton>
               )}
-              <Button disabled={!agentReady || importing} onClick={start}>
-                {startLabel({ importing, selected: selected.length, newCount })}
+              <Button ref={startButton} disabled={!agentReady || importing} onClick={start}>
+                {startLabel({ importing, selected: selected.length, newCount }, t)}
               </Button>
             </div>
           </div>
@@ -365,6 +393,7 @@ function useProjectImport({
   readonly finish: (project?: string, warning?: string, imported?: number) => Promise<boolean>;
   readonly refreshScan: () => void;
 }) {
+  const t = useTranslation();
   const client = useQueryClient();
   // Folders already projects stay listed, but reopening the page imports their history again only when picked. The
   // scan can be 30 s old, so the live list decides.
@@ -442,7 +471,7 @@ function useProjectImport({
     if (failed) refreshScan();
     await Promise.all(["projects", "sessions", "sidebar"].map((key) => client.invalidateQueries({ queryKey: [key] })));
     setImporting(false);
-    warning.current = importWarning({ imported: importedTotal(), skipped, complete: complete >= picked.length });
+    warning.current = importWarning({ imported: importedTotal(), skipped, complete: complete >= picked.length }, t);
     finishAfterImport();
   };
 
@@ -464,6 +493,8 @@ function FindProjectsSection({
   readonly say: Notify;
 }) {
   const t = useTranslation();
+  const { catalogLocale } = useLocale();
+  const usageId = useId();
   const [includeUsage, setIncludeUsage] = useState(true);
   const find = async () => {
     onFind();
@@ -479,7 +510,7 @@ function FindProjectsSection({
       if (choices.length > 0) await setUsageAccess(choices);
     } catch (error) {
       // Discovery goes ahead either way; Usage asks again for any agent that did not save.
-      say({ type: "error", title: "Could not save usage access", description: onboardingError(error) });
+      say({ type: "error", title: t("Could not save usage access"), description: onboardingError(error) });
     }
   };
   if (sources.length === 0) return null;
@@ -490,23 +521,31 @@ function FindProjectsSection({
           <Icon name="folder-open" className="size-4" />
         </RowIcon>
         <span className="min-w-0 flex-1">
-          <span className="block text-sm font-medium text-foreground">Bring in your projects</span>
+          <span className="block text-sm font-medium text-foreground">{t("Bring in your projects")}</span>
           <span className="block text-xs text-secondary">
-            {`Agent can read your ${sourcesLabel(sources)} session history to find the folders you worked in, and their git remotes.`}
+            {t(
+              "Agent can read your {agents} session history to find the folders you worked in, and their git remotes.",
+              { agents: sourcesLabel(sources, catalogLocale) },
+            )}
           </span>
         </span>
         <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void find()}>
-          Find my projects
+          {t("Find my projects")}
         </Button>
       </div>
-      <div className="py-1 ps-8 text-xs text-secondary">
+      <label htmlFor={usageId} className="flex items-center gap-3 py-1 ps-8 text-xs">
         <Checkbox
+          id={usageId}
+          className="-m-2"
           checked={includeUsage}
           disabled={disabled}
+          aria-labelledby={`${usageId}-text`}
           onCheckedChange={(checked) => setIncludeUsage(checked)}
-          label="Also show my usage stats from these agents, which can read their sign-in to check limits"
         />
-      </div>
+        <span id={`${usageId}-text`} className="text-muted">
+          {t("Also show my usage stats from these agents, which can read their sign-in to check limits")}
+        </span>
+      </label>
     </WelcomeSection>
   );
 }
@@ -525,9 +564,10 @@ function ProjectsSection({
   readonly initiallyReviewing: boolean;
 }) {
   const t = useTranslation();
+  const { catalogLocale } = useLocale();
   const [reviewing, setReviewing] = useState(initiallyReviewing);
   const { candidates, isNew, recent, selected, selectedKeys, setSelectedKeys } = projectImport;
-  const label = sourcesLabel(sources);
+  const agents = sourcesLabel(sources, catalogLocale);
   const error = scan.error ? onboardingError(scan.error) : null;
   const retry = (
     <Button variant="ghost" size="sm" onClick={() => void scan.refetch()}>
@@ -538,8 +578,8 @@ function ProjectsSection({
   if (scan.isFetching && candidates.length === 0) {
     return (
       <WelcomeSection title={t("Projects")}>
-        <p role="status" className="text-sm leading-10 text-secondary">
-          {`Looking for projects in your ${label} history…`}
+        <p ref={fadesToContent} role="status" className="text-sm leading-10 text-secondary">
+          {t("Looking for projects in your {agents} history…", { agents })}
         </p>
       </WelcomeSection>
     );
@@ -548,7 +588,7 @@ function ProjectsSection({
     return (
       <WelcomeSection title={t("Projects")}>
         <div role="alert" className="flex min-h-10 items-center justify-between gap-3 text-sm text-secondary">
-          <span>{`Could not check projects. ${error}`}</span>
+          <span>{t("Could not check projects. {error}", { error })}</span>
           {retry}
         </div>
       </WelcomeSection>
@@ -558,7 +598,7 @@ function ProjectsSection({
     return scan.data?.truncated ? (
       <WelcomeSection title={t("Projects")}>
         <p role="status" className="text-xs leading-10 text-secondary">
-          {SCAN_LIMIT_MESSAGE}
+          {t(SCAN_LIMIT_MESSAGE)}
         </p>
       </WelcomeSection>
     ) : null;
@@ -576,7 +616,7 @@ function ProjectsSection({
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <RowIcon>
             <Checkbox
-              aria-label={importLabel(selected.length)}
+              aria-label={importLabel(selected.length, t)}
               checked={selected.length > 0}
               indeterminate={partial}
               disabled={importing}
@@ -584,20 +624,22 @@ function ProjectsSection({
             />
           </RowIcon>
           <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium text-foreground">{importLabel(selected.length)}</span>
-            <span className="block text-xs text-secondary">{`From your ${label} history`}</span>
+            <span className="block text-sm font-medium text-foreground">{importLabel(selected.length, t)}</span>
+            <span className="block text-xs text-secondary">{t("From your {agents} history", { agents })}</span>
           </span>
         </div>
         <Button variant="ghost" size="sm" aria-expanded={reviewing} onClick={() => setReviewing((open) => !open)}>
-          {reviewing ? t("Hide") : `Review all ${candidates.length}`}
-          <Icon name="chevron-down" className={cn(CHEVRON, reviewing && "rotate-180")} />
+          {reviewing ? t("Hide") : t("Review all {count}", { count: candidates.length })}
+          <Icon name="chevron-down" className={cn("size-3.5", TURN, reviewing && "rotate-180")} />
         </Button>
       </div>
-      {reviewing ? (
-        // The negative margin lines the list's checkboxes up with the one above it.
-        <fieldset aria-label="Projects to import" className="-mx-1.5 mt-1 min-w-0" disabled={importing}>
+      <Fold open={reviewing}>
+        {/* The negative margin lines the list's checkboxes up with the one above it. */}
+        <fieldset aria-label={t("Projects to import")} className="-mx-1.5 mt-1 min-w-0" disabled={importing}>
           <div className="flex items-center justify-between gap-3 px-2 text-xs text-secondary">
-            <span role="status">{`${selected.length} of ${candidates.length} selected`}</span>
+            <span role="status">
+              {t("{selected} of {total} selected", { selected: selected.length, total: candidates.length })}
+            </span>
             <div className="flex items-center gap-1">
               <Button
                 variant="ghost"
@@ -613,7 +655,7 @@ function ProjectsSection({
                 disabled={selected.length === 0}
                 onClick={() => setSelectedKeys(new Set(), { optedOut: true })}
               >
-                Select none
+                {t("Select none")}
               </Button>
             </div>
           </div>
@@ -623,15 +665,15 @@ function ProjectsSection({
             </div>
           </ScrollArea>
         </fieldset>
-      ) : null}
+      </Fold>
       {scan.data?.truncated ? (
         <p role="status" className="pl-8 text-xs text-secondary">
-          {SCAN_LIMIT_MESSAGE}
+          {t(SCAN_LIMIT_MESSAGE)}
         </p>
       ) : null}
       {error !== null ? (
         <div role="alert" className="flex items-center justify-between gap-3 pl-8 text-sm text-secondary">
-          <span>{`Could not check projects again. ${error}`}</span>
+          <span>{t("Could not check projects again. {error}", { error })}</span>
           {retry}
         </div>
       ) : null}
@@ -651,6 +693,7 @@ export function CandidateList({
   readonly onSelectionChange: (next: ReadonlySet<string>) => void;
   readonly now?: number;
 }) {
+  const t = useTranslation();
   const otherId = useId();
   const [otherOpen, setOtherOpen] = useState(false);
   const { repositories, other } = groupProjects(candidates);
@@ -688,25 +731,30 @@ export function CandidateList({
               onClick={() => setOtherOpen(!otherOpen)}
               className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
             >
-              <Icon name="chevron-right" className={cn(CHEVRON, otherOpen && "rotate-90")} />
+              <Icon
+                name="chevron-right"
+                className={cn("size-3.5 shrink-0 text-secondary", TURN, otherOpen && "rotate-90")}
+              />
               <span id={otherId} className="truncate text-sm text-secondary">
-                Other folders
+                {t("Other folders")}
               </span>
-              <span className="ml-auto shrink-0 text-xs text-secondary tabular-nums">{folderCount(other.length)}</span>
+              <span className="ml-auto shrink-0 text-xs text-secondary tabular-nums">
+                {folderCount(other.length, t)}
+              </span>
             </button>
           </div>
-          {otherOpen
-            ? other.map((candidate) => (
-                <CandidateRow
-                  key={candidate.key}
-                  candidate={candidate}
-                  nested
-                  checked={selectedKeys.has(candidate.key)}
-                  onCheckedChange={(checked) => setKeys([candidate.key], checked)}
-                  now={now}
-                />
-              ))
-            : null}
+          <Fold open={otherOpen}>
+            {other.map((candidate) => (
+              <CandidateRow
+                key={candidate.key}
+                candidate={candidate}
+                nested
+                checked={selectedKeys.has(candidate.key)}
+                onCheckedChange={(checked) => setKeys([candidate.key], checked)}
+                now={now}
+              />
+            ))}
+          </Fold>
         </div>
       ) : null}
     </>
@@ -754,7 +802,7 @@ function RepositoryGroup({
           onClick={() => setOpen(!open)}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
         >
-          <Icon name="chevron-right" className={cn(CHEVRON, open && "rotate-90")} />
+          <Icon name="chevron-right" className={cn("size-3.5 shrink-0 text-secondary", TURN, open && "rotate-90")} />
           <span className="truncate text-sm font-medium">{group.label}</span>
           <RowMeta
             sources={[...new Set(group.candidates.flatMap((candidate) => candidate.sources))]}
@@ -764,18 +812,18 @@ function RepositoryGroup({
           />
         </button>
       </div>
-      {open
-        ? group.candidates.map((candidate) => (
-            <CandidateRow
-              key={candidate.key}
-              candidate={candidate}
-              nested
-              checked={selectedKeys.has(candidate.key)}
-              onCheckedChange={(checked) => onToggle([candidate.key], checked)}
-              now={now}
-            />
-          ))
-        : null}
+      <Fold open={open}>
+        {group.candidates.map((candidate) => (
+          <CandidateRow
+            key={candidate.key}
+            candidate={candidate}
+            nested
+            checked={selectedKeys.has(candidate.key)}
+            onCheckedChange={(checked) => onToggle([candidate.key], checked)}
+            now={now}
+          />
+        ))}
+      </Fold>
     </div>
   );
 }

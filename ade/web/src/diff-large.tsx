@@ -6,9 +6,11 @@ import {
   type DiffView,
   type ReviewFile,
 } from "@rokartur/ui/diff-review";
+import { cn } from "cn";
 import { useVirtualizer, type Range as VisibleRange } from "@tanstack/react-virtual";
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -17,12 +19,25 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import "./diff-body.css";
+import { linesAfter, type Reveal } from "./diff-context";
+import { useDiffDecoration } from "./diff-decoration";
+import { DiffGap } from "./diff-gap";
 import { blockForMatch, diffBlocks, linesBefore, type DiffBlock } from "./diff-large-model";
+import { SplitBar } from "./diff-split-bar";
 import { useRowCopy, withPinned } from "./file-row-copy";
 import { spanText } from "./file-row-text";
-import { plural, type DiffSearchMatch } from "./review-model";
+import type { DiffSearchMatch } from "./review-model";
+import { useDevicePreferences } from "./settings-store";
 
-type Controls = (file: ReviewFile, block: DiffBlock, toggle: () => void) => ReactNode;
+type Header = (file: ReviewFile, block: DiffBlock, toggle: () => void) => ReactNode;
+type Gaps = {
+  /** How many lines the file has, once it was read. */
+  total: (file: ReviewFile) => number | undefined;
+  reveal: (file: ReviewFile, index: number, how: Reveal) => void;
+};
+const NOBODY: Record<string, number[]> = {};
+const NONE: ReadonlySet<string> = new Set();
 
 type Jump =
   | { index: number; line: DiffSearchMatch }
@@ -68,36 +83,105 @@ export function copiedLines(rows: DiffHunk["rows"], view: DiffView, hideWhitespa
   return lines;
 }
 
+/** Lines wrap as the device prefers until the diff's own button says otherwise. */
+export function usePreferredWrap() {
+  const { actions } = useDiffReviewSurface();
+  const { wordWrap } = useDevicePreferences();
+  const setWrap = useRef(actions.setWrap);
+  useLayoutEffect(() => setWrap.current(wordWrap), [wordWrap]);
+}
+
 const HEADER = 32;
 const GAP = 24;
+const LINE = 20;
+const AFTER_FILE = 8;
 
 /** DiffReviewRoot owns all files, their counts, hunk ids and comments. Only
  * actual rows in and around the viewport need DOM nodes and syntax tokens. */
 export function LargeDiffFiles({
   collapsed,
   match,
-  controls,
+  header,
+  preview,
+  gaps,
+  hunkActions,
+  folded = NONE,
   selected,
+  needle = "",
+  markWhitespace = false,
+  agentLines = NOBODY,
 }: {
   match: DiffSearchMatch | null;
-  controls: Controls;
+  /** The row over a file's lines, which stays at the top while they pass. */
+  header: Header;
+  /** Drawn in place of the lines of a file that has none to show. */
+  preview?: (file: ReviewFile) => ReactNode;
+  /** Shows the unchanged lines a patch leaves out; without it their number alone is told. */
+  gaps?: Gaps;
+  /** What Git can do with the change a block starts with, over its first line while the pointer is on it. */
+  hunkActions?: (file: ReviewFile, block: DiffBlock) => ReactNode;
   collapsed: boolean;
+  /** Paths that stay folded until opened by hand. */
+  folded?: ReadonlySet<string>;
   selected: { path: string } | null;
+  needle?: string;
+  markWhitespace?: boolean;
+  agentLines?: Record<string, number[]>;
 }) {
   const { state, actions } = useDiffReviewSurface();
-  const { review, layout, hideWhitespace, paneWidth, listRef, contentRef, followRef } = state;
-  const [open, setOpen] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const { review, layout, wrap, hideWhitespace, contentRef, followRef } = state;
+  const splitScroll = layout === "split" && !wrap;
+  const listRef = useRef<HTMLDivElement>(null);
+  // The kit forces one column on a list under 600 px it measured as it mounted; given the list later it keeps the choice.
+  const kitList = state.listRef;
+  useEffect(() => {
+    kitList.current = listRef.current;
+    return () => {
+      kitList.current = null;
+    };
+  }, [kitList]);
+  useDiffDecoration(listRef, needle, markWhitespace, match, agentLines);
+  const [opened, setOpened] = useState<string | null>(null);
+  const [byHand, setOpen] = useState<ReadonlyMap<string, boolean>>(new Map());
+  // Folding or unfolding a path anew outdoes what was done to it by hand before.
+  const [knownFolded, setKnownFolded] = useState(folded);
+  if (knownFolded !== folded) {
+    setKnownFolded(folded);
+    setOpen(new Map([...byHand].filter(([id]) => knownFolded.has(id) === folded.has(id))));
+  }
+  const open = useMemo(
+    () =>
+      new Map([
+        ...review.files.filter(({ path }) => folded.has(path)).map(({ id }) => [id, false] as const),
+        ...byHand,
+      ]),
+    [review.files, folded, byHand],
+  );
   const blocks = useMemo(
     () => diffBlocks(review.files, layout, open, collapsed),
     [review.files, layout, open, collapsed],
   );
-  const hidden = useMemo(() => {
-    const files = new Map(review.files.map((file) => [file.id, file]));
-    return blocks.map(({ file, hunkIndex, continuation, expanded }) => {
-      const hunks = files.get(file.id)!.hunks;
-      return expanded && !continuation && hunks[hunkIndex] ? linesBefore(hunks, hunkIndex) : 0;
-    });
-  }, [review.files, blocks]);
+  const files = useMemo(() => new Map(review.files.map((file) => [file.id, file])), [review.files]);
+  /** The first and the last block of each file. */
+  const spans = useMemo(() => {
+    const spans = new Map<string, { from: number; to: number }>();
+    for (const [index, { file }] of blocks.entries())
+      spans.set(file.id, { from: spans.get(file.id)?.from ?? index, to: index });
+    return spans;
+  }, [blocks]);
+  const hidden = useMemo(
+    () =>
+      blocks.map(({ file, hunkIndex, continuation, expanded }, index) => {
+        const whole = files.get(file.id)!;
+        if (!expanded || !whole.hunks.length) return { before: 0, after: 0 };
+        const last = gaps && spans.get(file.id)!.to === index;
+        return {
+          before: continuation ? 0 : linesBefore(whole.hunks, hunkIndex),
+          after: last ? linesAfter(whole, gaps.total(whole)) : 0,
+        };
+      }),
+    [files, spans, blocks, gaps],
+  );
   const copied = useMemo(() => {
     const starts: number[] = [];
     const lines: string[] = [];
@@ -126,7 +210,10 @@ export function LargeDiffFiles({
     estimateSize: (index) => {
       const block = blocks[index]!;
       if (!block.expanded) return HEADER;
-      return (block.first ? HEADER : 0) + (hidden[index] ? GAP : 0) + 8 + Math.max(1, block.file.rows) * 24;
+      const { before, after } = hidden[index]!;
+      const rest = spans.get(block.file.id)!.to === index ? AFTER_FILE : 0;
+      const gaps = (before ? GAP : 0) + (after === 0 ? 0 : GAP);
+      return (block.first ? HEADER : 0) + gaps + rest + Math.max(1, block.file.rows) * LINE;
     },
     overscan: 1,
     paddingEnd: 64,
@@ -138,9 +225,9 @@ export function LargeDiffFiles({
     (jump: Jump) => {
       pending.current = jump;
       const offset = list.getOffsetForIndex(jump.index, "start");
-      if (offset && listRef.current) listRef.current.scrollTop = offset[0];
+      if (offset && listRef.current) listRef.current.scrollTop = offset[0] - (blocks[jump.index]!.first ? 0 : HEADER);
     },
-    [list, listRef],
+    [list, listRef, blocks],
   );
 
   useLayoutEffect(() => {
@@ -242,12 +329,34 @@ export function LargeDiffFiles({
     list.scrollToIndex(next, { align: up ? "end" : "start" });
   }
 
+  /** The file's own box spans all its blocks, so its header sticks until the last of them has passed. */
+  function fileHeader(id: string) {
+    const { from, to } = spans.get(id)!;
+    const first = blocks[from]!;
+    const top = list.measurementsCache[from]!.start;
+    return (
+      <div
+        key={`file:${id}`}
+        className="pointer-events-none absolute inset-x-0"
+        style={{ top, height: list.measurementsCache[to]!.end - top }}
+      >
+        <div className="pointer-events-auto sticky top-0 z-3">
+          {header(first.file, first, () => {
+            setOpen((old) => new Map(old).set(id, !first.expanded));
+            setOpened(first.expanded ? null : id);
+          })}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={listRef}
       data-slot="diff-review-files"
-      style={{ "--diff-pane": `${paneWidth}px` } as CSSProperties}
-      className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none] [&_[data-search-hit]]:outline-2 [&_[data-search-hit]]:outline-offset-[-2px] [&_[data-search-hit]]:outline-foreground"
+      data-split-scroll={splitScroll || undefined}
+      style={{ "--diff-pane": "100cqi", scrollPaddingTop: HEADER } as CSSProperties}
+      className="diff-body @container min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none] [&_[data-search-hit]]:outline-2 [&_[data-search-hit]]:outline-offset-[-2px] [&_[data-search-hit]]:outline-foreground"
       onScroll={(event) => {
         const node = event.currentTarget;
         followRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
@@ -257,38 +366,61 @@ export function LargeDiffFiles({
       }}
     >
       <div ref={contentRef} className="relative w-full" style={{ height: list.getTotalSize() }}>
-        {items.map((item) => {
+        {items.flatMap((item, at) => {
           const block = blocks[item.index]!;
           const { file, expanded } = block;
+          const { before, after } = hidden[item.index]!;
           // The file strip owns disclosure for the entire file. A deletion's
           // individual fragments must be open once the user expands it.
-          const gap = hidden[item.index]!;
           const body: ReviewFile = file.status === "deleted" ? { ...file, status: "modified" } : file;
-          return (
+          const lines = (
             <div
               key={item.key}
               data-index={item.index}
               ref={list.measureElement}
               onKeyDownCapture={(event) => crossBlock(event, item.index)}
-              className="absolute inset-x-0 top-0"
+              className={cn(
+                "group/block absolute inset-x-0 top-0",
+                expanded && spans.get(file.id)!.to === item.index && "pb-2",
+              )}
               style={{ transform: `translateY(${item.start}px)` }}
             >
-              {controls(file, block, () => setOpen((old) => new Map(old).set(file.id, !expanded)))}
-              {gap > 0 && (
-                <p className="flex h-6 items-center bg-foreground/3 px-3 text-2xs text-muted">
-                  {plural(gap, "unmodified line")}
-                </p>
-              )}
-              {expanded && !canCompare(file) && (
-                <DiffReviewFile
-                  file={body}
-                  className="transition-none starting:grid-rows-[1fr] starting:opacity-100 [&_[data-slot=diff-review-file-header]]:hidden [&_[data-slot=diff-review-gap]]:hidden [&_[data-slot=diff-review-hunk-header]]:hidden"
-                />
-              )}
+              {block.first && <div style={{ height: HEADER }} />}
+              {expanded && preview?.(file)}
+              <div
+                className="relative"
+                data-opened={opened === file.id ? "" : undefined}
+                onAnimationEnd={() => setOpened(null)}
+              >
+                {hunkActions?.(file, block)}
+                {before > 0 && (
+                  <DiffGap
+                    lines={before}
+                    at={block.hunkIndex ? "middle" : "start"}
+                    onReveal={gaps && ((how) => gaps.reveal(files.get(file.id)!, block.hunkIndex, how))}
+                  />
+                )}
+                {expanded && !canCompare(file) && (
+                  <DiffReviewFile
+                    file={body}
+                    className="transition-none starting:grid-rows-[1fr] starting:opacity-100 [&_[data-slot=diff-review-file-header]]:hidden [&_[data-slot=diff-review-gap]]:hidden [&_[data-slot=diff-review-hunk-header]]:hidden"
+                  />
+                )}
+                {after !== 0 && (
+                  <DiffGap
+                    lines={after}
+                    at="end"
+                    onReveal={(how) => gaps!.reveal(files.get(file.id)!, block.hunkIndex + 1, how)}
+                  />
+                )}
+              </div>
             </div>
           );
+          const above = items[at - 1];
+          return above && blocks[above.index]!.file.id === file.id ? [lines] : [fileHeader(file.id), lines];
         })}
       </div>
+      {splitScroll && <SplitBar />}
     </div>
   );
 }

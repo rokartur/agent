@@ -135,7 +135,7 @@ export function RewindDialog({
     >
       <DialogPopup size="lg">
         <DialogHeader
-          title={t("Rewind session")}
+          title={t("Rewind thread")}
           description={t(
             "Remove this prompt and everything after it. The prompt will return to the composer. You can also keep the conversation and revert only the files, or replace it from here with a summary.",
           )}

@@ -1,19 +1,12 @@
-import { useTranslation } from "./internationalization";
+import { useTranslation, type Translate } from "./internationalization";
 // What the browser tab shows besides the page: the start page, the page that failed or crashed, and the rows over the
 // page for a pick, a refused address or a download. The native page sits above the window's DOM, so nothing here may
 // overlap it: the rows take room from the page, and a failed page hides it.
 
 import { Button } from "@rokartur/ui/button";
-import {
-  EmptyStateActions,
-  EmptyStateBody,
-  EmptyStateDescription,
-  EmptyStateIcon,
-  EmptyStateRoot,
-  EmptyStateTitle,
-} from "@rokartur/ui/empty-state";
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { BrowserProblem, LocalServer, RecentPage } from "./browser-ipc";
+import { Cards } from "./forge-list-states";
 import { ago, GlyphButton, SmallButton } from "./forge-panel-parts";
 import { Icon, IconButton, ToolbarGlyph } from "./icon";
 
@@ -33,28 +26,31 @@ function hostOf(url: string) {
 const isWeb = (url: string) => /^https?:\/\//i.test(url);
 
 /** The words for a problem, as the tab shows them. */
-export function problemCopy(problem: BrowserProblem): { title: string; description: string } {
+export function problemCopy(problem: BrowserProblem, t: Translate): { title: string; description: string } {
   switch (problem.kind) {
     case "unreachable":
       return {
-        title: "This page can't be reached",
-        description: problem.url.startsWith("file:")
-          ? `${hostOf(problem.url)} could not be opened. It may have moved, or its folder is no longer shared.`
-          : `${hostOf(problem.url)} did not answer, or the address is wrong.`,
+        title: isWeb(problem.url) ? t("This site can't be reached") : t("This file can't be shown here"),
+        description: isWeb(problem.url)
+          ? t("Network error.")
+          : t("The file may have moved, or its folder is no longer shared."),
       };
     case "crashed":
-      return { title: "This page stopped working", description: "Its process ended. Reload to start it again." };
+      return {
+        title: t("This page stopped working"),
+        description: t("Its process ended. Reload to start it again."),
+      };
     case "blocked":
       return {
-        title: "Address not opened",
+        title: t("Address not opened"),
         description: isWeb(problem.url)
-          ? "The preview does not open Agent's own pages."
-          : "The preview opens http and https pages and files on this computer.",
+          ? t("The preview does not open Agent's own pages.")
+          : t("The preview opens http and https pages and files on this computer."),
       };
     case "download":
       return {
-        title: "Download not saved",
-        description: "The preview does not save files. Open the page in your browser to download it.",
+        title: t("Download not saved"),
+        description: t("The preview does not save files. Open the page in your browser to download it."),
       };
   }
 }
@@ -83,14 +79,10 @@ export function StartPage({
       <div
         role="group"
         aria-label={t("Browser start page")}
-        className="flex h-full flex-col items-center justify-center p-6 text-center"
+        className="flex h-full flex-col items-center justify-center gap-6 p-6 text-center"
       >
-        <div className="relative mb-6 size-9 *:absolute *:size-9 *:rounded-control *:border *:border-border *:bg-surface">
-          <span className="bottom-0.5 -left-1.5 scale-84" />
-          <span className="bottom-0.5 left-1.5 scale-84" />
-          <span className="bottom-0 left-0 flex items-center justify-center text-muted">
-            <Icon name="globe" className="size-4.5" />
-          </span>
+        <div className="text-muted">
+          <Cards icon="globe" />
         </div>
         <h2 className="text-xl font-semibold">{t("No preview yet")}</h2>
         <p className="mt-1 max-w-96 text-sm text-muted">
@@ -202,25 +194,65 @@ function Opens({ name, detail, title, onOpen }: { name: string; detail: string; 
   );
 }
 
-/** A page that failed or crashed, in its place. */
+/** A page that failed or crashed, in its place, after T3 Code's `PreviewUnreachable.tsx`. */
 export function ProblemView({ problem, onRetry }: { problem: BrowserProblem; onRetry: () => void }) {
   const t = useTranslation();
-  const copy = problemCopy(problem);
+  const [details, setDetails] = useState(false);
+  const copy = problemCopy(problem, t);
+  // A file of this computer has no server and no connection to look at.
+  const site = problem.kind === "unreachable" && isWeb(problem.url);
   return (
-    <EmptyStateRoot className="h-full" aria-label={t("Page problem")}>
-      <EmptyStateIcon>
-        <Icon name={problem.kind === "crashed" ? "circle-alert" : "triangle-alert"} className="size-6" />
-      </EmptyStateIcon>
-      <EmptyStateBody>
-        <EmptyStateTitle>{t(copy.title)}</EmptyStateTitle>
-        <EmptyStateDescription>{t(copy.description)}</EmptyStateDescription>
-      </EmptyStateBody>
-      <EmptyStateActions>
-        <Button variant="secondary" onClick={onRetry}>
-          {problem.kind === "crashed" ? t("Reload") : t("Try again")}
-        </Button>
-      </EmptyStateActions>
-    </EmptyStateRoot>
+    <div role="group" aria-label={t("Page problem")} className="flex h-full overflow-y-auto bg-background">
+      <div className="mx-auto flex w-full max-w-xl flex-1 flex-col px-8 py-12 sm:py-16">
+        <ProblemMark />
+        <h2 className="mb-3 text-2xl leading-tight font-semibold text-foreground">{t(copy.title)}</h2>
+        <p className="text-sm leading-relaxed wrap-anywhere text-muted">
+          {site && <span className="font-semibold text-foreground">{hostOf(problem.url)}</span>}
+          {site && ": "}
+          {t(copy.description)}
+        </p>
+        {details && (
+          <div className="mt-6 rounded-control border border-border bg-surface-muted/40 p-4 text-sm">
+            <p className="mb-2 font-medium text-foreground">{t("Try:")}</p>
+            <ul className="list-disc space-y-1 pl-5 text-muted">
+              <li>{t("Checking your connection")}</li>
+              <li>{t("Confirming the dev server is running")}</li>
+              <li>{t("Checking the proxy and the firewall")}</li>
+            </ul>
+          </div>
+        )}
+        {site && <div className="mt-8 text-xs tracking-wide text-muted/70 uppercase">ERR_FAILED</div>}
+        <div className="mt-auto flex items-center gap-2 pt-8">
+          {site && (
+            <Button variant="secondary" size="sm" aria-expanded={details} onClick={() => setDetails(!details)}>
+              {details ? t("Hide details") : t("Details")}
+            </Button>
+          )}
+          <div className="flex-1" />
+          <Button variant="primary" size="sm" onClick={onRetry}>
+            {t("Reload")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A page crossed out. */
+function ProblemMark() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 64 64"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      className="mb-6 size-12 text-muted/70"
+    >
+      <path d="M16 12 L48 12 L48 52 L16 52 Z" />
+      <path d="M22 22 L42 22 M22 30 L36 30 M22 38 L40 38" strokeLinecap="round" />
+      <path d="M52 8 L12 56" strokeLinecap="round" />
+    </svg>
   );
 }
 
@@ -236,7 +268,7 @@ export function NoticeBar({
   onDismiss: () => void;
 }) {
   const t = useTranslation();
-  const copy = problemCopy(problem);
+  const copy = problemCopy(problem, t);
   return (
     <div
       role="status"
@@ -261,12 +293,14 @@ export function PickBar({
   onCancel,
   onArea,
   onComment,
+  onDraw,
   commenting,
 }: {
   onCancel: () => void;
-  onArea?: () => void;
-  onComment?: () => void;
-  commenting?: boolean;
+  onArea: () => void;
+  onComment: () => void;
+  onDraw: () => void;
+  commenting: boolean;
 }) {
   const t = useTranslation();
   return (
@@ -274,23 +308,22 @@ export function PickBar({
       role="status"
       className="flex flex-none items-center gap-2 border-b border-border-subtle px-3 py-1 text-xs transition-opacity duration-(--duration-standard) starting:opacity-0"
     >
-      <Icon name="inspector" className="size-3.5 text-accent-ink glow" />
-      <span className="min-w-0 flex-1">
+      <Icon name="mouse-pointer-click" className="size-3.5 text-secondary" />
+      <span className="min-w-0 flex-1 truncate">
         {commenting
           ? t("Click an element to comment. Escape cancels.")
           : t("Click an element to attach it to the message. Escape cancels.")}
       </span>
-      {onComment && (
-        <Button variant="ghost" size="xs" aria-pressed={commenting} onClick={onComment}>
-          {t("Comment")}
-        </Button>
-      )}
-      {onArea && (
-        <Button variant="ghost" size="xs" onClick={onArea}>
-          {t("Select area")}
-        </Button>
-      )}
-      <Button variant="ghost" size="xs" onClick={onCancel}>
+      <Button variant="ghost" size="sm" aria-pressed={commenting} onClick={onComment}>
+        {t("Comment|button")}
+      </Button>
+      <Button variant="ghost" size="sm" onClick={onArea}>
+        {t("Select area")}
+      </Button>
+      <Button variant="ghost" size="sm" onClick={onDraw}>
+        {t("Draw")}
+      </Button>
+      <Button variant="ghost" size="sm" onClick={onCancel}>
         {t("Cancel")}
       </Button>
     </div>

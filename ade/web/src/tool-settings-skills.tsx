@@ -13,6 +13,7 @@ import { Input } from "@rokartur/ui/input";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { Switch } from "@rokartur/ui/switch";
 import { useDeferredValue, useState } from "react";
+import { DialogFooter } from "./dialog-footer";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 import { changeSkills, type ProfileRow, type SkillChange, type SkillRow } from "./tool-settings-ipc";
@@ -24,10 +25,6 @@ import type { ToolSettingsView } from "./tool-settings-ipc";
 type SkillsView = ToolSettingsView["skills"];
 
 const PROFILE = /^[A-Za-z0-9_-]{1,40}$/;
-const PRIORITY = [
-  { value: "project", label: "Project wins" },
-  { value: "global", label: "Global wins" },
-];
 
 export function ToolSkills({
   view,
@@ -40,37 +37,35 @@ export function ToolSkills({
   act: Act;
   scope?: SkillScope;
 }) {
+  const t = useTranslation();
   const [search, setSearch] = useState("");
   const query = useDeferredValue(search);
   const change = (what: string, next: SkillChange) => act(what, () => changeSkills(project ?? null, next));
   const shown = view.skills.filter((skill) => matchesSkill(skill, query));
   const active = view.profiles.filter((profile) => profile.active).map((profile) => profile.name);
+  const folders = view.context_source === ".agents" ? "~/.agents/skills" : "~/.agents/skills, ~/.claude/skills";
 
   return (
     <>
       <ToolSection
         id="tools-skills"
-        title="Skills"
-        description={
-          <>
-            {view.skills.length} skill{view.skills.length === 1 ? "" : "s"} from <Mono>~/.agents/skills</Mono>
-            {view.context_source !== ".agents" && (
-              <>
-                {" "}
-                and <Mono>~/.claude/skills</Mono>
-              </>
-            )}
-            {project && (view.project_loaded ? " and this project" : "; this project's skills load once you trust it")}.
-            Hiding a skill hides it in every project.
-            {active.length > 0 && <> Active profiles: {active.join(", ")}.</>}
-          </>
-        }
+        title={t("Skills")}
+        description={[
+          t("Skills from {folders}: {count}. Hiding a skill hides it in every project.", {
+            folders,
+            count: view.skills.length,
+          }),
+          project && !view.project_loaded && t("This project's skills load once you trust it."),
+          active.length > 0 && t("Active profiles: {names}.", { names: active.join(", ") }),
+        ]
+          .filter(Boolean)
+          .join(" ")}
         action={
           <Input
-            label="Search skills"
+            label={t("Search skills")}
             hideLabel
             type="search"
-            placeholder="Search skills"
+            placeholder={t("Search skills")}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             className="w-56"
@@ -78,14 +73,20 @@ export function ToolSkills({
         }
       >
         <ToolRow
-          title="When a project skill has a global skill's name"
-          description="Agent loads one of the two. This is its conflict_priority."
+          title={t("When a project skill has a global skill's name")}
+          description={t("Agent loads one of the two.")}
           control={
             <SegmentedControlRoot
-              label="Skill name clashes"
-              options={PRIORITY}
+              className="[--text-muted:var(--text-secondary)]"
+              label={t("When a project skill has a global skill's name")}
+              options={[
+                { value: "project", label: t("Project wins") },
+                { value: "global", label: t("Global wins") },
+              ]}
               value={view.conflict_priority}
-              onValueChange={(value) => void change("Changing which skill wins", { kind: "conflict_priority", value })}
+              onValueChange={(value) =>
+                void change(t("Changing which skill wins"), { kind: "conflict_priority", value })
+              }
             >
               <SegmentedControlList />
             </SegmentedControlRoot>
@@ -97,15 +98,15 @@ export function ToolSkills({
           return (
             <ToolRow
               key={`repo:${source}`}
-              label={`Repo ${source}`}
+              label={t("Skills from {source}", { source })}
               title={<Mono>{source}</Mono>}
-              description={`${skills.length} skill${skills.length === 1 ? "" : "s"} installed with npx skills from this repo.`}
+              description={t("Skills installed with npx skills from this repo: {count}.", { count: skills.length })}
               control={
                 <Switch
-                  aria-label={`Skills from ${source}`}
+                  aria-label={t("Skills from {source}", { source })}
                   checked={on}
                   onCheckedChange={() =>
-                    void change(on ? "Hiding the repo's skills" : "Showing the repo's skills", {
+                    void change(on ? t("Hiding the repo's skills") : t("Showing the repo's skills"), {
                       kind: "toggle_repo",
                       source,
                     })
@@ -116,17 +117,21 @@ export function ToolSkills({
           );
         })}
         {view.skills.length === 0 && (
-          <GroupNote>No skills installed. Add some with npx skills add owner/repo.</GroupNote>
+          <GroupNote>
+            {t("No skills installed. Add some with {command}.", { command: "npx skills add owner/repo" })}
+          </GroupNote>
         )}
-        {view.skills.length > 0 && shown.length === 0 && <GroupNote>No skill matches “{query}”.</GroupNote>}
+        {view.skills.length > 0 && shown.length === 0 && (
+          <GroupNote>{t("No skill matches “{query}”.", { query })}</GroupNote>
+        )}
         {shown.length > 0 && (
-          <div role="list" aria-label="Skills">
+          <div role="list" aria-label={t("Skills")}>
             {shown.map((skill) => (
               <div role="listitem" key={skill.path}>
                 <SkillItem
                   skill={skill}
                   onToggle={() =>
-                    void change(skill.disabled ? "Showing the skill" : "Hiding the skill", {
+                    void change(skill.disabled ? t("Showing the skill") : t("Hiding the skill"), {
                       kind: "toggle_skill",
                       name: skill.name,
                     })
@@ -149,17 +154,17 @@ function SkillItem({ skill, onToggle }: { skill: SkillRow; onToggle: () => void 
   const state = skillState(skill);
   return (
     <ToolRow
-      label={`Skill ${skill.name}`}
+      label={t("Skill {name}", { name: skill.name })}
       title={
         <>
           {skill.name}
-          <StateBadge {...state} />
+          <StateBadge label={t(state.label)} tone={state.tone} />
           <Badge tone="neutral" size="sm">
-            {skill.global ? "Global" : "Project"}
+            {skill.global ? t("Global") : t("Project")}
           </Badge>
           {!skill.model_invocable && (
             <Badge tone="neutral" size="sm" title="disable-model-invocation: true">
-              Only by /skill:{skill.name}
+              {t("Only by {command}", { command: `/skill:${skill.name}` })}
             </Badge>
           )}
         </>
@@ -170,8 +175,10 @@ function SkillItem({ skill, onToggle }: { skill: SkillRow; onToggle: () => void 
           <span className="tool-settings-target" title={skill.path}>
             {skill.path}
           </span>
-          {skill.shadows && <span>Wins over the skill of the same name in {skill.shadows}.</span>}
-          {skill.profiles.length > 0 && <span>In profiles: {skill.profiles.join(", ")}</span>}
+          {skill.shadows && (
+            <span>{t("Wins over the skill of the same name in {folder}.", { folder: skill.shadows })}</span>
+          )}
+          {skill.profiles.length > 0 && <span>{t("In profiles: {names}", { names: skill.profiles.join(", ") })}</span>}
         </span>
       }
       control={
@@ -202,11 +209,11 @@ function Profiles({
 
   const create = async () => {
     const trimmed = name.trim();
-    if (!PROFILE.test(trimmed)) return setProblem("Use up to 40 letters, digits, - and _.");
+    if (!PROFILE.test(trimmed)) return setProblem(t("Use up to 40 letters, digits, - and _."));
     if (view.profiles.some((profile) => profile.name === trimmed))
-      return setProblem("A profile with this name exists.");
+      return setProblem(t("A profile with this name exists."));
     setProblem(null);
-    if (await change("Creating the profile", { kind: "create_profile", name: trimmed })) {
+    if (await change(t("Creating the profile"), { kind: "create_profile", name: trimmed })) {
       setName("");
       setEditing(trimmed);
     }
@@ -215,8 +222,10 @@ function Profiles({
   return (
     <ToolSection
       id="tools-skill-profiles"
-      title="Skill profiles"
-      description="A profile is a set of skills and repos. A skill a profile holds loads only while one of its profiles is active; a skill no profile holds loads unless hidden."
+      title={t("Skill profiles")}
+      description={t(
+        "A profile is a set of skills and repos. A skill a profile holds loads only while one of its profiles is active; a skill no profile holds loads unless hidden.",
+      )}
     >
       <ToolRow
         title={t("New profile")}
@@ -229,7 +238,7 @@ function Profiles({
             }}
           >
             <Input
-              label="Profile name"
+              label={t("Profile name")}
               hideLabel
               placeholder="frontend"
               value={name}
@@ -238,10 +247,8 @@ function Profiles({
               className="w-44"
             />
             <Button type="submit" variant="secondary" size="sm" disabled={!name.trim()}>
-              <span className="flex items-center gap-1.5">
-                <Icon name="plus" />
-                Create
-              </span>
+              <Icon name="plus" className="size-3.5" />
+              {t("Create")}
             </Button>
           </form>
         }
@@ -249,30 +256,30 @@ function Profiles({
       {view.profiles.map((profile) => (
         <ToolRow
           key={profile.name}
-          label={`Profile ${profile.name}`}
+          label={t("Profile {name}", { name: profile.name })}
           title={
             <>
               {profile.name}
-              {profile.active && <StateBadge label="Active" tone="info" />}
+              {profile.active && <StateBadge label={t("Active")} tone="info" />}
             </>
           }
-          description={profile.entries.length ? profile.entries.join(", ") : "Empty: choose its skills."}
+          description={profile.entries.length ? profile.entries.join(", ") : t("Empty: choose its skills.")}
           control={
             <>
               <Button variant="ghost" size="sm" onClick={() => setEditing(profile.name)}>
-                Choose skills…
+                {t("Choose skills…")}
               </Button>
               <Button variant="ghost" size="sm" onClick={() => setRenaming(profile.name)}>
                 {t("Rename")}
               </Button>
               <Button variant="ghost" size="sm" onClick={() => setDeleting(profile.name)}>
-                Delete
+                {t("Delete")}
               </Button>
               <Switch
-                aria-label={`Profile ${profile.name} active`}
+                aria-label={t("Enable {title}", { title: profile.name })}
                 checked={profile.active}
                 onCheckedChange={() =>
-                  void change(profile.active ? "Turning the profile off" : "Turning the profile on", {
+                  void change(profile.active ? t("Turning the profile off") : t("Turning the profile on"), {
                     kind: "toggle_profile",
                     name: profile.name,
                   })
@@ -289,17 +296,17 @@ function Profiles({
         <RenameDialog
           from={renaming}
           taken={view.profiles.map((profile) => profile.name)}
-          onRename={(to) => change("Renaming the profile", { kind: "rename_profile", from: renaming, to })}
+          onRename={(to) => change(t("Renaming the profile"), { kind: "rename_profile", from: renaming, to })}
           onClose={() => setRenaming(null)}
         />
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${deleting}?`}
-          description="The profile and its list go; the skills stay installed."
-          confirmLabel="Delete"
+          title={t('Delete "{title}"?', { title: deleting })}
+          description={t("The profile and its list go; the skills stay installed.")}
+          confirmLabel={t("Delete")}
           danger
-          onConfirm={() => change("Deleting the profile", { kind: "delete_profile", name: deleting })}
+          onConfirm={() => change(t("Deleting the profile"), { kind: "delete_profile", name: deleting })}
           onClose={() => setDeleting(null)}
         />
       )}
@@ -324,25 +331,27 @@ function ProfileSkills({
   const holds = (skill: SkillRow) =>
     profile.entries.includes(skill.name) || (!!skill.source && profile.entries.includes(skill.source));
   const shown = view.skills.filter((skill) => matchesSkill(skill, query));
+  const sourceOf = (source: string) =>
+    profile.entries.includes(source) ? t("{source} (through its repo)", { source }) : source;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogPopup size="lg">
         <DialogHeader
-          title={`Skills in ${profile.name}`}
-          description="A repo entry covers every skill from it, including ones installed later."
+          title={t("Skills in {name}", { name: profile.name })}
+          description={t("A repo entry covers every skill from it, including ones installed later.")}
         />
         <DialogBody>
           <div className="flex flex-col gap-3">
             {view.repos.length > 0 && (
               <fieldset className="flex flex-col gap-1.5">
-                <legend className="mb-1 text-sm font-medium">Repos</legend>
+                <legend className="mb-1 text-sm font-medium">{t("Repos")}</legend>
                 {view.repos.map((source) => (
                   <Checkbox
                     key={source}
                     label={source}
                     checked={profile.entries.includes(source)}
                     onCheckedChange={() =>
-                      void change("Changing the profile", {
+                      void change(t("Changing the profile"), {
                         kind: "toggle_profile_repo",
                         profile: profile.name,
                         source,
@@ -353,25 +362,21 @@ function ProfileSkills({
               </fieldset>
             )}
             <Input
-              label="Search skills"
+              label={t("Search skills")}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               type="search"
             />
             <fieldset className="relative -m-1 flex max-h-80 flex-col gap-1.5 overflow-y-auto p-1">
-              <legend className="sr-only">Skills</legend>
+              <legend className="sr-only">{t("Skills")}</legend>
               {shown.map((skill) => (
                 <Checkbox
                   key={skill.path}
                   label={skill.name}
-                  description={
-                    skill.source
-                      ? `${skill.source}${profile.entries.includes(skill.source) ? " (through its repo)" : ""}`
-                      : undefined
-                  }
+                  description={skill.source ? sourceOf(skill.source) : undefined}
                   checked={holds(skill)}
                   onCheckedChange={() =>
-                    void change("Changing the profile", {
+                    void change(t("Changing the profile"), {
                       kind: "toggle_profile_skill",
                       profile: profile.name,
                       skill: skill.name,
@@ -379,13 +384,15 @@ function ProfileSkills({
                   }
                 />
               ))}
-              {shown.length === 0 && <p className="text-xs text-secondary">No skill matches.</p>}
+              {shown.length === 0 && (
+                <p className="text-xs text-muted">{t("No skill matches “{query}”.", { query })}</p>
+              )}
             </fieldset>
-            <div className="flex justify-end pt-1">
+            <DialogFooter>
               <Button variant="primary" onClick={onClose}>
                 {t("Done")}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         </DialogBody>
       </DialogPopup>
@@ -410,8 +417,8 @@ function RenameDialog({
   const [working, setWorking] = useState(false);
   const submit = async () => {
     const name = to.trim();
-    if (!PROFILE.test(name)) return setProblem("Use up to 40 letters, digits, - and _.");
-    if (name !== from && taken.includes(name)) return setProblem("A profile with this name exists.");
+    if (!PROFILE.test(name)) return setProblem(t("Use up to 40 letters, digits, - and _."));
+    if (name !== from && taken.includes(name)) return setProblem(t("A profile with this name exists."));
     setWorking(true);
     const done = name === from || (await onRename(name));
     setWorking(false);
@@ -422,7 +429,7 @@ function RenameDialog({
       <DialogPopup size="sm">
         <DialogHeader
           title={t("Rename {name}", { name: from })}
-          description="Active profiles keep their state under the new name."
+          description={t("Active profiles keep their state under the new name.")}
         />
         <DialogBody>
           <form
@@ -439,14 +446,14 @@ function RenameDialog({
               autoFocus
               onChange={(event) => setTo(event.target.value)}
             />
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={onClose} disabled={working}>
+            <DialogFooter>
+              <Button type="button" variant="secondary" onClick={onClose} disabled={working}>
                 {t("Cancel")}
               </Button>
               <Button type="submit" variant="primary" loading={working}>
                 {t("Rename")}
               </Button>
-            </div>
+            </DialogFooter>
           </form>
         </DialogBody>
       </DialogPopup>
@@ -474,11 +481,11 @@ function SkillSuggestions({ scope, view, query }: { scope?: SkillScope; view: Sk
   const names = new Set([...(commands.data ?? []), ...environment, ...project]);
   if (!scope?.remote_host) for (const skill of view.skills) names.add(skill.name);
   const shown = [...names].filter((name) => name.toLowerCase().includes(query.trim().toLowerCase())).sort();
-  const toggle = (name: string, key: string, hidden: boolean, where: string) => (
+  const toggle = (name: string, key: string, hidden: boolean, label: string) => (
     <Button
       variant="ghost"
       size="sm"
-      aria-label={`${hidden ? "Show" : t("Hide")} in ${where}: ${name}`}
+      aria-label={`${label}: ${name}`}
       onClick={() => {
         try {
           setSkillHidden(key, name, !hidden);
@@ -488,44 +495,50 @@ function SkillSuggestions({ scope, view, query }: { scope?: SkillScope; view: Sk
         }
       }}
     >
-      {hidden ? "Show" : t("Hide")} in {where}
+      {label}
     </Button>
   );
+  const where = [scope?.remote_host || t("this device"), keys.project && (scope?.remote_cwd || scope?.project)];
   return (
     <ToolSection
       id="tools-skill-suggestions"
-      title="Skill suggestions"
-      description={
-        <>
-          Choose which skills appear in the /, $ and : menus for {scope?.remote_host || "this device"}
-          {keys.project && (
-            <>
-              {" "}
-              and <Mono>{scope?.remote_cwd || scope?.project}</Mono>
-            </>
-          )}
-          . Hiding a suggestion in either place leaves the skill available to the agent.
-        </>
-      }
+      title={t("Skill suggestions")}
+      description={t(
+        "Choose which skills the menus of /, $ and : show for {places}. Hiding a suggestion leaves the skill available to the agent.",
+        { places: where.filter(Boolean).join(", ") },
+      )}
     >
-      {problem && <p role="alert">Could not save your skill suggestions on this device.</p>}
-      {commands.isError && <p role="alert">Could not read the skills in this thread.</p>}
-      {!shown.length && !commands.isLoading && <GroupNote>No matching skill suggestions.</GroupNote>}
-      {shown.map((name) => (
-        <ToolRow
-          key={name}
-          title={name}
-          description={
-            environment.includes(name) || project.includes(name) ? "Hidden from suggestions" : "Shown when available"
-          }
-          control={
-            <>
-              {toggle(name, keys.environment, environment.includes(name), "this environment")}
-              {keys.project && toggle(name, keys.project, project.includes(name), "this project")}
-            </>
-          }
-        />
-      ))}
+      {problem && <GroupNote tone="warning">{t("Could not save your skill suggestions on this device.")}</GroupNote>}
+      {commands.isError && <GroupNote tone="warning">{t("Could not read the skills in this thread.")}</GroupNote>}
+      {!shown.length && !commands.isLoading && <GroupNote>{t("No matching skill suggestions.")}</GroupNote>}
+      {shown.map((name) => {
+        const here = environment.includes(name);
+        const inProject = project.includes(name);
+        return (
+          <ToolRow
+            key={name}
+            title={name}
+            description={here || inProject ? t("Hidden from suggestions") : t("Shown when available")}
+            control={
+              <>
+                {toggle(
+                  name,
+                  keys.environment,
+                  here,
+                  here ? t("Show in this environment") : t("Hide in this environment"),
+                )}
+                {keys.project &&
+                  toggle(
+                    name,
+                    keys.project,
+                    inProject,
+                    inProject ? t("Show in this project") : t("Hide in this project"),
+                  )}
+              </>
+            }
+          />
+        );
+      })}
     </ToolSection>
   );
 }

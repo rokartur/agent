@@ -203,6 +203,8 @@ export const mediaClip = (id: string) => invoke<ArrayBuffer>("media_clip", { id 
 /** The bytes of an attachment kept in the app's store, for its player. */
 export const mediaAttachment = (path: string) => invoke<ArrayBuffer>("media_attachment", { path });
 
+export const mediaAttachmentSize = (path: string) => invoke<number>("media_attachment_size", { path });
+
 export const mediaOpen = (path: string) => invoke<void>("media_open", { path });
 
 /** Copies an attachment to the Downloads folder and resolves with the copy's path. */

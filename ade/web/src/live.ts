@@ -17,7 +17,7 @@ export function connected() {
 
 /** Calls `listener` with each batch of session `id`'s new records; returns the call that stops it. */
 export function onRecords(id: string, listener: Listener) {
-  void connected().catch((error: unknown) => console.error("Session updates unavailable", error));
+  void connected().catch((error: unknown) => console.error("Thread updates unavailable", error));
   const own = listeners.get(id) ?? new Set();
   own.add(listener);
   listeners.set(id, own);
@@ -29,7 +29,7 @@ export function onRecords(id: string, listener: Listener) {
 
 /** Calls `listener` with each batch of any session's new records; returns the call that stops it. */
 export function onEveryRecord(listener: Listener) {
-  void connected().catch((error: unknown) => console.error("Session updates unavailable", error));
+  void connected().catch((error: unknown) => console.error("Thread updates unavailable", error));
   everyListeners.add(listener);
   return () => void everyListeners.delete(listener);
 }

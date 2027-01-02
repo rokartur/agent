@@ -1,0 +1,176 @@
+/* What stands over the composer: T3 Code's attached banner (apps/web/src/components/chat/ComposerBanner.tsx). Copyright
+   (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt. A card tucks its last 17px under the composer,
+   where the surface is cut away: the composer's own glass is all that shows there. */
+.composer-banners {
+  --banner-under: 17px;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: calc(100% - 44px);
+  margin-inline: auto;
+}
+.composer-banners:empty {
+  display: none;
+}
+/* The composer stands its parts 8px apart. */
+.composer-wrap > .composer-banners:not([data-detached]) {
+  margin-bottom: calc(-8px - var(--banner-under));
+}
+.composer-banners[data-detached] {
+  gap: 8px;
+  width: 100%;
+}
+.composer-banner {
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 4px;
+  --banner-outline: var(--composer-outline);
+  --banner-tint: transparent;
+  container-type: inline-size;
+  color: var(--foreground);
+  font: 400 12px/16px var(--window-font, system-ui);
+}
+.composer-banner::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: 1px solid var(--banner-outline);
+  border-radius: 16px;
+  background:
+    linear-gradient(var(--banner-tint), var(--banner-tint)),
+    color-mix(in oklab, var(--surface-raised) var(--appearance-glass, 80%), transparent);
+  -webkit-backdrop-filter: var(--composer-backdrop);
+  backdrop-filter: var(--composer-backdrop);
+  box-shadow: var(--composer-shadow);
+  pointer-events: none;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .composer-banner::before {
+    background: linear-gradient(var(--banner-tint), var(--banner-tint)), var(--surface-raised);
+  }
+}
+.composer-banner[data-variant="warning"] {
+  --banner-outline: color-mix(in srgb, var(--color-warning) 28%, transparent);
+  --banner-tint: color-mix(in srgb, var(--color-warning) 8%, transparent);
+}
+.composer-banner[data-variant="error"] {
+  --banner-outline: color-mix(in srgb, var(--color-danger) 32%, transparent);
+  --banner-tint: color-mix(in srgb, var(--color-danger) 8%, transparent);
+}
+:root[data-high-contrast="true"] .composer-banner {
+  --banner-outline: var(--border-strong);
+}
+.composer-banners:not([data-detached]) > .composer-banner {
+  padding-bottom: calc(5px + var(--banner-under));
+}
+.composer-banners:not([data-detached]) > .composer-banner::before {
+  border-radius: 16px 16px 0 0;
+  -webkit-mask: linear-gradient(to top, transparent 16px, black 16px);
+  mask: linear-gradient(to top, transparent 16px, black 16px);
+}
+.composer-banners:not([data-detached]) > .composer-banner:not(:last-child) {
+  margin-bottom: calc(-1 * var(--banner-under));
+}
+.composer-banners:not([data-detached]) > :is(.composer-banner + .composer-banner, [data-follows])::before {
+  border-top-width: 0;
+  border-radius: 0;
+}
+.composer-banner-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+  min-height: 24px;
+}
+.composer-banner-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  align-self: flex-start;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: var(--text-muted);
+}
+.composer-banner-text {
+  display: flex;
+  flex: 1 1 0;
+  align-items: baseline;
+  gap: 4px;
+  min-width: min(100%, 10rem);
+  white-space: nowrap;
+}
+.composer-banner-title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  line-height: 24px;
+  text-overflow: ellipsis;
+}
+.composer-banner-description {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+}
+.composer-banner-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.composer-banner-body {
+  padding: 2px 8px 4px 28px;
+}
+.composer-banner-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 24px;
+  height: 24px;
+  padding-inline: 8px;
+  border-radius: 8px;
+  color: var(--foreground);
+  font: 500 12px/16px var(--window-font, system-ui);
+  white-space: nowrap;
+}
+.composer-banner-button[data-icon] {
+  padding-inline: 0;
+  color: var(--text-secondary);
+}
+.composer-banner-button:not(:disabled):hover {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  color: var(--foreground);
+}
+.composer-banner-button:disabled {
+  opacity: 0.45;
+}
+@media (pointer: coarse) {
+  .composer-banner-button {
+    min-width: 28px;
+    height: 28px;
+  }
+}
+/* A narrow card keeps its title; the description is read to those who hear it and in the details. */
+@container (max-width: 400px) {
+  .composer-banner-actions {
+    order: 1;
+  }
+  .composer-banner-description {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}

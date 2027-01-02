@@ -343,11 +343,6 @@ export function createReadAloud(
   };
 }
 
-/** The current word of a reading, for a caption or a highlight. */
-export function wordAt(state: Pick<ReadAloudState, "text" | "offset" | "length">) {
-  return state.text.slice(state.offset, state.offset + state.length);
-}
-
 /** What the engine needs of a synthesizer. One that cannot pause still reads and stops. */
 type Synthesizer = Pick<SpeechSynthesis, "speak" | "cancel"> & Partial<Pick<SpeechSynthesis, "pause" | "resume">>;
 

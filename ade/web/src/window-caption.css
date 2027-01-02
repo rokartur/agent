@@ -1,0 +1,69 @@
+/* Windows and Linux have no native title bar. The page's own is 40px high on Windows, as in T3 Code, and 52px on Linux.
+   window-state.ts sets `data-caption`. */
+:root[data-caption="windows"] {
+  --title-height: 40px;
+}
+:root[data-caption]:not([data-fullscreen]) {
+  --window-caption: 138px;
+}
+/* What stands beside the corner, and the panel's sheet, which T3 Code puts under the title bar. */
+[data-forge] > :has(+ aside) {
+  --window-caption: 0px;
+}
+@media (width <= 980px) {
+  :root[data-caption]:not([data-fullscreen]) .window-content:not([data-panel-mode="maximized"]) [data-dock="right"] {
+    --window-caption: 0px;
+    top: var(--title-height);
+  }
+}
+@media (width < 640px) {
+  :root[data-caption]:not([data-fullscreen]) .page-modal-strip {
+    display: block;
+    flex: none;
+    height: var(--title-height);
+  }
+}
+:root[data-caption] [data-mcp-app-fullscreen] > :first-child {
+  min-height: var(--title-height);
+  padding-right: calc(8px + var(--window-caption));
+}
+
+.window-caption {
+  position: fixed;
+  inset: 0 0 auto auto;
+  z-index: 200;
+  display: flex;
+  width: var(--window-caption);
+  height: var(--title-height);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: #1f2937;
+}
+:root[data-theme="dark"] .window-caption {
+  color: #f8fafc;
+}
+:root[data-inactive] .window-caption:not(:hover) {
+  color: color-mix(in srgb, var(--foreground) 45%, transparent);
+}
+.window-caption button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+}
+.window-caption button:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.window-caption button:active {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+.window-caption button[data-close]:hover {
+  background: #e81123;
+  color: white;
+}
+.window-caption button[data-close]:active {
+  background: #f1707a;
+}

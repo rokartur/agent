@@ -1,5 +1,8 @@
 // A Jupyter notebook as T3's NotebookPreview shows it: Markdown cells rendered, code cells with their source and
 // outputs. Outputs that would run (HTML, JavaScript, widgets) are never executed: their plain text stands in.
+import { msg } from "./internationalization";
+
+export const HTML_OUTPUT = msg("[HTML output is not shown]");
 
 export type NotebookOutput =
   | { kind: "text"; text: string }
@@ -38,7 +41,7 @@ function output(raw: Record<string, unknown>): NotebookOutput | null {
     if (svg) return { kind: "image", src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}` };
     const text = joined(data["text/plain"]) || joined(data["text/markdown"]);
     if (text) return { kind: "text", text };
-    if (data["text/html"] !== undefined) return { kind: "text", text: "[HTML output is not shown]" };
+    if (data["text/html"] !== undefined) return { kind: "text", text: HTML_OUTPUT };
     return null;
   }
   return null;
@@ -49,13 +52,13 @@ export function parseNotebook(text: string): Notebook {
   try {
     raw = JSON.parse(text);
   } catch {
-    throw new Error("This file is not a Jupyter notebook: it is not valid JSON.");
+    throw new Error(msg("This file is not a Jupyter notebook: it is not valid JSON."));
   }
   const notebook = raw as {
     cells?: unknown;
     metadata?: { language_info?: { name?: unknown }; kernelspec?: { language?: unknown } };
   };
-  if (!Array.isArray(notebook?.cells)) throw new Error("This file is not a Jupyter notebook: it has no cells.");
+  if (!Array.isArray(notebook?.cells)) throw new Error(msg("This file is not a Jupyter notebook: it has no cells."));
   const language = String(
     notebook.metadata?.language_info?.name ?? notebook.metadata?.kernelspec?.language ?? "python",
   );

@@ -4,21 +4,22 @@ import { ArchiveEntryPreview, ArchiveRows } from "./file-archive";
 import { diskSource, DISK_IMAGE_REQUEST_LIMIT } from "./file-disk-source";
 import type { DiskCommand, DiskMessage } from "./file-disk.worker";
 import { previewRead, type PreviewStat } from "./file-preview-ipc";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 
+const UNREADABLE = msg("Could not read the disk image. Check the file or open it in another app.");
 const messages: Record<string, string> = {
-  "disk-image-encrypted": "This disk image is encrypted. Open it in its original app.",
-  "disk-image-apfs": "APFS disk image previews are unavailable. Only HFS+ volumes are supported.",
-  "disk-image-compression-unsupported": "This disk image uses unsupported compression.",
-  "disk-image-entry-compressed": "The selected file uses unsupported compression.",
-  "disk-image-too-large": "This disk image exceeds the preview limits.",
-  "disk-image-too-many-entries": "This disk image contains too many entries.",
-  "archive-metadata-too-large": "The disk image catalog is too large to preview.",
-  "archive-empty": "This disk image is empty.",
-  "archive-entry-too-large": "This file is over 16 MiB. Select a smaller file.",
-  "archive-entry-unavailable": "This entry is unavailable.",
-  "disk-image-unsupported": "This image does not contain a supported HFS+ volume.",
-  "file-unavailable": "The disk image changed or became unavailable. Reopen the file to try again.",
+  "disk-image-encrypted": msg("This disk image is encrypted. Open it in its original app."),
+  "disk-image-apfs": msg("APFS disk image previews are unavailable. Only HFS+ volumes are supported."),
+  "disk-image-compression-unsupported": msg("This disk image uses unsupported compression."),
+  "disk-image-entry-compressed": msg("The selected file uses unsupported compression."),
+  "disk-image-too-large": msg("This disk image exceeds the preview limits."),
+  "disk-image-too-many-entries": msg("This disk image contains too many entries."),
+  "archive-metadata-too-large": msg("The disk image catalog is too large to preview."),
+  "archive-empty": msg("This disk image is empty."),
+  "archive-entry-too-large": msg("This file is over 16 MiB. Select a smaller file."),
+  "archive-entry-unavailable": msg("This entry is unavailable."),
+  "disk-image-unsupported": msg("This image does not contain a supported HFS+ volume."),
+  "file-unavailable": msg("The disk image changed or became unavailable. Reopen the file to try again."),
 };
 
 type State = { name: string; bytes?: Uint8Array; error?: string };
@@ -49,7 +50,7 @@ export default function DiskImageView({ session, stat, hex }: { session: string;
       controller.abort();
       worker.terminate();
     }
-    function fail(message = "Could not read the disk image. Check the file or open it in another app.") {
+    function fail(message = UNREADABLE) {
       if (controller.signal.aborted) return;
       close();
       setError(message);
@@ -64,7 +65,7 @@ export default function DiskImageView({ session, stat, hex }: { session: string;
     }
     function start() {
       clearTimeout(timer);
-      timer = setTimeout(() => fail("The disk image took too long to open."), 20000);
+      timer = setTimeout(() => fail(msg("The disk image took too long to open.")), 20000);
     }
     select.current = (name) => {
       clearTimeout(timer);
@@ -96,8 +97,7 @@ export default function DiskImageView({ session, stat, hex }: { session: string;
       if (data.type === "listing") setListing(data);
       else if (data.type === "entry") setSelection((old) => old && { name: old.name, bytes: data.bytes });
       else {
-        const problem =
-          messages[data.code] ?? "Could not read the disk image. Check the file or open it in another app.";
+        const problem = messages[data.code] ?? UNREADABLE;
         if (data.token === undefined) fail(problem);
         else setSelection((old) => old && { name: old.name, error: problem });
       }
@@ -112,7 +112,7 @@ export default function DiskImageView({ session, stat, hex }: { session: string;
     return (
       <div className="p-4 text-sm">
         <p role="alert" className="text-danger">
-          {error}
+          {t(error)}
         </p>
         <Button className="mt-2" size="sm" variant="secondary" type="button" onClick={() => setShowHex(true)}>
           {t("Show bytes")}
@@ -138,13 +138,13 @@ export default function DiskImageView({ session, stat, hex }: { session: string;
       {selection &&
         (selection.error ? (
           <p role="alert" className="p-4 text-sm text-danger">
-            {selection.error}
+            {t(selection.error)}
           </p>
         ) : selection.bytes ? (
           <ArchiveEntryPreview name={selection.name} bytes={selection.bytes} />
         ) : (
           <p role="status" className="p-4 text-sm text-secondary">
-            Opening file…
+            {t("Opening file…")}
           </p>
         ))}
     </ArchiveRows>

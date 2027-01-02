@@ -1,17 +1,15 @@
-// The map of linked environments (HOST-10): this computer in the middle, every computer it links to or that links to
-// it around it, a line from the computer that works to the one it works on, as thick as the access it has there.
-// Zoom with the buttons, +, - and 0, or Ctrl/⌘ and the wheel; drag the empty map to pan; Shift-drag or Shift-click to
-// select several; arrow keys move between computers; drag the plus of this computer onto another to link it. What the
-// other computers sent is drawn as text. `linked-hosts-map.test.tsx` reads it; the layout is `mapOf` in the model.
+// The map of Settings → Environments (HOST-10): this app, the computers it runs sessions on and the ones linked to
+// them, in three columns, with a line from the computer that works to the one it works on, as thick as the access it
+// has there. Zoom with the buttons, +, - and 0, or Ctrl/⌘ and the wheel; drag the empty map to pan; Shift-drag or
+// Shift-click to select several; arrow keys move between computers; drag the plus of this computer onto another to
+// link it. What the other computers sent is drawn as text. The layout is `mapOf` in the model.
+// The look is adapted from T3 Code, apps/web/src/components/settings/EnvironmentsMap.tsx at
+// 3f4e5a218213c8885d9fe10f2c4478829385e5fc. Copyright (c) 2026 T3 Tools Inc. MIT license in
+// public/licenses/t3-code-MIT.txt.
 import { Button } from "@rokartur/ui/button";
-import {
-  EmptyStateActions,
-  EmptyStateBody,
-  EmptyStateDescription,
-  EmptyStateRoot,
-  EmptyStateTitle,
-} from "@rokartur/ui/empty-state";
+import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { SearchField } from "@rokartur/ui/search-field";
+import { cn } from "cn";
 import {
   useEffect,
   useId,
@@ -27,6 +25,9 @@ import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 import type { LinkedHostsView } from "./linked-hosts-ipc";
 import {
+  APP,
+  CARD,
+  FIT_MAX_SCALE,
   LOCAL_NODE,
   accessTitle,
   boundsOf,
@@ -37,24 +38,33 @@ import {
   nextNode,
   zoom,
   type MapEdge,
+  type MapHost,
   type MapNode,
   type Tone,
   type View,
 } from "./linked-hosts-model";
 
-/** The canvas before it is measured, and in a test. */
-const DEFAULT_SIZE = { width: 640, height: 360 };
-/** How near a drop must land to a computer to mean it, in pixels. */
-const DROP_RADIUS = 32;
+const NO_HOSTS: readonly MapHost[] = [];
+/** The canvas's width before it is measured, and in a test. */
+const DEFAULT_WIDTH = 848;
+const MAX_HEIGHT = 480;
 /** A pointer that moved less than this between down and up clicked. */
 const CLICK_SLOP = 4;
 
-const TONE_COLOR: Record<Tone, string> = {
-  success: "var(--color-success)",
-  warning: "var(--color-warning)",
-  danger: "var(--color-danger)",
-  neutral: "var(--color-border-strong)",
+const TONE_TEXT: Record<Tone, string> = {
+  success: "text-[var(--success-fill,var(--success))]",
+  warning: "text-[var(--warning-fill,var(--warning))]",
+  danger: "text-danger",
+  neutral: "text-muted/60",
 };
+const TONE_DOT: Record<Tone, string> = {
+  success: "bg-success",
+  warning: "bg-warning",
+  danger: "bg-danger",
+  neutral: "bg-muted/40",
+};
+const TOOL =
+  "grid size-6 place-items-center rounded-md text-secondary outline-none hover:bg-surface-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 
 type Drag =
   | { kind: "pan"; from: [number, number]; view: View; moved: boolean }
@@ -63,6 +73,7 @@ type Drag =
 
 export function LinkedMap({
   view,
+  hosts = NO_HOSTS,
   locked,
   selected,
   focus,
@@ -73,6 +84,8 @@ export function LinkedMap({
   details,
 }: {
   view: LinkedHostsView;
+  /** The computers this app runs sessions on without a link. */
+  hosts?: readonly MapHost[];
   /** Linking is not offered: linked environments are off or managed. */
   locked: boolean;
   /** The computers ticked for "Link several…". */
@@ -88,25 +101,26 @@ export function LinkedMap({
   details?: ReactNode;
 }) {
   const t = useTranslation();
-  const layout = useMemo(() => mapOf(view), [view]);
-  const [size, setSize] = useState(DEFAULT_SIZE);
+  const layout = useMemo(() => mapOf(view, hosts, t), [view, hosts, t]);
+  const [width, setWidth] = useState(DEFAULT_WIDTH);
   const [manual, setManual] = useState<View | null>(null);
   const [query, setQuery] = useState("");
   const [drag, setDrag] = useState<Drag | null>(null);
   const canvas = useRef<HTMLDivElement | null>(null);
   const keys = useId();
-  const fitted = fit(boundsOf(layout.nodes), size.width, size.height);
-  const shown = manual ?? fitted;
+  const bounds = boundsOf(layout.nodes);
+  const height = Math.min(MAX_HEIGHT, bounds.height * Math.min(FIT_MAX_SCALE, width / bounds.width));
+  const shown = manual ?? fit(bounds, width, height);
   const matches = query.trim() ? mapMatches(layout.nodes, query) : null;
+  const linkable = new Set(
+    layout.nodes.filter((node) => node.kind !== "local" && node.kind !== "host").map((node) => node.id),
+  );
 
-  // The canvas's own size, as the settings page gives it.
   useEffect(() => {
     const element = canvas.current;
     if (!element || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
-      if (!entry) return;
-      const { width, height } = entry.contentRect;
-      if (width > 0 && height > 0) setSize({ width, height });
+      if (entry && entry.contentRect.width > 0) setWidth(entry.contentRect.width);
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -129,37 +143,37 @@ export function LinkedMap({
     return () => element.removeEventListener("wheel", wheel);
   }, []);
 
-  const screen = (node: Pick<MapNode, "x" | "y">): [number, number] => [
-    node.x * shown.scale + shown.x,
-    node.y * shown.scale + shown.y,
-  ];
   const pointer = (event: PointerEvent<HTMLElement>): [number, number] => {
     const box = canvas.current?.getBoundingClientRect();
     return [event.clientX - (box?.left ?? 0), event.clientY - (box?.top ?? 0)];
   };
-  const zoomBy = (factor: number) => setManual(zoom(shown, factor, size.width / 2, size.height / 2));
-  const centre = (id: string) => {
-    const node = layout.nodes.find((each) => each.id === id);
-    if (!node) return;
+  const inScene = ([x, y]: [number, number]): [number, number] => [
+    (x - shown.x) / shown.scale,
+    (y - shown.y) / shown.scale,
+  ];
+  const zoomBy = (factor: number) => setManual(zoom(shown, factor, width / 2, height / 2));
+  const centre = (node: MapNode) =>
     setManual({
       scale: shown.scale,
-      x: size.width / 2 - node.x * shown.scale,
-      y: size.height / 2 - node.y * shown.scale,
+      x: width / 2 - node.x * shown.scale,
+      y: height / 2 - node.y * shown.scale,
     });
-  };
   const focusNode = (id: string) => {
     canvas.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
   };
-  const nodeAt = (at: [number, number]) =>
-    layout.nodes.find((node) => {
-      const [x, y] = screen(node);
-      return Math.hypot(x - at[0], y - at[1]) <= DROP_RADIUS;
-    }) ?? null;
+  const nodeAt = (at: [number, number]) => {
+    const [x, y] = inScene(at);
+    return (
+      layout.nodes.find(
+        (node) =>
+          node.id !== LOCAL_NODE && Math.abs(x - node.x) <= CARD.width / 2 && Math.abs(y - node.y) <= CARD.height / 2,
+      ) ?? null
+    );
+  };
   const tick = (id: string) => {
     const next = new Set(selected);
     if (next.has(id)) next.delete(id);
     else next.add(id);
-    next.delete(LOCAL_NODE);
     onSelect([...next]);
   };
 
@@ -187,13 +201,12 @@ export function LinkedMap({
     setDrag(null);
     if (cancelled) return;
     if (drag.kind === "box") {
-      const inside = inRectangle(layout.nodes, shown, drag.from, drag.to).filter((id) => id !== LOCAL_NODE);
+      const inside = inRectangle(layout.nodes, shown, drag.from, drag.to).filter((id) => linkable.has(id));
       onSelect([...new Set([...selected, ...inside])]);
     } else if (drag.kind === "pan" && !drag.moved) {
       onFocus(null);
     } else if (drag.kind === "link") {
-      const target = drag.moved ? nodeAt(pointer(event)) : null;
-      onLink(target && target.id !== LOCAL_NODE ? target : null);
+      onLink(drag.moved ? nodeAt(pointer(event)) : null);
     }
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -207,7 +220,7 @@ export function LinkedMap({
     } else if (event.key === "+" || event.key === "=") zoomBy(1.25);
     else if (event.key === "-") zoomBy(0.8);
     else if (event.key === "0") setManual(null);
-    else if (event.key === " " && current && current !== LOCAL_NODE) {
+    else if (event.key === " " && current && linkable.has(current)) {
       event.preventDefault();
       tick(current);
     } else if (event.key === "Escape" && selected.size) {
@@ -216,28 +229,7 @@ export function LinkedMap({
     }
   };
 
-  if (layout.nodes.length === 1) {
-    return (
-      <EmptyStateRoot aria-label="Map of linked environments">
-        <EmptyStateBody>
-          <EmptyStateTitle>No linked environments</EmptyStateTitle>
-          <EmptyStateDescription>
-            Link a computer running Agent, or invite one to link to this computer, and it appears here.
-          </EmptyStateDescription>
-        </EmptyStateBody>
-        {!locked && (
-          <EmptyStateActions>
-            <Button size="sm" variant="primary" onClick={() => onLink(null)}>
-              Link a computer
-            </Button>
-          </EmptyStateActions>
-        )}
-      </EmptyStateRoot>
-    );
-  }
-
-  const local = layout.nodes[0] as MapNode;
-  const [localX, localY] = screen(local);
+  const local = layout.nodes[0]!;
   const box =
     drag?.kind === "box"
       ? {
@@ -247,39 +239,53 @@ export function LinkedMap({
           height: Math.abs(drag.to[1] - drag.from[1]),
         }
       : null;
-  const over = drag?.kind === "link" && drag.moved ? nodeAt(drag.at) : null;
+  const linking = drag?.kind === "link" && drag.moved ? drag.at : null;
+  const over = linking && nodeAt(linking);
+  const links = view.links.length;
+  const linksOut =
+    links === 0 ? t("No links out") : links === 1 ? t("1 link out") : t("{count} links out", { count: links });
+  const machines = layout.nodes.length;
+  const machinesText = machines === 1 ? t("1 machine") : t("{count} machines", { count: machines });
+  const drawn = layout.edges.length;
+  const linksText = drawn === 0 ? t("no links") : drawn === 1 ? t("1 link") : t("{count} links", { count: drawn });
   return (
-    <div className="grid overflow-hidden rounded-panel border border-border bg-surface">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-1.5">
+    <div className="overflow-clip rounded-[inherit]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 bg-background/50 px-3 py-1.5">
         <div className="w-48">
           <SearchField
-            label="Find a computer on the map"
+            label={t("Find a machine on the map")}
             hideLabel
-            placeholder="Find a computer"
+            placeholder={t("Find a machine")}
             value={query}
             onValueChange={setQuery}
             onKeyDown={(event) => {
-              if (event.key !== "Enter" || !matches) return;
-              const first = layout.nodes.find((node) => matches.has(node.id));
-              if (!first) return;
+              const first = matches && layout.nodes.find((node) => matches.has(node.id));
+              if (event.key !== "Enter" || !first) return;
               event.preventDefault();
-              centre(first.id);
+              centre(first);
               focusNode(first.id);
             }}
           />
         </div>
-        <p role="status" className="min-w-0 text-xs text-secondary">
+        <p role="status" className="min-w-0 text-xs text-muted">
           {matches === null
             ? ""
             : matches.size === 0
-              ? "No computer by that name"
-              : `${matches.size} ${matches.size === 1 ? "match" : "matches"}`}
+              ? t("No machine by that name")
+              : matches.size === 1
+                ? t("1 match")
+                : t("{count} matches", { count: matches.size })}
         </p>
         <div className="ml-auto flex items-center gap-2">
           {selected.size > 0 && (
             <span className="flex items-center gap-1 text-xs">
               <span role="status">{t("{n} selected", { n: selected.size })}</span>
-              <Button size="sm" variant="ghost" onClick={() => onSelect([])}>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="pointer-fine:min-h-6! px-2 text-xs"
+                onClick={() => onSelect([])}
+              >
                 {t("Clear")}
               </Button>
             </span>
@@ -288,24 +294,40 @@ export function LinkedMap({
             <Button
               size="sm"
               variant="secondary"
-              title="Shift-click or Shift-drag to select several"
+              className="pointer-fine:min-h-6! px-2 text-xs"
+              title={t("Shift-click or Shift-drag to select several")}
               onClick={() => onLinkSeveral([...selected])}
             >
-              Link several…
+              {t("Link several…")}
             </Button>
           )}
+          <Popover>
+            <PopoverTrigger aria-label={t("How to use the map")} className={TOOL}>
+              <Icon name="circle-question-mark" className="size-3.5" />
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-72 p-3">
+              <ul className="list-disc space-y-1 pl-4 text-xs text-muted">
+                <li>{t("Select a machine to manage it.")}</li>
+                <li>{t("Drag a plus onto a machine to link them.")}</li>
+                <li>{t("Shift-click or Shift-drag to select several")}</li>
+                <li>{t("A link reaches one machine and stops there.")}</li>
+              </ul>
+            </PopoverContent>
+          </Popover>
         </div>
       </div>
       <div
         ref={canvas}
         role="group"
-        aria-label="Map of linked environments"
+        aria-label={t("Map of your machines")}
         aria-describedby={keys}
         data-dragging={drag ? "" : undefined}
-        className="relative h-80 cursor-grab touch-none overflow-hidden select-none data-dragging:cursor-grabbing"
+        className="relative cursor-grab touch-none overflow-clip bg-background/50 select-none data-dragging:cursor-grabbing"
         style={{
-          backgroundImage: "radial-gradient(circle, var(--color-border) 1px, transparent 1.5px)",
-          backgroundSize: `${24 * shown.scale}px ${24 * shown.scale}px`,
+          height,
+          backgroundImage:
+            "radial-gradient(circle, color-mix(in srgb, var(--foreground) 12%, transparent) 1px, transparent 1.5px)",
+          backgroundSize: `${28 * shown.scale}px ${28 * shown.scale}px`,
           backgroundPosition: `${shown.x}px ${shown.y}px`,
         }}
         onPointerDown={onPointerDown}
@@ -314,59 +336,110 @@ export function LinkedMap({
         onPointerCancel={(event) => onPointerUp(event, true)}
         onKeyDown={onKeyDown}
       >
-        <svg aria-hidden className="pointer-events-none absolute inset-0 size-full">
-          {layout.edges.map((edge) => (
-            <Edge key={edge.id} edge={edge} layout={layout.nodes} screen={screen} dimmed={dimmed(edge, matches)} />
+        <div
+          className="absolute top-0 left-0 origin-top-left"
+          style={{ transform: `translate(${shown.x}px, ${shown.y}px) scale(${shown.scale})` }}
+        >
+          {layout.columns.map((column) => (
+            <p
+              key={column.title}
+              aria-hidden
+              className="absolute text-[0.6875rem] leading-4 font-medium whitespace-nowrap text-muted"
+              style={{ left: column.x, top: bounds.y + 43 }}
+            >
+              {column.title}
+            </p>
           ))}
-          {drag?.kind === "link" && drag.moved && (
-            <line
-              x1={localX}
-              y1={localY}
-              x2={over ? screen(over)[0] : drag.at[0]}
-              y2={over ? screen(over)[1] : drag.at[1]}
-              stroke="var(--color-accent)"
-              strokeWidth={2}
-              strokeDasharray="6 4"
-            />
-          )}
-        </svg>
-        {layout.nodes.map((node) => {
-          const [x, y] = screen(node);
-          return (
+          <svg aria-hidden width={1} height={1} fill="none" className="pointer-events-none absolute overflow-visible">
+            {layout.routes.map((route) => {
+              const to = layout.nodes.find((node) => node.id === route.to)!;
+              const end = to.x - CARD.width / 2;
+              const middle = (APP.width + end) / 2;
+              return (
+                <path
+                  key={route.to}
+                  d={`M${APP.width} 0C${middle} 0 ${middle} ${to.y} ${end} ${to.y}`}
+                  stroke="currentColor"
+                  strokeWidth={route.tone === "success" ? 1.75 : 1}
+                  strokeDasharray={route.tone === "success" ? undefined : "4 4"}
+                  className={TONE_TEXT[route.tone]}
+                />
+              );
+            })}
+            {layout.edges.map((edge) => (
+              <Edge key={edge.id} edge={edge} nodes={layout.nodes} dimmed={dimmed(edge, matches)} />
+            ))}
+            {linking && (
+              <path
+                d={`M${local.x + CARD.width / 2} ${local.y}L${inScene(linking).join(" ")}`}
+                stroke="currentColor"
+                strokeWidth={1.75}
+                strokeDasharray="5 4"
+                className="text-accent"
+              />
+            )}
+          </svg>
+          {layout.routes.map((route) => {
+            const to = layout.nodes.find((node) => node.id === route.to)!;
+            return (
+              <span
+                key={route.to}
+                aria-hidden
+                className={cn(
+                  "absolute -translate-1/2 rounded-full border bg-background px-3.5 py-1 text-[0.6875rem] leading-none whitespace-nowrap",
+                  route.tone === "success"
+                    ? "border-success/70 font-medium text-foreground"
+                    : "border-dashed border-border text-muted",
+                )}
+                style={{ left: APP.width + (to.x - CARD.width / 2 - APP.width) * 0.7, top: to.y * 0.8 }}
+              >
+                {route.label}
+              </span>
+            );
+          })}
+          <span
+            className="absolute flex items-center gap-2 rounded-full border border-foreground/25 bg-surface-raised px-3.5 text-xs font-semibold"
+            style={{ left: 0, top: -APP.height / 2, ...APP }}
+          >
+            <Icon name="panel-top" className="size-4 text-muted" />
+            {t("This device")}
+          </span>
+          {layout.nodes.map((node) => (
             <Node
               key={node.id}
               node={node}
-              x={x}
-              y={y}
+              state={node.kind === "local" ? linksOut : node.detail}
               dimmed={matches !== null && !matches.has(node.id)}
               ticked={selected.has(node.id)}
               focused={focus === node.id}
               target={over?.id === node.id}
-              onClick={(shift) => (shift && node.id !== LOCAL_NODE ? tick(node.id) : onFocus(node.id))}
+              onClick={(shift) => {
+                if (shift && linkable.has(node.id)) tick(node.id);
+                else onFocus(focus === node.id ? null : node.id);
+              }}
             />
-          );
-        })}
-        {!locked && (
-          <button
-            type="button"
-            aria-label="Link a computer to this one"
-            title="Drag onto a computer to link it, or click to link one not on the map"
-            className="absolute flex size-6 -translate-1/2 cursor-crosshair items-center justify-center rounded-full border border-border-strong bg-surface-raised text-secondary shadow-resting press hover:border-accent-ink hover:text-accent-ink"
-            style={{ left: localX + 30, top: localY + 22 }}
-            onPointerDown={(event) => {
-              if (event.button !== 0) return;
-              event.stopPropagation();
-              canvas.current?.setPointerCapture(event.pointerId);
-              setDrag({ kind: "link", at: pointer(event), moved: false });
-            }}
-            onClick={(event) => {
-              // A drag ends here too: only a click made with the keyboard, or one that did not move, links by itself.
-              if (event.detail === 0) onLink(null);
-            }}
-          >
-            <Icon name="plus" className="size-3" />
-          </button>
-        )}
+          ))}
+          {!locked && (
+            <button
+              type="button"
+              aria-label={t("Link {label} to another machine", { label: local.label })}
+              className="absolute flex size-4.5 -translate-1/2 cursor-crosshair touch-none items-center justify-center rounded-full bg-accent text-accent-foreground outline-none hover:scale-110 focus-visible:ring-2 focus-visible:ring-foreground motion-safe:transition-transform motion-safe:duration-150"
+              style={{ left: local.x + CARD.width / 2, top: local.y }}
+              onPointerDown={(event) => {
+                if (event.button !== 0) return;
+                event.stopPropagation();
+                canvas.current?.setPointerCapture(event.pointerId);
+                setDrag({ kind: "link", at: pointer(event), moved: false });
+              }}
+              onClick={(event) => {
+                // A drag ends here too: only a click made with the keyboard links by itself.
+                if (event.detail === 0) onLink(null);
+              }}
+            >
+              <Icon name="plus" className="size-3" />
+            </button>
+          )}
+        </div>
         {box && (
           <div
             aria-hidden
@@ -375,35 +448,66 @@ export function LinkedMap({
           />
         )}
         <p id={keys} className="sr-only">
-          Arrow keys move between computers. Enter shows a computer's details. Space selects it for linking several at
-          once. Plus and minus zoom, zero fits the map.
+          {t(
+            "Arrow keys move between machines. Enter opens a machine's details, with its routes and links. Space selects a machine for linking several at once. Tab from an environment reaches its link button. Plus and minus zoom, zero fits the map.",
+          )}
         </p>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-3 py-1">
-        <p className="min-w-64 flex-1 text-xs text-secondary">
-          A line goes from the computer that works to the one it works on, thicker for more access; dashed when it does
-          not answer or ended. A link reaches one computer and stops there.
-        </p>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button size="icon-sm" variant="ghost" aria-label="Zoom out" onClick={() => zoomBy(0.8)}>
+      <div className="flex items-center justify-between gap-3 border-t border-border/60 bg-background/50 px-3 py-1">
+        <Legend />
+        <div className="flex shrink-0 items-center gap-1 rounded-control border border-border/60 bg-surface-raised p-0.5">
+          <button type="button" aria-label={t("Zoom out")} className={TOOL} onClick={() => zoomBy(0.8)}>
             <Icon name="minus" className="size-3.5" />
-          </Button>
-          <Button size="icon-sm" variant="ghost" aria-label="Zoom in" onClick={() => zoomBy(1.25)}>
+          </button>
+          <button type="button" aria-label={t("Zoom in")} className={TOOL} onClick={() => zoomBy(1.25)}>
             <Icon name="plus" className="size-3.5" />
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-label="Fit the map to view"
+          </button>
+          <button
+            type="button"
+            aria-label={t("Fit the map to view")}
+            className={TOOL}
             disabled={manual === null}
             onClick={() => setManual(null)}
           >
-            Fit
-          </Button>
+            <Icon name="maximize" className="size-3.5" />
+          </button>
         </div>
       </div>
-      {details}
+      <div className="min-h-20 border-t border-border/60">
+        {details ?? (
+          <p className="px-4 py-3.5 text-sm font-medium">
+            {machinesText}, {linksText}
+          </p>
+        )}
+      </div>
     </div>
+  );
+}
+
+function Legend() {
+  const t = useTranslation();
+  const line = (label: string, tone: string, width: number, dash?: string) => (
+    <li className="flex items-center gap-1.5">
+      <svg aria-hidden viewBox="0 0 18 4" className={cn("h-1 w-4.5", tone)}>
+        <path d="M0 2H18" stroke="currentColor" strokeWidth={width} strokeDasharray={dash} />
+      </svg>
+      {label}
+    </li>
+  );
+  return (
+    <ul
+      aria-label={t("How to read the lines")}
+      className="flex min-w-0 items-center gap-x-3 overflow-clip text-[0.6875rem] leading-4 whitespace-nowrap text-muted"
+    >
+      {line(t("In use"), TONE_TEXT.success, 2)}
+      {line(t("Offline"), TONE_TEXT.neutral, 1.25, "4 4")}
+      <li className="flex items-center gap-1.5">
+        <svg aria-hidden viewBox="0 0 22 6" className="h-1.5 w-5.5 text-foreground/70">
+          <path d="M0 3L22 0.5V5.5Z" fill="currentColor" />
+        </svg>
+        {t("Link")}
+      </li>
+    </ul>
   );
 }
 
@@ -412,49 +516,40 @@ function dimmed(edge: MapEdge, matches: ReadonlySet<string> | null): boolean {
   return matches !== null && !matches.has(edge.from) && !matches.has(edge.to);
 }
 
-function Edge({
-  edge,
-  layout,
-  screen,
-  dimmed,
-}: {
-  edge: MapEdge;
-  layout: readonly MapNode[];
-  screen: (node: Pick<MapNode, "x" | "y">) => [number, number];
-  dimmed: boolean;
-}) {
-  const from = layout.find((node) => node.id === edge.from);
-  const to = layout.find((node) => node.id === edge.to);
-  if (!from || !to) return null;
-  const [x1, y1] = screen(from);
-  const [x2, y2] = screen(to);
-  // Two computers linked both ways get two lines, bent apart, each with its own arrow.
-  const both = layout.find((node) => node.id === (edge.from === LOCAL_NODE ? edge.to : edge.from))?.kind === "both";
-  const [mx, my] = [(x1 + x2) / 2, (y1 + y2) / 2];
-  const length = Math.hypot(x2 - x1, y2 - y1) || 1;
-  const bend = both ? 18 : 0;
-  const [cx, cy] = [mx + (-(y2 - y1) / length) * bend, my + ((x2 - x1) / length) * bend];
+function Edge({ edge, nodes, dimmed }: { edge: MapEdge; nodes: readonly MapNode[]; dimmed: boolean }) {
+  const t = useTranslation();
+  const out = edge.from === LOCAL_NODE;
+  const local = nodes[0]!;
+  const other = nodes.find((node) => node.id === (out ? edge.to : edge.from))!;
+  // Two computers linked both ways get two lines, one over the other, each with its own arrow.
+  const lane = other.kind === "both" ? (out ? -8 : 8) : 0;
+  const left = local.x + CARD.width / 2;
+  const right = other.x - CARD.width / 2;
+  const middle = (left + right) / 2;
+  const [tip, y, back] = out ? [right, other.y + lane, -7] : [left, local.y + lane, 7];
   const broken = edge.tone === "danger" || edge.tone === "neutral";
   return (
-    <g data-edge={edge.id} opacity={dimmed ? 0.25 : 1}>
+    <g
+      data-edge={edge.id}
+      opacity={dimmed ? 0.25 : 1}
+      className={edge.tone === "danger" || edge.tone === "warning" ? TONE_TEXT[edge.tone] : "text-foreground/70"}
+    >
       <path
-        d={`M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`}
-        fill="none"
-        stroke={TONE_COLOR[edge.tone]}
+        d={`M${left} ${local.y + lane}C${middle} ${local.y + lane} ${middle} ${other.y + lane} ${right} ${other.y + lane}`}
+        stroke="currentColor"
         strokeWidth={edge.width}
-        strokeDasharray={broken && edge.id.startsWith("out:") ? "5 4" : undefined}
+        strokeDasharray={broken && out ? "4 4" : undefined}
       >
-        <title>{accessTitle(edge.access)}</title>
+        <title>{t(accessTitle(edge.access))}</title>
       </path>
-      <circle cx={x2 + (cx - x2) * 0.22} cy={y2 + (cy - y2) * 0.22} r={2 + edge.width} fill={TONE_COLOR[edge.tone]} />
+      <path d={`M${tip + back} ${y - 4}L${tip} ${y}L${tip + back} ${y + 4}Z`} fill="currentColor" />
     </g>
   );
 }
 
 function Node({
   node,
-  x,
-  y,
+  state,
   dimmed,
   ticked,
   focused,
@@ -462,8 +557,7 @@ function Node({
   onClick,
 }: {
   node: MapNode;
-  x: number;
-  y: number;
+  state: string;
   dimmed: boolean;
   ticked: boolean;
   focused: boolean;
@@ -471,38 +565,48 @@ function Node({
   onClick: (shift: boolean) => void;
 }) {
   const t = useTranslation();
-  const role =
-    node.kind === "local"
-      ? t("This computer")
-      : node.kind === "in"
-        ? "Links to this computer"
-        : node.kind === "both"
-          ? "Linked both ways"
-          : "Linked from this computer";
+  const role = {
+    local: t("This computer"),
+    host: t("Environment"),
+    in: t("Links to this computer"),
+    both: t("Linked both ways"),
+    out: t("Linked from this computer"),
+  }[node.kind];
   return (
     <button
       type="button"
       data-node={node.id}
       data-fleet-item=""
-      aria-pressed={node.kind === "local" ? undefined : ticked}
+      aria-pressed={node.kind === "local" || node.kind === "host" ? undefined : ticked}
       aria-current={focused ? "true" : undefined}
-      aria-label={`${node.label}. ${role}. ${node.detail}`}
-      title={node.detail}
-      className={`absolute flex max-w-40 -translate-1/2 flex-col items-center gap-0.5 rounded-control border bg-surface-raised px-2 py-1 text-xs shadow-resting press ${
-        ticked || target
-          ? "border-accent ring-1 ring-accent"
-          : focused
-            ? "border-foreground"
-            : "border-border hover:border-border-strong"
-      } ${dimmed ? "opacity-40" : ""}`}
-      style={{ left: x, top: y }}
+      aria-label={`${node.label}. ${role}. ${state}`}
+      title={state}
+      className={cn(
+        "absolute flex -translate-1/2 cursor-pointer items-center gap-2 rounded-control border bg-surface-raised px-2.5 text-left shadow-resting outline-none hover:border-foreground/45 focus-visible:outline-2 focus-visible:outline-accent",
+        ticked || target || focused ? "border-accent ring-1 ring-accent" : "border-foreground/20",
+        dimmed && "opacity-40",
+      )}
+      style={{ left: node.x, top: node.y, ...CARD }}
       onClick={(event) => onClick(event.shiftKey)}
     >
-      <span className="flex items-center gap-1">
-        <EnvironmentIcon name={node.icon} fallback={node.kind === "local" ? "desktop" : "laptop"} />
-        <span aria-hidden className="size-1.5 rounded-full" style={{ background: TONE_COLOR[node.tone] }} />
+      <span className="relative flex size-7 shrink-0 items-center justify-center rounded-md bg-surface-muted text-foreground/80">
+        <EnvironmentIcon
+          name={node.icon}
+          fallback={node.kind === "local" ? "desktop" : "laptop"}
+          className="size-3.5"
+        />
+        <span
+          aria-hidden
+          className={cn(
+            "absolute -right-1 -bottom-1 size-2.5 rounded-full border-2 border-surface-raised",
+            TONE_DOT[node.tone],
+          )}
+        />
       </span>
-      <span className="max-w-36 truncate font-medium">{node.label}</span>
+      <span className="min-w-0 flex-1 pr-1.5">
+        <span className="line-clamp-2 text-xs leading-4 font-semibold [overflow-wrap:anywhere]">{node.label}</span>
+        <span className="block truncate text-[0.6875rem] leading-4 text-muted">{state}</span>
+      </span>
     </button>
   );
 }

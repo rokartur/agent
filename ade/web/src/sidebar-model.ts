@@ -3,7 +3,7 @@
 // `apps/web/src/components/threadActionMenu.logic.ts` for the menus, `packages/shared/src/projectMonogram.ts` and the
 // defaults of `packages/contracts/src/settings.ts`. ADE's own rows come from ade-core's sidebar module; what T3 keeps
 // per thread and ADE has no field for lives in the session's `sidebar` extension, written by `sidebar_views`.
-import type { LocaleState } from "./internationalization";
+import { interpolate, msg, translate, type LocaleState, type Translate } from "./internationalization";
 import type { Row, SidebarGroup, Status } from "./ipc";
 import type { SessionView_Serialize } from "./sidebar-bindings";
 
@@ -14,9 +14,9 @@ export const FOLDER_PREVIEW_COUNT = 6;
 export const MAX_SNOOZE_PRESETS = 8;
 export const MAX_SNOOZE_PRESET_MINUTES = 43_200;
 export const SNOOZE_UNITS = [
-  { value: "minutes", label: "Minutes" },
-  { value: "hours", label: "Hours" },
-  { value: "days", label: "Days" },
+  { value: "minutes", label: msg("Minutes") },
+  { value: "hours", label: msg("Hours") },
+  { value: "days", label: msg("Days") },
 ] as const;
 export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
 export const LOCAL_ENVIRONMENT = "local";
@@ -285,12 +285,13 @@ const WEEKDAYS: Record<Exclude<SnoozeDay, "today" | "tomorrow">, number> = {
   saturday: 6,
 };
 const capitalized = (day: string) => day.charAt(0).toUpperCase() + day.slice(1);
-const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
 
-function durationLabel(minutes: number) {
-  if (minutes % 1440 === 0) return `In ${minutes / 1440} ${plural(minutes / 1440, "day", "days")}`;
-  if (minutes % 60 === 0) return `In ${minutes / 60} ${plural(minutes / 60, "hour", "hours")}`;
-  return `In ${minutes} ${plural(minutes, "minute", "minutes")}`;
+function durationLabel(minutes: number, t: Translate) {
+  if (minutes === 1440) return t("In 1 day");
+  if (minutes % 1440 === 0) return t("In {count} days", { count: minutes / 1440 });
+  if (minutes === 60) return t("In 1 hour");
+  if (minutes % 60 === 0) return t("In {count} hours", { count: minutes / 60 });
+  return minutes === 1 ? t("In 1 minute") : t("In {count} minutes", { count: minutes });
 }
 
 function daysAhead(setting: Extract<SnoozePresetSetting, { kind: "at" }>, now: Date) {
@@ -299,20 +300,20 @@ function daysAhead(setting: Extract<SnoozePresetSetting, { kind: "at" }>, now: D
   return (WEEKDAYS[setting.day] - now.getDay() + 7) % 7 || 7;
 }
 
-function presetLabel(setting: SnoozePresetSetting, ahead: number) {
-  if (setting.kind === "after") return durationLabel(setting.minutes);
+function presetLabel(setting: SnoozePresetSetting, ahead: number, t: Translate) {
+  if (setting.kind === "after") return durationLabel(setting.minutes, t);
   if (ahead === 0) {
     const hour = Number(setting.time.slice(0, 2));
-    return hour < 12 ? "This morning" : hour < 17 ? "This afternoon" : "This evening";
+    return hour < 12 ? t("This morning") : hour < 17 ? t("This afternoon") : t("This evening");
   }
-  if (ahead === 1) return "Tomorrow";
-  if (setting.day === "monday") return "Next week";
+  if (ahead === 1) return t("Tomorrow");
+  if (setting.day === "monday") return t("Next week");
   if (setting.day === "today" || setting.day === "tomorrow") return "";
-  return ahead === 7 ? `Next ${capitalized(setting.day)}` : capitalized(setting.day);
+  return t(ahead === 7 ? `Next ${capitalized(setting.day)}` : capitalized(setting.day));
 }
 
 /** How moments are written: in the language and clock chosen in the app. */
-type Written = Pick<LocaleState, "time" | "formattingLocale">;
+type Written = Pick<LocaleState, "time" | "formattingLocale"> & { translate?: Translate };
 
 /** One preset's wake, or null for a today option whose time has passed. */
 export function resolveSnoozePreset(
@@ -344,7 +345,7 @@ export function resolveSnoozePreset(
   const time = written.time(wake);
   return {
     id: setting.kind === "after" ? `after:${setting.minutes}` : `at:${setting.day}:${setting.time}`,
-    label: presetLabel(setting, ahead),
+    label: presetLabel(setting, ahead, written.translate ?? interpolate),
     when:
       namesDay || wake.toDateString() === now.toDateString()
         ? time
@@ -365,7 +366,12 @@ export function resolveSnoozePresets(
     .flatMap((setting) => resolveSnoozePreset(setting, now, written) ?? [])
     .sort((a, b) => minute(a) - minute(b))
     .filter((preset) => !seen.has(minute(preset)) && !!seen.add(minute(preset)))
-    .concat({ id: "indefinite", label: "Indefinitely", when: "", until: INDEFINITE_SNOOZE_UNTIL });
+    .concat({
+      id: "indefinite",
+      label: (written.translate ?? interpolate)(msg("Indefinitely")),
+      when: "",
+      until: INDEFINITE_SNOOZE_UNTIL,
+    });
 }
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -401,25 +407,26 @@ const UNIT_MINUTES = { minutes: 1, hours: 60, days: 1440 } as const;
 export function customSnoozeUntil(choice: CustomSnooze, now: Date): { until: string } | { error: string } {
   if (choice.kind === "indefinite") return { until: INDEFINITE_SNOOZE_UNTIL };
   if (choice.kind === "duration") {
-    if (!Number.isFinite(choice.amount) || choice.amount <= 0) return { error: "Enter a positive duration." };
+    if (!Number.isFinite(choice.amount) || choice.amount <= 0) return { error: msg("Enter a positive duration.") };
     return { until: new Date(now.getTime() + choice.amount * UNIT_MINUTES[choice.unit] * 60_000).toISOString() };
   }
   const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(choice.date);
   const time = TIME.exec(choice.time) ? choice.time : null;
   const wake = date && time ? new Date(+date[1]!, +date[2]! - 1, +date[3]!, +time.slice(0, 2), +time.slice(3)) : null;
   if (!wake || Number.isNaN(wake.getTime()) || wake.getTime() <= now.getTime())
-    return { error: "Choose a valid date and time in the future." };
+    return { error: msg("Choose a valid date and time in the future.") };
   return { until: wake.toISOString() };
 }
 
 /** "Until 6:00 PM", "Until Thu 9:00 AM", or "Until woken" for a hand-woken snooze. */
 export function snoozeWakeLabel(until: string | undefined, now: number, written: Written) {
-  if (!until || until === INDEFINITE_SNOOZE_UNTIL) return "Until woken";
+  const t = written.translate ?? interpolate;
+  if (!until || until === INDEFINITE_SNOOZE_UNTIL) return t("Until woken");
   const wake = new Date(until);
-  if (Number.isNaN(wake.getTime())) return "Until woken";
+  if (Number.isNaN(wake.getTime())) return t("Until woken");
   const today = new Date(now).toDateString() === wake.toDateString();
   const day = today ? "" : `${wake.toLocaleDateString(written.formattingLocale, { weekday: "short" })} `;
-  return `Until ${day}${written.time(wake)}`;
+  return t("Until {time}", { time: day + written.time(wake) });
 }
 
 export type SnoozePresetPreview = { label: string; when: string } | { text: string };
@@ -430,22 +437,13 @@ export function snoozePresetPreviews(list: SnoozePresetSetting[], now: Date, wri
   const wakes = new Set<string>();
   return list.map((setting) => {
     const resolved = resolveSnoozePreset(setting, now, written);
-    if (resolved === null) return { text: "Passed for today" };
-    if (ids.has(resolved.id)) return { text: "Duplicate of an option above" };
-    if (wakes.has(resolved.until)) return { text: "Same time as an option above" };
+    if (resolved === null) return { text: msg("Passed for today") };
+    if (ids.has(resolved.id)) return { text: msg("Duplicate of an option above") };
+    if (wakes.has(resolved.until)) return { text: msg("Same time as an option above") };
     ids.add(resolved.id);
     wakes.add(resolved.until);
     return { label: resolved.label, when: resolved.when };
   });
-}
-
-/** The menu's entries in order, a label shared by two entries followed by its time. */
-export function snoozeMenuSummary(list: SnoozePresetSetting[], now: Date, written: Written) {
-  const menu = resolveSnoozePresets(now, list, written);
-  const labels = menu.map((preset) => preset.label);
-  const repeated = new Set(labels.filter((label, index) => labels.indexOf(label) !== index));
-  const order = menu.map((preset) => (repeated.has(preset.label) ? `${preset.label} ${preset.when}` : preset.label));
-  return order.length ? `Menu now: ${order.join(" · ")}` : "Menus offer only Custom…";
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -740,7 +738,7 @@ export type Item =
   | {
       kind: "boundary";
       key: string;
-      label: "Pinned" | "Needs you" | "Groups" | "Idle";
+      label: string;
       section: "pinned" | "active";
       count: number;
     }
@@ -857,11 +855,11 @@ export function groupUrgency(rows: ThreadRow[]): Status | null {
 }
 
 const SHELF_LABELS: Record<ShelfKey, string> = {
-  working: "Working",
-  snoozed: "Snoozed",
-  settled: "Settled",
-  hidden: "Hidden projects",
-  archived: "Archived",
+  working: msg("Working"),
+  snoozed: msg("Snoozed"),
+  settled: msg("Settled"),
+  hidden: msg("Hidden projects"),
+  archived: msg("Archived"),
 };
 
 export function buildItems(parts: Partition, options: BuildOptions): Item[] {
@@ -929,7 +927,7 @@ export function buildItems(parts: Partition, options: BuildOptions): Item[] {
     items.push({
       kind: "boundary",
       key: "boundary:pinned",
-      label: "Pinned",
+      label: msg("Pinned"),
       section: "pinned",
       count: pinned.length,
     });
@@ -987,7 +985,7 @@ export function buildItems(parts: Partition, options: BuildOptions): Item[] {
       items.push({
         kind: "boundary",
         key: "boundary:needs-you",
-        label: "Needs you",
+        label: msg("Needs you"),
         section: "active",
         count: needing.length,
       });
@@ -1001,14 +999,20 @@ export function buildItems(parts: Partition, options: BuildOptions): Item[] {
       items.push({
         kind: "boundary",
         key: "boundary:groups",
-        label: "Groups",
+        label: msg("Groups"),
         section: "active",
         count: new Set(grouped.map(groupId)).size,
       });
       pushSection(grouped, "active");
     }
     if (idle.length || options.dragging)
-      items.push({ kind: "boundary", key: "boundary:active", label: "Idle", section: "active", count: idle.length });
+      items.push({
+        kind: "boundary",
+        key: "boundary:active",
+        label: msg("Idle"),
+        section: "active",
+        count: idle.length,
+      });
     pushSection(idle, "active");
   }
 
@@ -1543,8 +1547,8 @@ export function snoozeChildren(presets: ResolvedSnoozePreset[], prefix = "snooze
 function copyChildren(branch: string | null): MenuNode[] {
   return [
     { id: "copy-thread-id", label: "Thread ID" },
-    { id: "copy-branch", label: "Branch", separatorBefore: true, disabled: !branch },
-    { id: "copy-path", label: "Path" },
+    ...(branch ? [{ id: "copy-branch", label: "Branch", separatorBefore: true }] : []),
+    { id: "copy-path", label: "Path", separatorBefore: !branch },
   ];
 }
 
@@ -1617,7 +1621,7 @@ export function threadMenu(state: ThreadMenuState): MenuNode[] {
       ...copy,
     ],
     [
-      { id: "archive", label: "Archive", disabled: state.isRunning },
+      { id: "archive", label: "Archive|button", disabled: state.isRunning },
       { id: "delete", label: state.confirmsDelete ? "Delete…" : "Delete", destructive: true },
     ],
   ]);
@@ -1705,7 +1709,9 @@ export function headerMenu(state: HeaderMenuState): MenuNode[] {
       ? [
           {
             id: "new-thread-on-branch",
-            label: state.branch ? `New thread on ${state.branch}` : "New thread in this worktree",
+            label: state.branch
+              ? translate("New thread on {branch}", { branch: state.branch })
+              : msg("New thread in this worktree"),
           },
         ]
       : []),
@@ -1898,14 +1904,17 @@ export function projectMenu(options: {
   bots?: boolean;
 }): MenuNode[] {
   return [
-    { id: "new-session", label: "New session" },
-    { id: "new-worktree-session", label: "New session in a worktree" },
-    ...(options.bots ? [{ id: "new-bot", label: "New bot…" }] : []),
+    { id: "new-session", label: "New thread" },
+    { id: "new-worktree-session", label: "New thread in a worktree" },
+    ...(options.bots ? [{ id: "new-bot", label: msg("New bot…") }] : []),
     { id: "copy-path", label: "Copy path" },
     options.pinned ? { id: "unpin-project", label: "Unpin project" } : { id: "pin-project", label: "Pin project" },
     ...(options.hasSettings ? [{ id: "project-settings", label: "Project settings" }] : []),
-    { id: "sleep-project", label: "Sleep project" },
-    options.hidden ? { id: "show-project", label: "Show project" } : { id: "hide-project", label: "Hide project" },
+    { id: "sleep-project", label: msg("Sleep project") },
+    options.hidden
+      ? { id: "show-project", label: msg("Show project") }
+      : { id: "hide-project", label: msg("Hide project") },
+    { id: "remove-project", label: msg("Remove project"), destructive: true, separatorBefore: true },
   ];
 }
 
@@ -1922,7 +1931,7 @@ export function groupMenu(state: {
     state.destinations.length > 1
       ? {
           id: "group-new",
-          label: "New thread in group",
+          label: msg("New thread in group"),
           children: state.destinations.map((destination) => ({
             id: `group-new:${destination.project}`,
             label: destination.label,
@@ -1936,18 +1945,20 @@ export function groupMenu(state: {
       ...(pinnable
         ? [
             state.section === "pinned"
-              ? { id: "group-unpin", label: "Unpin group" }
-              : { id: "group-pin", label: "Pin group" },
+              ? { id: "group-unpin", label: msg("Unpin group") }
+              : { id: "group-pin", label: msg("Pin group") },
           ]
         : []),
-      state.settled ? { id: "group-unsettle", label: "Reopen group" } : { id: "group-settle", label: "Settle group" },
+      state.settled
+        ? { id: "group-unsettle", label: msg("Reopen group") }
+        : { id: "group-settle", label: msg("Settle group") },
       state.snoozed
-        ? { id: "group-wake", label: "Wake group" }
-        : { id: "group-snooze", label: "Snooze group", children: snoozeChildren(state.presets, "group-snooze") },
+        ? { id: "group-wake", label: msg("Wake group") }
+        : { id: "group-snooze", label: msg("Snooze group"), children: snoozeChildren(state.presets, "group-snooze") },
     ],
     [
-      { id: "group-edit", label: "Edit group", disabled: !state.canEdit },
-      { id: "group-dissolve", label: "Ungroup threads", disabled: !state.canEdit },
+      { id: "group-edit", label: msg("Edit group"), disabled: !state.canEdit },
+      { id: "group-dissolve", label: msg("Ungroup threads"), disabled: !state.canEdit },
     ],
   ]);
 }
@@ -1971,10 +1982,6 @@ export function newThreadIntent(current: string | undefined, projects: number, h
 /** The footer's entries: Settings always, then the optional ones the device keeps. */
 export function navigationEntries(prefs: SidebarPrefs): (NavEntry | "settings")[] {
   return ["settings", ...NAV_ENTRIES.filter((entry) => !prefs.hiddenNavigation.includes(entry))];
-}
-
-export function navigationSummary(prefs: SidebarPrefs) {
-  return `${NAV_ENTRIES.length - prefs.hiddenNavigation.length} of ${NAV_ENTRIES.length} on`;
 }
 
 export const STATUS_CHIPS = ["Needs you", "Working", "Waiting", "Done", "Failed", "Idle"];
@@ -2117,8 +2124,27 @@ export type UndoAction =
 
 /** The undo notice's short text: "Settled," or "Settled 3,", beside the Undo button. */
 export function undoSummary(action: UndoAction, count: number) {
-  return count === 1 ? `${action},` : `${action} ${count},`;
+  return translate(count === 1 ? "{action}," : "{action} {count},", { action: translate(UNDO_LABELS[action]), count });
 }
+
+/** The whole of it, for the notice's tooltip. */
+export function undoMessage(action: UndoAction, count: number) {
+  return translate(count === 1 ? "{action} 1 thread." : "{action} {count} threads.", {
+    action: translate(UNDO_LABELS[action]),
+    count,
+  });
+}
+
+const UNDO_LABELS: Record<UndoAction, string> = {
+  Pinned: msg("Pinned"),
+  "Marked read": msg("Marked read"),
+  Settled: msg("Settled"),
+  Snoozed: msg("Snoozed"),
+  Unpinned: msg("Unpinned"),
+  Archived: msg("Archived"),
+  Unarchived: msg("Unarchived"),
+  Discarded: msg("Discarded"),
+};
 
 const SINGLE_GLYPH = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
 const WORD = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu;

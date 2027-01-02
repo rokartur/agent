@@ -2,6 +2,8 @@
 // Rust is asked (Rust refuses the same, and has the last word), and how a review and a file read. Pure, so they test
 // without a backend.
 
+import type { IconName } from "../icons";
+import { interpolate, msg, type Translate } from "./internationalization";
 import type {
   Change,
   DiffLine,
@@ -71,14 +73,15 @@ export const SCRIPT_INPUT_KEYS = [
   "auto_open_preview",
 ] as const;
 
-export const ICONS: { id: Icon; label: string }[] = [
-  { id: "play", label: "Play" },
-  { id: "test", label: "Test" },
-  { id: "lint", label: "Lint" },
-  { id: "configure", label: "Configure" },
-  { id: "build", label: "Build" },
-  { id: "debug", label: "Debug" },
+export const ICONS: { id: Icon; label: string; glyph: IconName }[] = [
+  { id: "play", label: msg("Play"), glyph: "play" },
+  { id: "test", label: msg("Test"), glyph: "circle-check" },
+  { id: "lint", label: msg("Lint"), glyph: "search" },
+  { id: "configure", label: msg("Configure"), glyph: "settings-2" },
+  { id: "build", label: msg("Build"), glyph: "building-2" },
+  { id: "debug", label: msg("Debug"), glyph: "square-terminal" },
 ];
+export const actionGlyph = (icon: string): IconName => ICONS.find(({ id }) => id === icon)?.glyph ?? "play";
 
 const NAME_MAX = 128;
 const COMMAND_MAX = 8192;
@@ -140,6 +143,55 @@ export function formToInput(form: Form): ScriptInput {
   };
 }
 
+type Entry = Record<string, unknown>;
+
+/** The entries of `defaultProjectScripts`; null for text that is not a list of actions. */
+export function actionEntries(text: string): Entry[] | null {
+  if (!text.trim()) return [];
+  try {
+    const list: unknown = JSON.parse(text);
+    const isEntry = (entry: unknown): entry is Entry =>
+      typeof entry === "object" && entry !== null && "name" in entry && "command" in entry;
+    return Array.isArray(list) && list.every(isEntry) ? list : null;
+  } catch {
+    return null;
+  }
+}
+
+/** An entry as the list and the form read an action; `at` stands in for the id Rust gives it. */
+export const scriptOfEntry = (entry: Entry, at: number): ScriptView => ({
+  id: String(at),
+  name: String(entry.name),
+  command: String(entry.command),
+  icon: typeof entry.icon === "string" ? entry.icon : "play",
+  run_on_worktree_create: entry.runOnWorktreeCreate === true,
+  wait_for_setup: entry.runOnWorktreeCreate === true && entry.async === false,
+  run_on_settle: entry.runOnSettle === true,
+  stop_on_settle: entry.stopOnSettle === true,
+  preview_url: typeof entry.previewUrl === "string" ? entry.previewUrl : null,
+  auto_open_preview: entry.autoOpenPreview === true,
+  source: "",
+  fields: "full",
+  approval: null,
+});
+
+/** `entry` with what the form says, in the words of t3.json; the keys the form does not know stay. */
+export function entryOfForm(form: Form, entry: Entry = {}): Entry {
+  const input = formToInput(form);
+  const next: Entry = { ...entry, name: input.name, command: input.command, icon: input.icon };
+  const set = (key: string, on: boolean, value: unknown = true) => {
+    if (on) next[key] = value;
+    else delete next[key];
+  };
+  set("runOnWorktreeCreate", input.run_on_worktree_create);
+  set("async", input.wait_for_setup, false);
+  set("runOnSettle", input.run_on_settle);
+  set("stopOnSettle", input.stop_on_settle);
+  set("previewUrl", input.preview_url !== null, input.preview_url);
+  set("autoOpenPreview", input.auto_open_preview);
+  return next;
+}
+
 export type Mode = { kind: "add" } | { kind: "update"; id: string } | { kind: "delete"; id: string };
 
 export function changeFor(mode: Mode, script: ScriptInput): Change {
@@ -162,8 +214,9 @@ export function fieldsOf(script: ScriptView | null): { extra: boolean; reason: s
   if (script?.fields !== "basic") return { extra: true, reason: null };
   return {
     extra: false,
-    reason:
+    reason: msg(
       "This action lives in agent.json, which holds a name and a command only. Add it to t3.json to choose an icon, run it on worktree creation or settle, or open a preview.",
+    ),
   };
 }
 
@@ -188,31 +241,43 @@ function validUrl(url: string): boolean {
 export function validateForm(
   form: Form,
   context: { scripts: ScriptView[]; editing: ScriptView | null; max: number },
+  t: Translate = interpolate,
 ): Problem | null {
   const { scripts, editing } = context;
   if (!editing && scripts.length >= context.max) {
-    return { field: "form", message: `A project holds at most ${context.max} actions; delete one first.` };
+    return {
+      field: "form",
+      message: t("A project holds at most {max} actions; delete one first.", { max: context.max }),
+    };
   }
   const input = formToInput(form);
-  if (input.name === "") return { field: "name", message: "A name is required." };
-  if (input.command === "") return { field: "command", message: "A command is required." };
+  if (input.name === "") return { field: "name", message: t("A name is required.") };
+  if (input.command === "") return { field: "command", message: t("A command is required.") };
   if (editing?.name !== input.name) {
     if (hasControl(input.name))
-      return { field: "name", message: "The name cannot contain line breaks or other control characters." };
+      return { field: "name", message: t("The name cannot contain line breaks or other control characters.") };
     if ([...input.name].length > NAME_MAX)
-      return { field: "name", message: `The name is longer than ${NAME_MAX} characters.` };
+      return { field: "name", message: t("The name is longer than {max} characters.", { max: NAME_MAX }) };
     if (scripts.some((script) => script.id !== editing?.id && script.name.toLowerCase() === input.name.toLowerCase())) {
-      return { field: "name", message: `Another action is already called ${input.name}. Pick a different name.` };
+      return {
+        field: "name",
+        message: t("Another action is already called {name}. Pick a different name.", { name: input.name }),
+      };
     }
   }
   if (editing?.command !== input.command && [...input.command].length > COMMAND_MAX) {
     return {
       field: "command",
-      message: `The command is longer than ${COMMAND_MAX} characters. Put it in a script file and run that.`,
+      message: t("The command is longer than {max} characters. Put it in a script file and run that.", {
+        max: COMMAND_MAX,
+      }),
     };
   }
   if (input.preview_url !== null && editing?.preview_url !== input.preview_url && !validUrl(input.preview_url)) {
-    return { field: "previewUrl", message: "The preview URL must be an http:// or https:// address without spaces." };
+    return {
+      field: "previewUrl",
+      message: t("The preview URL must be an http:// or https:// address without spaces."),
+    };
   }
   return null;
 }
@@ -226,13 +291,13 @@ export const sortEffects = (effects: Effect[]): Effect[] =>
 export function diffMark(line: DiffLine): { mark: string; label: string } {
   switch (line.kind) {
     case "add":
-      return { mark: "+", label: "added" };
+      return { mark: "+", label: msg("added") };
     case "remove":
-      return { mark: "−", label: "removed" };
+      return { mark: "−", label: msg("removed") };
     case "skip":
-      return { mark: "…", label: "skipped" };
+      return { mark: "…", label: msg("skipped") };
     default:
-      return { mark: " ", label: "unchanged" };
+      return { mark: " ", label: msg("unchanged") };
   }
 }
 
@@ -240,10 +305,10 @@ export function reviewButton(
   preview: Pick<Preview, "creates_file" | "unchanged" | "needs_acknowledgement">,
   mode: Mode,
 ): string {
-  if (preview.unchanged) return "Nothing to save";
-  if (preview.needs_acknowledgement) return "Delete action";
-  if (preview.creates_file) return "Create t3.json and save";
-  return mode.kind === "add" ? "Save action" : "Save changes";
+  if (preview.unchanged) return msg("Nothing to save");
+  if (preview.needs_acknowledgement) return msg("Delete action");
+  if (preview.creates_file) return msg("Create t3.json and save");
+  return mode.kind === "add" ? msg("Save action") : msg("Save changes");
 }
 
 /** A save that cannot go on from the same review: the files moved, or the review is gone. The draft stays; the page
@@ -253,27 +318,30 @@ export const needsFreshReview = (message: string): boolean => /changed since|rev
 /** Where a script stands with the approval its exact text needs, or null when it runs only when the user runs it. */
 export function approvalNote(script: ScriptView): string | null {
   if (!script.approval) return null;
-  const what =
-    script.approval.of === "setup"
-      ? "its setup script"
-      : script.approval.of === "command"
-        ? "its command"
-        : "its command and setup script";
-  return script.approval.approved
-    ? `${what} is approved`
-    : `${what} is not approved yet; it does not run until you approve that exact text`;
+  const { of, approved } = script.approval;
+  if (of === "setup")
+    return approved
+      ? msg("its setup script is approved")
+      : msg("its setup script is not approved yet; it does not run until you approve that exact text");
+  if (of === "command")
+    return approved
+      ? msg("its command is approved")
+      : msg("its command is not approved yet; it does not run until you approve that exact text");
+  return approved
+    ? msg("its command and setup script are approved")
+    : msg("its command and setup script are not approved yet; they do not run until you approve that exact text");
 }
 
-export function sourceNote(source: Source): string {
+export function sourceNote(source: Source, t: Translate = interpolate): string {
   switch (source.state) {
     case "absent":
-      return "Not there yet; the first action you add creates it.";
+      return t("Not there yet; the first action you add creates it.");
     case "ok": {
-      const count = `${source.scripts} action${source.scripts === 1 ? "" : "s"}`;
-      return source.reformats ? `${count} · saving rewrites its layout` : count;
+      const count = source.scripts === 1 ? t("1 action") : t("{count} actions", { count: source.scripts });
+      return source.reformats ? `${count} · ${t("saving rewrites its layout")}` : count;
     }
     default:
-      return source.detail ?? "Agent cannot read this file.";
+      return source.detail ?? t("Agent cannot read this file.");
   }
 }
 

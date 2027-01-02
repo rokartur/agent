@@ -1,6 +1,7 @@
 // Drawing on an image attachment: the shapes, their geometry, the eraser's hit test, undo, and the paint calls that
 // flatten them onto the picture. Tools, colours and proportions follow T3 Code's ImageAnnotationOverlay; all
 // coordinates are pixels of the picture itself, so what is drawn at any zoom lands where it was put.
+import { msg } from "./internationalization";
 
 export type Point = { x: number; y: number };
 export type Size = { width: number; height: number };
@@ -13,11 +14,11 @@ export type Shape =
   | { kind: "text"; color: string; size: number; at: Point; text: string };
 
 export const TOOLS: { tool: Tool; label: string; key: string }[] = [
-  { tool: "draw", label: "Draw", key: "D" },
-  { tool: "arrow", label: "Arrow", key: "A" },
-  { tool: "rectangle", label: "Rectangle", key: "R" },
-  { tool: "text", label: "Text", key: "T" },
-  { tool: "erase", label: "Erase", key: "E" },
+  { tool: "draw", label: msg("Draw"), key: "D" },
+  { tool: "arrow", label: msg("Arrow"), key: "A" },
+  { tool: "rectangle", label: msg("Rectangle"), key: "R" },
+  { tool: "text", label: msg("Text"), key: "T" },
+  { tool: "erase", label: msg("Erase"), key: "E" },
 ];
 
 /** The first colour is the app's accent; the canvas gets it resolved to a real colour. */

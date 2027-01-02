@@ -1,4 +1,4 @@
-import { useTranslation } from "./internationalization";
+import { translate, useTranslation } from "./internationalization";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useRef, useState, type PointerEvent } from "react";
@@ -18,10 +18,10 @@ async function crop(image: HTMLImageElement, area: CaptureArea, name: string) {
   canvas.width = width;
   canvas.height = height;
   const painter = canvas.getContext("2d");
-  if (!painter) throw new Error("Cannot create the selected image.");
+  if (!painter) throw new Error(translate("Cannot create the selected image."));
   painter.drawImage(image, x, y, width, height, 0, 0, width, height);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (!blob) throw new Error("Cannot save the selected image.");
+  if (!blob) throw new Error(translate("Cannot save the selected image."));
   return new File([blob], name.replace(/\.png$/, "-area.png"), { type: "image/png" });
 }
 

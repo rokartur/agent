@@ -33,7 +33,7 @@ import {
   type RelativeTime,
   type Tone,
 } from "./diagnostics-model";
-import { useLocale, useTranslation } from "./internationalization";
+import { msg, useLocale, useTranslation } from "./internationalization";
 
 /** The page's numbers in the language the app shows. */
 export function useDiagnosticsFormat(): DiagnosticsFormat {
@@ -101,7 +101,7 @@ export function MicroButton({
       <Button variant="ghost" size={size === "micro" ? "icon-2xs" : "icon-xs"} aria-label={label} {...props}>
         <DiagnosticsIcon
           name={icon}
-          className={cn("size-3.5", size === "micro" && "size-3", spinning && "diagnostics-spin")}
+          className={cn("size-3.5", size === "micro" && "size-3", spinning && "animate-spin")}
         />
       </Button>
     </Tip>
@@ -160,7 +160,7 @@ export function LastChecked({ at }: { at: number | null }) {
   const t = useTranslation();
   const relative = useRelativeTime(at);
   if (relative === null) return <span className="text-2xs text-muted">{t("Checking")}</span>;
-  return <Elapsed relative={relative} withSuffix="Checked {time} ago" bare="Checked {time}" />;
+  return <Elapsed relative={relative} withSuffix={msg("Checked {time} ago")} bare={msg("Checked {time}")} />;
 }
 
 /** "Updated 5m ago": when the monitor last sampled. */
@@ -168,7 +168,7 @@ export function LastSample({ at }: { at: number | null }) {
   const t = useTranslation();
   const relative = useRelativeTime(at);
   if (relative === null) return <span className="text-2xs text-muted">{t("Waiting for sample")}</span>;
-  return <Elapsed relative={relative} withSuffix="Updated {time} ago" bare="Updated {time}" />;
+  return <Elapsed relative={relative} withSuffix={msg("Updated {time} ago")} bare={msg("Updated {time}")} />;
 }
 
 function Elapsed({ relative, withSuffix, bare }: { relative: RelativeTime; withSuffix: string; bare: string }) {
@@ -398,6 +398,7 @@ export function ProcessSignalActions({
             disabled={disabled}
             aria-label={t("Send {signal}", { signal })}
             tone={signal === "SIGKILL" ? "destructive" : "muted"}
+            size="inherit"
             onClick={() => onSignal(signal)}
           >
             {SIGNAL_SHORT_NAMES[signal]}

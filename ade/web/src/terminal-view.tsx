@@ -7,8 +7,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { notify as notifyUser } from "./add-project-toasts";
 import { HISTORY_LINES, TerminalHistory } from "./terminal-history";
 import { TerminalMenu } from "./terminal-context";
-import { FindBar } from "./find-bar";
-import { localeStore, useTranslation } from "./internationalization";
+import { FindBar, type FindMatches } from "./find-bar";
+import { localeStore, translate, useTranslation, type Translate } from "./internationalization";
+import { terminalNumber } from "./layout";
 import {
   closeTerminal,
   copiedFiles,
@@ -26,6 +27,7 @@ import { keyForApp, kittyFlags } from "./terminal-keys";
 import { linesOf } from "./mobile-terminal-text";
 import { hyperlinkTarget, linksInBuffer, opensHyperlink } from "./terminal-links";
 import { followTerminal, publishTerminal } from "./terminal-popout";
+import { opensInThread } from "./thread-pages";
 
 /** A terminal tab's xterm and its PTY. A tab moved to another pane keeps both: its element moves along. `exited` says
  * how its program ended, null while it runs; `title` is the last one the program set (OSC 0 or 2). */
@@ -33,6 +35,8 @@ type Open = {
   agentSession?: string;
   command?: string[];
   openWeb?: (url: string) => void;
+  /** Closes the tab of a shell that ended by itself, as T3 Code does. */
+  onExit?: () => void;
   element: HTMLDivElement;
   term: Terminal;
   fit: FitAddon;
@@ -97,6 +101,10 @@ export function prepareCommandTerminal(
   if (stop) stoppedOnSettle.set(terminal, stop);
   prepared.set(terminal, { cwd, command, started });
 }
+/** Has `terminal` open a shell in `cwd` and type `line` in it. */
+export function prepareTypedTerminal(terminal: string, cwd: string, line: string) {
+  prepareCommandTerminal(terminal, cwd, [], undefined, () => void writeTerminal(open.get(terminal)!.pty, line + "\r"));
+}
 let nextPty = 1;
 const listeners = new Set<() => void>();
 const mac = navigator.userAgent.includes("Mac");
@@ -118,6 +126,8 @@ type TerminalProps = {
   allowDiskHistory?: boolean;
   visible?: boolean;
   onReady?: () => void;
+  /** Heard when a plain shell ends. A script, an agent or a shell that never started says in a bar how it ended. */
+  onExit?: () => void;
   terminal: string;
   cwd: string | null;
   addToChat?: (markdown: string) => void;
@@ -127,6 +137,7 @@ type TerminalProps = {
  * changes the PTY's row count solely because the original window first measured a fallback font. xterm itself loads
  * meanwhile (`loadXterm`). */
 export function TerminalView(props: TerminalProps) {
+  const t = useTranslation();
   // Before xterm has loaded, the font of the user's Ghostty config is not known either.
   const [measured, setMeasured] = useState(() => xterm !== undefined && document.fonts.check(terminalFont()));
   const [loaded, setLoaded] = useState(() => xterm !== undefined);
@@ -162,10 +173,15 @@ export function TerminalView(props: TerminalProps) {
   if (failed)
     return (
       <p role="alert" className="p-2 text-sm text-danger">
-        The terminal could not load: {failed}
+        {t("The terminal could not load: {error}", { error: failed })}
       </p>
     );
-  if (!measured || !loaded) return <p role="status">Opening terminal…</p>;
+  if (!measured || !loaded)
+    return (
+      <p role="status" className="sr-only">
+        {t("Opening terminal…")}
+      </p>
+    );
   // A saved layout can hold many tabs behind others. Each starts its shell when it first shows, at the size it has then.
   if (props.visible === false && !props.agentSession && !open.has(props.terminal)) return null;
   return <OpenedTerminal {...props} />;
@@ -187,6 +203,7 @@ function OpenedTerminal({
   addToChat,
   openWeb,
   onReady,
+  onExit,
   visible = true,
   allowDiskHistory = false,
 }: TerminalProps) {
@@ -205,22 +222,23 @@ function OpenedTerminal({
       });
   }, [terminal, shown, agentSession, command]);
   useEffect(() => {
+    // Kept when the user goes to another thread: a server may open its page only then.
     shown.openWeb = openWeb;
-    return () => {
-      if (shown.openWeb === openWeb) shown.openWeb = undefined;
-    };
   }, [shown, openWeb]);
-  const [find, setFind] = useState<{ query: string; count: string } | null>(null);
+  useEffect(() => {
+    shown.onExit = onExit;
+    return () => {
+      if (shown.onExit === onExit) shown.onExit = undefined;
+    };
+  }, [shown, onExit]);
+  const [find, setFind] = useState<{ query: string; matches: FindMatches | null } | null>(null);
   const findInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const results = shown.search.onDidChangeResults(({ resultIndex, resultCount }) =>
-      setFind(
-        (find) =>
-          find && { ...find, count: resultCount === 0 ? t("No matches") : `${resultIndex + 1} of ${resultCount}` },
-      ),
+      setFind((find) => find && { ...find, matches: { active: resultIndex + 1, total: resultCount } }),
     );
     return () => results.dispose();
-  }, [shown, t]);
+  }, [shown]);
   const search = (query: string, by: number) => {
     if (by < 0) shown.search.findPrevious(query, { decorations: MATCH });
     else shown.search.findNext(query, { decorations: MATCH, incremental: by === 0 });
@@ -284,7 +302,7 @@ function OpenedTerminal({
         else if (key === "end") shown.term.scrollToBottom();
         else if (mac && event.shiftKey) return;
         else if (key === "f") {
-          setFind((find) => find ?? { query: "", count: "" });
+          setFind((find) => find ?? { query: "", matches: null });
           requestAnimationFrame(() => findInput.current?.select());
         } else if (key === "a") shown.term.selectAll();
         else if (!mac && key === "c") {
@@ -341,8 +359,8 @@ function OpenedTerminal({
         </div>
       )}
       {!ready && (
-        <p role="status" className="p-2 text-sm">
-          Restoring terminal…
+        <p role="status" className="sr-only">
+          {t("Restoring terminal…")}
         </p>
       )}
       <TerminalMenu term={shown.term} add={addToChat}>
@@ -356,12 +374,12 @@ function OpenedTerminal({
       <div ref={screenText} role="group" aria-label={t("Terminal")} className="sr-only whitespace-pre" />
       {find && (
         <FindBar
-          label="Find in terminal"
+          label={t("Find in terminal")}
           inputRef={findInput}
           query={find.query}
-          count={find.query === "" ? "" : find.count}
+          matches={find.matches}
           onQuery={(query) => {
-            setFind({ query, count: "" });
+            setFind({ query, matches: null });
             if (query) search(query, 0);
             else shown.search.clearDecorations();
           }}
@@ -404,9 +422,16 @@ export function useTerminalExited(terminal: string) {
   return useSyncExternalStore(subscribe, () => open.get(terminal)?.exited ?? null);
 }
 
-/** The title terminal `terminal`'s program set, empty before it sets one. */
-export function useTerminalTitle(terminal: string) {
-  return useSyncExternalStore(subscribe, () => open.get(terminal)?.title ?? "");
+/** What a terminal is called: the title its program set, before that its number in the thread. */
+export function terminalLabel(terminal: string, t: Translate) {
+  const title = open.get(terminal)?.title.trim();
+  const number = terminalNumber(terminal);
+  return title || (number === undefined ? t("Terminal") : t("Terminal {number}", { number }));
+}
+
+export function useTerminalLabel(terminal: string) {
+  const t = useTranslation();
+  return useSyncExternalStore(subscribe, () => terminalLabel(terminal, t));
 }
 
 export function useTerminalDirectory(terminal: string) {
@@ -455,17 +480,21 @@ export function closeTerminalsBut(kept: Set<string>) {
   for (const terminal of prepared.keys()) if (!kept.has(terminal)) prepared.delete(terminal);
   for (const [terminal, shown] of open) {
     if (kept.has(terminal) || shown.host || shown.agentSession || shown.command) continue;
-    open.delete(terminal);
-    if (shown.viewer) shown.viewer.close();
-    else if (shown.pty) void closeTerminal(shown.pty);
-    shown.history?.dispose();
-    shown.term.dispose();
+    end(terminal, shown);
   }
   // A tab in a window of its own is in `open` only.
   const tabs = [...new Set([...kept, ...open.keys()])].sort();
   if (tabs.join() === remembered) return;
   remembered = tabs.join();
   void forgetTerminals(tabs);
+}
+
+function end(terminal: string, shown: Open) {
+  open.delete(terminal);
+  if (shown.viewer) shown.viewer.close();
+  else if (shown.pty) void closeTerminal(shown.pty);
+  shown.history?.dispose();
+  shown.term.dispose();
 }
 
 function scrolledBack(term: Terminal) {
@@ -488,7 +517,7 @@ function screenOf(shown: Open, scrollback?: number) {
 export function detachTerminal(terminal: string) {
   const shown = open.get(terminal);
   if (!shown || !shown.pty || shown.viewer || shown.host)
-    throw new Error("Open this terminal in the main window and try again.");
+    throw new Error(translate("Open this terminal in the main window and try again."));
   const { term } = shown;
   shown.history?.setHidden(false);
   const host = publishTerminal(terminal, {
@@ -668,7 +697,7 @@ function start(terminal: string, cwd: string | null, agentSession?: string, keep
         () =>
           notifyUser({
             type: "warning",
-            title: "Could not restore the terminal history. The shell is still connected.",
+            title: translate("Could not restore the terminal history. The shell is still connected."),
           }),
       );
     const launch = prepared.get(terminal);
@@ -707,7 +736,9 @@ function spawn(shown: Open, command: string[] = [], started?: () => void) {
       replay(shown, new Uint8Array(bytes));
     },
     (how) => {
-      if (shown.pty === pty) setExited(shown, how);
+      if (shown.pty !== pty) return;
+      setExited(shown, how);
+      if (!command.length && !shown.agentSession) shown.onExit?.();
     },
     (working) => {
       if (shown.pty !== pty || shown.exited !== null || working === shown.working) return;
@@ -738,9 +769,9 @@ function replay(shown: Open, bytes: Uint8Array) {
 }
 
 function followLink(shown: Open, url: string) {
-  if (shown.openWeb && /^https?:\/\//.test(url)) return shown.openWeb(url);
+  if (shown.openWeb && opensInThread(url)) return shown.openWeb(url);
   void openTerminalLink(shown.cwd ?? "", url).catch(() =>
-    notifyUser({ type: "warning", title: "Could not open this terminal link." }),
+    notifyUser({ type: "warning", title: translate("Could not open this terminal link.") }),
   );
 }
 
@@ -799,34 +830,75 @@ function writeHeldCopy() {
   for (const event of ["keydown", "pointerdown"]) window.removeEventListener(event, writeHeldCopy, true);
   void navigator.clipboard
     .writeText(heldCopy)
-    .catch(() => notifyUser({ type: "warning", title: "Could not copy what the terminal's program copied." }));
+    .catch(() =>
+      notifyUser({ type: "warning", title: translate("Could not copy what the terminal's program copied.") }),
+    );
 }
 
-/** A thread popup owns the view, while its shell belongs to the main window.
- * Only the main window chooses the session, working directory and terminal ID. */
-export function hostThreadTerminal(label: string, session: SessionInfo) {
-  const port = new BroadcastChannel("ade-thread-terminal:" + label);
-  let terminal: string | undefined;
+const threadTerminals = (label: string) => new BroadcastChannel("ade-thread-terminal:" + label);
+
+/** A thread popup owns the views, while its shells belong to the main window.
+ * Only the main window chooses the session, working directory and, through `name`, the terminal IDs. */
+export function hostThreadTerminals(label: string, session: SessionInfo, name: (opened: readonly string[]) => string) {
+  const port = threadTerminals(label);
+  const opened: string[] = [];
   let closed = false;
-  port.onmessage = async ({ data }) => {
-    if (closed || data !== "open") return;
+  port.onmessage = async ({ data }: MessageEvent<{ request: string } | { close: string }>) => {
+    if (closed) return;
+    if ("close" in data) {
+      const at = opened.indexOf(data.close);
+      const shown = open.get(data.close);
+      if (at < 0) return;
+      opened.splice(at, 1);
+      returnTerminal(data.close);
+      if (shown) end(data.close, shown);
+      return;
+    }
     try {
       await loadXterm();
       if (closed) return;
-      if (!terminal) {
-        terminal = session.id + "-" + crypto.randomUUID().replaceAll("-", "");
-        start(terminal, session.cwd, undefined, keepsTerminalOutput(session));
-        detachTerminal(terminal);
-      }
-      port.postMessage({ terminal });
+      const terminal = name(opened);
+      start(terminal, session.cwd, undefined, keepsTerminalOutput(session));
+      detachTerminal(terminal);
+      opened.push(terminal);
+      port.postMessage({ request: data.request, terminal });
     } catch (error) {
-      port.postMessage({ error: String(error) });
+      port.postMessage({ request: data.request, error: String(error) });
     }
   };
   return () => {
     closed = true;
     port.close();
-    if (terminal) returnTerminal(terminal);
-    return terminal;
+    for (const terminal of opened) returnTerminal(terminal);
+    return opened;
   };
+}
+
+/** Asks the main window for a shell of the thread that the window `label` shows. */
+export function openThreadTerminal(label: string) {
+  return new Promise<string>((resolve, reject) => {
+    const port = threadTerminals(label);
+    const request = crypto.randomUUID();
+    const timeout = window.setTimeout(() => {
+      port.close();
+      reject(new Error(translate("The main window did not respond. Try opening the terminal again.")));
+    }, 10_000);
+    port.onmessage = ({ data }: MessageEvent<{ request: string; terminal: string; error?: string }>) => {
+      if (data.request !== request) return;
+      window.clearTimeout(timeout);
+      port.close();
+      if (data.error) reject(new Error(data.error));
+      else resolve(data.terminal);
+    };
+    port.postMessage({ request });
+  });
+}
+
+/** Ends a shell of the thread that the window `label` shows, once its tab there is closed. */
+export function closeThreadTerminal(label: string, terminal: string) {
+  const shown = open.get(terminal);
+  if (shown) end(terminal, shown);
+  const port = threadTerminals(label);
+  port.postMessage({ close: terminal });
+  port.close();
 }

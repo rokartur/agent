@@ -3,18 +3,19 @@
 // 60c5cdd4). Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import { Button } from "@rokartur/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
-import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useState } from "react";
 import { ChoiceSelect } from "./choice-select";
+import "./diff-body.css";
 import type { ReviewDraft } from "./forge-drafts";
 import { isWeb, lineComments } from "./forge-model";
 import { can, itemOf } from "./forge-panel-model";
-import type { Shown } from "./forge-panel-parts";
+import { GlyphButton, type Shown } from "./forge-panel-parts";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 import { openLink } from "./ipc";
 import { CommentVoice } from "./review-voice";
+import { SlidingFill } from "./sliding-fill";
 
 const VERDICTS = [
   ["comment", "Comment"],
@@ -22,59 +23,100 @@ const VERDICTS = [
   ["request-changes", "Request changes"],
 ] as const;
 
-type Review = {
+export type Review = {
   draft: ReviewDraft;
   change: (change: Partial<ReviewDraft>) => void;
   /** Takes what the host took out of the draft. */
   sent: (what: ReviewDraft, posted?: number) => void;
 };
 
-export function Composer(props: Shown & { review: Review }) {
-  const { shown, session, review } = props;
+export type Mode = "comment" | "review";
+
+export function Composer({
+  open,
+  onOpenChange,
+  mode,
+  setMode,
+  ...props
+}: Shown & {
+  review: Review;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** What was asked for; until then it is a review once a line comment waits. */
+  mode: Mode | undefined;
+  setMode: (mode: Mode) => void;
+}) {
+  const { shown, session, review, busy } = props;
   const t = useTranslation();
-  const [open, setOpen] = useState(false);
   const waits = lineComments(review.draft.comments).length;
   const url = itemOf(shown).url ?? "";
+  const reviews = (mode ?? (waits > 0 ? "review" : "comment")) === "review";
+  const name = t(reviews ? "Review pull request" : "Comment on pull request");
+  const pending = t(waits === 1 ? "{count} comment pending" : "{count} comments pending", { count: waits });
   return (
-    <div className="absolute right-3 bottom-3 z-10 rounded-control border border-border shadow-raised bg-[color-mix(in_oklab,var(--surface-raised)_var(--appearance-glass,80%),transparent)] backdrop-blur-md">
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t("Comment or review")}
-              title={t("Comment or review")}
-              className="aria-expanded:bg-selected aria-expanded:text-foreground"
-            >
-              <Icon name="message-circle" className="size-4" />
-            </Button>
-          }
-        />
-        <PopoverContent side="top" align="end" sideOffset={8} className="w-90 max-w-(--available-width) p-3">
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger
+        aria-label={waits > 0 ? `${name}, ${pending}` : name}
+        title={name}
+        className="absolute right-4 bottom-3 z-10 flex size-8 items-center justify-center rounded-control border border-border bg-surface-raised text-secondary shadow-raised hover:text-foreground aria-expanded:text-foreground"
+      >
+        <Icon name="message-circle" className="size-4" />
+        {waits > 0 && (
+          <span
+            aria-hidden
+            className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-(--info) px-1 text-[10px] leading-3.5 font-semibold text-white tabular-nums"
+          >
+            {waits}
+          </span>
+        )}
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="end"
+        sideOffset={8}
+        aria-label={t("Pull request composer")}
+        className="w-90 max-w-(--available-width) p-3"
+      >
+        <div className="mb-3 flex items-center justify-between gap-2">
           {can(shown, "comment") ? (
-            <ReviewForm {...props} waits={waits} done={() => setOpen(false)} />
-          ) : (
-            <div className="flex flex-wrap items-center gap-2 text-sm text-secondary">
-              <span className="flex-1">{t("Comments and reviews here are written on the host.")}</span>
-              {isWeb(url) && (
-                <Button variant="secondary" onClick={() => void openLink(session, url)}>
-                  {t("Comment on the host")}
-                </Button>
-              )}
+            <div role="group" aria-label={t("Composer mode")} className="segments">
+              <SlidingFill of={reviews ? "review" : "comment"} />
+              <button data-key="comment" type="button" aria-pressed={!reviews} onClick={() => setMode("comment")}>
+                {t("Comment")}
+              </button>
+              <button data-key="review" type="button" aria-pressed={reviews} onClick={() => setMode("review")}>
+                {waits > 0 ? `${t("Review")} (${waits})` : t("Review")}
+              </button>
             </div>
+          ) : (
+            <h2 className="text-sm font-semibold">{name}</h2>
           )}
-        </PopoverContent>
-      </Popover>
-      {waits > 0 && (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 justify-center rounded-full bg-accent px-1 text-2xs font-medium text-accent-foreground tabular-nums"
-        >
-          {waits}
-        </span>
-      )}
-    </div>
+          <span className="flex items-center gap-1">
+            {reviews && waits > 0 && (
+              <GlyphButton
+                icon="delete"
+                label={t("Discard pending line comments")}
+                disabled={busy}
+                onClick={() => review.change({ comments: [] })}
+              />
+            )}
+            <GlyphButton icon="close" label={t("Close composer")} onClick={() => onOpenChange(false)} />
+          </span>
+        </div>
+        {can(shown, "comment") ? (
+          <ReviewForm {...props} reviews={reviews} waits={waits} done={() => onOpenChange(false)} />
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-secondary">
+            <span className="flex-1">{t("Comments and reviews here are written on the host.")}</span>
+            {isWeb(url) && (
+              <Button variant="secondary" onClick={() => void openLink(session, url)}>
+                {t("Comment on the host")}
+              </Button>
+            )}
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -83,16 +125,14 @@ function ReviewForm({
   busy,
   act,
   review,
+  reviews,
   waits,
   done,
-}: Shown & { review: Review; waits: number; done: () => void }) {
+}: Shown & { review: Review; reviews: boolean; waits: number; done: () => void }) {
   const t = useTranslation();
   const { draft, change, sent } = review;
-  const [kind, setKind] = useState<string>();
   const [verdict, setVerdict] = useState<(typeof VERDICTS)[number][0]>("comment");
   const [field, setField] = useState<HTMLTextAreaElement | null>(null);
-  // With line comments drafted it is a review until the plain comment is chosen.
-  const reviews = (kind ?? (waits > 0 ? "review" : "comment")) === "review";
   const empty = !draft.text.trim();
   const send = () => {
     // Always of the commits that are shown: a push since then is refused, not approved unseen.
@@ -113,62 +153,66 @@ function ReviewForm({
       },
     );
   };
+  const reviewHint =
+    verdict === "comment" && waits === 0
+      ? "Summarize your review or add line comments"
+      : "Summarize your review (optional)";
   return (
     <div className="flex flex-col gap-2">
-      <span className="flex">
-        <SegmentedControlRoot
-          label={t("What to send")}
-          value={reviews ? "review" : "comment"}
-          onValueChange={setKind}
-          options={[
-            { value: "comment", label: t("Comment") },
-            { value: "review", label: waits > 0 ? `${t("Review")} (${waits})` : t("Review") },
-          ]}
-        >
-          <SegmentedControlList />
-        </SegmentedControlRoot>
-      </span>
       <Textarea
         ref={setField}
         label={t(reviews ? "Review comment" : "Comment")}
         hideLabel
+        rows={3}
+        placeholder={t(reviews ? reviewHint : "Leave a comment")}
         value={draft.text}
         onChange={(event) => change({ text: event.target.value })}
       />
-      <CommentVoice field={field} />
       {reviews && waits > 0 && (
-        <p className="flex items-center justify-between gap-2 text-xs text-secondary">
+        <p className="text-xs text-secondary">
           {t(
             waits === 1
               ? "{count} draft line comment will be sent with the review."
               : "{count} draft line comments will be sent with the review.",
             { count: waits },
           )}
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => change({ comments: [] })}>
-            {t("Discard")}
-          </Button>
         </p>
       )}
-      {reviews ? (
-        <div className="flex items-center justify-between gap-2">
-          <ChoiceSelect
-            label={t("Verdict")}
-            value={verdict}
-            options={VERDICTS.map(([value, label]) => ({ value, label: t(label) }))}
-            onChange={setVerdict}
-          />
-          {/* The host takes an approval without a word, but not an empty comment. */}
-          <Button disabled={busy || (verdict === "comment" && empty && waits === 0)} onClick={send}>
-            {t("Submit review")}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <CommentVoice field={field} />
+        {reviews ? (
+          <>
+            <ChoiceSelect
+              label={t("Verdict")}
+              value={verdict}
+              options={VERDICTS.map(([value, label]) => ({ value, label: t(label) }))}
+              onChange={setVerdict}
+              small
+              className="h-6 min-h-6"
+            />
+            {/* The host takes an approval without a word, but not an empty comment. */}
+            <Button
+              size="sm"
+              className="h-6 min-h-6 px-2 text-xs"
+              disabled={busy || (verdict === "comment" && empty && waits === 0)}
+              onClick={send}
+            >
+              {t("Submit review")}
+            </Button>
+          </>
+        ) : (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-6 min-h-6 gap-1 px-2 text-xs"
+            disabled={busy || empty}
+            onClick={send}
+          >
+            <Icon name="send" className="size-3.5" />
+            {t("Comment|button")}
           </Button>
-        </div>
-      ) : (
-        <div className="flex justify-end">
-          <Button disabled={busy || empty} onClick={send}>
-            {t("Comment")}
-          </Button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { RowLight } from "@rokartur/ui/row-light";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { folderName, relativeTime } from "./automations-model";
+import { useArrivals } from "./bots-arrivals";
 import { Figure } from "./bots-figure";
 import { saveRoomFile, type Bot, type Room } from "./bots-ipc";
 import { JOB_LABEL, jobTone, mentionAt } from "./bots-model";
@@ -17,11 +18,12 @@ import { checkAttachments } from "./media";
 export function RoomPage(props: PageProps & { id: string }) {
   const room = props.view.rooms.find((one) => one.id === props.id);
   const [editing, setEditing] = useState(false);
+  const t = useTranslation();
   if (!props.id || editing) return <RoomForm {...props} room={room} onDone={() => setEditing(false)} />;
   if (!room)
     return (
-      <section aria-label="Group conversation" className="bots-page">
-        <Empty title="This conversation no longer exists." />
+      <section aria-label={t("Group conversation")} className="bots-page">
+        <Empty title={t("This conversation no longer exists.")} />
       </section>
     );
   return <Conversation {...props} room={room} onEdit={() => setEditing(true)} />;
@@ -32,12 +34,10 @@ function RoomForm({ view, room, go, close, acts, onDone }: PageProps & { room: R
   const [name, setName] = useState(room?.name ?? "");
   const [members, setMembers] = useState(room?.members ?? []);
   const bots = view.bots.filter((bot) => bot.state !== "archived" || members.includes(bot.id));
+  const title = room ? t("Edit {name}", { name: room.name }) : t("New group conversation");
   return (
-    <section aria-label={room ? `Edit ${room.name}` : "New group conversation"} className="bots-page">
-      <PageHead
-        title={room ? `Edit ${room.name}` : "New group conversation"}
-        note="You name who should answer with @name."
-      />
+    <section aria-label={title} className="bots-page">
+      <PageHead title={title} note={t("You name who should answer with @name.")} />
       <Notices acts={acts} />
       <form
         className="bots-scroll bots-form"
@@ -65,7 +65,7 @@ function RoomForm({ view, room, go, close, acts, onDone }: PageProps & { room: R
               />
             ))}
           </div>
-          {!bots.length && <p className="bots-quiet">Make a bot first.</p>}
+          {!bots.length && <p className="bots-quiet">{t("Make a bot first.")}</p>}
         </fieldset>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={room ? onDone : close}>
@@ -97,6 +97,13 @@ function Conversation({
   useLayoutEffect(() => {
     scroll.current?.scrollTo(0, scroll.current.scrollHeight);
   }, [room.id, room.messages.length]);
+  const messages = useRef<HTMLOListElement>(null);
+  const mine = new Set(room.messages.filter(({ author }) => !author).map(({ id }) => id));
+  useArrivals(
+    messages,
+    room.messages.map(({ id }) => id),
+    (id) => (mine.has(id) ? 8 : 4),
+  );
   return (
     <section aria-label={room.name} className="bots-page">
       <PageHead title={room.name} note={members.map((bot) => bot.name).join(", ")}>
@@ -106,8 +113,8 @@ function Conversation({
       </PageHead>
       <Notices acts={acts} />
       <div ref={scroll} className="bots-scroll">
-        {!room.messages.length && <Empty title="Write the first message and name a bot with @." />}
-        <ol aria-label={t("Messages")} className="bots-messages">
+        {!room.messages.length && <Empty title={t("Write the first message and name a bot with @.")} />}
+        <ol ref={messages} aria-label={t("Messages")} className="bots-messages">
           {room.messages.map((message) => (
             <li key={message.id} data-mine={!message.author || undefined}>
               <header>
@@ -116,7 +123,7 @@ function Conversation({
                 ) : (
                   <span>{t("You")}</span>
                 )}
-                <time className="bots-quiet">{relativeTime(message.at, now)}</time>
+                <time className="bots-quiet">{relativeTime(message.at, now, t)}</time>
               </header>
               <Text text={message.text} />
               {message.attachments.map((path) => (
@@ -131,12 +138,12 @@ function Conversation({
           <p key={job.id} className="bots-line-row">
             <BotName bot={names.get(job.bot)} />
             <Badge size="sm" tone={jobTone(job.state)}>
-              {JOB_LABEL[job.state]}
+              {t(JOB_LABEL[job.state])}
             </Badge>
             <span className="flex-1" />
             {job.session && (
               <Button size="sm" variant="ghost" onClick={() => openSession(job.session)}>
-                {t("Open session")}
+                {t("Open thread")}
               </Button>
             )}
           </p>
@@ -224,7 +231,7 @@ function Message({
         ref={field}
         hideLabel
         label={t("Message")}
-        placeholder={locked ? "Bots are read-only" : "Message, @name to ask a bot"}
+        placeholder={locked ? t("Bots are read-only") : t("Message, @name to ask a bot")}
         rows={3}
         value={text}
         aria-controls={found.length ? list : undefined}
@@ -260,7 +267,7 @@ function Message({
           }}
         />
         <Button type="button" size="sm" variant="ghost" onClick={() => chooser.current?.click()}>
-          Attach
+          {t("Attach")}
         </Button>
         {files.map((file, index) => (
           <button
@@ -275,7 +282,7 @@ function Message({
         ))}
         <span className="flex-1" />
         <Button type="submit" size="sm" disabled={!text.trim() || locked} loading={acts.busy === "post"}>
-          Send
+          {t("Send")}
         </Button>
       </footer>
     </form>

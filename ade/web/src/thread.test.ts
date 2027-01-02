@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Event } from "./ipc";
 import {
+  answersOf,
   applyRecords,
   emptyThread,
   foldLive,
@@ -43,6 +44,35 @@ const shown = (rows: Row[]) =>
         return row.kind;
     }
   });
+
+test("a sound a call made is a file of the thread, also when its history is opened again", () => {
+  const path = "/data/blobs/sound-1/music-1s-abcdef123456.wav";
+  const events: Event[] = [
+    { type: "turn_start" },
+    {
+      type: "tool_call",
+      id: "1",
+      title: "codex_apps.sound.get_audio_result",
+      kind: "other",
+      status: "in_progress",
+      input: {},
+      content: [],
+      locations: [],
+    },
+    {
+      type: "tool_update",
+      id: "1",
+      status: "completed",
+      title: null,
+      output: null,
+      input: null,
+      content: [{ type: "attachment", path, name: "music-1s-abcdef123456.wav", mimeType: "audio/wav", size: 46 }],
+    },
+  ];
+  const records = events.map((event, ix) => ({ seq: ix + 1, at: ix, event }));
+  for (const rows of [fold([...events, events[2]!]), storedThread(records, null).rows])
+    expect(rows.filter((row) => row.kind === "file")).toMatchObject([{ path }]);
+});
 
 test("a coordinator's question lists its answers in the thread, and stays open until it is decided", () => {
   const ask: Event = { type: "gate", question: "Ship it?", options: ["Ship", "Hold"] };
@@ -151,4 +181,52 @@ test("live records fold once: those a refetch already holds are skipped, and a t
   const next = [record(9, { type: "link", up: true }), record(10, { type: "turn_start" }), record(11, end)];
   expect(foldLive(more, next).ended).toBe(2);
   expect(shown(live.thread.rows).filter((row) => !row.startsWith("footer"))).toEqual(["user: go", "text: done"]);
+});
+
+test("a compaction says how many tokens it left once the agent reports them", () => {
+  const rows = fold([
+    { type: "usage", used: 900, size: 1000, cost: null },
+    { type: "compacted" },
+    { type: "usage", used: 200, size: 1000, cost: null },
+    { type: "usage", used: 300, size: 1000, cost: null },
+  ] as Event[]);
+  expect(rows).toMatchObject([{ kind: "divider", text: "Context compacted", tokens: { before: 900, after: 200 } }]);
+});
+
+test("a form's answers stand beside its questions, and a secret's never do", () => {
+  const schema = {
+    properties: {
+      q0: { description: "Which store?", oneOf: [{ const: "a", title: "SQLite" }] },
+      q0_typed: { title: "Other" },
+      q1: { title: "Tests?", items: { anyOf: [{ const: "u", title: "Unit" }] } },
+    },
+  };
+  expect(answersOf(schema, { content: { q0: "a", q1: ["u", "e2e"] } })).toEqual([
+    ["Which store?", "SQLite"],
+    ["Tests?", "Unit, e2e"],
+  ]);
+  expect(answersOf(schema, { content: { q0_typed: "Postgres" } })).toEqual([["Which store?", "Postgres"]]);
+  expect(answersOf({ ...schema, "x-ade-secret": {} }, { content: { q0: "hunter2" } })).toEqual([]);
+  expect(answersOf({ ...schema, "x-ade-order": ["q1", "q0"] }, { content: { q0: "a", q1: ["u"] } })).toEqual([
+    ["Tests?", "Unit"],
+    ["Which store?", "SQLite"],
+  ]);
+});
+
+test("the error of a reached usage limit says when it resets", () => {
+  const limits = (reached: boolean, ...windows: [used: number, resets_at: number][]) => ({
+    type: "limits",
+    limits: { reached, credits: "", windows: windows.map(([used, resets_at]) => ({ window: "5h", used, resets_at })) },
+  });
+  const error = { type: "error", text: "You've hit your usage limit." };
+  const handoff = { type: "handoff", from: "a", to: "b" };
+  const resets = (...events: object[]) => {
+    const row = fold([...events, error] as Event[]).findLast((shown) => shown.kind === "banner");
+    return row?.kind === "banner" ? row.resetsAt : undefined;
+  };
+  expect(resets(limits(true, [100, 50], [100, 90], [20, 400]))).toBe(90_000);
+  expect(resets(limits(true, [40, 50], [80, 90]))).toBe(90_000);
+  expect(resets(limits(true, [100, 0]))).toBeUndefined();
+  expect(resets(limits(true, [100, 50]), limits(false, [10, 50]))).toBeUndefined();
+  expect(resets(limits(true, [100, 50]), handoff)).toBeUndefined();
 });

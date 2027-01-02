@@ -5,7 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useRef, useState, type ReactNode } from "react";
 import type { ProviderRouting, RoutingEdit } from "./bindings";
-import { msg, useTranslation } from "./internationalization";
+import { choiceName } from "./cli-choices";
+import { useTranslation } from "./internationalization";
 import { platformContext } from "./keys-context";
 import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
 import { ConfirmDialog } from "./tool-settings-layout";
@@ -231,7 +232,7 @@ export function SessionLimits({ group, locked = false }: { group: Group; locked?
       control={
         <SelectRoot
           label={name}
-          options={values.map((v, i) => ({ value: v, label: labels?.[i] ?? t(v) }))}
+          options={values.map((v, i) => ({ value: v, label: labels?.[i] ?? choiceName(v, t) }))}
           value={value}
           onValueChange={choose}
         >
@@ -253,7 +254,7 @@ export function SessionLimits({ group, locked = false }: { group: Group; locked?
             t("Delete inactive sessions after"),
             t("The CLI deletes old saved sessions at startup. Open sessions are kept."),
             data.prune_sessions,
-            [msg("never"), "24h", "3d", "7d", "14d", "30d"],
+            ["never", "24h", "3d", "7d", "14d", "30d"],
             (value) => (value === "never" ? void save("", value) : confirm(value)),
           )}
           {period && (
@@ -318,7 +319,7 @@ export function SessionLimits({ group, locked = false }: { group: Group; locked?
             t("All accounts over the limit"),
             t("Choose the least used account, block the request or switch providers."),
             data.when_all_over_limit,
-            [msg("least-used"), msg("block"), msg("other-provider")],
+            ["least-used", "block", "other-provider"],
             (v) => void save("when_all_over_limit", v),
           )}
           {field(

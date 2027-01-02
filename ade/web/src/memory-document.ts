@@ -1,3 +1,4 @@
+import { translate } from "./internationalization";
 import type { SessionReply } from "./ipc";
 
 type File = NonNullable<SessionReply["document"]>;
@@ -19,7 +20,7 @@ export function getMemoryEditor() {
 }
 
 export function openMemory(id: string, document: File) {
-  if (editor) throw new Error("A document is already open. Finish editing it, then open this one again.");
+  if (editor) throw new Error(translate("A document is already open. Finish editing it, then open this one again."));
   editor = { id, document };
   for (const listener of listeners) listener();
 }

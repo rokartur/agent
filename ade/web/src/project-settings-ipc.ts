@@ -5,6 +5,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { translate } from "./internationalization";
 
 /** What a call names: a session by its id, or a project of the projects page. Never a file. */
 export type Target = { session: string } | { project: string };
@@ -119,7 +120,10 @@ export function onProjectSettingsChanged(handler: (folder: string) => void): Pro
 }
 
 /** A command's rejection as text: Tauri rejects with the Rust error string. */
-export function errorMessage(error: unknown, fallback = "Something went wrong. Nothing was changed."): string {
+export function errorMessage(
+  error: unknown,
+  fallback = translate("Something went wrong. Nothing was changed."),
+): string {
   if (typeof error === "string" && error.trim()) return error;
   if (error instanceof Error && error.message.trim()) return error.message;
   return fallback;

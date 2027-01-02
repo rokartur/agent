@@ -3,23 +3,22 @@
 // 146d4b69), with the browser's own drag. Copyright (c) 2026 T3 Tools Inc. MIT license in
 // public/licenses/t3-code-MIT.txt.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "./internationalization";
 import { Glyph } from "./thread-details-section";
 import { items as labels, moveItem, type Item } from "./thread-details-prefs";
 
-type Group = "machine" | "checkout" | "usage";
+type Group = "workspace" | "versionControl" | "relationships";
 const GROUP: Partial<Record<Item, Group>> = {
-  environment: "machine",
-  openIn: "machine",
-  workspace: "checkout",
-  branch: "checkout",
-  gitActions: "checkout",
-  repositories: "checkout",
-  changes: "checkout",
-  scripts: "checkout",
-  usage: "usage",
-  context: "usage",
-  machineLoad: "usage",
-  pace: "usage",
+  environment: "workspace",
+  workspace: "workspace",
+  openIn: "workspace",
+  scripts: "workspace",
+  branch: "versionControl",
+  gitActions: "versionControl",
+  repositories: "versionControl",
+  changes: "versionControl",
+  lineage: "relationships",
+  sideChats: "relationships",
 };
 
 /** Runs of neighbors that share a section. */
@@ -45,6 +44,7 @@ export function DetailsBlocks({
   render: (item: Item) => ReactNode;
   reorder: (next: Item[]) => void;
 }) {
+  const t = useTranslation();
   const list = useRef<HTMLDivElement>(null);
   const [dragged, setDragged] = useState<Item | null>(null);
   const [over, setOver] = useState<Item | null>(null);
@@ -72,7 +72,7 @@ export function DetailsBlocks({
   };
   const runs = runsOf(shown);
   return (
-    <div ref={list} className="contents">
+    <div ref={list} className="thread-details-units">
       {runs.map((run, index) => {
         const name = run.group ?? run.items[0]!;
         const nth = runs.slice(0, index).filter((other) => run.group && other.group === run.group).length;
@@ -109,7 +109,7 @@ export function DetailsBlocks({
                     type="button"
                     draggable
                     className="thread-details-grip"
-                    aria-label={`Move ${labels[item]} in the card`}
+                    aria-label={t("Move {item} in the card", { item: t(labels[item]) })}
                     onDragStart={(event) => {
                       setDragged(item);
                       event.dataTransfer.effectAllowed = "move";

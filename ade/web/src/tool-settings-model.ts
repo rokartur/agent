@@ -1,6 +1,7 @@
 // Settings → Tools: what the page derives from the view Rust sends, kept apart from React so it can be tested. The
 // form never holds a secret it did not get typed: a hidden value stays a marker until the user replaces it, and the
 // save sends "keep" for it, so Rust copies the stored value without it passing through the page.
+import { msg, translate } from "./internationalization";
 import type {
   FoundServer,
   McpArgInput,
@@ -40,6 +41,8 @@ export type ServerDraft = {
   env: PairDraft[];
   headers: PairDraft[];
   enabled: boolean;
+  /** A command server starts with the thread, not at the first use of its tools. */
+  eager: boolean;
   /** Keys the form does not edit, kept on save. */
   extraKeys: string[];
 };
@@ -63,6 +66,7 @@ export function emptyDraft(scope: McpScope): ServerDraft {
     env: [],
     headers: [],
     enabled: true,
+    eager: false,
     extraKeys: [],
   };
 }
@@ -81,6 +85,7 @@ export function draftFromSpec(name: string, scope: McpScope, spec: McpSpecView):
     env: spec.env.map((pair) => pairDraft(pair.name, pair.value, pair.hidden)),
     headers: spec.headers.map((pair) => pairDraft(pair.name, pair.value, pair.hidden)),
     enabled: spec.enabled,
+    eager: spec.eager,
     extraKeys: spec.extra_keys,
   };
 }
@@ -106,21 +111,22 @@ const NAME = /^[A-Za-z0-9_-]{1,48}$/;
 export function draftProblem(draft: ServerDraft, taken: readonly string[], editing: boolean): DraftProblem | null {
   const name = draft.name.trim();
   if (!NAME.test(name) || name.includes("__"))
-    return { field: "name", message: "Use up to 48 letters, digits, - and _, without __." };
-  if (taken.includes(name)) return { field: "name", message: "This file already has a server with this name." };
+    return { field: "name", message: msg("Use up to 48 letters, digits, - and _, without __.") };
+  if (taken.includes(name)) return { field: "name", message: msg("This file already has a server with this name.") };
   if (draft.transport === "stdio" && !draft.command.trim())
-    return { field: "command", message: "Enter the command that starts the server." };
+    return { field: "command", message: msg("Enter the command that starts the server.") };
   if (draft.transport === "http") {
     const url = draft.url.trim();
     if (!(editing && draft.urlHidden && url === draft.url) && !/^(https?:\/\/|\$\{)/.test(url))
-      return { field: "url", message: url ? "Enter an http:// or https:// URL." : "Enter the server's URL." };
+      return { field: "url", message: url ? msg("Enter an http:// or https:// URL.") : msg("Enter the server's URL.") };
   }
   const pairs = draft.transport === "http" ? draft.headers : draft.env;
   const names = pairs.map((pair) => pair.name.trim());
-  if (names.some((pairName) => !pairName)) return { field: "pairs", message: "Give each one a name, or remove it." };
-  if (new Set(names).size !== names.length) return { field: "pairs", message: "A name is listed twice." };
+  if (names.some((pairName) => !pairName))
+    return { field: "pairs", message: msg("Give each one a name, or remove it.") };
+  if (new Set(names).size !== names.length) return { field: "pairs", message: msg("A name is listed twice.") };
   if (pairs.some((pair) => !pair.saved && pair.value === "" && !editing))
-    return { field: "pairs", message: "Enter a value, or remove it." };
+    return { field: "pairs", message: msg("Enter a value, or remove it.") };
   return null;
 }
 
@@ -159,41 +165,55 @@ export function saveInput(
     url: draft.transport === "http" ? (urlKept ? null : draft.url.trim()) : null,
     headers: draft.transport === "http" ? pairs(draft.headers) : [],
     enabled: draft.enabled,
+    eager: draft.transport === "stdio" && draft.eager,
   };
 }
 
 export type Tone = "neutral" | "success" | "info" | "warning" | "danger";
 
+type ServerState = {
+  label: string;
+  tone: Tone;
+  detail: string;
+  values?: Record<string, string>;
+  /** Nothing to say: the server is on and wants nothing. */
+  quiet?: boolean;
+};
+
 /** The row's state in words, most pressing first, as T3's server rows put it. */
-export function serverState(row: McpServerRow): { label: string; tone: Tone; detail: string } {
-  if (row.error) return { label: "Not supported", tone: "danger", detail: row.error };
+export function serverState(row: McpServerRow): ServerState {
+  if (row.error) return { label: msg("Not supported"), tone: "danger", detail: row.error };
   if (row.approval && !row.approval.approved)
     return {
-      label: "Needs approval",
+      label: msg("Needs approval"),
       tone: "warning",
-      detail: "The project's files choose what this server runs. It stays off until you approve this entry.",
+      detail: msg("The project's files choose what this server runs. It stays off until you approve this entry."),
     };
   if (!row.file_enabled)
-    return { label: "Off in mcp.json", tone: "neutral", detail: 'Its file sets "enabled": false.' };
+    return { label: msg("Off in its file"), tone: "neutral", detail: msg('Its file sets "enabled": false.') };
   if (row.project_off)
-    return { label: "Off in this project", tone: "neutral", detail: "The project's .agents/mcp.json turns it off." };
-  if (row.disabled) return { label: "Off", tone: "neutral", detail: "Turned off in disabled_mcp." };
+    return {
+      label: msg("Off in this project"),
+      tone: "neutral",
+      detail: msg("The project's .agents/mcp.json turns it off."),
+    };
+  if (row.disabled) return { label: msg("Off"), tone: "neutral", detail: msg("Turned off in disabled_mcp.") };
   if (row.missing_env.length)
     return {
-      label: "Missing variables",
+      label: msg("Missing variables"),
       tone: "warning",
-      detail: `Not set in this app's environment: ${row.missing_env.join(", ")}. The CLI sends them as empty text.`,
+      detail: msg("Not set in this app's environment: {names}. The CLI sends them as empty text."),
+      values: { names: row.missing_env.join(", ") },
     };
   if (row.signed_in)
-    return { label: "Signed in", tone: "success", detail: "A login is stored in ~/.agents/mcp-auth.json." };
-  return { label: "On", tone: "success", detail: "Sessions get it when they start." };
+    return { label: msg("Signed in"), tone: "success", detail: msg("A login is stored in ~/.agents/mcp-auth.json.") };
+  return { label: msg("On"), tone: "success", detail: msg("Threads get it when they start."), quiet: true };
 }
 
-/** Whether sessions get the server, all files and settings considered. */
-export function serverOn(row: McpServerRow): boolean {
-  return (
-    !row.error && row.file_enabled && !row.disabled && !row.project_off && !(row.approval && !row.approval.approved)
-  );
+/** A server that cannot start as it is, or that waits for the user's yes. */
+export function needsAttention(row: McpServerRow): boolean {
+  const { tone } = serverState(row);
+  return tone === "warning" || tone === "danger";
 }
 
 export const SCOPE_LABEL: Record<McpScope, string> = {
@@ -214,10 +234,10 @@ export function matchesSkill(skill: SkillRow, query: string): boolean {
 }
 
 export function skillState(skill: SkillRow): { label: string; tone: Tone } {
-  if (skill.profiles.length && !skill.enabled) return { label: "Profile off", tone: "neutral" };
-  if (skill.profiles.length) return { label: "Profile on", tone: "info" };
-  if (skill.disabled) return { label: "Hidden", tone: "neutral" };
-  return { label: "On", tone: "success" };
+  if (skill.profiles.length && !skill.enabled) return { label: msg("Profile off"), tone: "neutral" };
+  if (skill.profiles.length) return { label: msg("Profile on"), tone: "info" };
+  if (skill.disabled) return { label: msg("Hidden"), tone: "neutral" };
+  return { label: msg("On"), tone: "success" };
 }
 
 export function pluginValueText(value: PluginSettingValue): string {
@@ -241,4 +261,10 @@ export function folderName(path: string): string {
       .split(/[\\/]/)
       .pop() || path
   );
+}
+
+export function errorText(error: unknown): string {
+  if (typeof error === "string" && error.trim()) return error;
+  if (error instanceof Error && error.message.trim()) return error.message;
+  return translate("It failed without saying why.");
 }

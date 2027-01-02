@@ -128,7 +128,8 @@ export function nextToSend<F>(state: QueueState<F>, idle: boolean): QueuedEntry<
 }
 
 export const queueHeader = (count: number, t: Translate = interpolate) => t("{count} queued", { count });
-export const queueRegionLabel = (count: number) => `${count} queued ${count === 1 ? "message" : "messages"}`;
+export const queueRegionLabel = (count: number, t: Translate = interpolate) =>
+  count === 1 ? t("1 queued message") : t("{count} queued messages", { count });
 export const entryLabel = (position: number, total: number, t: Translate = interpolate) =>
   t("Queued message {position} of {total}, not sent", { position, total });
 

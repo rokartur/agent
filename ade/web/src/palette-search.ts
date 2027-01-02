@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { searchSessions, type SessionInfo, type Row } from "./ipc";
+import type { SessionHit } from "./bindings";
+import { useTranslation } from "./internationalization";
+import { searchSessions, type SessionInfo } from "./ipc";
 import {
   linkedHostsView,
   LINKED_HOSTS_QUERY,
@@ -9,7 +11,8 @@ import {
   linkedRecordsQuery,
 } from "./linked-hosts-ipc";
 import { readTranscript, readSessions } from "./linked-hosts-model";
-import { phrase, sessionItem, type Entry } from "./palette-model";
+import { matchThread, phrase, threadEntry, type Entry, type Said } from "./palette-model";
+import { formatAgo } from "./usage-model";
 
 function remoteSummaries(raw: unknown) {
   const items = (raw as { sessions?: unknown })?.sessions;
@@ -26,12 +29,20 @@ function remoteSummaries(raw: unknown) {
   });
 }
 
-export function useSessionSearch(
+function matchLinked(
+  session: ReturnType<typeof remoteSummaries>[number],
+  link: { id: string; label: string },
   query: string,
-  sessions: SessionInfo[],
-  rows: Map<string, Row>,
-  openSession: (id: string) => void,
+  message?: Said,
 ) {
+  const place = { project: session.folder, host: link.label, branch: session.branch };
+  const entry = { ...threadEntry(session, place, link.id), linked: { environment: link.id, session: session.id } };
+  return matchThread(session, entry, query, message);
+}
+
+/** The threads that hold `query` in their name, place or messages; `entryOf` is the row of one on this computer. */
+export function useSessionSearch(query: string, sessions: SessionInfo[], entryOf: (session: SessionInfo) => Entry) {
+  const t = useTranslation();
   const client = useQueryClient();
   const needle = phrase(query);
   const hosts = useQuery({
@@ -44,8 +55,10 @@ export function useSessionSearch(
   const [result, setResult] = useState<{
     query: string;
     hosts: typeof hosts.data;
-    local: Map<string, string>;
+    local: Map<string, SessionHit>;
     remote: Entry[];
+    /** This computer's messages were read. */
+    done: boolean;
     error: boolean;
   }>();
   useEffect(() => {
@@ -55,22 +68,26 @@ export function useSessionSearch(
     }
     let stopped = false;
     const timer = setTimeout(() => {
-      const local = new Map<string, string>(),
+      const local = new Map<string, SessionHit>(),
         remote: Entry[] = [];
+      let done = false;
       let error = false;
       const update = () => {
-        if (!stopped) setResult({ query, hosts: hosts.data, local: new Map(local), remote: [...remote], error });
+        if (!stopped) setResult({ query, hosts: hosts.data, local: new Map(local), remote: [...remote], done, error });
       };
       void searchSessions(needle)
         .then(
           (hits) => {
-            for (const hit of hits) local.set(hit.id, hit.line);
+            for (const hit of hits) local.set(hit.id, hit);
           },
           () => {
             error = true;
           },
         )
-        .finally(update);
+        .finally(() => {
+          done = true;
+          update();
+        });
       // Only the existing read-only calls cross the link. The user's query stays on this computer.
       if (!hosts.data?.enabled || hosts.data.locked) return;
       const links = hosts.data.links.filter((link) => link.status === "reachable" || link.status === "unchecked");
@@ -94,7 +111,7 @@ export function useSessionSearch(
               retry: false,
             });
             const pending = remoteSummaries(list).filter((session) => {
-              const entry = sessionItem(session, query, session.folder, undefined, link);
+              const entry = matchLinked(session, link, query);
               if (entry) remote.push(entry);
               return !entry;
             });
@@ -114,7 +131,8 @@ export function useSessionSearch(
                     (line.kind === "user" || line.kind === "agent") &&
                     line.text.toLowerCase().includes(needle.toLowerCase()),
                 );
-                const entry = line && sessionItem(session, query, session.folder, line.text, link);
+                const entry =
+                  line && matchLinked(session, link, query, { line: line.text, user: line.kind === "user" });
                 if (entry) {
                   remote.push(entry);
                   update();
@@ -140,14 +158,15 @@ export function useSessionSearch(
   const current = result?.query === query && result.hosts === hosts.data ? result : null;
   const matches = needle
     ? sessions.flatMap((session) => {
-        const item = sessionItem(
-          session,
-          query,
-          rows.get(session.id)?.project_label ?? session.folder,
-          current?.local.get(session.id),
-        );
-        return item ? [{ ...item, session, select: () => openSession(session.id) }] : [];
+        const hit = current?.local.get(session.id);
+        const said = hit && { ...hit, time: hit.at ? formatAgo(hit.at, Date.now(), t) : undefined };
+        const found = matchThread(session, entryOf(session), query, said);
+        return found ? [found] : [];
       })
     : [];
-  return { matches: [...matches, ...(current?.remote ?? [])], error: current?.error };
+  return {
+    matches: [...matches, ...(current?.remote ?? [])],
+    searching: !!needle && !current?.done,
+    error: !!current?.error,
+  };
 }

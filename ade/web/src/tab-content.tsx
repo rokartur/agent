@@ -1,19 +1,18 @@
 import { MoveProposal } from "./move-proposal";
 import { IdleCompaction } from "./idle-compaction";
-import { useThreadDetailsSource } from "./thread-details-source";
+import { providerOf, useThreadDetailsSource } from "./thread-details-source";
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { Button } from "@rokartur/ui/button";
+import { Button as PromptButton } from "@rokartur/ui/prompt-input";
 import { RewindDialog, RewindPicker } from "./rewind-picker";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useProjectClone, cloneBannerFor, cloneSendBlockReason, CLONES_KEY } from "./add-project-toasts";
-import { ActivityPill } from "./activity-pill";
+import { BannerButton, ComposerBanner, ComposerBanners } from "./composer-banner";
 import { crewGoesOn } from "./crew";
-import { CrewPill } from "./crew-pill";
+import { CrewBanner, CrewDecision } from "./crew-pill";
 import { dispatchQueue } from "./composer-queue-store";
 import { recoverFolder } from "./sidebar-ipc";
 import { pickFolder, cancelClone, discardClone, retryClone, errorText } from "./project-sources-ipc";
-import { useSidebarPrefs } from "./sidebar-prefs";
-import { GroupMark } from "./sidebar-row";
 import { useSkillVisibility } from "./skill-visibility";
 import { useTurnDetail, type ReaderState } from "./turn-announcements";
 import { runModelCommand } from "./model-picker";
@@ -30,6 +29,7 @@ import { useSideChat, type Opener } from "./side-chat-actions";
 import { TEXT, type SideThreadOpenTarget } from "./side-chat-model";
 import type { Mention, RewindScope } from "./bindings";
 import { handoffSendBlock, transferState } from "./environment-handoff-model";
+import { AgentSetupAlert, ThreadAlert, ThreadAlerts, useAgentSetup } from "./thread-alert";
 import { ThreadNow } from "./thread-now";
 import { BotAnswers } from "./bots-session";
 import { Composer, type ComposerHandle } from "./composer";
@@ -47,6 +47,7 @@ import {
   sessionFiles,
   sessionRecords,
   showThread,
+  answer,
   warmSession,
   restartTerminalAgent,
   type SessionInfo,
@@ -60,6 +61,7 @@ import { ForwardedPorts, loopbackLink } from "./preview-ports";
 import { useAppearance } from "./appearance";
 import type { AgentBrowser } from "./agent-browsers";
 import type { BrowserRequest } from "./browser-tab";
+import { PanelLoading } from "./panel-loading";
 import type { BrowserView } from "./panel-tabs";
 import { tabKey } from "./layout";
 import { SpeechProject } from "./speech-dictionary";
@@ -69,10 +71,13 @@ import { usePluginFeed } from "./plugin-status";
 import { LinkRequestsGate } from "./linked-hosts-request-gate";
 import { SubagentBar } from "./subagent-bar";
 import { ThreadView, type ThreadViewHandle } from "./thread-view";
-import { NoActiveThreadState, NoProjects } from "./window-controls";
+import { useHeroMotion, Welcome } from "./welcome";
+import { DraftStartError, NoActiveThreadState, NoProjects } from "./window-controls";
 import { ChatBackdrop } from "./backdrop";
 import { isTriagePrompt, TriageHero } from "./diagnostics-triage";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
+import { Icon } from "./icon";
+import type { Answering } from "./pending-request";
 
 export const DevicePanel = lazy(async () => ({ default: (await import("./device-panel")).DevicePanel }));
 const SideChatPane = lazy(async () => ({ default: (await import("./side-chat-pane")).SideChatPane }));
@@ -95,7 +100,8 @@ export type ThreadActions = {
   working: () => boolean;
   sideChat: (opener?: Opener) => void;
   fork: () => void;
-  find: () => void;
+  /** False while the thread's transcript is not on screen yet. */
+  find: (query?: string) => boolean;
   scrollThread: ThreadViewHandle["scrollThread"];
   effort: ComposerHandle["effort"];
   cite: () => boolean;
@@ -116,6 +122,8 @@ type Actions = {
   panelAvailable?: boolean;
   onCloseSide?: (id: string, parent: string) => void;
   mentionSession?: (mention: Mention) => void;
+  /** Types a command of the thread in a new terminal of its session. */
+  runInTerminal?: (session: SessionInfo, line: string) => void;
   takeTerminalContext?: () => string | undefined;
   takeSessionMention?: () => string | undefined;
   takeFocus?: () => boolean;
@@ -126,16 +134,18 @@ type Actions = {
   start?: () => void;
   mentionProject?: (path: string) => void;
   mentionEnvironment?: () => void;
-  /** Adds a project, where a window has none. */
+  /** Opens the Add project dialog. */
   projects?: () => void;
-  /** Shows the projects, from the name of a new thread's own. */
-  openProjects?: () => void;
+  /** Moves a new thread to the project at the path, or to none on "". */
+  startIn?: (from: string, path: string) => void;
   providers?: () => void;
   windowAction?: (command: string) => boolean | Promise<boolean>;
 };
 type Props = Actions & {
   tab: Tab;
   hasThreads?: boolean;
+  /** A new thread opens in place of the empty window. */
+  landing?: { failed: boolean; retry: () => void };
   visible?: boolean;
   browserRequest?: BrowserRequest;
   browserView?: BrowserView;
@@ -159,6 +169,12 @@ type Props = Actions & {
   deviceHidden?: boolean;
   onFloat?: (floating: boolean) => void;
   onClose?: () => void;
+  /** The tab's shell ended by itself. */
+  onExit?: () => void;
+  /** Brings the tab to its panel's front; not there while the tab's thread is away. */
+  onDock?: () => void;
+  /** The sessions that have a tab in the panel. */
+  beside?: readonly string[];
 };
 
 export function TabContent(props: Props) {
@@ -174,6 +190,7 @@ export function TabContent(props: Props) {
 function TabBody({
   tab,
   hasThreads,
+  landing,
   visible = true,
   session,
   openSession,
@@ -189,6 +206,9 @@ function TabBody({
   deviceHidden,
   onFloat,
   onClose,
+  onExit,
+  onDock,
+  beside,
   browserRequest,
   browserView,
   agentBrowser,
@@ -239,7 +259,7 @@ function TabBody({
     );
   if ((tab.kind === "pull_request" || tab.kind === "linked_items" || tab.kind === "subagents") && session)
     return (
-      <Suspense fallback={<p role="status">Opening the panel…</p>}>
+      <Suspense fallback={<PanelLoading label={t("Opening the panel…")} />}>
         <ConversationPanel
           key={session.id}
           tab={tab}
@@ -249,6 +269,8 @@ function TabBody({
           active={visible}
           close={onClose}
           openSession={session.remote_cwd || session.remote_host ? undefined : openSession}
+          openBeside={actions.showRelated && ((id) => actions.showRelated?.(id, "panel"))}
+          beside={beside}
           handOff={actions.handOff}
         />
       </Suspense>
@@ -256,7 +278,7 @@ function TabBody({
   if ((tab.kind === "diff" || tab.kind === "review_diff") && session)
     return (
       <div data-testid={label} className="h-full">
-        <Suspense fallback={<p role="status">Opening the diff…</p>}>
+        <Suspense fallback={<PanelLoading kind="diff" label={t("Loading diff…")} />}>
           <DiffTab
             key={JSON.stringify([session.id, session.cwd, session.remote_cwd])}
             session={session}
@@ -271,7 +293,7 @@ function TabBody({
     if (deviceHidden) return null;
     return (
       <div data-testid="device" className="flex h-full flex-col">
-        <Suspense fallback={<p role="status">Reading devices…</p>}>
+        <Suspense fallback={<PanelLoading label={t("Reading devices…")} />}>
           <DevicePanel key={session.id} threadId={session.id} active={visible} onFloat={onFloat} onClose={onClose} />
         </Suspense>
       </div>
@@ -280,7 +302,7 @@ function TabBody({
   if (tab.kind === "file" && tab.document && session)
     return (
       <div data-testid="document" className="h-full">
-        <Suspense fallback={<p role="status">Opening the document…</p>}>
+        <Suspense fallback={<PanelLoading label={t("Opening file…")} />}>
           <WorkspaceHtmlDocument session={session.id} path={tab.path} />
         </Suspense>
       </div>
@@ -288,7 +310,7 @@ function TabBody({
   if ((tab.kind === "files" || tab.kind === "file") && session)
     return (
       <div data-testid={label} className="h-full">
-        <Suspense fallback={<p role="status">Opening files…</p>}>
+        <Suspense fallback={<PanelLoading label={t("Opening file…")} />}>
           <FilesTab
             key={session.id}
             session={session}
@@ -305,7 +327,7 @@ function TabBody({
   if (tab.kind === "browser")
     return (
       <div data-testid={label} className="h-full">
-        <Suspense fallback={<p role="status">Opening browser…</p>}>
+        <Suspense fallback={<PanelLoading label={t("Opening browser…")} />}>
           <BrowserTab
             key={tabKey(tab)}
             profile={tab.profile ?? undefined}
@@ -315,6 +337,7 @@ function TabBody({
             request={browserRequest}
             active={visible}
             covered={!!browserCovered}
+            onDock={onDock}
             initialLocation={browserView?.location}
             muted={browserView?.muted}
             onLocation={(location) => patchBrowser?.({ location })}
@@ -333,6 +356,7 @@ function TabBody({
           visible={visible}
           openWeb={openTerminalWeb}
           onReady={terminalReady}
+          onExit={onExit}
           terminal={tab.terminal}
           cwd={session?.cwd ?? null}
           addToChat={addTerminalContext}
@@ -342,10 +366,10 @@ function TabBody({
   if (tab.kind === "overview" && session) {
     return (
       <div data-testid={label} className="p-5 text-sm">
-        <h2 className="mb-5 font-medium">{session.title || t("New session")}</h2>
+        <h2 className="mb-5 font-medium">{session.title || t("New thread")}</h2>
         <dl className="grid gap-4">
           {[
-            ["Folder", session.folder],
+            [t("Folder"), session.folder],
             [t("Branch"), session.branch],
             [t("Agent"), session.command[0] || "agent"],
           ].map(
@@ -361,44 +385,27 @@ function TabBody({
       </div>
     );
   }
+  if (tab.kind === "chat")
+    return (
+      <div data-testid={label} className="relative isolate grid h-full place-items-center">
+        {landing ? (
+          landing.failed && <DraftStartError retry={landing.retry} />
+        ) : hasThreads ? (
+          <NoActiveThreadState />
+        ) : (
+          actions.start &&
+          actions.projects && (
+            <>
+              <ChatBackdrop />
+              <NoProjects start={actions.start} add={actions.projects} />
+            </>
+          )
+        )}
+      </div>
+    );
   return (
-    <div data-testid={label} className="relative isolate grid h-full place-items-center">
-      {tab.kind === "chat" && <ChatBackdrop />}
-      {tab.kind === "chat" && hasThreads ? (
-        <NoActiveThreadState />
-      ) : tab.kind === "chat" && actions.start && actions.projects ? (
-        <NoProjects start={actions.start} add={actions.projects} />
-      ) : (
-        <p className="text-sm text-secondary">{t("Select a session")}</p>
-      )}
-    </div>
-  );
-}
-
-function Welcome({ session, projects }: { session: SessionInfo; projects?: () => void }) {
-  const t = useTranslation();
-  const name = isScratch(session)
-    ? t("No project")
-    : session.project.split(/[\\/]/).filter(Boolean).at(-1) || session.folder;
-  const [prefs, , views] = useSidebarPrefs();
-  const groupId = views?.sessions.find((view) => view.id === session.id)?.sidebar.group;
-  const group = prefs.groupsEnabled ? prefs.groups.find((each) => each.id === groupId) : undefined;
-  return (
-    <div className="welcome">
-      {group && (
-        <span className="welcome-group">
-          <GroupMark icon={group.icon} color={group.color} />
-          <span className="truncate">{group.name}</span>
-        </span>
-      )}
-      <h1>{t("What should we work on?")}</h1>
-      {projects ? (
-        <button type="button" className="truncate" onClick={projects} title={session.folder}>
-          {name}
-        </button>
-      ) : (
-        <span className="truncate">{name}</span>
-      )}
+    <div data-testid={label} className="grid h-full place-items-center">
+      <p className="text-sm text-secondary">{t("Select a thread")}</p>
     </div>
   );
 }
@@ -416,12 +423,14 @@ function SessionThread({
   panelAvailable = false,
   onCloseSide,
   mentionSession,
+  runInTerminal,
   takeTerminalContext,
   takeSessionMention,
   session,
   openSession,
   openInTab,
-  openProjects,
+  projects,
+  startIn,
   mentionProject,
   mentionEnvironment,
   providers,
@@ -446,7 +455,7 @@ function SessionThread({
   const composer = useRef<ComposerHandle>(null);
   const threadView = useRef<ThreadViewHandle>(null);
   const clone = useProjectClone(session.project);
-  const banner = cloneBannerFor(clone);
+  const banner = cloneBannerFor(clone, t);
   const cloneReason = cloneSendBlockReason(clone);
   const [changingClone, setChangingClone] = useState(false);
   const [discarding, setDiscarding] = useState<typeof clone | undefined>(undefined);
@@ -468,7 +477,7 @@ function SessionThread({
       } else if (banner.action === "cancel") await cancelClone(clone.path);
       else await retryClone(clone.path);
     } catch (error) {
-      setProblem(errorText(error, "Could not change the clone. Your draft is still here. Try again."));
+      setProblem(errorText(error, t("Could not change the clone. Your draft is still here. Try again.")));
     } finally {
       await client.invalidateQueries({ queryKey: CLONES_KEY });
       setChangingClone(false);
@@ -624,7 +633,7 @@ function SessionThread({
         if (!result.data) setFolderError("The folder is still missing.");
       }
     } catch (error) {
-      setFolderError(errorText(error, "Could not reopen the folder."));
+      setFolderError(errorText(error, t("Could not reopen the folder.")));
     } finally {
       setChoosing(false);
     }
@@ -692,9 +701,12 @@ function SessionThread({
       sideChat: (at) =>
         canBranch
           ? void branch.sideChat(undefined, at)
-          : setProblem("Open an active conversation to start a side chat."),
-      fork: () => (canBranch ? void branch.forkThread() : setProblem("Open an active conversation to fork it.")),
-      find: () => threadView.current?.find(),
+          : setProblem(t("Open an active conversation to start a side chat.")),
+      fork: () => (canBranch ? void branch.forkThread() : setProblem(t("Open an active conversation to fork it."))),
+      find: (query) => {
+        threadView.current?.find(query);
+        return !!threadView.current;
+      },
       scrollThread: (action) => threadView.current?.scrollThread(action),
       effort: (direction) => composer.current?.effort(direction),
       cite: () => threadView.current?.citeSelection() ?? false,
@@ -822,8 +834,40 @@ function SessionThread({
     request?.kind ?? (current.working ? "working" : current.thread.failed ? "failed" : "idle"),
     current.ended ?? 0,
   );
+  const [stopping, setStopping] = useState<number | null>(null);
+  if (stopping !== null && !current.working) setStopping(null);
+  const [queueHost, setQueueHost] = useState<HTMLElement | null>(null);
+  const answers = !detached && !moveBlock && !!records.data;
+  const heard = answers && current.working && !offline;
+  const answering = useMemo<Answering | undefined>(
+    () =>
+      answers
+        ? {
+            reply: heard ? (request, value) => answer(id, request, value) : null,
+            feedback: () => composer.current?.focus(),
+          }
+        : undefined,
+    [id, answers, heard],
+  );
+  const agentSetup = useAgentSetup(
+    records.data?.command,
+    records.data?.served ?? false,
+    warm.isError && !session.remote_host && !session.remote_cwd,
+  );
+  const fault = current.thread.failed ? current.thread.rows.findLast((row) => row.kind === "banner") : undefined;
+  const [dismissedFault, dismissFault] = useState<number>();
+  const offlineShown = useLasting(offline && !detached && !moveBlock);
   const missingAgent = !!(warm.isError && records.data?.served && String(warm.error).includes("not found on PATH"));
   const { shown: appearance } = useAppearance();
+  const blank =
+    !!records.data &&
+    !current.working &&
+    !hasPrevious &&
+    current.thread.rows.length === 0 &&
+    !setup &&
+    !current.thread.offline;
+  const body = useRef<HTMLDivElement>(null);
+  useHeroMotion(body, blank);
   if (
     records.data?.command[0] === "terminal" &&
     !blocked &&
@@ -841,19 +885,147 @@ function SessionThread({
         claude={records.data.command[1]?.split(/[\\/]/).at(-1) === "claude"}
       />
     ) : (
-      <p role="status">Connecting terminal…</p>
+      <p role="status">{t("Connecting terminal…")}</p>
     );
   }
-  const blank =
-    !!records.data &&
-    !current.working &&
-    !hasPrevious &&
-    current.thread.rows.length === 0 &&
-    !setup &&
-    !current.thread.offline;
+  const banners = (
+    <>
+      {rewindHint && !current.working && (
+        <ComposerBanner icon={<Icon name="rotate-ccw" className="size-3" />} title={t("Press Esc again to rewind")} />
+      )}
+      {notice && (
+        <ComposerBanner
+          icon={<Icon name="info" className="size-3" />}
+          title={t(notice)}
+          onDismiss={() => setNotice("")}
+        />
+      )}
+      {banner && (
+        <ComposerBanner
+          variant={banner.tone === "error" ? "error" : undefined}
+          icon={
+            <Icon
+              name={banner.tone === "progress" ? "loader" : banner.tone === "error" ? "circle-alert" : "info"}
+              className={banner.tone === "progress" ? "size-3 animate-spin motion-reduce:animate-none" : "size-3"}
+            />
+          }
+          title={banner.title}
+          description={banner.description}
+          actions={
+            <>
+              {clone && banner.action === "retry" && (
+                <BannerButton disabled={changingClone} onClick={() => setDiscarding(clone)}>
+                  {t("Discard clone")}
+                </BannerButton>
+              )}
+              <BannerButton disabled={changingClone} onClick={() => void changeClone()}>
+                {banner.action === "cancel" ? t("Cancel clone") : t("Retry clone")}
+              </BannerButton>
+            </>
+          }
+        />
+      )}
+      {missingFolder && (
+        <ComposerBanner
+          variant="warning"
+          icon={<Icon name="folder" className="size-3" />}
+          title={t("Folder {path} is missing.", { path: session.cwd })}
+          actions={
+            <>
+              <BannerButton disabled={choosing} onClick={() => void recover("check")}>
+                {t("Check again")}
+              </BannerButton>
+              <BannerButton disabled={choosing || current.working} onClick={() => void recover("pick")}>
+                {projectFolder ? t("Change project folder") : t("Choose folder")}
+              </BannerButton>
+              <BannerButton disabled={choosing || current.working} onClick={() => void recover("scratch")}>
+                {t("Continue without project")}
+              </BannerButton>
+            </>
+          }
+        >
+          {(projectFolder || folderError) && (
+            <div className="composer-banner-body">
+              {projectFolder && (
+                <p className="text-muted">
+                  {t(
+                    "Changing the project folder updates conversations using that folder. Continuing without a project moves only this conversation to a new empty folder.",
+                  )}
+                </p>
+              )}
+              {folderError && <p role="status">{t(folderError)}</p>}
+            </div>
+          )}
+        </ComposerBanner>
+      )}
+      {visible && answers && !session.private && !session.remote_host && !session.remote_cwd && !banner && !blocked && (
+        <Suspense fallback={null}>
+          <McpSignInCard session={id} />
+        </Suspense>
+      )}
+      {records.data && !banner && !records.data.served && !blocked && (
+        <Suspense fallback={null}>
+          <UsageLimitBanner session={id} running={current.working} revision={current.thread.limitsRevision} />
+        </Suspense>
+      )}
+      {!blocked &&
+        !banner &&
+        canCompose &&
+        !session.private &&
+        !session.remote_host &&
+        !session.side_parent &&
+        !records.data.served &&
+        session.command[0] === "claude-agent-acp" && (
+          <IdleCompaction key={id} id={id} records={records.data.records} current={current} />
+        )}
+      {canCompose && current.thread.crew.gate && (
+        <CrewDecision
+          id={id}
+          gate={current.thread.crew.gate}
+          answer={async (option) => composer.current?.retry(option, 0)}
+        />
+      )}
+    </>
+  );
+  /** Why the thread has no composer. */
+  const away = moveBlock ? (
+    <ComposerBanner icon={<Icon name="laptop" className="size-3" />} title={moveBlock} />
+  ) : detached ? (
+    <ComposerBanner
+      icon={<Icon name="plug" className="size-3" />}
+      title={stopped ? t("Thread stopped.") : t("Detached. Your thread is still running.")}
+      actions={
+        !(stopped && session.private) && (
+          <BannerButton
+            onClick={() => {
+              arriving.current = [];
+              setDetached(false);
+            }}
+          >
+            {stopped ? t("Resume thread") : t("Reconnect")}
+          </BannerButton>
+        )
+      }
+    />
+  ) : (
+    offlineShown && (
+      <ComposerBanner
+        variant={warm.isError ? "error" : "warning"}
+        icon={<Icon name="wifi-off" className="size-3" />}
+        title={warm.isFetching ? t("Reconnecting") : t("This thread is offline")}
+        description={[t("Your draft is saved here."), warm.isError && String(warm.error)].filter(Boolean).join(" ")}
+        actions={
+          <BannerButton disabled={warm.isFetching} onClick={() => void warm.refetch()}>
+            {t("Reconnect")}
+          </BannerButton>
+        }
+      />
+    )
+  );
   return (
     <div
-      className="chat-body flex h-full flex-col"
+      ref={body}
+      className="chat-body relative flex h-full flex-col"
       data-empty={blank}
       onKeyDown={(event) => {
         setRewindHint(false);
@@ -942,7 +1114,7 @@ function SessionThread({
         </Suspense>
       )}
       {outside && (
-        <Suspense fallback={<p role="status">Opening file picker…</p>}>
+        <Suspense fallback={<p role="status">{t("Opening file picker…")}</p>}>
           <OutsideFilePreview target={outside} close={() => setOutside(undefined)} />
         </Suspense>
       )}
@@ -975,11 +1147,11 @@ function SessionThread({
       )}
       {setup && (
         <section
-          aria-label="Worktree setup"
+          aria-label={t("Worktree setup")}
           className="max-h-[28%] overflow-auto border-b border-border px-4 py-2 text-sm"
         >
           {setup === "preparing" && (
-            <Suspense fallback={<p role="status">Preparing worktree…</p>}>
+            <Suspense fallback={<p role="status">{t("Preparing worktree…")}</p>}>
               <WorktreeProgress session={id} />
             </Suspense>
           )}
@@ -988,36 +1160,10 @@ function SessionThread({
           ) : null}
           {blocked && !missingFolder && setup !== "missing" && (
             <Button size="sm" variant="secondary" onClick={() => void resumeSetup()}>
-              Continue without setup
+              {t("Continue without setup")}
             </Button>
           )}
         </section>
-      )}
-      {!detached && warm.isError && !offline && !missingAgent && !blocked && !banner && (
-        <div role="alert" className="px-4 py-2 text-sm break-words text-danger">
-          {String(warm.error)}{" "}
-          <Button variant="ghost" size="sm" onClick={() => void warm.refetch()}>
-            {t("Retry")}
-          </Button>
-        </div>
-      )}
-      {!rewind && problem && (
-        <p role="alert" className="px-4 py-2 text-sm text-danger">
-          {problem}
-        </p>
-      )}
-      {rewindHint && !current.working && (
-        <p role="status" className="text-center text-xs text-secondary">
-          Press Esc again to rewind
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="activity-note my-2">
-          {notice}
-          <Button variant="ghost" size="sm" onClick={() => setNotice("")}>
-            {t("Dismiss")}
-          </Button>
-        </p>
       )}
       {records.data?.served &&
         !offline &&
@@ -1028,7 +1174,7 @@ function SessionThread({
           <MoveProposal key={id} session={session} onOpen={openSession} onError={setProblem} />
         )}
       {transferState(session.transfer) && (
-        <Suspense fallback={<p role="status">Reading transfer status…</p>}>
+        <Suspense fallback={<p role="status">{t("Reading transfer status…")}</p>}>
           <HandoffWindow session={session} detached={detached} onOpen={openSession} onError={setProblem} />
         </Suspense>
       )}
@@ -1043,13 +1189,42 @@ function SessionThread({
       )}
       {previousControls}
       {!detached && !moveBlock && crewGoesOn(current.thread.crew) && (
-        <CrewPill
-          id={id}
-          crew={current.thread.crew}
-          answer={async (option) => composer.current?.retry(option, 0)}
-          openSession={openSession}
-        />
+        <CrewBanner id={id} crew={current.thread.crew} openSession={openSession} />
       )}
+      <ThreadAlerts alone={blank}>
+        {!detached && !blocked && !banner && agentSetup ? (
+          <AgentSetupAlert setup={agentSetup} onSetUp={providers} />
+        ) : (
+          !detached &&
+          warm.isError &&
+          !offline &&
+          !missingAgent &&
+          !blocked &&
+          !banner && (
+            <ThreadAlert
+              tone="error"
+              action={
+                <PromptButton size="xs" variant="outline" onClick={() => void warm.refetch()}>
+                  {t("Retry")}
+                </PromptButton>
+              }
+            >
+              {String(warm.error)}
+            </ThreadAlert>
+          )
+        )}
+        {fault && !fault.rateLimit && !current.working && fault.id !== dismissedFault && (
+          <ThreadAlert tone="error" onDismiss={() => dismissFault(fault.id)}>
+            {fault.text}
+          </ThreadAlert>
+        )}
+        {!rewind && problem && (
+          <ThreadAlert tone="error" onDismiss={() => setProblem("")}>
+            {problem}
+          </ThreadAlert>
+        )}
+        {records.isError && !partial && <ThreadAlert tone="error">{String(records.error)}</ThreadAlert>}
+      </ThreadAlerts>
       <div className="transcript relative min-h-0 flex-1">
         {partial && (
           <div className="pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center">
@@ -1057,7 +1232,7 @@ function SessionThread({
               role="status"
               className="pointer-events-auto flex items-center gap-2 rounded-control border border-border bg-surface-raised px-3 py-1 text-xs text-secondary shadow-raised"
             >
-              {records.isFetching ? "Loading earlier messages…" : "Earlier messages did not load."}
+              {records.isFetching ? t("Loading earlier messages…") : t("Earlier messages did not load.")}
               {!records.isFetching && (
                 <Button
                   size="sm"
@@ -1073,19 +1248,19 @@ function SessionThread({
             </div>
           </div>
         )}
-        {records.isError && !partial && (
-          <p role="alert" className="p-4 text-sm text-danger">
-            {String(records.error)}
-          </p>
-        )}
         {blank &&
           (isScratch(session) && isTriagePrompt(records.data?.draft ?? "") ? (
             <TriageHero />
           ) : (
-            <Welcome session={session} projects={openProjects} />
+            <Welcome
+              session={session}
+              start={startIn && !inPanel ? (path) => startIn(id, path) : undefined}
+              addProject={projects}
+            />
           ))}
         <ThreadView
           openSubagent={openSubagent}
+          provider={providerOf(current.thread.config)}
           allowLocalImages={
             !session.private &&
             !session.remote_host &&
@@ -1127,48 +1302,29 @@ function SessionThread({
           }
           onEditPrompt={!canCompose ? undefined : (text) => composer.current?.editPrompt(text)}
           onRewind={!canCompose || partial || current.working ? undefined : onRewind}
+          onRunCommand={
+            runInTerminal && !session.remote_host && !session.remote_cwd
+              ? (line) => runInTerminal(session, line)
+              : undefined
+          }
+          answering={answering}
+          footer={
+            <>
+              <LinkRequestsGate session={id} />
+              {!moveBlock && !detached && records.data && !records.isPending && (
+                <ThreadNow
+                  id={id}
+                  current={current}
+                  connected={records.data.served && warm.isSuccess && !banner && !blocked}
+                  canForce={!records.data.served && !session.remote_host}
+                  stopping={stopping}
+                />
+              )}
+              <div ref={setQueueHost} />
+            </>
+          }
         />
       </div>
-      {missingFolder && (
-        <section
-          aria-label="Missing folder"
-          className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2 text-sm"
-        >
-          <p role="alert" className="min-w-0 flex-1 break-all">
-            Folder {session.cwd} is missing.
-          </p>
-          <Button size="sm" variant="secondary" disabled={choosing} onClick={() => void recover("check")}>
-            {t("Check again")}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={choosing || current.working}
-            onClick={() => void recover("pick")}
-          >
-            {projectFolder ? "Change project folder" : "Choose folder"}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={choosing || current.working}
-            onClick={() => void recover("scratch")}
-          >
-            Continue without project
-          </Button>
-          {projectFolder && (
-            <p className="w-full text-xs text-muted">
-              Changing the project folder updates conversations using that folder. Continuing without a project moves
-              only this conversation to a new empty folder.
-            </p>
-          )}
-          {folderError && (
-            <p role="status" className="w-full">
-              {folderError}
-            </p>
-          )}
-        </section>
-      )}
       {openSubagent && current.working && !detached && visible && (
         <SubagentBar
           session={id}
@@ -1177,129 +1333,46 @@ function SessionThread({
           proactive={!inPanel && proactivePanelsEnabled}
         />
       )}
-      <LinkRequestsGate session={id} />
-      {visible &&
-        records.data &&
-        !session.private &&
-        !session.remote_host &&
-        !session.remote_cwd &&
-        !detached &&
-        !banner &&
-        !blocked && (
-          <Suspense fallback={null}>
-            <McpSignInCard session={id} />
-          </Suspense>
-        )}
-      {records.data && !banner && !records.data.served && !blocked && (
-        <Suspense fallback={null}>
-          <UsageLimitBanner session={id} running={current.working} revision={current.thread.limitsRevision} />
-        </Suspense>
-      )}
-      {banner && (
-        <section aria-label="Repository clone" className="mx-auto flex w-full max-w-3xl items-center gap-3 p-3 text-sm">
-          <div className="min-w-0 flex-1 wrap-anywhere" role={banner.tone === "error" ? "alert" : "status"}>
-            <strong>{banner.title}</strong>
-            <p>{banner.description}</p>
-          </div>
-          {clone && banner.action === "retry" && (
-            <>
-              <Button size="sm" variant="secondary" disabled={changingClone} onClick={() => setDiscarding(clone)}>
-                Discard clone
-              </Button>
-              {discarding?.path === clone.path && discarding.started_at === clone.started_at && (
-                <Dialog
-                  open
-                  onOpenChange={(open) => {
-                    if (!open) setDiscarding(undefined);
-                  }}
-                >
-                  <DialogPopup>
-                    <DialogHeader
-                      title="Discard unfinished clone?"
-                      description="This removes the incomplete checkout. The project, folder and draft will stay. Queued messages will pause."
-                    />
-                    <DialogBody>
-                      <p className="mb-3 text-sm break-all">{clone.path}</p>
-                      <div className="flex flex-wrap justify-end gap-2">
-                        <Button variant="secondary" onClick={() => setDiscarding(undefined)}>
-                          {t("Cancel")}
-                        </Button>
-                        <Button
-                          className="[--lit:var(--danger-fill)]"
-                          disabled={changingClone}
-                          onClick={() => void changeClone(true)}
-                        >
-                          Discard clone
-                        </Button>
-                      </div>
-                    </DialogBody>
-                  </DialogPopup>
-                </Dialog>
-              )}
-            </>
-          )}
-          <Button size="sm" variant="secondary" disabled={changingClone} onClick={() => void changeClone()}>
-            {banner.action === "cancel" ? "Cancel clone" : "Retry clone"}
-          </Button>
-        </section>
-      )}
-      {detached && (
-        <section className="mx-auto flex items-center gap-3 p-4 text-sm">
-          <p role="status">{stopped ? "Session stopped." : "Detached. Your session is still running."}</p>
-          {!(stopped && session.private) && (
-            <Button
-              size="sm"
-              onClick={() => {
-                arriving.current = [];
-                setDetached(false);
-              }}
-            >
-              {stopped ? "Resume session" : "Reconnect"}
-            </Button>
-          )}
-        </section>
-      )}
-      {!detached && !moveBlock && offline && (
-        <div role="status" className="flex flex-none flex-col pb-4">
-          <ActivityPill
-            icon={warm.isFetching ? "loader" : "circle-alert"}
-            label={warm.isFetching ? "Reconnecting…" : "Disconnected"}
-            defaultOpen
+      {clone &&
+        banner?.action === "retry" &&
+        discarding?.path === clone.path &&
+        discarding.started_at === clone.started_at && (
+          <Dialog
+            open
+            onOpenChange={(open) => {
+              if (!open) setDiscarding(undefined);
+            }}
           >
-            <div className="flex items-center gap-3 px-1">
-              <span className="min-w-0 flex-1 break-words">
-                This thread is read-only. Your draft is saved here.
-                {warm.isError && ` ${String(warm.error)}`}
-              </span>
-              <Button variant="secondary" size="sm" disabled={warm.isFetching} onClick={() => void warm.refetch()}>
-                Reconnect
-              </Button>
-            </div>
-          </ActivityPill>
+            <DialogPopup>
+              <DialogHeader
+                title={t("Discard unfinished clone?")}
+                description={t(
+                  "This removes the incomplete checkout. The project, folder and draft will stay. Queued messages will pause.",
+                )}
+              />
+              <DialogBody>
+                <p className="mb-3 text-sm break-all">{clone.path}</p>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button variant="secondary" onClick={() => setDiscarding(undefined)}>
+                    {t("Cancel")}
+                  </Button>
+                  <Button disabled={changingClone} onClick={() => void changeClone(true)}>
+                    {t("Discard clone")}
+                  </Button>
+                </div>
+              </DialogBody>
+            </DialogPopup>
+          </Dialog>
+        )}
+      {(!answers || offline) && (
+        <div className="mx-auto w-(--content-width) flex-none pt-2 pb-6 has-[>:empty]:hidden">
+          <ComposerBanners detached>
+            {away}
+            {banners}
+          </ComposerBanners>
         </div>
       )}
-      {moveBlock && (
-        <p role="status" className="mx-auto p-4 text-sm text-secondary">
-          {moveBlock}
-        </p>
-      )}
       <BotAnswers session={id} onUse={canCompose ? (text) => composer.current?.append(text) : undefined} />
-      {!moveBlock && !detached && records.data && !records.isPending && (
-        <ThreadNow id={id} current={current} connected={records.data.served && warm.isSuccess && !banner && !blocked} />
-      )}
-      {!moveBlock &&
-        !detached &&
-        !blocked &&
-        !banner &&
-        !offline &&
-        !session.private &&
-        !session.remote_host &&
-        !session.side_parent &&
-        records.data &&
-        !records.data.served &&
-        session.command[0] === "claude-agent-acp" && (
-          <IdleCompaction key={id} id={id} records={records.data.records} current={current} />
-        )}
       {!moveBlock && !detached && records.data && !records.isPending && (
         <Composer
           onCommandText={(command, text) =>
@@ -1316,21 +1389,24 @@ function SessionThread({
             if (chip.kind === "model") return runModelCommand("ade::PickModel", id);
             if (chip.kind === "environment") return mentionEnvironment?.();
             if (chip.kind !== "file") return;
-            const unavailable = () => setNotice("File unavailable: " + chip.value);
+            const unavailable = () => setNotice(t("File unavailable: {file}", { file: chip.value }));
             const open = () => onLink(chip.value.split("/").map(encodeURIComponent).join("/"));
             if (session.remote_host || session.remote_cwd) return open();
             void sessionFiles(id).then((paths) => (paths.includes(chip.value) ? open() : unavailable()), unavailable);
           }}
           onRevealCitation={(row) => threadView.current?.reveal(row) ?? false}
           offline={offline}
+          queueHost={blank ? null : queueHost}
+          onStopping={() => setStopping(Date.now())}
+          banners={!offline && banners}
           preparing={clone?.phase === "running" ? "clone" : setup === "preparing" ? "worktree" : undefined}
           cloneReason={
             offline
-              ? "This thread is offline"
+              ? msg("This thread is offline")
               : missingFolder
-                ? "The session folder is missing"
+                ? msg("The thread's folder is missing")
                 : blocked
-                  ? "Worktree setup is blocked"
+                  ? msg("Worktree setup is blocked")
                   : clone?.phase === "running"
                     ? null
                     : cloneReason
@@ -1385,11 +1461,29 @@ function SessionThread({
   );
 }
 
+/** How long the connection may be lost before the thread says so. */
+const BLINK_MS = 1000;
+
+/** Whether `on` has lasted longer than a blink. */
+function useLasting(on: boolean) {
+  const [lasting, setLasting] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    const timer = setTimeout(() => setLasting(true), BLINK_MS);
+    return () => {
+      clearTimeout(timer);
+      setLasting(false);
+    };
+  }, [on]);
+  return on && lasting;
+}
+
 function SetupLog({ blocked, lines }: { blocked: boolean; lines: string[] }) {
+  const t = useTranslation();
   const [expanded, setExpanded] = useState(blocked);
   return (
     <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary className="cursor-pointer">{blocked ? "Worktree setup failed" : "Setup log"}</summary>
+      <summary className="cursor-pointer">{blocked ? t("Worktree setup failed") : t("Setup log")}</summary>
       {expanded && <pre className="my-1 text-xs break-words whitespace-pre-wrap select-text">{lines.join("\n")}</pre>}
     </details>
   );
@@ -1402,10 +1496,10 @@ export function announcement(before: TurnStatus, after: TurnStatus) {
   if (after === before) return null;
   if (after === "permission") return "Needs approval";
   if (after === "question") return "Needs your input";
-  if (after === "failed") return "Agent failed";
+  if (after === "failed") return msg("Agent failed");
   if (after === "working") return "Agent working";
-  if (after === "needs_you") return "Agent needs you";
-  return before === "working" ? "Agent done" : null;
+  if (after === "needs_you") return msg("Agent needs you");
+  return before === "working" ? msg("Agent done") : null;
 }
 
 type Said = { status: TurnStatus; ended: number; text: string };
@@ -1445,6 +1539,7 @@ function useAnnouncement(status: TurnStatus, ended: number) {
 }
 
 function AgentTerminal({ id, cwd, visible, claude }: { id: string; cwd: string; visible: boolean; claude: boolean }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const instance = useId();
   const [generation, setGeneration] = useState(0);
@@ -1459,7 +1554,7 @@ function AgentTerminal({ id, cwd, visible, claude }: { id: string; cwd: string; 
       await warmSession(id);
       if (action === "restart") setGeneration((n) => n + 1);
     } catch (error) {
-      setProblem(errorText(error, "Could not restart this agent."));
+      setProblem(errorText(error, t("Could not restart this agent.")));
     } finally {
       await Promise.all([
         client.invalidateQueries({ queryKey: ["records", id] }),

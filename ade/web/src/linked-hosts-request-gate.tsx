@@ -1,4 +1,4 @@
-// An agent's request to link a computer, as a card above its session's composer (HOST-11), at no cost until one comes.
+// An agent's request to link a computer, as a card at the end of its thread (HOST-11), at no cost until one comes.
 // Every session's tab renders the gate, so it reads nothing and loads nothing of the module: it hears the window
 // event the app sends as an agent asks and as the owner answers, and only once a session's agent has asked does it
 // load the card, `LinkRequests`, which then reads that session's requests. The app keeps requests in memory alone,

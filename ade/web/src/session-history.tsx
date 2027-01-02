@@ -1,11 +1,10 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { SearchField } from "@rokartur/ui/search-field";
-import { SegmentedControlItem, SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { useMutation } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 
@@ -20,8 +19,12 @@ type Props = {
 };
 
 const scopes = ["Global", "Project", "Session"] as const;
-const scopeOptions = scopes.map((scope) => ({ value: scope, label: scope }));
 type Scope = (typeof scopes)[number];
+const SCOPE_LABEL: Record<Scope, string> = {
+  Global: msg("Global"),
+  Project: msg("Project"),
+  Session: msg("Thread"),
+};
 type Search = { scope: Scope; query: string; page: number; typed?: boolean };
 const insert = /^\/history insert \d+ \d+$/;
 
@@ -65,7 +68,7 @@ export function SessionHistoryPanel({ session, command, initial, run, pending, e
     retry: false,
     mutationFn: async (target: Search) => {
       const reply = await sessionAction(session, "command", searchCommand(target));
-      if (!isHistoryPage(reply)) throw new Error("The history format changed. Reopen /history to try again.");
+      if (!isHistoryPage(reply)) throw new Error(t("The history format changed. Reopen /history to try again."));
       return reply;
     },
   });
@@ -145,25 +148,25 @@ export function SessionHistoryPanel({ session, command, initial, run, pending, e
         <DialogHeader title="/history" />
         <DialogBody>
           <div className="flex max-h-[72vh] flex-col gap-3 text-sm">
-            <SegmentedControlRoot
-              className="self-start"
-              label="History scope"
-              options={scopeOptions}
-              value={search.scope}
-              onValueChange={(value) => {
-                const scope = scopes.find((item) => item === value);
-                if (scope) change({ scope, query: search.query, page: 0 });
-              }}
-            >
-              <SegmentedControlList
-                renderItem={(option) => <SegmentedControlItem key={option.value} option={option} disabled={pending} />}
-              />
-            </SegmentedControlRoot>
+            <div className="flex items-center gap-1" role="group" aria-label={t("History scope")}>
+              {scopes.map((scope) => (
+                <Button
+                  key={scope}
+                  size="sm"
+                  variant={scope === search.scope ? "secondary" : "ghost"}
+                  aria-pressed={scope === search.scope}
+                  disabled={pending}
+                  onClick={() => change({ scope, query: search.query, page: 0 })}
+                >
+                  {t(SCOPE_LABEL[scope])}
+                </Button>
+              ))}
+            </div>
             <SearchField
               id={filterId}
-              label="Filter choices"
+              label={t("Filter choices")}
               hideLabel
-              placeholder="Search past prompts"
+              placeholder={t("Search past prompts")}
               autoFocus
               value={search.query}
               disabled={pending}
@@ -173,13 +176,13 @@ export function SessionHistoryPanel({ session, command, initial, run, pending, e
               onValueChange={(query) => change({ scope: search.scope, query, page: 0, typed: true })}
             />
             <pre className="min-h-4 whitespace-pre-wrap text-xs text-secondary" aria-live="polite">
-              {loading ? "Searching…" : reply?.text}
+              {loading ? t("Searching…") : reply?.text}
             </pre>
             <div
               ref={list}
               id={listId}
               role="list"
-              aria-label="Choices"
+              aria-label={t("Choices")}
               aria-busy={loading}
               className="relative min-h-10 max-h-[41vh] overflow-auto"
             >
@@ -214,7 +217,7 @@ export function SessionHistoryPanel({ session, command, initial, run, pending, e
             </div>
             {(problem || copy === "failed") && (
               <p role="alert" className="text-danger">
-                {problem || "Could not write to the clipboard. Allow clipboard access and try again."}
+                {problem || t("Could not write to the clipboard. Allow clipboard access and try again.")}
               </p>
             )}
             <div className="flex flex-wrap items-center gap-2">
@@ -225,7 +228,7 @@ export function SessionHistoryPanel({ session, command, initial, run, pending, e
                   disabled={pending}
                   onClick={() => change({ ...search, typed: false, page: search.page - 1 })}
                 >
-                  Previous page
+                  {t("Previous page")}
                 </Button>
               )}
               {available(search.page + 1) && (
@@ -235,12 +238,12 @@ export function SessionHistoryPanel({ session, command, initial, run, pending, e
                   disabled={pending}
                   onClick={() => change({ ...search, typed: false, page: search.page + 1 })}
                 >
-                  Next page
+                  {t("Next page")}
                 </Button>
               )}
               {current && lookup.isError && (
                 <Button size="sm" variant="secondary" onClick={() => change({ ...search, typed: false })}>
-                  Retry search
+                  {t("Retry search")}
                 </Button>
               )}
               <Button
@@ -251,7 +254,7 @@ export function SessionHistoryPanel({ session, command, initial, run, pending, e
                 disabled={!reply || pending || copy === "working"}
               >
                 {copy === "failed"
-                  ? "Retry copy"
+                  ? t("Retry copy")
                   : copy === "done"
                     ? t("Copied")
                     : copy === "working"

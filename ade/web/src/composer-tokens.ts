@@ -2,7 +2,7 @@
 // draws in the thread. A mention is plain text the agent reads (`@src/main.rs`, `@thread:<id>`, `#12`,
 // `/skill:review`), so the draft, the stored prompt and the chips never disagree.
 
-export type MentionKind = "file" | "thread" | "pull-request" | "skill";
+export type MentionKind = "file" | "thread" | "pull-request" | "skill" | "secret";
 export type PromptPart = { kind: "text"; text: string } | { kind: MentionKind; text: string; value: string };
 export type MentionRange = { kind: MentionKind; value: string; start: number; end: number };
 
@@ -165,8 +165,37 @@ export function proseRanges(text: string): { start: number; end: number }[] {
   return prose;
 }
 
+const SAVED_SECRET =
+  /\b([A-Za-z_]\w{0,63}) \(saved in `([^`\r\n]+[\\/]secrets[\\/]files[\\/][a-f0-9]{32})`; read it inside commands and never print it\)/gu;
+
+/** The secrets a prompt carries as `savedKey` writes them: the name, the private file, and where it says so. */
+export function savedSecrets(text: string): { name: string; path: string; start: number; end: number }[] {
+  const found = [...text.matchAll(SAVED_SECRET)];
+  if (!found.length) return [];
+  const blocks = fences(text);
+  return found
+    .filter((match) => !blocks.some((block) => block.start <= match.index && match.index < block.end))
+    .map((match) => ({
+      name: match[1]!,
+      path: match[2]!,
+      start: match.index,
+      end: match.index + match[0].length,
+    }));
+}
+
 /** Every mention of a prompt with its place; code is never a mention. */
 export function mentionRanges(text: string, projects?: ReadonlyMap<string, string>): MentionRange[] {
+  const secrets = savedSecrets(text).map(({ path, start, end }): MentionRange => ({
+    kind: "secret",
+    value: path,
+    start,
+    end,
+  }));
+  const mentions = proseMentions(text, projects);
+  return secrets.length ? [...mentions, ...secrets].sort((a, b) => a.start - b.start) : mentions;
+}
+
+function proseMentions(text: string, projects?: ReadonlyMap<string, string>): MentionRange[] {
   const paths = projects ? [...projects.keys()].filter(Boolean).sort((a, b) => b.length - a.length) : [];
   return proseRanges(text).flatMap((range) => {
     // A mention may start right after the code that ends just before this stretch only if a space follows the code.

@@ -1,16 +1,24 @@
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type CSSProperties } from "react";
 import type { SessionInfo } from "./ipc";
 
 // The preferred size survives constraint changes and is separate from the
 // size of a narrow sheet. Only a completed user resize changes the preference.
 export const DEFAULT_PANEL_WIDTH = 540;
 export const MIN_PANEL_WIDTH = 360;
+/** `overshoot` is how far past `softPanelLimit` the user dragged. */
+type Size = { width: number; overshoot: number };
 const changes = new EventTarget();
-const widths = new Map<string, number>();
+const sizes = new Map<string, string>();
 const sheetQuery = "(max-width: 980px)";
 
 export function panelLimit(viewport: number, row: number) {
   return Math.max(MIN_PANEL_WIDTH, Math.min(Math.floor(viewport * 0.7), Math.floor(row) - 360));
+}
+
+/** Where a saved width stops, so that the chat keeps 640 px when the window shrinks. `--panel-width` in window.css
+ * follows it on every resize; a drag may pass it, up to `panelLimit`. */
+export function softPanelLimit(viewport: number, row: number) {
+  return Math.max(DEFAULT_PANEL_WIDTH, Math.min(panelLimit(viewport, row), Math.floor(row) - 640));
 }
 
 export function panelWidthKey(session: Pick<SessionInfo, "id" | "command"> | undefined, shared: boolean) {
@@ -19,26 +27,33 @@ export function panelWidthKey(session: Pick<SessionInfo, "id" | "command"> | und
 }
 
 function read(key: string) {
-  if (widths.has(key)) return widths.get(key);
+  if (sizes.has(key)) return sizes.get(key)!;
   if (!key.startsWith("private:")) {
     try {
-      const px = Number(localStorage.getItem(key));
-      if (Number.isSafeInteger(px) && px >= MIN_PANEL_WIDTH) return px;
+      return localStorage.getItem(key);
     } catch {
       // Device storage may be unavailable. Resizing is still usable in memory.
     }
   }
-  return undefined;
+  return null;
 }
 
-export function commitPanelWidth(key: string, value: number) {
+/** A saved size: "612", or "700+180" for a width that was dragged 180 px past the soft limit. */
+export function parsePanelSize(saved: string | null): Size | undefined {
+  const [width, overshoot = 0] = (saved ?? "").split("+").map(Number);
+  if (!Number.isSafeInteger(width) || width! < MIN_PANEL_WIDTH) return undefined;
+  return { width: width!, overshoot: Number.isSafeInteger(overshoot) ? overshoot : 0 };
+}
+
+export function commitPanelWidth(key: string, value: number, softLimit = Infinity) {
   if (!Number.isFinite(value)) return;
   const px = Math.max(MIN_PANEL_WIDTH, Math.round(value));
-  widths.set(key, px);
+  const size = px > softLimit ? `${px}+${px - softLimit}` : String(px);
+  sizes.set(key, size);
   if (!key.startsWith("private:")) {
     try {
-      localStorage.setItem(key, String(px));
-      widths.delete(key);
+      localStorage.setItem(key, size);
+      sizes.delete(key);
     } catch {
       // Retain this window's choice even when the device store is full.
     }
@@ -63,7 +78,12 @@ function subscribeSheet(notify: () => void) {
 
 export function usePanelWidth(session: SessionInfo | undefined, shared: boolean, original?: number) {
   const key = panelWidthKey(session, shared);
-  const preferred = useSyncExternalStore(subscribe, () => read(key));
+  const saved = parsePanelSize(useSyncExternalStore(subscribe, () => read(key)));
   const sheet = useSyncExternalStore(subscribeSheet, () => matchMedia(sheetQuery).matches);
-  return { key, sheet, width: preferred ?? original ?? DEFAULT_PANEL_WIDTH };
+  const size = saved ?? { width: original ?? DEFAULT_PANEL_WIDTH, overshoot: 0 };
+  const style = {
+    "--preferred-panel-width": size.width + "px",
+    "--panel-overshoot": size.overshoot + "px",
+  } as CSSProperties;
+  return { key, sheet, style };
 }

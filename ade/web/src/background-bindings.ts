@@ -59,7 +59,7 @@ export type Report = {
 
 /**  The resume switch and what this start of the window did with it. */
 export type Resume = {
-	/**  `resume_on_start`, off unless the user turns it on. */
+	/**  `resume_on_start`, on unless the user turns it off. */
 	enabled: boolean,
 	/**  `policy.json` sets `resume_on_start`, so it cannot be changed here. */
 	locked: boolean,
@@ -92,7 +92,7 @@ export type Schedule = {
 export type Skip = 
 /**  `resume_on_start` is off. */
 "disabled" | "archived" | 
-/**  Its last turn ended before the window closed. */
+/**  Its last turn ended, or was stopped by a person, before the window closed. */
 "finished" | 
 /**  It waits on a permission request. */
 "approval" | "question" | 

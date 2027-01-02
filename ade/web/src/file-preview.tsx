@@ -17,11 +17,10 @@ import {
   useRef,
   useState,
   type ComponentProps,
-  type ReactNode,
   type RefObject,
 } from "react";
 import { formatBytes, hexRow, readZipEntries, type ZipListing } from "./file-preview-binary";
-import { clearMatches, findCount, paintMatches, rangesIn, stepMatch } from "./file-preview-find";
+import { clearMatches, paintMatches, rangesIn, stepMatch } from "./file-preview-find";
 import { previewRead, previewReadAll, previewStat, type PreviewStat } from "./file-preview-ipc";
 import { useRetry } from "./file-listing";
 import {
@@ -32,38 +31,26 @@ import {
   FULL_TEXT_MAX_BYTES,
   resolveLink,
 } from "./file-preview-kind";
-import { parseNotebook, type Notebook } from "./file-preview-notebook";
+import { HTML_OUTPUT, parseNotebook, type Notebook } from "./file-preview-notebook";
 import { MarkdownReview } from "./file-review";
 import { findKeyHandler, usePreviewFocus } from "./file-preview-text";
 import { FindBar } from "./find-bar";
-import { useTranslation } from "./internationalization";
+import { msg, translate, useTranslation } from "./internationalization";
+import { PanelFailure as Failure, PanelLoading } from "./panel-loading";
 
 /** Opens another project file from a preview (a Markdown link). */
 export type OpenPath = (path: string, line?: number, column?: number) => void;
 
-const HIGHLIGHT_CSS = `::highlight(ade-file-find){background:color-mix(in oklab, var(--warning) 35%, transparent)}
-::highlight(ade-file-find-current){background:color-mix(in oklab, var(--warning) 80%, transparent);color:inherit}`;
+const HIGHLIGHT_CSS = `::highlight(ade-file-find){background:var(--find-match);color:var(--find-match-text)}
+::highlight(ade-file-find-current){background:var(--find-current);color:var(--find-current-text)}`;
 
 /** The highlight colors find paints with; once per preview, so the shared stylesheet stays untouched. */
 export function FindHighlightStyle() {
   return <style>{HIGHLIGHT_CSS}</style>;
 }
 
-function Failure({ children }: { children: ReactNode }) {
-  return (
-    <p role="alert" className="p-4 text-sm text-danger">
-      {children}
-    </p>
-  );
-}
-
-function Loading({ label }: { label?: string }) {
-  const t = useTranslation();
-  return (
-    <p role="status" className="p-4 text-sm text-secondary">
-      {label ?? t("Loading…")}
-    </p>
-  );
+function Loading() {
+  return <PanelLoading label={useTranslation()("Loading…")} />;
 }
 
 /** The whole file as bytes (≤ `max`), read again on `revision`. */
@@ -75,7 +62,14 @@ function useBytes(session: string, path: string, size: number, revision: number,
     setState({});
     if (size > max) {
       setState({
-        error: `${path} is ${formatBytes(size)}, over the ${formatBytes(max)} this preview loads. Reveal it or open it in another app.`,
+        error: translate(
+          "{path} is {size}, over the {limit} this preview loads. Reveal it or open it in another app.",
+          {
+            path,
+            size: formatBytes(size),
+            limit: formatBytes(max),
+          },
+        ),
       });
       return;
     }
@@ -108,10 +102,17 @@ export function MediaViewer({
   const { bytes, error } = useBytes(session, stat.path, stat.size, revision, MEDIA_MAX_BYTES);
   const url = useMediaUrl(bytes, mimeOf(stat.path));
   const [failed, setFailed] = useState<string>();
+  const t = useTranslation();
   if (error) return <Failure>{error}</Failure>;
   if (!url) return <Loading />;
   if (url === failed)
-    return <Failure>This {kind} format cannot be played here. Reveal it or open it in another app.</Failure>;
+    return (
+      <Failure>
+        {kind === "video"
+          ? t("This video format cannot be played here. Reveal it or open it in another app.")
+          : t("This audio format cannot be played here. Reveal it or open it in another app.")}
+      </Failure>
+    );
   return (
     <div data-file-preview={kind} className="grid min-h-0 flex-1 place-items-center p-4">
       {kind === "video" ? (
@@ -156,6 +157,7 @@ export function FontViewer({ session, stat, revision }: { session: string; stat:
   const { bytes, error } = useBytes(session, stat.path, stat.size, revision, FONT_MAX_BYTES);
   const [family, setFamily] = useState<string>();
   const [failed, setFailed] = useState("");
+  const t = useTranslation();
   useEffect(() => {
     setFamily(undefined);
     setFailed("");
@@ -165,7 +167,7 @@ export function FontViewer({ session, stat, revision }: { session: string; stat:
     let live = true;
     const timer = setTimeout(() => {
       live = false;
-      setFailed("The font took too long to load.");
+      setFailed(msg("The font took too long to load."));
     }, 30_000);
     face.load().then(
       (loaded) => {
@@ -176,7 +178,8 @@ export function FontViewer({ session, stat, revision }: { session: string; stat:
       },
       () => {
         clearTimeout(timer);
-        if (live) setFailed("This font cannot be read. It may be damaged or in a format the preview does not know.");
+        if (live)
+          setFailed(msg("This font cannot be read. It may be damaged or in a format the preview does not know."));
       },
     );
     return () => {
@@ -185,7 +188,7 @@ export function FontViewer({ session, stat, revision }: { session: string; stat:
       document.fonts.delete(face);
     };
   }, [bytes]);
-  if (error || failed) return <Failure>{error || failed}</Failure>;
+  if (error || failed) return <Failure>{error || t(failed)}</Failure>;
   if (!family) return <Loading />;
   const style = { fontFamily: `"${family}"` };
   return (
@@ -193,11 +196,11 @@ export function FontViewer({ session, stat, revision }: { session: string; stat:
       data-file-preview="font"
       tabIndex={0}
       role="group"
-      aria-label="Font preview"
+      aria-label={t("Font preview")}
       className="min-h-0 flex-1 overflow-auto p-8 leading-[1.4] [overflow-wrap:anywhere] [--focus-outline-offset:-2px]"
       style={style}
     >
-      <h2 className="my-[0.67em] text-[40px] leading-[normal] font-normal">Font preview</h2>
+      <h2 className="my-[0.67em] text-[40px] leading-[normal] font-normal">{t("Font preview")}</h2>
       <p className="my-6 text-[24px] leading-[1.4]">
         ABCDEFGHIJKLMNOPQRSTUVWXYZ
         <br />
@@ -225,6 +228,7 @@ function useText(session: string, stat: PreviewStat, revision: number) {
 
 /** Find over rendered DOM (T3's RenderedMarkdownFind): mod+f, Enter and shift+Enter step, Escape closes. */
 function useDomFind(container: RefObject<HTMLElement | null>, deps: unknown) {
+  const t = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [count, setCount] = useState(0);
@@ -256,12 +260,12 @@ function useDomFind(container: RefObject<HTMLElement | null>, deps: unknown) {
     clearMatches();
   };
   const bar = open && (
-    <div className="relative h-11 flex-none border-b border-border-subtle">
+    <div className="relative h-0 flex-none">
       <FindBar
-        label="Find in preview"
+        label={t("Find in preview")}
         inputRef={field}
         query={query}
-        count={findCount(query, count, active)}
+        matches={{ active: (active ?? -1) + 1, total: count }}
         onQuery={setQuery}
         onStep={step}
         onClose={close}
@@ -417,6 +421,7 @@ export function HtmlViewer({ session, stat, revision }: { session: string; stat:
 
 /** A local Browser tab shares the opaque HTML preview. Its argument must stay a session path. */
 export function WorkspaceHtmlDocument({ session, path }: { session: string; path: string }) {
+  const t = useTranslation();
   const html = previewKind(path) === "html";
   const stat = useQuery({
     queryKey: ["workspace-html", session, path],
@@ -433,7 +438,7 @@ export function WorkspaceHtmlDocument({ session, path }: { session: string; path
     });
   }, [html, session, refresh]);
   if (!html || stat.data?.directory || stat.data?.binary)
-    return <Failure>Choose an HTML file in this project.</Failure>;
+    return <Failure>{t("Choose an HTML file in this project.")}</Failure>;
   if (stat.isError) return <Failure>{String(stat.error)}</Failure>;
   if (!stat.data) return <Loading />;
   return (
@@ -462,6 +467,7 @@ export function NotebookViewer({
   const body = useRef<HTMLDivElement>(null);
   const [notebook, setNotebook] = useState<Notebook>();
   const [parseError, setParseError] = useState("");
+  const t = useTranslation();
   useEffect(() => {
     if (text === undefined) return;
     try {
@@ -473,7 +479,7 @@ export function NotebookViewer({
   }, [text]);
   const find = useDomFind(body, notebook);
   const { link, preview } = useDocumentLinks(stat, onOpenPath);
-  if (error || parseError) return <Failure>{error || parseError}</Failure>;
+  if (error || parseError) return <Failure>{error || t(parseError)}</Failure>;
   if (!notebook) return <Loading />;
   return (
     <div
@@ -495,7 +501,11 @@ export function NotebookViewer({
                 components={{ a: link, img: ({ alt }) => <span className="text-secondary">[{alt}]</span> }}
               />
             ) : (
-              <section key={index} aria-label={`Cell ${index + 1}`} className="flex flex-col gap-1">
+              <section
+                key={index}
+                aria-label={t("Cell {number}", { number: index + 1 })}
+                className="flex flex-col gap-1"
+              >
                 <div className="flex gap-2">
                   <span data-find-skip className="w-12 shrink-0 pt-2 text-right font-mono text-xs text-muted">
                     {cell.kind === "code" ? `[${cell.count ?? " "}]` : ""}
@@ -507,12 +517,16 @@ export function NotebookViewer({
                 {cell.outputs.map((output, at) => (
                   <div key={at} className="ml-14 min-w-0">
                     {output.kind === "image" ? (
-                      <img src={output.src} alt={`Output ${at + 1} of cell ${index + 1}`} className="max-w-full" />
+                      <img
+                        src={output.src}
+                        alt={t("Output {number} of cell {cell}", { number: at + 1, cell: index + 1 })}
+                        className="max-w-full"
+                      />
                     ) : (
                       <pre
                         className={`overflow-x-auto font-mono text-xs whitespace-pre-wrap ${output.kind === "error" ? "text-danger" : ""}`}
                       >
-                        {output.text}
+                        {output.text === HTML_OUTPUT ? t(output.text) : output.text}
                       </pre>
                     )}
                   </div>
@@ -616,6 +630,7 @@ const HEX_PAGE = 64 << 10;
 
 /** Any other binary as a hex dump, 16 bytes a row, read a page at a time as it scrolls into view. */
 export function HexViewer({ session, stat, revision }: { session: string; stat: PreviewStat; revision: number }) {
+  const t = useTranslation();
   const scroller = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState<{ offset: number; bytes: Uint8Array }>();
   const [error, setError] = useState("");
@@ -652,15 +667,15 @@ export function HexViewer({ session, stat, revision }: { session: string; stat: 
   return (
     <div data-file-preview="hex" className="flex min-h-0 flex-1 flex-col">
       <p className="flex-none border-b border-border-subtle px-3 py-1.5 text-xs text-secondary">
-        Binary file · {formatBytes(stat.size)}
-        {count * 16 < stat.size && ` · showing the first ${formatBytes(count * 16)}`}
+        {t("Binary file")} · {formatBytes(stat.size)}
+        {count * 16 < stat.size && ` · ${t("showing the first {size}", { size: formatBytes(count * 16) })}`}
       </p>
       {error && <Failure>{error}</Failure>}
       <div
         ref={scroller}
         tabIndex={0}
         role="document"
-        aria-label={`Bytes of ${stat.path}`}
+        aria-label={t("Bytes of {path}", { path: stat.path })}
         className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-[18px] [--focus-outline-offset:-2px]"
       >
         <div className="relative w-max min-w-full" style={{ height: rows.getTotalSize() }}>

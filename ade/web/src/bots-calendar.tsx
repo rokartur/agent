@@ -8,6 +8,7 @@ import { Input } from "@rokartur/ui/input";
 import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState } from "react";
 import {
   AUTOMATIONS_KEY,
@@ -42,6 +43,7 @@ import { BotName, botOptions, Choice, Empty, Notices, PageHead, type PageProps }
 import { setBotPrefs, useBotPrefs } from "./bots-prefs";
 import { DateField } from "./date-field";
 import { useLocale, useTranslation } from "./internationalization";
+import { arriving, leaving, ms } from "./motion";
 
 export { HERE };
 const ZONES = [...new Set([HERE, "UTC", ...Intl.supportedValuesOf("timeZone")])];
@@ -51,6 +53,13 @@ export const zoneOptions = (first: [string, string]): [string, string][] => [
 ];
 const DAY = 86_400_000;
 
+/** A week comes from the side it lies on and pushes the last one out at the other. */
+const turned = {
+  ahead: (way: number) => ({ opacity: 0, x: way * 24 }),
+  here: { opacity: 1, x: 0, transition: { ...arriving, duration: ms.spring / 1000 } },
+  behind: (way: number) => ({ opacity: 0, x: way * -24, transition: leaving }),
+};
+
 type Open = { kind: "edit"; task: Task | null } | { kind: "postpone"; task: Task } | { kind: "delete"; task: Task };
 
 export function CalendarPage(props: PageProps & { bot?: string }) {
@@ -58,7 +67,9 @@ export function CalendarPage(props: PageProps & { bot?: string }) {
   const { view, now, acts, bot: only } = props;
   const { zone } = useBotPrefs();
   const { formattingLocale } = useLocale();
-  const [offset, setOffset] = useState(0);
+  /** The week from today's, and which way it was turned to: 1 is on. */
+  const [{ offset, way }, setShown] = useState({ offset: 0, way: 1 });
+  const turn = (way: 1 | -1) => setShown({ offset: offset + way, way });
   const [open, setOpen] = useState<Open | null>(null);
   const client = useQueryClient();
   useAutomationEvents();
@@ -101,66 +112,83 @@ export function CalendarPage(props: PageProps & { bot?: string }) {
   const body = (
     <>
       <div className="bots-bar">
-        <Button variant="ghost" disabled={offset === 0} onClick={() => setOffset(offset - 1)}>
+        <Button size="sm" variant="ghost" disabled={offset === 0} onClick={() => turn(-1)}>
           {t("Previous")}
         </Button>
-        <Button variant="ghost" onClick={() => setOffset(offset + 1)}>
-          Next week
+        <Button size="sm" variant="ghost" onClick={() => turn(1)}>
+          {t("Next week")}
         </Button>
         <span className="flex-1" />
         <Choice
-          label="Show times in"
+          label={t("Show times in")}
           value={zone}
-          options={zoneOptions(["", `This computer's (${HERE})`])}
+          options={zoneOptions(["", t("This computer's ({zone})", { zone: HERE })])}
           onChange={(next) => setBotPrefs({ zone: next })}
         />
-        <Button disabled={!view.bots.length} onClick={() => setOpen({ kind: "edit", task: null })}>
-          New routine
+        <Button size="sm" disabled={!view.bots.length} onClick={() => setOpen({ kind: "edit", task: null })}>
+          {t("New routine")}
         </Button>
       </div>
-      <ol aria-label={t("Week")} className="bots-week">
-        {days.map((day) => {
-          const here = entries.filter((entry) => dayIn(entry.at, zone) === day);
-          return (
-            <li key={day} data-today={day === dayIn(now, zone) || undefined}>
-              <h2>
-                {new Intl.DateTimeFormat(formattingLocale, {
-                  timeZone: "UTC",
-                  weekday: "short",
-                  day: "numeric",
-                  month: "short",
-                }).format(Date.parse(`${day}T12:00:00Z`))}
-              </h2>
-              {here.slice(0, 12).map(({ key, at, task, run }) => (
-                <button
-                  key={key}
-                  type="button"
-                  className="bots-event press"
-                  data-past={!!run || undefined}
-                  title={`${task.title}: ${run ? RUN_STATUS[run.status].label : describeTrigger(task.trigger)}`}
-                  onClick={() => (run?.session ? props.openSession(run.session) : setOpen({ kind: "edit", task }))}
-                >
-                  <time>{timeIn(at, zone, formattingLocale)}</time>
-                  <span className="truncate">{task.title}</span>
-                  {run && <span className="bots-quiet">{RUN_STATUS[run.status].label}</span>}
-                </button>
-              ))}
-              {here.length > 12 && (
-                <p className="bots-quiet">
-                  and {here.length - 12} {t("more")}
-                </p>
-              )}
-            </li>
-          );
-        })}
-      </ol>
+      <div className="bots-weeks">
+        <AnimatePresence initial={false} custom={way}>
+          <motion.ol
+            key={offset}
+            custom={way}
+            variants={turned}
+            initial="ahead"
+            animate="here"
+            exit="behind"
+            aria-label={t("Week")}
+            className="bots-week"
+          >
+            {days.map((day) => {
+              const here = entries.filter((entry) => dayIn(entry.at, zone) === day);
+              return (
+                <li key={day} data-today={day === dayIn(now, zone) || undefined}>
+                  <h2>
+                    {new Intl.DateTimeFormat(formattingLocale, {
+                      timeZone: "UTC",
+                      weekday: "short",
+                      day: "numeric",
+                      month: "short",
+                    }).format(Date.parse(`${day}T12:00:00Z`))}
+                  </h2>
+                  {here.slice(0, 12).map(({ key, at, task, run }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className="bots-event"
+                      data-past={!!run || undefined}
+                      title={`${task.title}: ${run ? t(RUN_STATUS[run.status].label) : describeTrigger(task.trigger, t)}`}
+                      onClick={() => (run?.session ? props.openSession(run.session) : setOpen({ kind: "edit", task }))}
+                    >
+                      <time>{timeIn(at, zone, formattingLocale)}</time>
+                      <span className="truncate">{task.title}</span>
+                      {run && <span className="bots-quiet">{t(RUN_STATUS[run.status].label)}</span>}
+                    </button>
+                  ))}
+                  {here.length > 12 && (
+                    <p className="bots-quiet">{t("and {count} more", { count: here.length - 12 })}</p>
+                  )}
+                </li>
+              );
+            })}
+          </motion.ol>
+        </AnimatePresence>
+      </div>
       {(ahead.isError || runs.isError) && (
-        <p role="alert">The week could not be read. {String(ahead.error ?? runs.error)}</p>
+        <p role="alert">
+          {t("The week could not be read.")} {String(ahead.error ?? runs.error)}
+        </p>
       )}
-      <h2 className="bots-subhead">Routines</h2>
-      {tasks.isError && <p role="alert">The schedules could not be read. {String(tasks.error)}</p>}
+      <h2 className="bots-subhead">{t("Routines")}</h2>
+      {tasks.isError && (
+        <p role="alert">
+          {t("The schedules could not be read.")} {String(tasks.error)}
+        </p>
+      )}
       {tasks.data && mine.length === 0 && (
-        <Empty title={only ? "This bot has no routines." : "No bot has a routine yet."} />
+        <Empty title={only ? t("This bot has no routines.") : t("No bot has a routine yet.")} />
       )}
       <ul className="bots-stacked">
         {mine.map((task) => (
@@ -186,10 +214,12 @@ export function CalendarPage(props: PageProps & { bot?: string }) {
       {only ? (
         body
       ) : (
-        <section aria-label="Calendar" className="bots-page">
+        <section aria-label={t("Calendar")} className="bots-page">
           <PageHead
-            title="Calendar"
-            note="Runs on this computer while Agent is open. A closed or sleeping computer misses its times; each routine says what happens then."
+            title={t("Calendar")}
+            note={t(
+              "Runs on this computer while Agent is open. A closed or sleeping computer misses its times; each routine says what happens then.",
+            )}
           />
           <Notices acts={acts} />
           <div className="bots-scroll">{body}</div>
@@ -199,11 +229,11 @@ export function CalendarPage(props: PageProps & { bot?: string }) {
         <RoutineDialog
           task={open.task}
           bots={view.bots.filter((bot) => bot.state !== "archived")}
-          options={botOptions(view, ["", "Choose a bot"])}
+          options={botOptions(view, ["", t("Choose a bot")])}
           only={only}
           onClose={() => setOpen(null)}
           onSave={async (form) => {
-            if (await act(() => saveTask(draftOf(form)), "Saved.")) setOpen(null);
+            if (await act(() => saveTask(draftOf(form)), t("Saved."))) setOpen(null);
           }}
           onDelete={open.task ? () => setOpen({ kind: "delete", task: open.task! }) : undefined}
           error={acts.error}
@@ -215,7 +245,7 @@ export function CalendarPage(props: PageProps & { bot?: string }) {
           task={open.task}
           onClose={() => setOpen(null)}
           onMove={async (at) => {
-            if (await act(() => postponeTask(open.task.id, at), "Moved once. Later runs keep their times."))
+            if (await act(() => postponeTask(open.task.id, at), t("Moved once. Later runs keep their times.")))
               setOpen(null);
           }}
           error={acts.error}
@@ -223,10 +253,10 @@ export function CalendarPage(props: PageProps & { bot?: string }) {
       )}
       {open?.kind === "delete" && (
         <Confirm
-          title={`Delete ${open.task.title}?`}
-          description="It stops running. The sessions it started stay."
-          confirmLabel="Delete routine"
-          onConfirm={async () => !!(await act(() => deleteTask(open.task.id), "Deleted."))}
+          title={t("Delete {name}?", { name: open.task.title })}
+          description={t("It stops running. The threads it started stay.")}
+          confirmLabel={t("Delete routine")}
+          onConfirm={async () => !!(await act(() => deleteTask(open.task.id), t("Deleted.")))}
           onClose={() => setOpen(null)}
         />
       )}
@@ -255,8 +285,7 @@ function Routine({
   act: (work: () => Promise<unknown>, note: string) => Promise<unknown>;
   go: PageProps["go"];
 }) {
-  const t = useTranslation();
-  const { formattingLocale } = useLocale();
+  const { translate: t, formattingLocale } = useLocale();
   const next = task.next_run_at;
   const due = task.enabled && next != null;
   return (
@@ -265,7 +294,7 @@ function Routine({
         <BotName bot={bot} onOpen={bot && (() => go({ page: "bot", id: bot.id }))} />
         {task.postponed != null && (
           <Badge size="sm" tone="info">
-            Moved once
+            {t("Moved once")}
           </Badge>
         )}
         {task.active_runs > 0 && (
@@ -275,42 +304,42 @@ function Routine({
         )}
         {task.last_status === "failed" && (
           <Badge size="sm" tone="danger" title={task.last_error ?? undefined}>
-            Last run failed
+            {t("Last run failed")}
           </Badge>
         )}
         <span className="flex-1" />
         <Switch
-          aria-label={`${task.title} on`}
+          aria-label={t("{name} on", { name: task.title })}
           checked={task.enabled}
-          onCheckedChange={(on) => void act(() => enableTask(task.id, !!on), on ? "Resumed." : "Paused.")}
+          onCheckedChange={(on) => void act(() => enableTask(task.id, !!on), on ? t("Resumed.") : t("Paused."))}
         />
       </header>
       <h2>{task.title}</h2>
       <p>
-        {describeTrigger(task.trigger)}, {task.time_zone || `this computer's time (${HERE})`}
+        {describeTrigger(task.trigger, t)}, {task.time_zone || t("this computer's time ({zone})", { zone: HERE })}
       </p>
       <p className="bots-quiet">
         {!task.enabled
           ? t("Paused")
           : (task.blocked ??
             (next == null
-              ? "No next run"
-              : `Next ${relativeTime(next, now)}: ${dayIn(next, zone)} ${timeIn(next, zone, formattingLocale)}`))}
+              ? t("No next run")
+              : `${t("Next|time")} ${relativeTime(next, now, t)}: ${dayIn(next, zone)} ${timeIn(next, zone, formattingLocale)}`))}
         {". "}
         {task.skip_missed
-          ? "A run more than 10 minutes late is left out."
-          : "A missed time runs once when Agent opens."}
-        {view.read_only && " Bots are read-only, so runs wait."}
-        {bot?.state === "paused" && ` ${bot.name} is paused, so runs wait.`}
+          ? t("A run more than 10 minutes late is left out.")
+          : t("A missed time runs once when Agent opens.")}
+        {view.read_only && ` ${t("Bots are read-only, so runs wait.")}`}
+        {bot?.state === "paused" && ` ${t("{name} is paused, so runs wait.", { name: bot.name })}`}
       </p>
       <footer>
         <Button
           size="sm"
           variant="secondary"
           disabled={locked}
-          onClick={() => void act(() => runTask(task.id), "Started.")}
+          onClick={() => void act(() => runTask(task.id), t("Started."))}
         >
-          Run now
+          {t("Run now")}
         </Button>
         <Button size="sm" variant="ghost" disabled={locked || !due} onClick={() => open({ kind: "postpone", task })}>
           {t("Postpone…")}
@@ -319,12 +348,12 @@ function Routine({
           size="sm"
           variant="ghost"
           disabled={locked || !due}
-          onClick={() => void act(() => skipTask(task.id), "The next run is left out.")}
+          onClick={() => void act(() => skipTask(task.id), t("The next run is left out."))}
         >
           {t("Skip next")}
         </Button>
         <Button size="sm" variant="ghost" onClick={() => open({ kind: "edit", task })}>
-          Edit…
+          {t("Edit…")}
         </Button>
       </footer>
     </article>
@@ -363,48 +392,50 @@ function RoutineDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogPopup size="lg">
         <DialogHeader
-          title={task ? `Edit ${task.title}` : "New routine"}
-          description="Each run is a job of the bot, with its access and its limits."
+          title={task ? t("Edit {name}", { name: task.title }) : t("New routine")}
+          description={t("Each run is a job of the bot, with its access and its limits.")}
         />
         <DialogBody>
           <form
             className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault();
-              const found = !form.bot ? "Choose a bot." : (formProblem(form, Date.now())?.message ?? "");
+              const found = !form.bot ? t("Choose a bot.") : (formProblem(form, Date.now(), t)?.message ?? "");
               setProblem(found);
               if (found) return;
               const owner = bots.find((one) => one.id === form.bot);
               void onSave({ ...form, project: form.project || (owner?.project ?? "") });
             }}
           >
-            <Choice label="Bot" value={form.bot} options={options} onChange={(bot) => set({ bot })} />
+            <Choice label={t("Bot")} value={form.bot} options={options} onChange={(bot) => set({ bot })} />
             <Input label={t("Name")} value={form.title} onChange={(event) => set({ title: event.target.value })} />
             <Textarea
-              label="What to do"
+              label={t("What to do")}
               rows={5}
               value={form.prompt}
               onChange={(event) => set({ prompt: event.target.value })}
             />
             {hook ? (
-              <p className="bots-quiet">Runs when a request arrives. Its address is in Settings → Scheduled tasks.</p>
+              <p className="bots-quiet">
+                {t("Runs when a request arrives. Its address is in Settings → Scheduled tasks.")}
+              </p>
             ) : (
               <>
                 <Choice
                   label={t("When")}
                   value={form.kind}
                   options={[
-                    ["fixed_time", "At a time"],
-                    ["interval", "Every"],
+                    ["fixed_time", t("At a time")],
+                    ["interval", t("Every")],
                     ["cron", "Cron"],
-                    ["once", "Once"],
+                    ["once", t("Once")],
                   ]}
                   onChange={(kind) => set({ kind: kind as TaskForm["kind"] })}
                 />
                 {form.kind === "fixed_time" && (
                   <>
                     <DateField kind="time" label={t("Time")} value={form.time} onChange={(time) => set({ time })} />
-                    <div role="group" aria-label="Days, none for every day" className="flex flex-wrap gap-1">
+                    <div role="group" aria-label={t("Days, none for every day")} className="flex flex-wrap gap-1">
                       {WEEK.map(({ day, label }) => (
                         <Button
                           key={day}
@@ -420,7 +451,7 @@ function RoutineDialog({
                             })
                           }
                         >
-                          {label}
+                          {t(label)}
                         </Button>
                       ))}
                     </div>
@@ -429,7 +460,7 @@ function RoutineDialog({
                 {form.kind === "interval" && (
                   <div className="flex items-end gap-2">
                     <Input
-                      label="Every"
+                      label={t("Every")}
                       inputMode="numeric"
                       value={form.every}
                       onChange={(event) => set({ every: event.target.value })}
@@ -438,9 +469,9 @@ function RoutineDialog({
                       label={t("Unit")}
                       value={form.unit}
                       options={[
-                        ["minutes", "minutes"],
-                        ["hours", "hours"],
-                        ["days", "days"],
+                        ["minutes", t("minutes")],
+                        ["hours", t("hours")],
+                        ["days", t("days")],
                       ]}
                       onChange={(unit) => set({ unit: unit as TaskForm["unit"] })}
                     />
@@ -452,25 +483,25 @@ function RoutineDialog({
                 {form.kind === "once" && (
                   <DateField
                     kind="datetime"
-                    label={`Day and time, on this computer (${HERE})`}
+                    label={t("Day and time, on this computer ({zone})", { zone: HERE })}
                     value={form.runAt}
                     onChange={(runAt) => set({ runAt })}
                   />
                 )}
                 {(form.kind === "fixed_time" || form.kind === "cron") && (
                   <Choice
-                    label="Time zone"
+                    label={t("Time zone")}
                     value={form.timeZone}
-                    options={zoneOptions(["", `This computer's, wherever it is (${HERE})`])}
+                    options={zoneOptions(["", t("This computer's, wherever it is ({zone})", { zone: HERE })])}
                     onChange={(timeZone) => set({ timeZone })}
                   />
                 )}
                 <Choice
-                  label="When Agent was closed at that time"
+                  label={t("When Agent was closed at that time")}
                   value={form.skipMissed ? "skip" : "late"}
                   options={[
-                    ["late", "Run once when it opens"],
-                    ["skip", "Leave the run out"],
+                    ["late", t("Run once when it opens")],
+                    ["skip", t("Leave the run out")],
                   ]}
                   onChange={(value) => set({ skipMissed: value === "skip" })}
                 />
@@ -484,7 +515,7 @@ function RoutineDialog({
             <div className="flex justify-end gap-2">
               {onDelete && (
                 <Button type="button" variant="ghost" onClick={onDelete}>
-                  Delete…
+                  {t("Delete…")}
                 </Button>
               )}
               <span className="flex-1" />

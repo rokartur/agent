@@ -11,17 +11,22 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { invoke } from "@tauri-apps/api/core";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { ProviderRouting, RoutingEdit } from "./bindings";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { composing } from "./keys";
 
 const key = ["provider-routing"];
 const preferences = (change: RoutingEdit | null) => invoke<ProviderRouting>("provider_routing", { change });
 const sorts = [
-  { label: "Default", value: "default" },
-  { label: "Alphabetical", value: "alphabetical" },
-  { label: "Manual", value: "manual" },
+  { label: msg("Default"), value: "default" },
+  { label: msg("Alphabetical"), value: "alphabetical" },
+  { label: msg("Manual"), value: "manual" },
 ];
-const panels = { order: "Provider order", windows: "Context windows", url: "Headroom URL", token: "Headroom token" };
+const panels = {
+  order: msg("Provider order"),
+  windows: msg("Context windows"),
+  url: msg("Headroom URL"),
+  token: msg("Headroom token"),
+};
 
 export function AgentPreferences({ locked }: { locked: boolean }) {
   const t = useTranslation();
@@ -61,36 +66,34 @@ export function AgentPreferences({ locked }: { locked: boolean }) {
     </p>
   );
   return (
-    <section aria-label={t("Agent preferences")} className="space-y-4 pb-3">
-      <div className="space-y-2 px-3 sm:px-4">
-        <h2 className="text-base font-semibold">{t("Agent preferences")}</h2>
-        <p className="text-sm text-secondary">Changes apply to new sessions on this device.</p>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("order")}>
-            Provider order
-          </Button>
-          <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("windows")}>
-            Context windows
-          </Button>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Switch
-            aria-label="Use Headroom"
-            checked={data.headroom}
-            disabled={locked || pending}
-            onCheckedChange={(enabled) => void save({ type: "headroom", enabled })}
-          />
-          <span className="text-sm">Use Headroom</span>
-          <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("url")}>
-            Headroom URL
-          </Button>
-          <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("token")}>
-            Headroom token
-          </Button>
-          <span className="min-w-0 text-xs break-all text-secondary">
-            {data.url || "Local proxy"} · {data.has_token ? "Token saved" : "No token"}
-          </span>
-        </div>
+    <section aria-label={t("Agent preferences")} className="space-y-2 px-3 pb-3 sm:px-4">
+      <h2 className="text-base font-semibold">{t("Agent preferences")}</h2>
+      <p className="text-sm text-secondary">{t("Changes apply to new sessions on this device.")}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("order")}>
+          {t("Provider order")}
+        </Button>
+        <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("windows")}>
+          {t("Context windows")}
+        </Button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Switch
+          aria-label={t("Use Headroom")}
+          checked={data.headroom}
+          disabled={locked || pending}
+          onCheckedChange={(enabled) => void save({ type: "headroom", enabled })}
+        />
+        <span className="text-sm">{t("Use Headroom")}</span>
+        <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("url")}>
+          {t("Headroom URL")}
+        </Button>
+        <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("token")}>
+          {t("Headroom token")}
+        </Button>
+        <span className="min-w-0 text-xs break-all text-secondary">
+          {data.url || t("Local proxy")} · {data.has_token ? t("Token saved") : t("No token")}
+        </span>
       </div>
       <AgentDefaults area="providers" locked={locked} />
       <SessionLimits group="accounts" locked={locked} />
@@ -117,7 +120,7 @@ export function AgentPreferences({ locked }: { locked: boolean }) {
             size="lg"
             initialFocus={() => document.querySelector<HTMLInputElement>("[data-agent-preference]")}
           >
-            <DialogHeader title={panels[panel]} />
+            <DialogHeader title={t(panels[panel])} />
             <DialogBody>
               {panel === "url" || panel === "token" ? (
                 <form
@@ -133,12 +136,12 @@ export function AgentPreferences({ locked }: { locked: boolean }) {
                     type={panel === "token" ? "password" : "text"}
                     autoComplete={panel === "token" ? "new-password" : "off"}
                     spellCheck={false}
-                    label={panels[panel]}
+                    label={t(panels[panel])}
                     defaultValue={panel === "url" ? data.url : ""}
                     description={
                       panel === "url"
-                        ? "Leave empty to use the local proxy."
-                        : "Enter a replacement or save an empty field to remove the token."
+                        ? t("Leave empty to use the local proxy.")
+                        : t("Enter a replacement or save an empty field to remove the token.")
                     }
                   />
                   <Button type="submit" disabled={pending || locked}>
@@ -174,7 +177,7 @@ function RoutingList({
   const [second, switchTab] = useState(false);
   const [index, select] = useState(0);
   const [query, filter] = useState("");
-  const labels = order ? ["Models", "Web search"] : ["Providers", "Models"];
+  const labels = order ? [msg("Models"), msg("Web search")] : [msg("Providers"), msg("Models")];
   const search = !order && second;
   const rows = search
     ? data.models.filter((name) => name.toLowerCase().includes(query.toLowerCase()))
@@ -209,9 +212,8 @@ function RoutingList({
     <div className="flex flex-col gap-3">
       {order && (
         <SegmentedControlRoot
-          className="self-start"
-          label="Provider sort"
-          options={sorts}
+          label={t("Provider sort")}
+          options={sorts.map(({ label, value }) => ({ label: t(label), value }))}
           value={data.sort}
           onValueChange={(value) => void save({ type: "sort", value })}
         >
@@ -232,15 +234,15 @@ function RoutingList({
       </SegmentedControlRoot>
       <Input
         hideLabel
+        label={search ? t("Filter models") : t(labels[Number(second)]!)}
         data-agent-preference=""
         role="combobox"
         aria-controls={list}
         aria-expanded="true"
-        label={search ? "Filter models" : "Navigate " + labels[Number(second)]}
         aria-activedescendant={target ? list + "-" + selected : undefined}
         readOnly={!search}
         value={search ? query : (target ?? "")}
-        placeholder={search ? "Filter models" : "Select an entry"}
+        placeholder={search ? t("Filter models") : t("Select an entry")}
         onChange={(event) => {
           filter(event.target.value);
           select(0);
@@ -292,7 +294,7 @@ function RoutingList({
             );
           })}
         </div>
-        {!rows.length && <p className="text-secondary">No matching models.</p>}
+        {!rows.length && <p className="text-secondary">{t("No matching models.")}</p>}
       </div>
       <div className="flex gap-2">
         <Button
@@ -301,7 +303,7 @@ function RoutingList({
           disabled={pending || !target || (order && selected === 0)}
           onClick={() => move(true)}
         >
-          {order ? t("Move up") : "Previous size"}
+          {order ? t("Move up") : t("Previous size")}
         </Button>
         <Button
           variant="secondary"
@@ -309,13 +311,13 @@ function RoutingList({
           disabled={pending || !target || (order && selected === rows.length - 1)}
           onClick={() => move(false)}
         >
-          {order ? t("Move down") : "Next size"}
+          {order ? t("Move down") : t("Next size")}
         </Button>
       </div>
       <p className="text-xs text-secondary">
-        Tab switches lists.{" "}
-        {order ? "Shift+↑ and Shift+↓ move a provider." : "← and → change the window. Auto removes the override."} Esc
-        closes.
+        {t("Tab switches lists.")}{" "}
+        {order ? t("Shift+↑ and Shift+↓ move a provider.") : t("← and → change the window. Auto removes the override.")}{" "}
+        {t("Esc closes.")}
       </p>
     </div>
   );

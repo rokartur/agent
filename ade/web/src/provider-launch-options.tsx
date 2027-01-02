@@ -64,7 +64,7 @@ function Form({ id, locked, defaults }: Props & { defaults: Defaults }) {
   }
   return (
     <details>
-      <summary className="cursor-pointer text-sm font-medium">Agent defaults</summary>
+      <summary className="cursor-pointer text-sm font-medium">{t("Launch settings")}</summary>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -74,31 +74,33 @@ function Form({ id, locked, defaults }: Props & { defaults: Defaults }) {
       >
         <fieldset className="flex flex-col gap-3 py-3" disabled={pending || locked}>
           <Textarea
-            label="Agent command"
-            description="Program first, then one literal argument per line. Leave empty to use the built-in command."
+            label={t("Command")}
+            description={t(
+              "Program to run, as a name or a full path, then one argument per line. Leave empty to use the built-in command.",
+            )}
             rows={2}
             value={command}
             spellCheck={false}
             onChange={(event) => setCommand(event.target.value)}
           />
           <Textarea
-            label="Extra arguments"
-            description="One argument per line, before account arguments. Keep credentials in the environment."
+            label={t("Launch arguments")}
+            description={t("One argument per line, before account arguments. Keep credentials in the environment.")}
             rows={2}
             value={args}
             spellCheck={false}
             onChange={(event) => setArgs(event.target.value)}
           />
           <SelectRoot
-            label="Starting mode"
+            label={t("Starting mode")}
             options={[
-              { value: "inherit", label: "Agent default" },
+              { value: "inherit", label: t("Agent default") },
               { value: "ask", label: t("Ask") },
               { value: "default", label: t("Default") },
-              { value: "plan", label: "Plan" },
+              { value: "plan", label: t("Plan") },
               { value: "code", label: t("Code") },
-              { value: "acceptEdits", label: "Accept edits" },
-              { value: "accept-edits", label: "Accept edits (accept-edits)" },
+              { value: "acceptEdits", label: t("Accept edits") },
+              { value: "accept-edits", label: `${t("Accept edits")} (accept-edits)` },
               { value: "auto", label: t("Auto") },
             ]}
             value={mode || "inherit"}
@@ -108,15 +110,15 @@ function Form({ id, locked, defaults }: Props & { defaults: Defaults }) {
             }}
           >
             <SelectControl>
-              <SelectTrigger aria-label="Starting mode" className="w-auto" />
+              <SelectTrigger aria-label={t("Starting mode")} className="w-auto gap-1 px-2" />
               <SelectPopup />
             </SelectControl>
           </SelectRoot>
           <p className="text-xs text-muted">
-            New local sessions must support the chosen mode before sending the first message.
+            {t("New local threads must support the chosen mode before sending the first message.")}
           </p>
           <Input
-            label="Agent accent"
+            label={t("Accent color")}
             placeholder="#9463bd"
             value={accent}
             onChange={(event) => setAccent(event.target.value)}
@@ -126,9 +128,9 @@ function Form({ id, locked, defaults }: Props & { defaults: Defaults }) {
               {error}
             </p>
           )}
-          {saved && <p role="status">Agent defaults saved.</p>}
-          <Button type="submit" size="sm" variant="secondary" className="self-start">
-            Save agent defaults
+          {saved && <p role="status">{t("Launch settings saved.")}</p>}
+          <Button type="submit" size="sm" className="self-start">
+            {t("Save launch settings")}
           </Button>
         </fieldset>
       </form>
@@ -137,6 +139,7 @@ function Form({ id, locked, defaults }: Props & { defaults: Defaults }) {
 }
 
 function LocalForm({ id, locked, project, defaults }: Props & { defaults: LocalDefaults }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const options = useQuery({ queryKey: ["projects"], queryFn: projects });
   const [picked, select] = useState(project);
@@ -180,7 +183,7 @@ function LocalForm({ id, locked, project, defaults }: Props & { defaults: LocalD
   }
   return (
     <details>
-      <summary className="cursor-pointer text-sm font-medium">Local agent settings</summary>
+      <summary className="cursor-pointer text-sm font-medium">{t("Local agent settings")}</summary>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -190,21 +193,22 @@ function LocalForm({ id, locked, project, defaults }: Props & { defaults: LocalD
       >
         <fieldset className="flex flex-col gap-3 py-3" disabled={pending || locked}>
           <Input
-            label="Display name"
+            label={t("Display name")}
+            description={t("Shown in the model picker and in threads.")}
             placeholder={id.slice("custom:".length)}
             maxLength={64}
             value={label}
             onChange={(e) => setLabel(e.target.value)}
           />
           <Input
-            label="Agent accent"
+            label={t("Accent color")}
             placeholder="#9463bd"
             value={accent}
             onChange={(e) => setAccent(e.target.value)}
           />
           <Textarea
-            label="Extra arguments"
-            description="One literal argument per line. Changes apply when the next process starts."
+            label={t("Launch arguments")}
+            description={t("One literal argument per line. Changes apply when the next process starts.")}
             value={args}
             rows={2}
             spellCheck={false}
@@ -214,7 +218,7 @@ function LocalForm({ id, locked, project, defaults }: Props & { defaults: LocalD
           {cwd && (
             <>
               <SelectRoot
-                label="Override project"
+                label={t("Override project")}
                 value={cwd}
                 options={options.data?.map((row) => ({ value: row.path, label: row.name + " · " + row.path })) ?? []}
                 onValueChange={(value) => {
@@ -225,19 +229,19 @@ function LocalForm({ id, locked, project, defaults }: Props & { defaults: LocalD
                 <SelectControl>
                   <SelectTrigger
                     disabled={Object.keys(overrides).length > 0}
-                    aria-label="Override project"
+                    aria-label={t("Override project")}
                     className="max-w-full truncate"
                   />
                   <SelectPopup />
                 </SelectControl>
               </SelectRoot>
               <SelectRoot
-                label="Project availability"
+                label={t("Project availability")}
                 value={current}
                 options={[
-                  { value: "inherit", label: "Use global setting" },
-                  { value: "true", label: "Enabled here" },
-                  { value: "false", label: "Disabled here" },
+                  { value: "inherit", label: t("Use global setting") },
+                  { value: "true", label: t("Enabled here") },
+                  { value: "false", label: t("Disabled here") },
                 ]}
                 onValueChange={(value) => {
                   changed();
@@ -245,7 +249,7 @@ function LocalForm({ id, locked, project, defaults }: Props & { defaults: LocalD
                 }}
               >
                 <SelectControl>
-                  <SelectTrigger aria-label="Project availability" className="w-auto" />
+                  <SelectTrigger aria-label={t("Project availability")} className="w-auto gap-1 px-2" />
                   <SelectPopup />
                 </SelectControl>
               </SelectRoot>
@@ -258,11 +262,11 @@ function LocalForm({ id, locked, project, defaults }: Props & { defaults: LocalD
           )}
           {saved && (
             <p role="status" className="text-sm">
-              Local settings saved.
+              {t("Local settings saved.")}
             </p>
           )}
           <Button type="submit" size="sm" variant="secondary" className="self-start">
-            Save local settings
+            {t("Save local settings")}
           </Button>
         </fieldset>
       </form>

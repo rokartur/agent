@@ -1,3 +1,4 @@
+import { msg, translate } from "./internationalization";
 import { mimeFor } from "./media";
 
 const MAX_EDGE = 2_000;
@@ -15,7 +16,7 @@ export async function resizeForPrompt(file: File): Promise<File> {
     canvas.width = Math.max(1, Math.round(image.width * scale));
     canvas.height = Math.max(1, Math.round(image.height * scale));
     const context = canvas.getContext("2d");
-    if (!context) throw new Error("Cannot resize the image. Turn off image resizing to send the original.");
+    if (!context) throw new Error(msg("Cannot resize the image. Turn off image resizing to send the original."));
     context.imageSmoothingQuality = "high";
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
     const resized = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.92));
@@ -40,7 +41,9 @@ export async function prepareForPrompt(file: File, resize: boolean): Promise<Fil
 }
 
 async function jpeg(file: File, resize: boolean) {
-  const failed = new Error(`Cannot convert ${file.name} from HEIC or HEIF. Attach a JPEG instead.`);
+  const failed = new Error(
+    translate("Cannot convert {name} from HEIC or HEIF. Attach a JPEG instead.", { name: file.name }),
+  );
   const worker = new Worker(new URL("./heif-worker.ts", import.meta.url), { type: "module" });
   let timer: number | undefined;
   try {

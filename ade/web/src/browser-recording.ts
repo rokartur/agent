@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { browserCapture, type BrowserKey } from "./browser-ipc";
 import { isMac } from "./browser-keys";
 import { captureFile } from "./browser-capture";
+import { translate } from "./internationalization";
 import { webmBytes, webmCluster, webmHead } from "./browser-webm";
 
 export type Options = { fps: number; cursor: boolean; clicks: boolean; shortcuts: boolean };
@@ -82,8 +83,8 @@ const saveDownload: Save = (video) => invoke<string>("save_browser_recording", v
 export async function saveVideo(chunks: Blob[], frames: number, save = saveDownload) {
   if (!frames) return null;
   const blob = new Blob(chunks, { type: "video/webm" });
-  if (!blob.size) throw new Error("The browser produced no video data.");
-  if (blob.size > 64 * 1024 * 1024) throw new Error("The recording exceeds 64 MiB.");
+  if (!blob.size) throw new Error(translate("The browser produced no video data."));
+  if (blob.size > 64 * 1024 * 1024) throw new Error(translate("The recording exceeds 64 MiB."));
   return save(new Uint8Array(await blob.arrayBuffer()));
 }
 
@@ -145,7 +146,7 @@ export function recordTab(
   const ctx = canvas.getContext("2d", { alpha: false });
   const records = !!canvas.captureStream && typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(WEBM);
   if (!ctx || (!records && typeof VideoEncoder === "undefined"))
-    throw new Error("WebM recording is unavailable in this browser.");
+    throw new Error(translate("WebM recording is unavailable in this browser."));
   let frames = 0,
     bytes = 0,
     failures = 0,
@@ -209,7 +210,7 @@ export function recordTab(
             else if (bytes >= limit) halt();
           },
           failed: () => {
-            failure ??= new Error("Video encoding failed.");
+            failure ??= new Error(translate("Video encoding failed."));
             halt(failure);
             finish();
           },

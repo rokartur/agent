@@ -57,7 +57,7 @@ function SavedAccounts({ mode, session, close }: Props) {
     try {
       await sessionAction(session, "command", "/account --sync");
     } catch {
-      fail("The session could not reload accounts. Reopen the session to use the changes.");
+      fail(t("The thread could not reload accounts. Reopen the thread to use the changes."));
     }
   };
   const submit = async (change: DeviceAccountEdit, message: string) => {
@@ -83,8 +83,8 @@ function SavedAccounts({ mode, session, close }: Props) {
         if (!shown && !busy) close();
       }}
     >
-      <DialogPopup size="lg" initialFocus={first}>
-        <DialogHeader title={mode} description="Agent accounts on this device" />
+      <DialogPopup initialFocus={first} className="w-[36rem] max-w-[94vw]">
+        <DialogHeader title={mode} description={t("Agent accounts on this device")} />
         <DialogBody>
           <div
             ref={root}
@@ -113,7 +113,7 @@ function SavedAccounts({ mode, session, close }: Props) {
                 </Button>
               </>
             ) : !view ? (
-              !error && <p role="status">Reading accounts…</p>
+              !error && <p role="status">{t("Reading accounts…")}</p>
             ) : account ? (
               <form
                 className="space-y-3"
@@ -124,7 +124,7 @@ function SavedAccounts({ mode, session, close }: Props) {
                   const token = String(data.get("token") ?? "").trim();
                   void submit(
                     { type: "rotate", name: account.name, server: account.server, token },
-                    "Updated the token for " + account.name + ".",
+                    t("Updated the token for {name}.", { name: account.name }),
                   );
                 }}
               >
@@ -133,22 +133,22 @@ function SavedAccounts({ mode, session, close }: Props) {
                 </p>
                 <Input
                   required
-                  label="UsageFleet device token"
+                  label={t("UsageFleet device token")}
                   name="token"
                   type="password"
                   autoComplete="new-password"
                   spellCheck={false}
                 />
                 <Button type="submit" disabled={busy}>
-                  Update token
+                  {t("Update token")}
                 </Button>
               </form>
             ) : (
               <>
                 <p>
                   {logout
-                    ? "Press Enter to remove the selected account. Esc cancels."
-                    : "Choose a saved pool to replace its device token. The active model stays the same."}
+                    ? t("Press Enter to remove the selected account. Esc cancels.")
+                    : t("Choose a saved pool to replace its device token. The active model stays the same.")}
                 </p>
                 {rows.map((item) => (
                   <Button
@@ -160,7 +160,7 @@ function SavedAccounts({ mode, session, close }: Props) {
                       if (logout)
                         void submit(
                           { type: "remove", provider: item.provider, name: item.name },
-                          "Removed " + item.name + ".",
+                          t("Removed {name}.", { name: item.name }),
                         );
                       else pick(item);
                     }}
@@ -170,7 +170,7 @@ function SavedAccounts({ mode, session, close }: Props) {
                   </Button>
                 ))}
                 {!rows.length && (
-                  <p>{logout ? "No saved accounts." : "No saved UsageFleet pools. Use /login to add one."}</p>
+                  <p>{logout ? t("No saved accounts.") : t("No saved UsageFleet pools. Use /login to add one.")}</p>
                 )}
               </>
             )}

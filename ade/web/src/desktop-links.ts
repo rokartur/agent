@@ -17,15 +17,17 @@ import {
   type PromptLinkPullRequest,
   type PromptLinkRepository,
 } from "./desktop-prompt-link";
-import { msg } from "./internationalization";
+import { repositoryPath } from "./forge-data-center-model";
+import { msg, translate } from "./internationalization";
 import { addressProblem, looksLikeCode } from "./linked-hosts-model";
 
 /** T3 Code's titles for a link that opened nothing. */
-export const LINK_FAILED = "Could not open the link";
-export const PROMPT_FAILED = "Could not open the linked prompt";
+export const LINK_FAILED = msg("Could not open the link");
+export const PROMPT_FAILED = msg("Could not open the linked prompt");
 
-export const MALFORMED_LINK =
-  "This is not a link Agent can open. Nothing was changed: your draft and the open session are as they were.";
+export const MALFORMED_LINK = msg(
+  "This is not a link Agent can open. Nothing was changed: your draft and the open thread are as they were.",
+);
 
 /** A session of the window, as far as a link needs it. */
 export type LinkSession = { id: string; project: string };
@@ -44,7 +46,8 @@ export type LinkWorld = {
   pullRequestsOf: (session: string) => Promise<readonly { number: number }[]>;
 };
 
-/** A link, read. `problem` is said to the person; the link opened nothing. */
+/** A link, read. `problem` is said to the person, its title and message being messages of the catalogs; the link opened
+ * nothing. */
 export type ReadLink =
   | { kind: "problem"; title: string; message: string }
   | { kind: "new"; link: NewThreadLink }
@@ -66,7 +69,7 @@ function readWebLink(raw: string): WebLink | null {
   const [, path, number] = PULL_REQUEST_PAGE.exec(url.pathname) ?? [];
   const pullRequest = path
     ? {
-        repository: { host: url.hostname.replace(/^www\./, ""), path: path.replace("_git/", "") },
+        repository: { host: url.hostname.replace(/^www\./, ""), path: repositoryPath(path.replace("_git/", "")) },
         number: Number(number),
       }
     : null;
@@ -83,14 +86,15 @@ export function readLink(raw: string, sessions: readonly LinkSession[]): ReadLin
     const parsed = parseNewThreadLink(link.search);
     return parsed.ok
       ? { kind: "new", link: parsed.value }
-      : { kind: "problem", title: LINK_FAILED, message: `${parsed.error} Nothing was changed.` };
+      : { kind: "problem", title: LINK_FAILED, message: `${parsed.error} ${translate("Nothing was changed.")}` };
   }
   if (!sessions.some((session) => session.id === link.session)) {
     return {
       kind: "problem",
       title: LINK_FAILED,
-      message:
-        "This link names a session that is not on this computer. Nothing was changed: your draft and the open session are as they were.",
+      message: msg(
+        "This link names a thread that is not on this computer. Nothing was changed: your draft and the open thread are as they were.",
+      ),
     };
   }
   const prompt = parseThreadLinkPrompt(link.search);
@@ -100,7 +104,7 @@ export function readLink(raw: string, sessions: readonly LinkSession[]): ReadLin
         kind: "thread",
         session: link.session,
         prompt: null,
-        promptProblem: `${prompt.error} The session's draft is as it was.`,
+        promptProblem: `${prompt.error} ${translate("The thread's draft is as it was.")}`,
       };
 }
 
@@ -173,12 +177,13 @@ export type Pairing =
   | { ok: true; kind: "machine"; origin: string; machine: string }
   | { ok: false; problem: string };
 
-const NOTHING_ADDED = "Nothing was added. You can add a computer by name in Settings → Environments.";
+const nothingAdded = (reason: string) =>
+  `${reason} ${translate("Nothing was added. You can add a computer by name in Settings → Environments.")}`;
 
 export function readPairing(url: string, nameProblem: (name: string) => string): Pairing {
   const origin = pairingOrigin(url);
   if (origin === null)
-    return { ok: false, problem: `This pairing link has no http or https address. ${NOTHING_ADDED}` };
+    return { ok: false, problem: nothingAdded(translate("This pairing link has no http or https address.")) };
   const code = pairingCode(url);
   if (code !== null) {
     const unsafe = addressProblem(origin);
@@ -191,12 +196,17 @@ export function readPairing(url: string, nameProblem: (name: string) => string):
   if (/^[\d.]+$/.test(host) || host.startsWith("[")) {
     return {
       ok: false,
-      problem: `This pairing link names the address ${host}. Agent adds a computer by its Tailscale machine name, not by an address. ${NOTHING_ADDED}`,
+      problem: nothingAdded(
+        translate(
+          "This pairing link names the address {host}. Agent adds a computer by its Tailscale machine name, not by an address.",
+          { host },
+        ),
+      ),
     };
   }
   const machine = host.split(".")[0] ?? "";
-  const problem = machine ? nameProblem(machine) : "The link names no computer.";
-  if (problem) return { ok: false, problem: `${problem} ${NOTHING_ADDED}` };
+  const problem = machine ? nameProblem(machine) : translate("The link names no computer.");
+  if (problem) return { ok: false, problem: nothingAdded(problem) };
   return { ok: true, kind: "machine", origin, machine };
 }
 
@@ -238,9 +248,12 @@ export const pendingPrompts = {
 
 /** T3 Code's notes about a link's provider and model that this window cannot honour. */
 export const providerNote = (provider: string) =>
-  `The link asked for ${provider}, which is not set up here, so your default agent is used.`;
+  translate("The link asked for {provider}, which is not set up here, so your default agent is used.", { provider });
 export const modelNote = (model: string, provider: string) =>
-  `The link asked for ${model}, which ${provider} does not offer here, so its default model is used.`;
+  translate("The link asked for {model}, which {provider} does not offer here, so its default model is used.", {
+    model,
+    provider,
+  });
 
 /** The agent a link's provider names, among those this window can start; matched by name, case ignored. */
 export function agentFor<A extends { name: string }>(provider: string | null, agents: readonly A[]): A | null {

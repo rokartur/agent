@@ -40,26 +40,26 @@ export function usePreviousSession(id: string, earlier: string | null | undefine
       </div>
     ) : previous.isPending ? (
       <p role="status" className="px-4 py-1 text-center text-xs text-secondary">
-        Loading earlier messages…
+        {t("Loading earlier messages…")}
       </p>
     ) : (
       changes && (
         <div className="flex justify-center">
           <Button size="sm" variant="ghost" onClick={() => show(true)}>
-            View previous changes
+            {t("View previous changes")}
           </Button>
           {shown && (
             <Dialog open onOpenChange={show}>
               <DialogPopup size="2xl">
                 <DialogHeader
-                  title="Previous changes"
-                  description="Read-only changes saved before the new conversation."
+                  title={t("Previous changes")}
+                  description={t("Read-only changes saved before the new conversation.")}
                 />
                 <DialogBody>
                   <div className="flex max-h-[72vh] flex-col gap-3">
                     {changes.truncated && (
                       <p role="status" className="text-sm">
-                        Some changes could not be displayed.
+                        {t("Some changes could not be displayed.")}
                       </p>
                     )}
                     <pre

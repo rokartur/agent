@@ -1,4 +1,5 @@
 import type { IconName } from "../icons";
+import { msg, translate } from "./internationalization";
 import type { ConfigOption } from "./ipc";
 
 export type Choice = ConfigOption["choices"][number];
@@ -35,26 +36,26 @@ export const modelProvider = (choice: Choice) => ownerOf(choice) ?? makerOf(choi
 
 // Agents give the levels of effort and the modes as they are in their settings.
 const LABELS: Record<string, string> = {
-  off: "Off",
-  none: "None",
-  minimal: "Minimal",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  xhigh: "Extra High",
-  max: "Max",
-  ultra: "Ultra",
-  persistent: "Persistent",
-  ask: "Ask",
-  "accept edits": "Accept edits",
-  auto: "Auto",
-  plan: "Plan",
-  "full access": "Full access",
+  off: msg("Off"),
+  none: msg("None"),
+  minimal: msg("Minimal"),
+  low: msg("Low"),
+  medium: msg("Medium"),
+  high: msg("High"),
+  xhigh: msg("Extra High"),
+  max: msg("Max"),
+  ultra: msg("Ultra"),
+  persistent: msg("Persistent"),
+  ask: msg("Ask"),
+  "accept edits": msg("Accept edits"),
+  auto: msg("Auto"),
+  plan: msg("Plan"),
+  "full access": msg("Full access"),
 };
 
 export function choiceLabel({ name, value }: Pick<Choice, "name" | "value">) {
   const own = name || value;
-  return Object.hasOwn(LABELS, own) ? LABELS[own]! : own;
+  return translate(Object.hasOwn(LABELS, own) ? LABELS[own]! : own);
 }
 
 // Agent's modes and Claude's names for the same ones.

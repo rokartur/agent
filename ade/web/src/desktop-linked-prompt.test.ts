@@ -10,7 +10,7 @@ describe("placing a linked prompt", () => {
     expect(placesAtOnce({ text: "fix it", attachments: 2 }, "fix it")).toBe(false);
     expect([REPLACE_TITLE, REPLACE_QUESTION, REPLACE_ACTION]).toEqual([
       "Linked prompt ready",
-      "This session already has a draft. Replace it with the linked prompt?",
+      "This thread already has a draft. Replace it with the linked prompt?",
       "Replace draft",
     ]);
   });

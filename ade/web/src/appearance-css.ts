@@ -17,6 +17,8 @@
 //
 // The window's CSP (`img-src 'self' data: blob:`, no remote `style-src`) stays the last line against a fetch.
 
+import { msg, translate } from "./internationalization";
+
 export const CSS_LIMITS = { bytes: 64 * 1024, depth: 8, rules: 2000 } as const;
 
 export type RemovedReason =
@@ -891,7 +893,11 @@ function clean(input: string): Read {
   // A character is at least a byte, so the long ones are refused before they are measured.
   const bytes = input.length > CSS_LIMITS.bytes ? input.length : new TextEncoder().encode(input).length;
   if (bytes > CSS_LIMITS.bytes)
-    return { nodes: [], css: "", removed: [{ reason: "too-large", text: `${bytes} bytes` }] };
+    return {
+      nodes: [],
+      css: "",
+      removed: [{ reason: "too-large", text: translate("{count} bytes", { count: bytes }) }],
+    };
   try {
     const first = read(input);
     // The proof: what was written is read again, and must be the same rules with nothing left out of them.
@@ -900,11 +906,11 @@ function clean(input: string): Read {
       return {
         nodes: [],
         css: "",
-        removed: [...first.removed, { reason: "bad-syntax", text: "the result could not be checked" }],
+        removed: [...first.removed, { reason: "bad-syntax", text: translate("the result could not be checked") }],
       };
     return first;
   } catch {
-    return { nodes: [], css: "", removed: [{ reason: "bad-syntax", text: "the parser gave up" }] };
+    return { nodes: [], css: "", removed: [{ reason: "bad-syntax", text: translate("the parser gave up") }] };
   }
 }
 
@@ -1101,14 +1107,14 @@ export function applicableCss(css: string): string {
 }
 
 export const REMOVED_LABEL: Record<RemovedReason, string> = {
-  "too-large": "The CSS is larger than 64 KiB",
-  "too-deep": "Nested more than 8 levels",
-  "too-many-rules": "More than 2000 rules",
-  "forbidden-at-rule": "At-rule that loads other files",
-  "unknown-at-rule": "At-rule Agent does not apply",
-  fetches: "Would load something from outside the app",
-  "unknown-function": "Function Agent does not apply",
-  "forbidden-property": "Property that changes how the window behaves",
-  "protected-selector": "Targets approvals, questions, consent or secrets",
-  "bad-syntax": "Not valid CSS",
+  "too-large": msg("The CSS is larger than 64 KiB"),
+  "too-deep": msg("Nested more than 8 levels"),
+  "too-many-rules": msg("More than 2000 rules"),
+  "forbidden-at-rule": msg("At-rule that loads other files"),
+  "unknown-at-rule": msg("At-rule Agent does not apply"),
+  fetches: msg("Would load something from outside the app"),
+  "unknown-function": msg("Function Agent does not apply"),
+  "forbidden-property": msg("Property that changes how the window behaves"),
+  "protected-selector": msg("Targets approvals, questions, consent or secrets"),
+  "bad-syntax": msg("Not valid CSS"),
 };

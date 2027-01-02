@@ -15,6 +15,22 @@
   min-width: 0;
   min-height: 0;
 }
+/* The two forms of the head: the one that comes fades in 4 px from its place. The height changes at once, as in each
+   frame of it the whole diff below would be laid out. */
+.forge-fold[data-swap] {
+  opacity: 1;
+  transition: none;
+}
+.forge-fold[data-swap] > * {
+  transition:
+    opacity var(--duration-fast) var(--ease-enter),
+    transform var(--duration-fast) var(--ease-enter);
+}
+.forge-fold[data-swap][data-folded] > * {
+  opacity: 0;
+  transform: translateY(var(--forge-swap));
+  transition: none;
+}
 .forge-section > header {
   position: sticky;
   z-index: 1;
@@ -38,25 +54,22 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 14px;
+  left: 15px;
   width: 1px;
-  background: var(--border);
+  background: color-mix(in srgb, var(--border) 60%, transparent);
 }
 .forge-timeline > li {
   position: relative;
-  padding: 0 0 20px 44px;
+  padding: 0 0 20px 48px;
 }
 .forge-timeline-mark {
   position: absolute;
   top: 0;
-  left: 0;
+  left: 1px;
   display: flex;
   width: 28px;
   height: 28px;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--border);
-  border-radius: 50%;
   color: var(--text-muted);
-  background: var(--background);
 }

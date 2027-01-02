@@ -71,7 +71,9 @@ export function SessionPlan({
       const effort = await sessionAction(session, "command", "/effort");
       const choices = model.choices.filter((item) => item.command.startsWith("/model set "));
       const options = effort.choices.filter((item) => /^\/effort [a-z]+$/.test(item.command));
-      if (!choices.length || !options.length) throw new Error("The agent did not offer any models or effort levels.");
+      if (!choices.length || !options.length) {
+        throw new Error(t("The agent did not offer any models or effort levels."));
+      }
       setModels(choices);
       setLevels(options);
       move("fresh", index);
@@ -117,7 +119,7 @@ export function SessionPlan({
       >
         <DialogHeader
           title="/plan"
-          description={ready ? "Plan ready" : step === "model" ? "Choose model" : "Start fresh and implement"}
+          description={ready ? t("Plan ready") : step === "model" ? t("Choose model") : t("Start fresh and implement")}
         />
         <DialogBody>
           <div ref={body} tabIndex={-1} className="flex max-h-[72vh] flex-col gap-2 text-sm">
@@ -162,13 +164,13 @@ export function SessionPlan({
                     disabled={busy}
                     onClick={() => move("model", current(models))}
                   >
-                    Model: {label(models)}
+                    {t("Model")}: {label(models)}
                   </Button>
                   <Button data-plan-row="" variant="secondary" disabled={busy} onClick={() => cycle(1)}>
-                    Effort: {label(levels)}
+                    {t("Effort")}: {label(levels)}
                   </Button>
                   <Button data-plan-row="" disabled={busy} onClick={() => run(actions[0])}>
-                    Start
+                    {t("Start")}
                   </Button>
                 </>
               )}
@@ -192,7 +194,9 @@ export function SessionPlan({
                 <Button
                   variant="secondary"
                   onClick={() =>
-                    void navigator.clipboard.writeText(reply.text).catch(() => setFailure("Could not copy the plan."))
+                    void navigator.clipboard
+                      .writeText(reply.text)
+                      .catch(() => setFailure(t("Could not copy the plan.")))
                   }
                 >
                   {t("Copy")}

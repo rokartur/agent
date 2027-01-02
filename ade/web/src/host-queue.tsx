@@ -1,13 +1,13 @@
 // The messages an outside app, or this computer's own command line, left for a session to take when its turn ends
 // (`ade/host/src/client_access/queue.rs`). The app sends them whether or not this window is open; here the person
 // sees whose they are, sends one on, or takes it out. The composer's own queue is another one and goes first.
-import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/prompt-input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { QueuedMessage } from "./client-access-bindings";
+import { QueuedBubble, QueuedItem, QueueTool } from "./composer-queue-list";
 import { errorText } from "./desktop-ipc";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
@@ -28,57 +28,59 @@ export function HostQueueList({
   onCancel: (id: string) => void;
 }) {
   const t = useTranslation();
+  const canceled = useRef<string>(null);
   if (messages.length === 0) return null;
   const waiting = t("{count} waiting from outside", { count: messages.length });
   return (
-    <section aria-label={waiting} data-host-queue="" className="composer-queue flex min-w-0 flex-col gap-1 px-1 pt-1">
-      <div className="flex min-h-6 items-center gap-2 px-2 text-xs text-muted">
-        <span aria-live="polite">{waiting}</span>
-        {messages.some((message) => message.held) && <Badge size="sm">{t("Paused")}</Badge>}
-      </div>
-      <ol aria-label={t("Messages waiting from outside")} className="flex min-w-0 flex-col gap-1">
+    <section aria-label={waiting} data-host-queue="" className="relative flex min-w-0 flex-col gap-2 pb-4">
+      <span className="sr-only" aria-live="polite">
+        {waiting}
+      </span>
+      {messages.some((message) => message.held) && <p className="pe-1 text-end text-xs text-muted">{t("Paused")}</p>}
+      <ol aria-label={t("Messages waiting from outside")} className="flex min-w-0 flex-col items-end gap-3">
         {messages.map((message) => (
-          <li
+          <QueuedItem
             key={message.id}
+            sent={() => canceled.current !== message.id}
             data-failed={message.error ? "" : undefined}
-            className="composer-queued flex min-w-0 items-start gap-2 rounded-panel py-1 ps-3 pe-1 text-sm"
+            className="flex w-full flex-col items-end gap-1"
           >
-            <div className="min-w-0 flex-1 py-0.5">
-              <p dir="auto" className="line-clamp-3 break-words whitespace-pre-wrap">
+            <QueuedBubble
+              error={message.error ?? undefined}
+              controls={
+                <>
+                  <span className="px-1 wrap-anywhere">{t("From {name}", { name: message.from })}</span>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    aria-label={t("Send the message from {name} now", { name: message.from })}
+                    title={t("Into the turn that runs, or as the next one")}
+                    onClick={() => onSend(message.id)}
+                  >
+                    <Icon name="arrow-up" className="size-3.5" />
+                    {t("Send now")}
+                  </Button>
+                  <QueueTool
+                    label={t("Remove the message from {name}", { name: message.from })}
+                    title={t("Remove from queue")}
+                    icon="close"
+                    onClick={() => {
+                      canceled.current = message.id;
+                      onCancel(message.id);
+                    }}
+                  />
+                </>
+              }
+            >
+              <p dir="auto" className="whitespace-pre-wrap wrap-anywhere">
                 {message.text}
               </p>
-              <p className="text-xs text-muted">{t("From {name}", { name: message.from })}</p>
-              {message.error && (
-                <p role="alert" className="text-xs break-words text-danger">
-                  {message.error}
-                </p>
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-0.5">
-              <Button
-                size="xs"
-                variant="ghost"
-                aria-label={t("Send the message from {name} now", { name: message.from })}
-                title={t("Into the turn that runs, or as the next one")}
-                onClick={() => onSend(message.id)}
-              >
-                {t("Send now")}
-              </Button>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={t("Remove the message from {name}", { name: message.from })}
-                title={t("Remove from queue")}
-                onClick={() => onCancel(message.id)}
-              >
-                <Icon name="close" className="size-3.5" />
-              </Button>
-            </div>
-          </li>
+            </QueuedBubble>
+          </QueuedItem>
         ))}
       </ol>
       {error && (
-        <p role="alert" className="px-2 text-xs break-words text-danger">
+        <p role="alert" className="pe-1 text-end text-xs wrap-anywhere text-danger">
           {error}
         </p>
       )}

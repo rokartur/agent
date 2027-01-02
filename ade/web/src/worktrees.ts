@@ -1,5 +1,6 @@
 // The Rust IPC contract supplies the worktree types. This module owns the state of the controls and jobs.
 import type * as Wire from "./bindings";
+import { msg, translate } from "./internationalization";
 
 export type Mode = Wire.Mode;
 export type Pick = Wire.Pick_Serialize;
@@ -50,7 +51,11 @@ export type Choice = {
   existingPath: string;
 };
 
-export const MODE_LABELS: Record<Mode, string> = { local: "Local", new: "New worktree", existing: "Existing worktree" };
+export const MODE_LABELS: Record<Mode, string> = {
+  local: "Local",
+  new: "New worktree",
+  existing: msg("Existing worktree"),
+};
 
 /** The modes the controls offer, in the order `composer.workspace` cycles them. */
 export function availableModes(options: Options): Mode[] {
@@ -107,16 +112,17 @@ export function toPick(choice: Choice): Pick {
 
 /** Why the controls cannot be used right now, said to the user; null when they can. */
 export function lockedReason(options: Options, turnRunning: boolean, hasProject: boolean): string | null {
-  if (!hasProject) return "A session without a project works in its own folder: there is no Git to choose from.";
-  if (turnRunning) return "The branch cannot change while a turn runs in this checkout.";
+  if (!hasProject)
+    return translate("A thread without a project works in its own folder: there is no Git to choose from.");
+  if (turnRunning) return translate("The branch cannot change while a turn runs in this checkout.");
   return options.blocked;
 }
 
 /** Whether the choice may be sent: a new worktree needs a start ref (or a default) and, in a layout, a repository. */
 export function choiceReady(options: Options, choice: Choice): { ready: boolean; why: string | null } {
-  if (choice.mode === "existing" && !choice.existingPath) return { ready: false, why: "Pick a worktree." };
+  if (choice.mode === "existing" && !choice.existingPath) return { ready: false, why: translate("Pick a worktree.") };
   if (choice.mode === "new" && options.repositories.length > 0 && choice.repositories.length === 0) {
-    return { ready: false, why: "Pick at least one repository." };
+    return { ready: false, why: translate("Pick at least one repository.") };
   }
   return { ready: true, why: null };
 }
@@ -260,26 +266,29 @@ const SIGNALS: Record<number, string> = {
 };
 
 export const STAGE_LABELS: Record<Stage, string> = {
-  validate: "Checking the request",
-  fetch: "Fetching the start point",
-  worktree: "Creating the worktree",
-  link: "Linking shared folders",
-  copy: "Copying ignored files",
-  submodules: "Checking out the submodules",
-  setup: "Running the setup script",
-  cleanup: "Running the cleanup script",
+  validate: msg("Checking the request"),
+  fetch: msg("Fetching the start point"),
+  worktree: msg("Creating the worktree"),
+  link: msg("Linking shared folders"),
+  copy: msg("Copying ignored files"),
+  submodules: msg("Checking out the submodules"),
+  setup: msg("Running the setup script"),
+  cleanup: msg("Running the cleanup script"),
 };
 
 /** What a failure says: a title with the exit code or signal, the lines it printed, and where its log is. */
 export function describeFailure(failure: Failure): { title: string; detail: string[]; log: string | null } {
-  const stage = STAGE_LABELS[failure.stage];
+  const stage = translate(STAGE_LABELS[failure.stage]);
   let title: string;
-  if (failure.cancelled) title = `${stage} was cancelled`;
-  else if (failure.timed_out) title = `${stage} ran past its time limit and was stopped`;
-  else if (failure.exit_code !== null) title = `${stage} failed: the script exited with code ${failure.exit_code}`;
+  if (failure.cancelled) title = translate("{stage} was cancelled", { stage });
+  else if (failure.timed_out) title = translate("{stage} ran past its time limit and was stopped", { stage });
+  else if (failure.exit_code !== null)
+    title = translate("{stage} failed: the script exited with code {code}", { stage, code: failure.exit_code });
   else if (failure.signal !== null) {
-    title = `${stage} failed: the script was killed by signal ${failure.signal}${SIGNALS[failure.signal] ? ` (${SIGNALS[failure.signal]})` : ""}`;
-  } else title = `${stage} failed`;
+    const name = SIGNALS[failure.signal];
+    const signal = name ? `${failure.signal} (${name})` : failure.signal;
+    title = translate("{stage} failed: the script was killed by signal {signal}", { stage, signal });
+  } else title = translate("{stage} failed", { stage });
   const detail = failure.tail.length > 0 ? failure.tail : failure.message.split("\n");
   return { title, detail, log: failure.log };
 }
@@ -287,16 +296,20 @@ export function describeFailure(failure: Failure): { title: string; detail: stri
 /** What stays after the job and how to go on, in one sentence per outcome. */
 export function afterwards(outcome: Outcome | null, draftKept: boolean): string | null {
   if (!outcome) return null;
-  const draft = draftKept ? " Your draft is kept." : "";
+  const draft = draftKept ? ` ${translate("Your draft is kept.")}` : "";
   switch (outcome.kind) {
-    case "created":
-      return outcome.setup_failure
-        ? `The worktree is ready at ${outcome.worktree.path}, but its setup script failed. Fix the cause and run the script in a terminal, or retry with a new worktree.${draft}`
-        : null;
+    case "created": {
+      if (!outcome.setup_failure) return null;
+      const ready = translate(
+        "The worktree is ready at {path}, but its setup script failed. Fix the cause and run the script in a terminal, or retry with a new worktree.",
+        { path: outcome.worktree.path },
+      );
+      return ready + draft;
+    }
     case "layout":
       return null;
     case "failed":
-      return `Nothing was created.${draft} Fix the cause and retry.`;
+      return `${translate("Nothing was created.")}${draft} ${translate("Fix the cause and retry.")}`;
     case "cancelled":
       return `${outcome.cancelled.note}${draft}`;
   }
@@ -331,12 +344,12 @@ export function shortHash(hash: string): string {
 export type EntryAction = "remove" | "adopt" | "prune";
 
 export const KIND_LABELS: Record<EntryKind, string> = {
-  active: "In use by a session",
-  orphan: "Left behind by Agent",
-  missing: "Folder is gone",
-  unmarked: "Half made",
-  foreign: "Yours",
-  stale_branch: "Branch without a worktree",
+  active: msg("In use by a thread"),
+  orphan: msg("Left behind by Agent"),
+  missing: msg("Folder is gone"),
+  unmarked: msg("Half made"),
+  foreign: msg("Yours"),
+  stale_branch: msg("Branch without a worktree"),
 };
 
 /** What recovery may do with an entry. The user's own worktrees and the ones a session uses get nothing. */
@@ -370,26 +383,35 @@ export function sortEntries(entries: Entry[]): Entry[] {
 
 /** How a removal went, in a sentence; the list it asks to confirm is shown separately. */
 export function removalMessage(removal: Removal): string {
-  if (removal.removed) return removal.notice ? `Removed. The cleanup script failed: ${removal.notice}` : "Removed.";
-  return `Removing it would lose ${removal.confirm.length} thing${removal.confirm.length === 1 ? "" : "s"}. Nothing was removed.`;
+  if (removal.removed)
+    return removal.notice
+      ? translate("Removed. The cleanup script failed: {error}", { error: removal.notice })
+      : translate("Removed.");
+  const count = removal.confirm.length;
+  return count === 1
+    ? translate("Removing it would lose 1 thing. Nothing was removed.")
+    : translate("Removing it would lose {count} things. Nothing was removed.", { count });
 }
 
 /** The text of a prune's result. */
 export function prunedMessage(pruned: Pruned): string {
-  const parts = [`Forgot ${pruned.entries} missing worktree${pruned.entries === 1 ? "" : "s"}`];
-  if (pruned.deleted.length > 0) parts.push(`deleted ${pruned.deleted.join(", ")}`);
-  if (pruned.kept.length > 0) parts.push(`kept ${pruned.kept.join("; ")}`);
+  const count = pruned.entries;
+  const parts = [
+    count === 1 ? translate("Forgot 1 missing worktree") : translate("Forgot {count} missing worktrees", { count }),
+  ];
+  if (pruned.deleted.length > 0) parts.push(translate("deleted {names}", { names: pruned.deleted.join(", ") }));
+  if (pruned.kept.length > 0) parts.push(translate("kept {names}", { names: pruned.kept.join("; ") }));
   return `${parts.join(", ")}.`;
 }
 
 export function relativeTime(ms: number, now: number): string {
   if (!ms) return "";
   const minutes = Math.max(0, Math.round((now - ms) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1) return translate("just now");
+  if (minutes < 60) return translate("{time} ago", { time: `${minutes} min` });
   const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours} h ago`;
-  return `${Math.round(hours / 24)} days ago`;
+  if (hours < 48) return translate("{time} ago", { time: `${hours} h` });
+  return translate("{count} days ago", { count: Math.round(hours / 24) });
 }
 
 /** The last part of a path, as the rows show it; the full path is the tooltip. */
@@ -414,7 +436,11 @@ export function actionCommand(action: Action): string {
 export function paletteItems(actions: Action[]): { id: string; label: string; description: string }[] {
   return actions
     .filter((action) => !action.run_on_worktree_create && !action.run_on_settle)
-    .map((action) => ({ id: actionCommand(action), label: `Run ${action.name}`, description: action.command }));
+    .map((action) => ({
+      id: actionCommand(action),
+      label: translate("Run {name}", { name: action.name }),
+      description: action.command,
+    }));
 }
 
 /** The action `Run` button of the menu: the first one that is not a create or settle script. */

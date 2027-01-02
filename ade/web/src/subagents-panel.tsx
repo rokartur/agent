@@ -1,5 +1,6 @@
 // The panel of a session's subagents with their steps and answers, after T3 Code's `ThreadSubagentsPanel.tsx`.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
+import { Button } from "@rokartur/ui/button";
 import { cn } from "cn";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { notify } from "./add-project-toasts";
@@ -18,6 +19,10 @@ type Props = {
   /** The subagent to show; `automatic` leaves the keyboard where it is. */
   request?: { call: string; automatic: boolean };
   openSession?: (id: string) => void;
+  /** Opens a subagent with a session of its own in a tab of the panel. */
+  openBeside?: (id: string) => void;
+  /** The sessions that have a tab in the panel. */
+  beside?: readonly string[];
 };
 
 const phaseKey = (call: string, phase: string) => `${call} ${phase}`;
@@ -38,6 +43,7 @@ export function pathTo(agents: AgentRun[], call: string): string[] | null {
 function useTranscript(id: string) {
   const [live, setLive] = useState<LiveThread>();
   const [problem, setProblem] = useState("");
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let disposed = false;
     let pending: SessionRecord[] | undefined = [];
@@ -61,13 +67,17 @@ function useTranscript(id: string) {
       disposed = true;
       stop();
     };
-  }, [id]);
-  return { live, problem };
+  }, [id, attempt]);
+  const retry = () => {
+    setProblem("");
+    setAttempt((count) => count + 1);
+  };
+  return { live, problem, retry };
 }
 
-export function SubagentsPanel({ id, request, openSession }: Props) {
+export function SubagentsPanel({ id, request, openSession, openBeside, beside = [] }: Props) {
   const t = useTranslation();
-  const { live, problem } = useTranscript(id);
+  const { live, problem, retry } = useTranscript(id);
   const children = useChildSessions(id);
   const rows = live?.thread.rows;
   const agents = useMemo(() => agentRuns(rows ?? []), [rows]);
@@ -92,18 +102,28 @@ export function SubagentsPanel({ id, request, openSession }: Props) {
     });
   }, [agents, request]);
 
-  if (problem) return <Nothing title="Could not load subagents" note={problem} />;
+  if (problem)
+    return (
+      <Nothing title={t("Could not load subagents")} note={problem}>
+        <Button size="sm" variant="secondary" className="min-h-6 px-2 text-xs" onClick={retry}>
+          {t("Retry")}
+        </Button>
+      </Nothing>
+    );
   if (!live)
     return (
-      <p role="status" className={cn("flex h-full items-center justify-center", TINY)}>
-        Loading subagents…
+      <p role="status" className="flex h-full flex-col items-center justify-center gap-2 text-xs text-muted">
+        <Icon name="loader-circle" className="size-3.5 animate-spin motion-reduce:animate-none" />
+        {t("Loading…")}
       </p>
     );
 
   const sessions = openSession ? (children.data ?? []) : [];
   const start = openSession && children.data ? children : undefined;
   if (!all.length && !sessions.length && !children.editing && !children.issue)
-    return <Nothing title="No subagents yet">{start && <StartChild sessions={start} variant="secondary" />}</Nothing>;
+    return (
+      <Nothing title={t("No subagents yet")}>{start && <StartChild sessions={start} variant="secondary" />}</Nothing>
+    );
 
   const calls = new Map(live.thread.rows.flatMap(callsOf).map((call) => [call.id, call]));
   const steps = new Map(live.thread.rows.flatMap((row) => (row.kind === "subagent" ? [[row.call.id, row.steps]] : [])));
@@ -112,7 +132,7 @@ export function SubagentsPanel({ id, request, openSession }: Props) {
     try {
       await sessionAction(id, "command", command);
     } catch (error) {
-      notify({ type: "error", title: "Could not stop subagent", description: String(error) });
+      notify({ type: "error", title: t("Could not stop subagent"), description: String(error) });
     }
     setStopping(false);
   };
@@ -136,7 +156,15 @@ export function SubagentsPanel({ id, request, openSession }: Props) {
           </p>
         )}
         {sessions.map((child) => (
-          <ChildRow key={child[0]} child={child} now={now} sessions={children} open={() => openSession?.(child[0])} />
+          <ChildRow
+            key={child[0]}
+            child={child}
+            now={now}
+            sessions={children}
+            open={() => (openBeside ?? openSession)?.(child[0])}
+            openMain={() => openSession?.(child[0])}
+            shown={beside.includes(child[0])}
+          />
         ))}
         <ul aria-label={t("Subagents")}>
           {agents.map((agent) => (
@@ -182,6 +210,7 @@ function Agent({
   railed?: boolean;
   tree: Tree;
 }) {
+  const t = useTranslation();
   const running = agent.status === "running";
   const open = tree.turned.get(agent.call) ?? (running && agent.members.length > 0);
   const command = running ? agent.stop : undefined;
@@ -207,7 +236,7 @@ function Agent({
         </>
       )}
       {agent.children.length > 0 && (
-        <ul aria-label={`Subagents of ${agent.title}`}>
+        <ul aria-label={t("Subagents of {title}", { title: agent.title })}>
           {agent.children.map((child) => (
             <Agent key={child.call} agent={child} depth={depth + 1} tree={tree} />
           ))}
@@ -269,6 +298,7 @@ function Phase({
 
 /** What an open agent was told, answered and did. */
 function Said({ agent, depth, tree }: { agent: AgentRun; depth: number; tree: Tree }) {
+  const t = useTranslation();
   const messages = taskMessages(tree.calls.get(agent.call)?.output);
   const steps = tree.steps.get(agent.call) ?? [];
   if (!messages.length && !steps.length && !agent.result) return null;
@@ -278,13 +308,13 @@ function Said({ agent, depth, tree }: { agent: AgentRun; depth: number; tree: Tr
       style={{ paddingLeft: indent(depth) + 34 }}
     >
       {messages.length > 0 && (
-        <section aria-label="Task messages" className="flex flex-col gap-2">
+        <section aria-label={t("Task messages")} className="flex flex-col gap-2">
           {messages.map((text, index) => (
             <p key={index} className="whitespace-pre-wrap">
               {text}
             </p>
           ))}
-          <p className={TINY}>Read-only. Reply in the parent conversation.</p>
+          <p className={TINY}>{t("Read-only. Reply in the parent conversation.")}</p>
         </section>
       )}
       {agent.result && <p className="whitespace-pre-wrap">{agent.result}</p>}

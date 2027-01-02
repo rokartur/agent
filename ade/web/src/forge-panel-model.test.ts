@@ -1,13 +1,17 @@
 import { expect, test } from "vitest";
 import type { ForgeItem } from "./forge-ipc";
 import {
+  commitsOf,
   conversations,
   filtered,
   findingsPrompt,
+  issueSentence,
   outcome,
+  ownReview,
   passing,
   primary,
   repository,
+  repositoryUrl,
   type GhItem,
   type Said,
 } from "./forge-panel-model";
@@ -30,6 +34,8 @@ const shown = (item: Partial<GhItem>, can: string[] = [], change: Partial<ForgeI
   method: "",
   auto_merge: false,
   watching: false,
+  viewer: "",
+  private: false,
   ...change,
 });
 const check = (outcome: string, name = "") => ({ name, outcome, url: "", actions: false });
@@ -106,4 +112,45 @@ test("the findings are failing checks and open threads, each quoted on one line"
   expect(prompt).not.toContain("Failing checks");
   expect(findingsPrompt(shown({ url }), 7)).toBe("");
   expect(findingsPrompt(shown({ url }, [], { checks: [check("failed", "build")] }), 7)).toContain("> build");
+});
+
+test("approving with one press is for a reviewer who has not done so yet", () => {
+  const review = (state: string, login = "me") => ({ state, author: { login } });
+  const own = (item: Partial<GhItem>, viewer = "me", change: Partial<ForgeItem> = {}) =>
+    ownReview(shown({ author: { login: "eve" }, ...item }, ["review"], change), viewer);
+  expect(own({})).toBe("approve");
+  expect(own({ reviews: [review("APPROVED", "Me"), review("COMMENTED")] })).toBe("approved");
+  expect(own({ reviews: [review("APPROVED"), review("DISMISSED")] })).toBe("approve");
+  expect(own({ reviews: [review("APPROVED", "ann")] })).toBe("approve");
+  expect(own({}, "Eve")).toBeNull();
+  expect(own({}, "")).toBeNull();
+  expect(own({ isDraft: true })).toBeNull();
+  expect(own({}, "me", { state: "MERGED" })).toBeNull();
+  expect(ownReview(shown({}), "me")).toBeNull();
+});
+
+test("only a host that gives the diff of a commit lists commits, the newest first", () => {
+  const event = (kind: string, id: string) => ({ at: "", kind, author: "", text: "", id, state: "" });
+  const timeline = [event("commit", "a1"), event("review", ""), event("commit", "b2")];
+  expect(commitsOf(shown({}, ["commit_diff"], { timeline })).map(({ id }) => id)).toEqual(["b2", "a1"]);
+  expect(commitsOf(shown({}, [], { timeline }))).toEqual([]);
+});
+
+test("an event of an issue names what it changed, where its host told", () => {
+  const event = { id: "e", detail: null, source: null, actor: null, createdAt: "" };
+  expect(issueSentence({ ...event, kind: "labeled", detail: "bug" })).toEqual(["added the {detail} label", "bug"]);
+  expect(issueSentence({ ...event, kind: "labeled" })).toEqual(["added a label", ""]);
+  expect(issueSentence({ ...event, kind: "closed", detail: "NOT_PLANNED" })[1]).toBe("not planned");
+  expect(issueSentence({ ...event, kind: "closed", detail: "NEW_REASON" })).toEqual(["closed this", ""]);
+  const source = { kind: "pr", number: 7, repository: "o/n", title: "", state: "OPEN", isDraft: false } as const;
+  const named = { ...source, url: "https://github.com/o/n/pull/7", closes: false };
+  expect(issueSentence({ ...event, kind: "referenced", source: named })[1]).toBe("o/n#7");
+});
+
+test("an address leads to the repository it is in", () => {
+  expect(repositoryUrl("https://github.com/o/n/pull/7")).toBe("https://github.com/o/n");
+  expect(repositoryUrl("https://gitlab.com/g/s/n/-/merge_requests/7")).toBe("https://gitlab.com/g/s/n");
+  expect(repository("https://gitlab.com/g/n/-/issues/7")).toBe("g/n");
+  expect(repository("https://github.com/o/n/issues/7")).toBe("o/n");
+  expect(repositoryUrl("")).toBe("");
 });

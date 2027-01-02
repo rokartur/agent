@@ -1,165 +1,222 @@
-import { Button } from "@rokartur/ui/button";
-import { Checkbox } from "@rokartur/ui/checkbox";
-import { Input } from "@rokartur/ui/input";
+// Settings → Worktrees → Cleanup: which worktrees a project's cleanup review offers to delete. Every change is saved at
+// once, at the scope the page shows. The rows' text is adapted from T3 Code,
+// apps/web/src/components/settings/StorageSettings.tsx (WorktreeCleanupSection) at
+// 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
+// Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
-import { useState } from "react";
-import { ChoiceSelect } from "./choice-select";
-import { useTranslation } from "./internationalization";
-import { ManagedBy } from "./managed-policy";
+import { msg, useTranslation } from "./internationalization";
+import { projects } from "./ipc";
+import { AdvancedSettings, SettingsGroup, SettingsLockContext, SettingsRow, SettingsSection } from "./settings-layout";
+import { ChoiceRow, NumberField, SwitchRow } from "./settings-rows";
 
+type KeepWhen = "any-local-files" | "uncommitted-changes" | "tracked-changes";
 type Rules = {
   worktreeAfterDays: number | null;
   worktreeSettledAfterDays: number | null;
   worktreeOnMerge: boolean;
   worktreeOnDelete: boolean;
   worktreeUnchanged: boolean;
-  worktreeKeepWhen: string;
+  worktreeKeepWhen: KeepWhen;
 };
 type Preference = { mode: "off" } | { mode: "custom"; rules: Rules } | null;
 type Scope = "environment" | "project";
 type Configuration = { environment: Preference; project: Preference; effective: Preference; locked: boolean };
-const defaults: Rules = {
+
+/** What the review offers while nothing is set (CleanupReview in worktrees.tsx). */
+const DEFAULTS: Rules = {
   worktreeAfterDays: null,
-  worktreeSettledAfterDays: null,
-  worktreeOnMerge: false,
+  worktreeSettledAfterDays: 0,
+  worktreeOnMerge: true,
   worktreeOnDelete: false,
   worktreeUnchanged: false,
-  worktreeKeepWhen: "uncommitted-changes",
+  worktreeKeepWhen: "any-local-files",
 };
+
+const KEEP_WHEN: Readonly<Record<KeepWhen, { label: string; description: string }>> = {
+  "any-local-files": {
+    label: msg("Any local files"),
+    description: msg("Includes ignored files, except node_modules."),
+  },
+  "uncommitted-changes": {
+    label: msg("Uncommitted changes"),
+    description: msg("Keeps edits and untracked files. Deletes ignored files, including .env."),
+  },
+  "tracked-changes": {
+    label: msg("Edited tracked files"),
+    description: msg("Deletes untracked and ignored files, including .env."),
+  },
+};
+
 const command = (project: string, scope?: Scope, settings?: Preference) =>
   invoke<Configuration>("worktree_cleanup_rules", { project, scope, settings });
-export function useCleanupRules(project: string) {
-  return useQuery({ queryKey: ["cleanup-rules", project], queryFn: () => command(project) });
+
+export function useCleanupRules(project: string | undefined) {
+  return useQuery({
+    queryKey: ["cleanup-rules", project],
+    queryFn: () => command(project!),
+    enabled: project !== undefined,
+  });
 }
 
-export function CleanupRules({ project }: { project: string }) {
+export function CleanupRules({
+  project,
+  chatProject,
+}: {
+  /** The picked project; undefined for all of them. */
+  project: string | undefined;
+  chatProject: string | undefined;
+}) {
   const t = useTranslation();
-  const config = useCleanupRules(project);
-  const [scope, setScope] = useState<Scope>("project");
-  const data = config.data;
-  if (config.error) return <p role="alert">{String(config.error)}</p>;
-  if (!data) return null;
-  return (
-    <details>
-      <summary className="cursor-pointer text-sm">Worktree cleanup rules</summary>
-      <div className="flex flex-col gap-2 py-2 text-sm">
-        <label>
-          {t("Scope")}{" "}
-          <ChoiceSelect
-            label="Cleanup scope"
-            value={scope}
-            options={[
-              { value: "project", label: "Project" },
-              { value: "environment", label: t("Environment") },
-            ]}
-            onChange={setScope}
-          />
-        </label>
-        <Editor key={JSON.stringify([project, scope, data])} project={project} scope={scope} data={data} />
-      </div>
-    </details>
-  );
-}
-function Editor({ project, scope, data }: { project: string; scope: Scope; data: Configuration }) {
-  const t = useTranslation();
-  const saved = data[scope];
-  const [mode, setMode] = useState(saved?.mode ?? "inherit");
-  const [rules, setRules] = useState<Rules>(
-    saved?.mode === "custom"
-      ? saved.rules
-      : scope === "project" && data.environment?.mode === "custom"
-        ? data.environment.rules
-        : defaults,
-  );
   const client = useQueryClient();
+  const known = useQuery({ queryKey: ["projects"], queryFn: projects }).data;
+  // This device's rules are read through a project too: any of them will do.
+  const through = project ?? chatProject ?? known?.[0]?.path;
+  const scope = project ? "project" : "environment";
+  const { data, error } = useCleanupRules(through);
   const save = useMutation({
-    mutationFn: () =>
-      command(project, scope, mode === "custom" ? { mode: "custom", rules } : mode === "off" ? { mode: "off" } : null),
-    onSuccess: (value) => client.setQueryData(["cleanup-rules", project], value),
+    mutationFn: (settings: Preference) => command(through!, scope, settings),
+    onSuccess: async (kept) => {
+      client.setQueryData(["cleanup-rules", through], kept);
+      // This device's rules show under every project that has none.
+      await client.invalidateQueries({ queryKey: ["cleanup-rules"] });
+    },
   });
-  const patch = (change: Partial<Rules>) => {
-    save.reset();
-    setRules((current) => ({ ...current, ...change }));
+  if (error) return <p role="alert">{String(error)}</p>;
+  if (!data) return null;
+  const saved = data[scope];
+  const mode = saved?.mode ?? "inherit";
+  const base = data.environment?.mode === "custom" ? data.environment.rules : DEFAULTS;
+  const rules = saved?.mode === "custom" ? saved.rules : base;
+  const disabled = data.locked || save.isPending;
+  const patch = (change: Partial<Rules>) => save.mutate({ mode: "custom", rules: { ...rules, ...change } });
+  const toggle = (
+    field: "worktreeOnMerge" | "worktreeOnDelete" | "worktreeUnchanged",
+    title: string,
+    description: string,
+  ) => (
+    <SwitchRow
+      title={title}
+      description={description}
+      disabled={disabled}
+      checked={rules[field]}
+      onChange={(on) => patch({ [field]: on })}
+    />
+  );
+  const days = (
+    field: "worktreeAfterDays" | "worktreeSettledAfterDays",
+    min: number,
+    title: string,
+    description: string,
+  ) => (
+    <SettingsRow
+      title={title}
+      description={description}
+      control={
+        <NumberField
+          label={title}
+          min={min}
+          max={3650}
+          placeholder={t("Off")}
+          disabled={disabled}
+          value={rules[field]}
+          onSave={(value) => patch({ [field]: value })}
+          onClear={() => patch({ [field]: null })}
+        />
+      }
+    />
+  );
+  const descriptions = {
+    inherit: project
+      ? t("Use each machine's worktree cleanup settings.")
+      : t("Offer merged worktrees and those of settled threads."),
+    off: project
+      ? t("Keep this project's worktrees until you delete them manually.")
+      : t("Keep worktrees until you delete them manually."),
+    custom: project ? t("Use these rules for this project.") : t("Use these rules for every project."),
   };
-  const days = (field: "worktreeAfterDays" | "worktreeSettledAfterDays", label: string, min: number) => (
-    <label className="flex items-center justify-between gap-2">
-      {label}
-      <Input
-        label={label}
-        type="number"
-        className="w-24"
-        min={min}
-        max={3650}
-        placeholder={t("Off")}
-        value={rules[field] ?? ""}
-        onChange={(e) => patch({ [field]: e.target.value === "" ? null : Number(e.target.value) })}
-      />
-    </label>
-  );
-  const toggle = (field: "worktreeOnMerge" | "worktreeOnDelete" | "worktreeUnchanged", label: string) => (
-    <Checkbox label={label} checked={rules[field]} onCheckedChange={(checked) => patch({ [field]: checked })} />
-  );
   return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        save.mutate();
-      }}
+    <SettingsSection
+      id="storage-worktrees"
+      title={t("Cleanup")}
+      description={t("Rules choose what a project's cleanup review offers. Nothing is deleted before you confirm it.")}
     >
-      <fieldset className="flex flex-col gap-2" disabled={data.locked || save.isPending}>
-        <label>
-          Cleanup{" "}
-          <ChoiceSelect
-            label="Cleanup mode"
+      {/* A project has rules of its own. */}
+      <SettingsLockContext value="">
+        <SettingsGroup>
+          <ChoiceRow
+            id="worktree-cleanup"
+            title={t("Worktree cleanup")}
+            description={descriptions[mode]}
+            status={save.error && <span role="alert">{String(save.error)}</span>}
+            managed={data.locked}
+            disabled={disabled}
             value={mode}
             options={[
-              { value: "inherit", label: scope === "environment" ? "Use defaults" : "Inherit" },
+              { value: "inherit", label: project ? t("Inherit") : t("Default") },
               { value: "off", label: t("Off") },
               { value: "custom", label: t("Custom") },
             ]}
             onChange={(next) => {
-              save.reset();
-              setMode(next);
+              if (next === "custom") patch({});
+              else save.mutate(next === "off" ? { mode: "off" } : null);
             }}
           />
-        </label>
-        {mode === "custom" && (
-          <>
-            {days("worktreeAfterDays", "Inactive days", 1)}
-            {days("worktreeSettledAfterDays", "Days after settling", 0)}
-            {toggle("worktreeOnMerge", "All linked pull requests merged")}
-            {toggle("worktreeOnDelete", "Last linked thread deleted")}
-            {toggle("worktreeUnchanged", "No commits since creation")}
-            <label>
-              Keep when{" "}
-              <ChoiceSelect
-                label="Keep when"
-                value={rules.worktreeKeepWhen}
-                options={[
-                  { value: "any-local-files", label: "Any local files" },
-                  { value: "uncommitted-changes", label: "Uncommitted changes" },
-                  { value: "tracked-changes", label: "Tracked changes" },
-                ]}
-                onChange={(worktreeKeepWhen) => patch({ worktreeKeepWhen })}
-              />
-            </label>
-          </>
-        )}
-        <p className="text-xs text-secondary">
-          Rules select candidates for review. Active or shared checkouts are always kept. Final deletion also checks for
-          ignored files and local changes.
-        </p>
-        {data.locked ? (
-          <ManagedBy />
-        ) : (
-          <Button type="submit" size="sm" variant="secondary">
-            Save cleanup rules
-          </Button>
-        )}
-        {save.error && <p role="alert">{String(save.error)}</p>}
-        {save.isSuccess && <p role="status">{t("Saved")}</p>}
-      </fieldset>
-    </form>
+          {(mode === "custom" || (mode === "inherit" && !project)) && (
+            <>
+              {toggle(
+                "worktreeOnDelete",
+                t("Delete worktrees with deleted threads"),
+                t(
+                  "Remove unused worktrees when active or archived threads are deleted. Worktrees with local changes are kept.",
+                ),
+              )}
+              {toggle(
+                "worktreeOnMerge",
+                t("Delete merged worktrees"),
+                t(
+                  "Remove worktrees whose pull request is merged and whose commits are included in the default branch.",
+                ),
+              )}
+              {days(
+                "worktreeAfterDays",
+                1,
+                t("Delete inactive worktrees"),
+                t(
+                  "Remove worktrees after their threads have been inactive for this many days. Branches and thread history are kept.",
+                ),
+              )}
+              <AdvancedSettings targetIds={["worktree-keep-when"]}>
+                {days(
+                  "worktreeSettledAfterDays",
+                  0,
+                  t("Delete settled worktrees"),
+                  t(
+                    "Remove worktrees this many days after their thread settles. Set 0 days to remove them at the next cleanup. Branches and thread history are kept.",
+                  ),
+                )}
+                {toggle(
+                  "worktreeUnchanged",
+                  t("Delete unchanged worktrees"),
+                  t("Remove worktrees with no commits since they were created."),
+                )}
+                <ChoiceRow
+                  id="worktree-keep-when"
+                  title={t("Keep worktrees with local changes")}
+                  description={t(KEEP_WHEN[rules.worktreeKeepWhen].description)}
+                  disabled={disabled}
+                  value={rules.worktreeKeepWhen}
+                  options={(Object.keys(KEEP_WHEN) as KeepWhen[]).map((value) => ({
+                    value,
+                    label: t(KEEP_WHEN[value].label),
+                  }))}
+                  onChange={(worktreeKeepWhen) => patch({ worktreeKeepWhen })}
+                />
+              </AdvancedSettings>
+            </>
+          )}
+        </SettingsGroup>
+      </SettingsLockContext>
+    </SettingsSection>
   );
 }

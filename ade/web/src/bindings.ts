@@ -147,11 +147,26 @@ export type ActionsView_Serialize = {
 	warnings: string[],
 };
 
-export type ActivityEntry = {
+export type ActivityEntry = ActivityEntry_Serialize | ActivityEntry_Deserialize;
+
+export type ActivityEntry_Deserialize = {
 	id: string,
 	title: string,
 	project: string,
 	kind: ActivityKind,
+	needs?: ActivityNeed | null,
+	at: number,
+	ago: string,
+	unread: boolean,
+	reply: string,
+};
+
+export type ActivityEntry_Serialize = {
+	id: string,
+	title: string,
+	project: string,
+	kind: ActivityKind,
+	needs: ActivityNeed | null,
 	at: number,
 	ago: string,
 	unread: boolean,
@@ -159,6 +174,11 @@ export type ActivityEntry = {
 };
 
 export type ActivityKind = "needs_you" | "finished" | "failed" | "new_worktree";
+
+/**  What a session needs from the user. */
+export type ActivityNeed = "approval" | "question" | 
+/**  Its last turn failed at a usage limit. */
+"limit";
 
 export type AddedFolder = {
 	/**  The project's path as stored. */
@@ -1324,6 +1344,8 @@ export type Event_Deserialize =
 { type: "move_proposal"; state: string } | 
 /**  One-shot model notification from the unrestricted local session. Never replay. */
 { type: "push"; text: string } | 
+/**  The ids of all the background work the agent runs now, as its model knows them. Kept out of the log. */
+{ type: "background"; running: string[] } | 
 /**  Active time reported by the CLI, including earlier turns restored from disk. */
 { type: "turn_timing"; elapsed_ms: number; session_ms: number } | 
 /**
@@ -1445,6 +1467,8 @@ export type Event_Serialize =
 { type: "move_proposal"; state: string } | 
 /**  One-shot model notification from the unrestricted local session. Never replay. */
 { type: "push"; text: string } | 
+/**  The ids of all the background work the agent runs now, as its model knows them. Kept out of the log. */
+{ type: "background"; running: string[] } | 
 /**  Active time reported by the CLI, including earlier turns restored from disk. */
 { type: "turn_timing"; elapsed_ms: number; session_ms: number } | 
 /**
@@ -1912,7 +1936,9 @@ export type ForgeCiAction =
 /**  Runs it again; of a GitHub Actions run only its failed jobs with `failed_only`. */
 { type: "rerun"; url: string; failed_only: boolean } | 
 /**  A Markdown or HTML file of the pull request at its head, for the Artifacts tab. */
-{ type: "artifact"; path: string };
+{ type: "artifact"; path: string } | 
+/**  The diff of one commit, for the Code tab. */
+{ type: "commit"; oid: string };
 
 export type ForgeConfirm = {
 	token: string,
@@ -2054,6 +2080,8 @@ export type ForgeHostSetting_Deserialize = {
 	email?: string,
 	/**  Bitbucket: an Atlassian API token reference. */
 	api_token?: string,
+	/**  Bitbucket Data Center: the address the server is opened at, with any path below the host. */
+	url?: string,
 };
 
 /**
@@ -2073,6 +2101,8 @@ export type ForgeHostSetting_Serialize = {
 	email: string,
 	/**  Bitbucket: an Atlassian API token reference. */
 	api_token: string,
+	/**  Bitbucket Data Center: the address the server is opened at, with any path below the host. */
+	url: string,
 };
 
 export type ForgeHostStatus = {
@@ -2157,6 +2187,11 @@ export type ForgeItem_Deserialize = {
 	auto_merge: boolean,
 	/**  Whether a watch of this session reads it. */
 	watching: boolean,
+	/**  Who is signed in there; empty when the host does not say. */
+	viewer: string,
+	private: boolean,
+	/**  Where the picture of each person it names is, by login, for `forge_picture`. */
+	pictures: { [key in string]: string },
 };
 
 /**  A pull request or issue as `gh` gave it, and what the page works out from it. */
@@ -2190,6 +2225,11 @@ export type ForgeItem_Serialize = {
 	auto_merge: boolean,
 	/**  Whether a watch of this session reads it. */
 	watching: boolean,
+	/**  Who is signed in there; empty when the host does not say. */
+	viewer: string,
+	private: boolean,
+	/**  Where the picture of each person it names is, by login, for `forge_picture`. */
+	pictures: { [key in string]: string },
 };
 
 export type ForgeJira = ForgeJira_Serialize | ForgeJira_Deserialize;
@@ -2267,6 +2307,8 @@ export type ForgeLink = ForgeLink_Serialize | ForgeLink_Deserialize;
 /**  A linked pull request as the thread details card shows it. */
 export type ForgeLinkPull = {
 	draft: boolean,
+	/**  `Approved`, `Changes`, `Review` or `No review`, as in a list's row. */
+	review: string,
 	conflicting: boolean,
 	/**  Whether the host would merge it now. */
 	mergeable: boolean,
@@ -2301,6 +2343,11 @@ export type ForgeLink_Deserialize = {
 	assignees: string[],
 	/**  How many comments an issue has. */
 	comments: number,
+	author: string,
+	/**  Where the author's picture is, for `forge_picture`. */
+	picture: string,
+	/**  When it last changed, as the host wrote it. */
+	updated: string,
 	/**  What a pull request adds to that, once its host was read. */
 	pull?: ForgeLinkPull | null,
 };
@@ -2323,6 +2370,11 @@ export type ForgeLink_Serialize = {
 	assignees: string[],
 	/**  How many comments an issue has. */
 	comments: number,
+	author: string,
+	/**  Where the author's picture is, for `forge_picture`. */
+	picture: string,
+	/**  When it last changed, as the host wrote it. */
+	updated: string,
 	/**  What a pull request adds to that, once its host was read. */
 	pull: ForgeLinkPull | null,
 };
@@ -2405,6 +2457,8 @@ export type ForgeRepo_Deserialize = {
 	/**  "GitHub", or the host's name when Agent does not know it. */
 	label: string,
 	remote?: Remote | null,
+	/**  The repository's page where that is not `https://host/owner/name`; empty otherwise. */
+	page: string,
 	/**  "pull request" or "merge request". */
 	term: string,
 	can: string[],
@@ -2420,6 +2474,8 @@ export type ForgeRepo_Serialize = {
 	/**  "GitHub", or the host's name when Agent does not know it. */
 	label: string,
 	remote: Remote | null,
+	/**  The repository's page where that is not `https://host/owner/name`; empty otherwise. */
+	page: string,
 	/**  "pull request" or "merge request". */
 	term: string,
 	can: string[],
@@ -2457,6 +2513,26 @@ export type ForgeRow = {
 	draft: boolean,
 	/**  Who an issue is assigned to. */
 	assignees: string[],
+	/**  The author's shown name, when it is not the login. */
+	author_name: string,
+	/**  Where the author's picture is, for `forge_picture`; empty when the host gives none. */
+	picture: string,
+	/**  The same of each of `assignees`. */
+	assignee_pictures: string[],
+	/**  The colour of each of `labels` as `#rrggbb`; empty when the host gives none. */
+	label_colors: string[],
+	created: string,
+	conflicting: boolean,
+	/**  The review of whoever is signed in is asked for. */
+	review_requested: boolean,
+	/**  How many comments an issue has. */
+	comments: number,
+	/**  Its repository is private. */
+	private: boolean,
+	/**  Who is signed in there; empty when the host does not say. */
+	viewer: string,
+	/**  The checks `checks` sums up. */
+	check_list: ForgeCheck[],
 };
 
 /**  The folder a command works in: a session's, or a project the user added. No other path is taken. */
@@ -2741,11 +2817,13 @@ export type Form_Serialize = {
 	error: string | null,
 };
 
-/**  A line `git grep` found: its file, 1-based line number and text. A session search's `path` is the session id. */
+/**  A line a content search found: its file, 1-based line number and text. */
 export type Found = {
 	path: string,
 	line: number,
 	text: string,
+	/**  Where each match starts and ends in `text`, in UTF-16 units as JavaScript counts. */
+	marks: ([number, number])[],
 };
 
 export type FoundServer = FoundServer_Serialize | FoundServer_Deserialize;
@@ -2890,6 +2968,9 @@ export type HandoffOptions_Serialize = {
 	project?: string,
 	addProject?: boolean,
 };
+
+/**  What a thread's notice tells of. */
+export type Happened = "finished" | "failed" | "approval" | "question" | "limit";
 
 export type Health = "unknown" | "ready" | "warning" | "error" | "disabled" | "missing";
 
@@ -3090,12 +3171,16 @@ export type Listing_Deserialize = {
 	groups: Group_Deserialize[],
 	/**  Callout lines: a session and why it needs a look. */
 	notices: Notice[],
+	/**  The sessions whose agent waits, between turns, on background work it named. */
+	awaiting: string[],
 };
 
 export type Listing_Serialize = {
 	groups: Group_Serialize[],
 	/**  Callout lines: a session and why it needs a look. */
 	notices: Notice[],
+	/**  The sessions whose agent waits, between turns, on background work it named. */
+	awaiting: string[],
 };
 
 /**  A server listening in a session's folder, by the command that runs it. */
@@ -3164,6 +3249,15 @@ export type ManagedPolicy_Serialize = {
 	support_url: string | null,
 	/**  The update channels a user may pick; none while updates are off. */
 	channels: Channel[],
+};
+
+/**  How a content search reads its query: by default as plain text, case aside. */
+export type Matching = {
+	case: boolean,
+	/**  Whole words only. */
+	word: boolean,
+	/**  The query is a regular expression. */
+	regex: boolean,
 };
 
 /**  The origins an app declares in `_meta.ui.csp`. */
@@ -3244,6 +3338,7 @@ export type McpSaveInput_Deserialize = {
 	url?: string | null,
 	headers: PairInput_Deserialize[],
 	enabled: boolean,
+	eager: boolean,
 };
 
 export type McpSaveInput_Serialize = {
@@ -3261,6 +3356,7 @@ export type McpSaveInput_Serialize = {
 	url: string | null,
 	headers: PairInput_Serialize[],
 	enabled: boolean,
+	eager: boolean,
 };
 
 /**  Where a server is written. */
@@ -3332,12 +3428,14 @@ export type McpSpecView = {
 	/**  As written: relative to the folder of the file that sets it. */
 	cwd: string,
 	env: McpPair[],
-	/**  With secret query values masked when `url_hidden`. */
+	/**  With its keys masked when `url_hidden`. */
 	url: string,
 	url_hidden: boolean,
 	headers: McpPair[],
 	/**  `"enabled"` in this file; a missing key is true. */
 	enabled: boolean,
+	/**  `"eager"`: a command server starts with the session instead of at the first use of its tools. */
+	eager: boolean,
 	/**  Keys of the entry the form does not edit, such as `oauth` or `timeout`; a save keeps them. */
 	extra_keys: string[],
 };
@@ -3473,6 +3571,8 @@ export type Model = {
 export type ModelSource = 
 /**  `model/list` of `codex app-server`. */
 "codex" | 
+/**  `models.list` of Copilot's server. */
+"copilot" | 
 /**  `fx models --json`. */
 "fx" | 
 /**  `kiro-cli chat --list-models --format json`, once signed in. */
@@ -4077,7 +4177,43 @@ export type ProjectInfo_Serialize = {
 	external_imports: ExternalImports_Serialize,
 };
 
-export type Provider = "github" | "gitlab" | "forgejo" | "bitbucket" | "azure-devops" | "gitcafe" | "cursor-origin" | "tanstack-source";
+export type ProjectThreadDefault = ProjectThreadDefault_Serialize | ProjectThreadDefault_Deserialize;
+
+export type ProjectThreadDefault_Deserialize = {
+	project: string,
+	/**  `model`, `thinking` or `permission_mode`. */
+	key: string,
+	/**  None goes back to this device's default. */
+	value?: string | null,
+};
+
+export type ProjectThreadDefault_Serialize = {
+	project: string,
+	/**  `model`, `thinking` or `permission_mode`. */
+	key: string,
+	/**  None goes back to this device's default. */
+	value: string | null,
+};
+
+/**  The values one project sets; an empty one inherits this device's. */
+export type ProjectThreadDefaults = {
+	project: string,
+	model: string,
+	thinking: string,
+	permission_mode: string,
+	/**  The thinking levels of the project's model; empty when it sets none. */
+	efforts: string[],
+};
+
+/**  What removing a project deletes. */
+export type ProjectThreads = {
+	/**  Every thread, archived ones, side chats and subagents' among them. */
+	ids: string[],
+	/**  How many of them the user started, which is what they are told. */
+	count: number,
+};
+
+export type Provider = "github" | "gitlab" | "forgejo" | "bitbucket" | "bitbucket-data-center" | "azure-devops" | "gitcafe" | "cursor-origin" | "tanstack-source";
 
 /**  The changes the page can make; each is checked here against the catalog, the settings and `policy.json`. */
 export type ProviderChange = ProviderChange_Serialize | ProviderChange_Deserialize;
@@ -4085,12 +4221,16 @@ export type ProviderChange = ProviderChange_Serialize | ProviderChange_Deseriali
 /**  The changes the page can make; each is checked here against the catalog, the settings and `policy.json`. */
 export type ProviderChange_Deserialize = { type: "enable"; id: string; enabled: boolean } | { type: "add_account"; id: string; name: string } | { type: "remove_account"; id: string; name: string } | { type: "default_account"; id: string; name: string } | { type: "move_account"; id: string; name: string; to: number } | 
 /**  A local ACP command: a program and its literal arguments, run without a shell. */
-{ type: "add_custom"; name: string; command: string[] } | { type: "remove_custom"; name: string } | { type: "failover"; policy: FailoverPolicy_Deserialize } | { type: "set_env"; id: string; name: string; value: string } | { type: "remove_env"; id: string; name: string };
+{ type: "add_custom"; name: string; command: string[] } | { type: "remove_custom"; name: string } | { type: "failover"; policy: FailoverPolicy_Deserialize } | { type: "set_env"; id: string; name: string; value: string } | { type: "remove_env"; id: string; name: string } | 
+/**  Takes a built-in provider's own settings away. Its accounts and their logins stay. */
+{ type: "reset"; id: string };
 
 /**  The changes the page can make; each is checked here against the catalog, the settings and `policy.json`. */
 export type ProviderChange_Serialize = { type: "enable"; id: string; enabled: boolean } | { type: "add_account"; id: string; name: string } | { type: "remove_account"; id: string; name: string } | { type: "default_account"; id: string; name: string } | { type: "move_account"; id: string; name: string; to: number } | 
 /**  A local ACP command: a program and its literal arguments, run without a shell. */
-{ type: "add_custom"; name: string; command: string[] } | { type: "remove_custom"; name: string } | { type: "failover"; policy: FailoverPolicy_Serialize } | { type: "set_env"; id: string; name: string; value: string } | { type: "remove_env"; id: string; name: string };
+{ type: "add_custom"; name: string; command: string[] } | { type: "remove_custom"; name: string } | { type: "failover"; policy: FailoverPolicy_Serialize } | { type: "set_env"; id: string; name: string; value: string } | { type: "remove_env"; id: string; name: string } | 
+/**  Takes a built-in provider's own settings away. Its accounts and their logins stay. */
+{ type: "reset"; id: string };
 
 export type ProviderEntry = ProviderEntry_Serialize | ProviderEntry_Deserialize;
 
@@ -4198,6 +4338,8 @@ export type ProviderRouting = {
 	providers: string[],
 	search: string[],
 	models: string[],
+	/**  The name of each model by its id, where the catalog has one. */
+	model_names: { [key in string]: string },
 	windows: { [key in string]: number },
 	headroom: boolean,
 	url: string,
@@ -4205,9 +4347,13 @@ export type ProviderRouting = {
 	managed: boolean,
 	model: string,
 	thinking: string,
+	/**  What `model`, `thinking` and `permission_mode` are without a value of their own. */
+	built_in: [string, string, string],
 	default_model: string,
 	default_thinking: string,
 	efforts: string[],
+	/**  The reasoning levels of each model by its id. */
+	model_efforts: { [key in string]: string[] },
 	speed: string,
 	cache_ttl: string,
 	message_threads: boolean,
@@ -4600,6 +4746,8 @@ export type ReviewSnapshot_Deserialize = {
 	scope: DiffScope_Deserialize,
 	repo_root: string,
 	checkout_path: string,
+	/**  The checkout's folder in its repository, `packages/app/`, which the patch's paths start with; empty at the root. */
+	path_prefix: string,
 	branch: string,
 	detached: boolean,
 	protected_branch: boolean,
@@ -4624,6 +4772,8 @@ export type ReviewSnapshot_Serialize = {
 	scope: DiffScope_Serialize,
 	repo_root: string,
 	checkout_path: string,
+	/**  The checkout's folder in its repository, `packages/app/`, which the patch's paths start with; empty at the root. */
+	path_prefix: string,
 	branch: string,
 	detached: boolean,
 	protected_branch: boolean,
@@ -4735,6 +4885,8 @@ export type RunPath =
 "codex" | 
 /**  The Agent Client Protocol over stdio. */
 "acp" | 
+/**  Copilot's own server, through ADE's Copilot adapter. */
+"copilot" | 
 /**  The agent's own terminal UI in an app terminal. */
 "terminal" | 
 /**  An Agent CLI session server the window attaches to. */
@@ -4999,6 +5151,10 @@ export type SessionGit_Serialize = {
 export type SessionHit = {
 	id: string,
 	line: string,
+	/**  The user wrote the line, not the agent. */
+	user: boolean,
+	/**  When its message began, in milliseconds since the Unix epoch; 0 when unknown. */
+	at: number,
 };
 
 /**  What a tab shows of a session: its title in the tab, its folder and branch in the pane's subtitle. */
@@ -5170,7 +5326,7 @@ export type SessionReply_Deserialize = {
 	document?: MemoryDocument_Deserialize | null,
 	git?: SessionGit_Deserialize | null,
 	workflows?: SessionWorkflow_Deserialize[] | null,
-	tasks?: SessionTask[] | null,
+	tasks?: SessionTask_Deserialize[] | null,
 	session?: string | null,
 	cwd?: string | null,
 	host?: string | null,
@@ -5195,7 +5351,7 @@ export type SessionReply_Serialize = {
 	document: MemoryDocument_Serialize | null,
 	git?: SessionGit_Serialize,
 	workflows?: SessionWorkflow_Serialize[],
-	tasks?: SessionTask[],
+	tasks?: SessionTask_Serialize[],
 	session: string | null,
 	/**  Computed by this window, never accepted from a tool, plugin or remote command. */
 	defer_clear?: boolean,
@@ -5210,10 +5366,22 @@ export type SessionReply_Serialize = {
 	saved_sessions?: SavedSession[],
 };
 
-export type SessionTask = {
+export type SessionTask = SessionTask_Serialize | SessionTask_Deserialize;
+
+export type SessionTask_Deserialize = {
 	kind: string,
 	id: string,
 	summary: string,
+	/**  When a shell still running began, in ms. Another task's summary may tell its time instead; an older CLI sends none. */
+	started?: number | null,
+};
+
+export type SessionTask_Serialize = {
+	kind: string,
+	id: string,
+	summary: string,
+	/**  When a shell still running began, in ms. Another task's summary may tell its time instead; an older CLI sends none. */
+	started: number | null,
 };
 
 /**  Live workflow details belong only to the client that requested /workflows. */
@@ -5852,6 +6020,8 @@ export type TurnSummary_Deserialize = {
 	prompt: string,
 	started_seq: number,
 	ended_seq?: number | null,
+	/**  When it ended, or began while it has not, in milliseconds since the Unix epoch; 0 from a host that does not say. */
+	at?: number,
 	files: string[],
 };
 
@@ -5860,6 +6030,8 @@ export type TurnSummary_Serialize = {
 	prompt: string,
 	started_seq: number,
 	ended_seq: number | null,
+	/**  When it ended, or began while it has not, in milliseconds since the Unix epoch; 0 from a host that does not say. */
+	at: number,
 	files: string[],
 };
 
@@ -5941,7 +6113,7 @@ export type UsageAccountRow = {
 };
 
 /**  The agents that run outside Agent and keep their own history. Add one here, with a reader, to ask about it. */
-export type UsageAgent = "claude" | "codex";
+export type UsageAgent = "claude" | "codex" | "copilot";
 
 export type UsageBucket = UsageBucket_Serialize | UsageBucket_Deserialize;
 
@@ -6088,7 +6260,7 @@ export type UsageSessionRow = {
 export type UsageSource = UsageSource_Serialize | UsageSource_Deserialize;
 
 export type UsageSource_Deserialize = {
-	/**  `agent_cli`, `ade_sessions`, `claude_code` or `codex_cli`. */
+	/**  `agent_cli`, `ade_sessions`, `claude_code`, `codex_cli` or `copilot_cli`. */
 	kind: string,
 	status: UsageStatus,
 	scanned_files: number,
@@ -6100,7 +6272,7 @@ export type UsageSource_Deserialize = {
 };
 
 export type UsageSource_Serialize = {
-	/**  `agent_cli`, `ade_sessions`, `claude_code` or `codex_cli`. */
+	/**  `agent_cli`, `ade_sessions`, `claude_code`, `codex_cli` or `copilot_cli`. */
 	kind: string,
 	status: UsageStatus,
 	scanned_files: number,
@@ -6404,6 +6576,123 @@ export type WorktreeView_Serialize = {
 	sparse: string[],
 	/**  `none`, `init` or `recursive`. */
 	submodules: string,
+};
+
+export type WrappedFamily = "claude" | "codex" | "gemini" | "cursor" | "opencode" | "kiro" | "muse" | "pi" | "fx" | "other";
+
+export type WrappedHistory = WrappedHistory_Serialize | WrappedHistory_Deserialize;
+
+export type WrappedHistory_Deserialize = {
+	threads: string[],
+	models: WrappedModel[],
+	prompts: WrappedPrompt_Deserialize[],
+	/**  Thread and when it was settled. */
+	settled: ([number, number])[],
+	/**  Thread, start and end. */
+	turns: ([number, number, number])[],
+	tasks: WrappedTask_Deserialize[],
+	spend: WrappedSpend_Deserialize[],
+	/**  Threads whose log could not be read. */
+	unread: number,
+};
+
+export type WrappedHistory_Serialize = {
+	threads: string[],
+	models: WrappedModel[],
+	prompts: WrappedPrompt_Serialize[],
+	/**  Thread and when it was settled. */
+	settled: ([number, number])[],
+	/**  Thread, start and end. */
+	turns: ([number, number, number])[],
+	tasks: WrappedTask_Serialize[],
+	spend: WrappedSpend_Serialize[],
+	/**  Threads whose log could not be read. */
+	unread: number,
+};
+
+export type WrappedInput = WrappedInput_Serialize | WrappedInput_Deserialize;
+
+export type WrappedInput_Deserialize = {
+	since: number,
+	until: number,
+	/**  Turns are listed from here on: only the comparisons and the last weeks' slides use them. */
+	compared_from: number,
+	/**  As in `UsageSummaryInput`, so the money is what Usage shows. */
+	aliases?: { [key in string]: string } | null,
+	prices?: { [key in string]: CustomPrice } | null,
+};
+
+export type WrappedInput_Serialize = {
+	since: number,
+	until: number,
+	/**  Turns are listed from here on: only the comparisons and the last weeks' slides use them. */
+	compared_from: number,
+	/**  As in `UsageSummaryInput`, so the money is what Usage shows. */
+	aliases: { [key in string]: string } | null,
+	prices: { [key in string]: CustomPrice } | null,
+};
+
+export type WrappedModel = {
+	name: string,
+	family: WrappedFamily,
+};
+
+/**  `thread`, `model`, `from` and `to` are indexes into `threads` and `models`. */
+export type WrappedPrompt = WrappedPrompt_Serialize | WrappedPrompt_Deserialize;
+
+/**  `thread`, `model`, `from` and `to` are indexes into `threads` and `models`. */
+export type WrappedPrompt_Deserialize = {
+	thread: number,
+	at: number,
+	family: WrappedFamily,
+	model?: number | null,
+	/**  A slash command, which a button can send too. It counts only in the comparisons. */
+	command: boolean,
+};
+
+/**  `thread`, `model`, `from` and `to` are indexes into `threads` and `models`. */
+export type WrappedPrompt_Serialize = {
+	thread: number,
+	at: number,
+	family: WrappedFamily,
+	model: number | null,
+	/**  A slash command, which a button can send too. It counts only in the comparisons. */
+	command: boolean,
+};
+
+/**  Dollars of one thread and model in the quarter of an hour that starts at `at`. */
+export type WrappedSpend = WrappedSpend_Serialize | WrappedSpend_Deserialize;
+
+/**  Dollars of one thread and model in the quarter of an hour that starts at `at`. */
+export type WrappedSpend_Deserialize = {
+	thread: number,
+	model?: number | null,
+	at: number,
+	usd: number | null,
+};
+
+/**  Dollars of one thread and model in the quarter of an hour that starts at `at`. */
+export type WrappedSpend_Serialize = {
+	thread: number,
+	model: number | null,
+	at: number,
+	usd: number | null,
+};
+
+export type WrappedTask = WrappedTask_Serialize | WrappedTask_Deserialize;
+
+export type WrappedTask_Deserialize = {
+	thread: number,
+	at: number,
+	from?: number | null,
+	to?: number | null,
+};
+
+export type WrappedTask_Serialize = {
+	thread: number,
+	at: number,
+	from: number | null,
+	to: number | null,
 };
 
 export type WritingStyle = 

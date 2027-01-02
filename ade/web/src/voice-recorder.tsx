@@ -45,7 +45,7 @@ export function RecorderFace({
       {blocked && <p role="alert">{blocked}</p>}
       {busy && <p role="status">{t("Voice input is recording in another thread. Stop it to record audio.")}</p>}
       {error && <VoiceNote error={error} onSettings={onSettings} onDismiss={onDismiss} />}
-      {error && error.message !== error.label && <p className="text-sm text-secondary">{error.message}</p>}
+      {error && error.message !== error.label && <p className="text-sm text-secondary">{t(error.message)}</p>}
       {recording && (
         <div className="flex items-center gap-3 text-sm" role="group" aria-label={t("Audio recording")}>
           <LevelMeter levels={levels} className="text-danger" />

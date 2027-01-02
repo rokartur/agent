@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { ChoiceSelect } from "./choice-select";
 import { useFieldHeight } from "./field-height";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import type {
   CommitError,
   CommitMode,
@@ -72,18 +72,19 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
         setShowDetail(false);
       } else {
         if (response.kind === "protected_branch_confirmation_required") {
+          const branch = response.current_branch || snapshot.branch;
           setConfirming({
             reason: "protected_branch",
-            title: `Commit directly to ${response.current_branch || snapshot.branch}?`,
+            title: t("Commit directly to {branch}?", { branch }),
             description: response.message,
-            confirmLabel: `Commit to ${response.current_branch || snapshot.branch}`,
+            confirmLabel: t("Commit to {branch}", { branch }),
           });
         } else if (response.kind === "detached_head_confirmation_required") {
           setConfirming({
             reason: "detached_head",
-            title: "Commit on detached HEAD?",
-            description: response.message,
-            confirmLabel: "Commit on detached HEAD",
+            title: t("Commit on detached HEAD?"),
+            description: t(response.message),
+            confirmLabel: t("Commit on detached HEAD"),
           });
         } else {
           setCommitError(response);
@@ -93,10 +94,10 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
     } catch (error: unknown) {
       setCommitError({
         kind: "git_failed",
-        message: "Commit request failed.",
+        message: msg("Commit request failed."),
         detail: String(error),
-        preserved: "Your commit message and staged changes were preserved.",
-        recovery_hint: "Check that the repository is accessible, refresh status, and retry.",
+        preserved: msg("Your commit message and staged changes were preserved."),
+        recovery_hint: msg("Check that the repository is accessible, refresh status, and retry."),
         current_branch: snapshot.branch || null,
         conflicted_files: snapshot.conflicts,
       });
@@ -109,10 +110,10 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
     if (!message.trim()) {
       setCommitError({
         kind: "empty_message",
-        message: "Write a commit message before committing.",
+        message: msg("Write a commit message before committing."),
         detail: "",
-        preserved: "Your staged and unstaged changes were not modified.",
-        recovery_hint: "Add a summary line above, then click Commit.",
+        preserved: msg("Your staged and unstaged changes were not modified."),
+        recovery_hint: msg("Add a summary line above, then click Commit."),
         current_branch: snapshot.branch || null,
         conflicted_files: [],
       });
@@ -144,10 +145,10 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
     (effectiveMode.kind === "staged" && counts.staged === 0);
   const primaryLabel =
     effectiveMode.kind === "paths"
-      ? `Commit selected (${selected.length})`
+      ? t("Commit selected ({count})", { count: selected.length })
       : effectiveMode.kind === "staged"
-        ? `Commit staged (${counts.staged})`
-        : `Commit all (${counts.total})`;
+        ? t("Commit staged ({count})", { count: counts.staged })
+        : t("Commit all ({count})", { count: counts.total });
 
   return (
     <div
@@ -163,9 +164,9 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
           <div className="flex items-start gap-2">
             <Icon name="circle-alert" className="mt-0.5 size-4 shrink-0 text-danger" />
             <div className="min-w-0 flex-1">
-              <p className="font-medium text-danger">{commitError.message}</p>
-              <p className="mt-0.5 text-secondary">{commitError.preserved}</p>
-              <p className="mt-0.5 text-secondary">{commitError.recovery_hint}</p>
+              <p className="font-medium text-danger">{t(commitError.message)}</p>
+              <p className="mt-0.5 text-secondary">{t(commitError.preserved)}</p>
+              <p className="mt-0.5 text-secondary">{t(commitError.recovery_hint)}</p>
             </div>
           </div>
 
@@ -179,14 +180,18 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
 
           {commitError.detail && (
             <div>
-              <Button variant="ghost" size="xs" onClick={() => setShowDetail((v) => !v)}>
-                {showDetail ? "Hide git output" : "Show git output"}
-              </Button>
+              <button
+                type="button"
+                onClick={() => setShowDetail((v) => !v)}
+                className="text-[11px] font-medium text-secondary underline"
+              >
+                {showDetail ? t("Hide git output") : t("Show git output")}
+              </button>
               {showDetail && (
                 <pre
                   tabIndex={0}
                   role="group"
-                  aria-label="Git output"
+                  aria-label={t("Git output")}
                   className="mt-1 max-h-32 overflow-auto rounded-control bg-background p-2 font-mono text-2xs whitespace-pre-wrap text-foreground"
                 >
                   {commitError.detail}
@@ -198,24 +203,23 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {commitError.kind === "branch_mismatch" ? (
               <Button
-                variant="secondary"
-                size="xs"
+                size="sm"
                 onClick={() => {
                   setCommitError(null);
                   onRefresh();
                 }}
               >
-                Refresh on {commitError.current_branch || "current HEAD"}
+                {t("Refresh on {branch}", { branch: commitError.current_branch || "HEAD" })}
               </Button>
             ) : (
-              <Button variant="secondary" size="xs" disabled={submitting} onClick={handleCommitClick}>
-                Retry commit
+              <Button size="sm" disabled={submitting} onClick={handleCommitClick}>
+                {t("Retry commit")}
               </Button>
             )}
-            <Button variant="ghost" size="xs" onClick={onRefresh}>
-              Refresh status
+            <Button variant="ghost" size="sm" onClick={onRefresh}>
+              {t("Refresh status")}
             </Button>
-            <Button variant="ghost" size="xs" onClick={() => setCommitError(null)}>
+            <Button variant="ghost" size="sm" onClick={() => setCommitError(null)}>
               {t("Dismiss")}
             </Button>
           </div>
@@ -230,17 +234,17 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
         >
           <Icon name="circle-check" className="size-3.5 shrink-0 text-success glow" />
           <span className="truncate">
-            Committed <span className="font-mono font-medium">{lastOutcome.short_sha}</span>: {lastOutcome.subject}
+            {t("Committed")} <span className="font-mono font-medium">{lastOutcome.short_sha}</span>:{" "}
+            {lastOutcome.subject}
           </span>
-          <Button
-            variant="ghost"
-            size="icon-2xs"
-            aria-label="Dismiss commit notice"
+          <button
+            type="button"
+            aria-label={t("Dismiss commit notice")}
             onClick={() => setLastOutcome(null)}
-            className="ml-auto flex-none"
+            className="ml-auto text-secondary hover:text-foreground"
           >
             <Icon name="close" className="size-3" />
-          </Button>
+          </button>
         </div>
       )}
 
@@ -266,7 +270,7 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
           ref={field}
           aria-label={t("Commit message")}
           rows={1}
-          placeholder={counts.conflicted > 0 ? "Resolve conflicts first" : t("Commit message")}
+          placeholder={counts.conflicted > 0 ? t("Resolve conflicts first") : t("Commit message")}
           value={message}
           onChange={(event) => {
             setMessage(event.target.value);
@@ -282,27 +286,27 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
         />
         <div className="flex flex-none items-center gap-2">
           <ChoiceSelect
-            label="Commit scope"
+            label={t("Commit scope")}
             value={effectiveMode.kind}
             disabled={submitting}
             onChange={setModeChoice}
-            className="text-xs"
+            className="h-8 min-h-8 text-xs"
             options={[
-              { value: "staged", label: `Staged (${counts.staged})`, disabled: counts.staged === 0 },
-              { value: "paths", label: `Selected files (${selected.length})` },
-              { value: "all", label: `All changes (${counts.total})` },
+              { value: "staged", label: `${t("Staged")} (${counts.staged})`, disabled: counts.staged === 0 },
+              { value: "paths", label: `${t("Selected files")} (${selected.length})` },
+              { value: "all", label: `${t("All changes")} (${counts.total})` },
             ]}
           />
-          <Button disabled={disabled} onClick={handleCommitClick} className="text-xs">
+          <Button disabled={disabled} onClick={handleCommitClick} className="h-8 min-h-8 text-xs">
             <Icon name="git-commit-horizontal" className="size-3.5" />
-            {submitting ? "Committing…" : primaryLabel}
+            {submitting ? t("Committing…") : primaryLabel}
           </Button>
         </div>
       </div>
 
       <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
-        <DialogPopup size="sm">
-          <DialogHeader title={confirming?.title ?? "Confirm commit"} description={confirming?.description ?? ""} />
+        <DialogPopup className="max-w-md">
+          <DialogHeader title={confirming?.title ?? t("Confirm commit")} description={confirming?.description ?? ""} />
           <DialogBody>
             <div className="flex flex-col gap-3">
               <div className="rounded-control bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap text-foreground">
@@ -313,7 +317,7 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
                   {t("Cancel")}
                 </Button>
                 <Button size="sm" onClick={handleConfirm}>
-                  {confirming?.confirmLabel ?? "Confirm commit"}
+                  {confirming?.confirmLabel ?? t("Confirm commit")}
                 </Button>
               </div>
             </div>

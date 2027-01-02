@@ -5,7 +5,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { notify } from "./add-project-toasts";
 import { useDesktopEvent } from "./desktop-ipc";
 import type { OpenFile } from "./files-tab";
-import type { ForgeKind } from "./forge-ipc";
 import { sessions } from "./ipc";
 import type { SideThreadOpenTarget } from "./side-chat-model";
 import { linkKind } from "./transcript-links";
@@ -18,14 +17,11 @@ export type MainRequest =
   | { kind: "session"; session: string; lane: boolean }
   | { kind: "related"; session: string; target: SideThreadOpenTarget }
   | { kind: "close-side"; session: string; parent: string }
-  | { kind: "subagent"; owner: string; call: string | null; automatic: boolean }
-  | { kind: "linked"; owner: string; item: ForgeKind; number: number }
   | { kind: "file"; owner: string; file: OpenFile; document: boolean }
   | { kind: "mention"; session: string; link: string }
   | { kind: "browser"; url: string; remember: boolean }
-  | { kind: "browser-tab"; url: string }
+  | { kind: "browser-tab"; url: string; owner?: string }
   | { kind: "project"; path: string }
-  | { kind: "projects" }
   | { kind: "script"; owner: string; action: Action; preview: boolean }
   | { kind: "float-device" }
   | { kind: "advance"; owner: string; intent: "background" | "new" | "next"; lane: boolean }
@@ -35,7 +31,7 @@ export type MainRequest =
   | { kind: "command"; owner: string; command: string };
 
 const EVENT = "pop_out_asks";
-const COMMAND = /^\/(env\s+\S+|stats|voice settings|quit|exit)$/;
+const COMMAND = /^\/(env\s+\S+|stats|wrapped|voice settings|quit|exit)$/;
 const PLACES: readonly unknown[] = ["Providers", "Environments", "Scheduled tasks"] satisfies SettingsPlace[];
 
 /** Whether a command of the composer is the main window's to run. */
@@ -80,14 +76,6 @@ export function readRequest(value: unknown, known: ReadonlySet<unknown>): MainRe
         return known.has(asked.session) && (asked.target === "panel" || asked.target === "main");
       case "close-side":
         return text(asked.session) && known.has(asked.parent);
-      case "subagent":
-        return known.has(asked.owner) && (asked.call === null || text(asked.call)) && flag(asked.automatic);
-      case "linked":
-        return (
-          known.has(asked.owner) &&
-          (asked.item === "pull_requests" || asked.item === "issues") &&
-          Number.isSafeInteger(asked.number)
-        );
       case "file":
         return known.has(asked.owner) && isFile(asked.file) && flag(asked.document);
       case "mention":
@@ -95,7 +83,9 @@ export function readRequest(value: unknown, known: ReadonlySet<unknown>): MainRe
       case "browser":
         return text(asked.url) && ["web", "file"].includes(linkKind(asked.url)) && flag(asked.remember);
       case "browser-tab":
-        return text(asked.url) && linkKind(asked.url) === "web";
+        return (
+          text(asked.url) && linkKind(asked.url) === "web" && (asked.owner === undefined || known.has(asked.owner))
+        );
       case "project":
         return text(asked.path);
       case "advance":
@@ -110,7 +100,6 @@ export function readRequest(value: unknown, known: ReadonlySet<unknown>): MainRe
         return known.has(asked.owner) && text(asked.command) && isWindowCommand(asked.command);
       case "script":
         return known.has(asked.owner) && isScript(asked.action) && flag(asked.preview);
-      case "projects":
       case "float-device":
       case "usage":
         return true;
@@ -130,7 +119,7 @@ export function PopOutRequests({ run }: { run: (request: MainRequest) => void })
       const listed = await client.fetchQuery({ queryKey: ["sessions"], queryFn: sessions, staleTime: 0 });
       const request = readRequest(value, new Set(listed.map((session) => session.id)));
       if (request) run(request);
-      else notify({ type: "warning", title: "The main window could not open this. The session may be gone." });
+      else notify({ type: "warning", title: "The main window could not open this. The thread may be gone." });
     } catch (error) {
       notify({ type: "error", title: String(error) });
     }

@@ -6,7 +6,7 @@ export type AuthFlow = AuthFlow_Serialize | AuthFlow_Deserialize;
 /**  A sign-in the welcome page started with the agent's own CLI. */
 export type AuthFlow_Deserialize = {
 	id: string,
-	/**  The provider's id: `claudeAgent`, `codex` or `antigravity`. */
+	/**  The provider's id: `claudeAgent`, `codex`, `antigravity` or `copilot`. */
 	provider: string,
 	method: string,
 	/**  Every way this provider signs in here. */
@@ -20,7 +20,7 @@ export type AuthFlow_Deserialize = {
 /**  A sign-in the welcome page started with the agent's own CLI. */
 export type AuthFlow_Serialize = {
 	id: string,
-	/**  The provider's id: `claudeAgent`, `codex` or `antigravity`. */
+	/**  The provider's id: `claudeAgent`, `codex`, `antigravity` or `copilot`. */
 	provider: string,
 	method: string,
 	/**  Every way this provider signs in here. */
@@ -34,7 +34,7 @@ export type AuthFlow_Serialize = {
 /**  What the user gives a waiting sign-in. It never reaches a log. */
 export type AuthInput = 
 /**  The code the sign-in page showed. */
-{ kind: "code"; code: string } | { kind: "credentials"; values: CredentialValue[] };
+{ kind: "code"; code: string } | { kind: "credentials"; values: CredentialValue[] } | { kind: "plain_file"; allow: boolean };
 
 /**  What the sign-in waits for. */
 export type AuthInteraction = 
@@ -42,8 +42,12 @@ export type AuthInteraction =
 { kind: "browser"; url: string; host: string; 
 /**  The page shows a code to paste back here when it is done. */
 accepts_code: boolean; 
+/**  The code to enter on the page; empty when it asks for none. */
+user_code: string; 
 /**  The user opened it. */
-opened: boolean } | { kind: "credentials"; fields: CredentialField[] };
+opened: boolean } | { kind: "credentials"; fields: CredentialField[] } | 
+/**  The computer has no keychain: whether the login may go in a plain file. */
+{ kind: "plain_file" };
 
 /**  A way to sign in. */
 export type AuthMethod = {

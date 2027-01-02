@@ -158,6 +158,12 @@
     outline-offset: -2px;
   }
 }
+/* They stand on the composer's edge and open to a key: they only fade, and their rows never move. */
+[data-composer-menu],
+[data-composer-stash-drawer] {
+  scale: none;
+  transition: opacity var(--duration-instant) var(--ease-standard);
+}
 /* The dock: the row of tabs over the composer. The wrap spaces its children by 8 px; a tab touches the composer. */
 .composer-dock {
   display: flex;
@@ -177,19 +183,6 @@
 }
 .composer-menu-row[aria-disabled="true"] {
   opacity: 0.55;
-}
-
-/* A message that waits: dashed and unfilled, as one that has not been sent. */
-.composer-queued {
-  border: 1px dashed color-mix(in srgb, var(--text-muted) 55%, transparent);
-  color: var(--text-secondary, var(--text-muted));
-}
-.composer-queued[data-editing] {
-  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
-  color: var(--foreground);
-}
-.composer-queued[data-failed] {
-  border-color: color-mix(in srgb, var(--danger) 70%, transparent);
 }
 
 .composer-primary {
@@ -287,4 +280,22 @@
   padding: 2px 4px 0;
   font: 500 11px/16px var(--code-font, ui-monospace, monospace);
   color: var(--text-muted);
+}
+
+/* The library's own arrival; composer-image-preview.tsx moves the cards. */
+.composer-wrap [data-slot="attachment"] {
+  transition-property: background-color, border-color;
+}
+/* What the caret's place or the agent brings into the field. */
+.composer-paste-preview,
+.composer-code-language-slot,
+.composer-suggestion {
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+@starting-style {
+  .composer-paste-preview,
+  .composer-code-language-slot,
+  .composer-suggestion {
+    opacity: 0;
+  }
 }

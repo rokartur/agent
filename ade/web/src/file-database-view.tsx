@@ -12,11 +12,11 @@ import {
 } from "./file-database";
 import { previewSize } from "./file-preview-binary";
 import { previewReadAll, type PreviewStat } from "./file-preview-ipc";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation, type Translate } from "./internationalization";
 
 const count = (n: number) => n.toLocaleString("en-US");
-const rowCount = (n: number) => count(n) + (n === 1 ? " row" : " rows");
-const INVALID = "Could not read the database. Check the file or open it in another app.";
+const rowCount = (n: number, t: Translate) => (n === 1 ? t("1 row") : t("{count} rows", { count: count(n) }));
+const INVALID = msg("Could not read the database. Check the file or open it in another app.");
 
 // The database never enters React or a query cache. Switching files, switching
 // to bytes and unmounting all cancel pending IPC reads and terminate the worker.
@@ -55,7 +55,7 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
     };
     const schedule = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => fail("The database took too long to open."), 15000);
+      timer = setTimeout(() => fail(msg("The database took too long to open.")), 15000);
     };
     const send = (request: DatabaseRequest, transfer: ArrayBuffer[] = []) => {
       if (signal.aborted || waiting || !worker) return;
@@ -69,7 +69,7 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
       }
     };
     if (size > SQLITE_BYTES) {
-      fail("This database is over 50 MiB. Open it in another app.");
+      fail(msg("This database is over 50 MiB. Open it in another app."));
       return;
     }
     schedule();
@@ -105,7 +105,7 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
     return (
       <div data-file-preview="sqlite" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-4">
         <p role="alert" className="text-sm text-danger">
-          {error}
+          {t(error)}
         </p>
         <div className="flex gap-2">
           {size <= SQLITE_BYTES && (
@@ -136,7 +136,7 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
             value={String(data.table)}
             options={tables.map((item, index) => ({
               value: String(index),
-              label: item.name + " (" + rowCount(item.count) + ")",
+              label: item.name + " (" + rowCount(item.count, t) + ")",
             }))}
             onValueChange={(value) => {
               if (!busy && value) select.current(Number(value), 0);
@@ -152,7 +152,8 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
           size="icon-xs"
           variant="ghost"
           type="button"
-          aria-label="Previous rows"
+          className="grid size-6 place-items-center rounded hover:bg-surface-muted disabled:opacity-40"
+          aria-label={t("Previous rows")}
           disabled={busy || first === 0}
           onClick={() => select.current(data.table, data.page - 1)}
         >
@@ -160,14 +161,19 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
         </Button>
         <span className="shrink-0 tabular-nums" aria-live="polite">
           {table.count === 0
-            ? "0 rows"
-            : count(first + 1) + "–" + count(Math.min(first + PAGE_ROWS, table.count)) + " of " + count(table.count)}
+            ? t("{count} rows", { count: 0 })
+            : t("{from}–{to} of {total}", {
+                from: count(first + 1),
+                to: count(Math.min(first + PAGE_ROWS, table.count)),
+                total: count(table.count),
+              })}
         </span>
         <Button
           size="icon-xs"
           variant="ghost"
           type="button"
-          aria-label="Next rows"
+          className="grid size-6 place-items-center rounded hover:bg-surface-muted disabled:opacity-40"
+          aria-label={t("Next rows")}
           disabled={busy || first + PAGE_ROWS >= table.count}
           onClick={() => select.current(data.table, data.page + 1)}
         >
@@ -175,7 +181,8 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
         </Button>
       </div>
       <div role="status" className="shrink-0 border-b border-border-subtle px-3 py-2 text-secondary tabular-nums">
-        {rowCount(table.count)} · {data.columns.length} {data.columns.length === 1 ? "column" : "columns"} ·{" "}
+        {rowCount(table.count, t)} ·{" "}
+        {data.columns.length === 1 ? t("1 column") : t("{count} columns", { count: data.columns.length })} ·{" "}
         {previewSize(size)}
       </div>
       <p className="shrink-0 border-b border-border-subtle px-3 py-2 text-secondary">

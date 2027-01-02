@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentDocument, AgentDocumentChange_Serialize as AgentDocumentChange, AgentDocuments } from "./bindings";
 import { holdEditorQuit } from "./editor-drafts";
+import { localeStore } from "./internationalization";
 
 export type { AgentDocument, AgentDocuments };
 
@@ -38,7 +39,11 @@ export function setDraft(path: string, draft: Draft | null) {
     release = undefined;
   } else {
     release ??= holdEditorQuit(async () => {
-      throw new Error(`Save or discard in Settings, Skills and instructions: ${[...drafts.keys()].join(", ")}`);
+      throw new Error(
+        localeStore.get().translate("Save or discard in Settings, Skills and instructions: {names}", {
+          names: [...drafts.keys()].join(", "),
+        }),
+      );
     });
   }
   for (const listener of listeners) listener();

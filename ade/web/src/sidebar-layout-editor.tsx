@@ -1,15 +1,17 @@
 import { useState } from "react";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { motion } from "motion/react";
 import { ChoiceSelect } from "./choice-select";
 import { Icon } from "./icon";
-import { SettingResetButton, SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
+import { spring } from "./motion";
+import { SettingResetButton, SettingsRow } from "./settings-layout";
 import { isKnown, itemId, lines, moveLayoutItem, resolveLayout, type StoredLayout } from "./sidebar-layout";
 import { useSidebarPrefs } from "./sidebar-prefs";
 import { useTranslation } from "./internationalization";
 
-/** Settings, Appearance: what a thread's row in the sidebar shows and where. */
-export function SidebarLayoutEditor() {
+/** Appearance → Interface: what a thread's row in the sidebar shows and where. */
+export function SidebarLayoutRow() {
   const [prefs, set] = useSidebarPrefs();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -28,28 +30,26 @@ export function SidebarLayoutEditor() {
     }
   };
   const title = t("Sidebar thread rows");
-  const description = t("Choose what sidebar thread rows show, and where.");
+  const description = t("Choose what sidebar thread cards show, and where.");
   const problem = error && <p role="alert">{error}</p>;
   return (
-    <SettingsSection title={t("Sidebar")}>
-      <SettingsGroup>
-        <SettingsRow
-          id="sidebar-row-layout"
-          title={title}
-          description={description}
-          status={!open && problem}
-          reset={
-            Object.keys(prefs.rowLayout).length > 0 && (
-              <SettingResetButton label={t("Reset sidebar thread rows to default")} onReset={() => void save({})} />
-            )
-          }
-          control={
-            <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
-              {t("Customize")}
-            </Button>
-          }
-        />
-      </SettingsGroup>
+    <>
+      <SettingsRow
+        id="sidebar-row-layout"
+        title={title}
+        description={description}
+        status={!open && problem}
+        reset={
+          Object.keys(prefs.rowLayout).length > 0 && (
+            <SettingResetButton label={t("Reset sidebar thread rows to default")} onReset={() => void save({})} />
+          )
+        }
+        control={
+          <Button size="sm" variant="secondary" className="w-40" onClick={() => setOpen(true)}>
+            {t("Customize")}
+          </Button>
+        }
+      />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogPopup size="xl">
           <DialogHeader title={title} description={description} />
@@ -62,7 +62,7 @@ export function SidebarLayoutEditor() {
           </DialogBody>
         </DialogPopup>
       </Dialog>
-    </SettingsSection>
+    </>
   );
 }
 
@@ -99,6 +99,8 @@ function Fields({ stored, busy, save }: { stored: StoredLayout; busy: boolean; s
             const id = itemId(token);
             if (!isKnown(token)) return null;
             const label = names[id] ?? id;
+            // Spacers are all alike: which one of them it is.
+            const nth = layout[line].slice(0, index).filter((each) => each === token).length;
             const forms =
               id === "title"
                 ? ["truncate", "wrap"]
@@ -106,7 +108,12 @@ function Fields({ stored, busy, save }: { stored: StoredLayout; busy: boolean; s
                   ? ["wide", "compact"]
                   : [];
             return (
-              <div key={token + index} className="flex items-center gap-1 py-1">
+              <motion.div
+                key={id + nth}
+                layout="position"
+                transition={spring.smooth}
+                className="flex items-center gap-1 py-1"
+              >
                 <span className="flex-1">{label}</span>
                 {forms.length > 0 && (
                   <ChoiceSelect
@@ -164,7 +171,7 @@ function Fields({ stored, busy, save }: { stored: StoredLayout; busy: boolean; s
                     <Icon name="close" className="size-3.5" />
                   </Button>
                 )}
-              </div>
+              </motion.div>
             );
           })}
         </div>

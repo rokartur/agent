@@ -1,3 +1,4 @@
+import { translate } from "./internationalization";
 import type { CliSession } from "./ipc";
 
 type Server = Pick<CliSession, "session" | "pid" | "running">;
@@ -10,5 +11,7 @@ export async function waitForStoppedSession(target: Server, refresh: () => Promi
     const listed = await refresh();
     if (!listed.some((row) => row.running && row.session === target.session && row.pid === target.pid)) return;
   }
-  throw new Error("The server accepted the stop request but still appears in the list. Refresh to check its status.");
+  throw new Error(
+    translate("The server accepted the stop request but still appears in the list. Refresh to check its status."),
+  );
 }

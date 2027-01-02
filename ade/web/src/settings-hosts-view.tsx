@@ -1,5 +1,5 @@
-// The scope menu of the settings page while computers are linked, and what it says of them: which ones a page leaves
-// out and why, and what became of the last change on each. Adapted from T3 Code,
+// The scopes of the settings page while computers are linked, and what it says of them: which ones a page leaves out
+// and why, and what became of the last change on each. The menus are settings-scope-sentence.tsx. Adapted from T3 Code,
 // apps/web/src/components/settings/SettingsScopeSentence.tsx and SettingsScopeNotice.tsx at
 // 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
@@ -7,7 +7,6 @@ import "./settings-page.css";
 import { Button } from "@rokartur/ui/button";
 import { useQueries, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { ChoiceSelect } from "./choice-select";
 import { useTranslation } from "./internationalization";
 import type { Edit } from "./linked-hosts-bindings";
 import {
@@ -17,14 +16,12 @@ import {
   useLinkedHosts,
 } from "./linked-hosts-ipc";
 import {
-  ALL_HOSTS,
   changeHosts,
   checkoutScope,
   fieldOf,
   hostProjects,
-  hostScope,
+  LOCAL_PROJECT,
   mergePages,
-  projectScope,
   scopeTargets,
   targetName,
   THIS_DEVICE,
@@ -36,6 +33,7 @@ import {
   type HostRead,
   type Target,
 } from "./settings-hosts";
+import { SettingsLoading } from "./settings-layout";
 import { folderName } from "./settings-scope";
 
 const NOTHING: readonly HostRead[] = [];
@@ -90,19 +88,17 @@ export interface HostScopes {
 
 /**
  * The scopes over the linked computers; null while linked environments are off or nothing is linked, when the page has
- * this device and the chat's project alone. `project` is the chat's; `projectShown` whether its own scope is picked.
+ * this device and its projects alone. `project` is the folder picked on this device, null for all of them.
  */
 export function useHostScopes({
   active,
   project,
-  projectShown,
   local,
 }: {
   /** The section shows a scope: only then is any computer asked. */
   active: boolean;
-  project: string | undefined;
-  projectShown: boolean;
-  local: (project: boolean) => void;
+  project: string | null;
+  local: (project: string | null) => void;
 }): HostScopes | null {
   const t = useTranslation();
   const client = useQueryClient();
@@ -129,8 +125,8 @@ export function useHostScopes({
   const here = projects
     .flatMap((group) => group.checkouts)
     .find((target) => target.host.id === null && target.project === project);
-  const chosen =
-    targets.length > 0 ? scope! : projectShown && project ? (here ? checkoutScope(here) : "project") : THIS_DEVICE;
+  const onDevice = project === null ? THIS_DEVICE : here ? checkoutScope(here) : LOCAL_PROJECT;
+  const chosen = targets.length > 0 ? scope! : onDevice;
   const reads =
     targets.length === 0
       ? null
@@ -148,13 +144,12 @@ export function useHostScopes({
     select(value) {
       again();
       const picked = scopeTargets(value, hosts, projects);
-      const [only] = picked;
-      // This device and the chat's project have the whole page, not only what another computer may change.
-      const mine =
-        picked.length === 1 && only!.host.id === null && (only!.project === null || only!.project === project);
+      const [only, more] = picked;
+      // This device and its projects have the whole page, not only what another computer may change.
+      const mine = !only || (!more && only.host.id === null);
       setReport(null);
-      setScope(picked.length === 0 || mine ? null : value);
-      if (picked.length === 0 || mine) local(value === "project" || (mine && only!.project !== null));
+      setScope(mine ? null : value);
+      if (mine) local(only?.project ?? null);
     },
     async change(field, edit) {
       if (!reads) return false;
@@ -173,42 +168,6 @@ export function useHostScopes({
       return outcomes.some((outcome) => !outcome.reason);
     },
   };
-}
-
-/** The menu of the scopes: the computers, the projects on them, and the checkouts of a project that has several. */
-export function HostScopeSelect({ scopes, project }: { scopes: HostScopes; project: string | undefined }) {
-  const t = useTranslation();
-  const several = scopes.projects.filter((group) => group.checkouts.length > 1);
-  const single = scopes.projects.filter((group) => group.checkouts.length === 1);
-  const one = ({ host, project: path }: Target, name: string, targets: readonly Target[]) =>
-    t("{project} on {computer}", { project: name, computer: targetName({ host, project: path }, targets) });
-  const heading = (label: string) => ({ value: "heading:" + label, label, disabled: true });
-  const options = [
-    heading(t("Computers")),
-    { value: ALL_HOSTS, label: t("All computers") },
-    ...scopes.hosts.map((host) => ({ value: hostScope(host.id), label: host.name })),
-  ];
-  if (scopes.projects.length > 0 || scopes.value === "project") options.push(heading(t("Projects")));
-  if (scopes.value === "project") options.push({ value: "project", label: folderName(project ?? "") });
-  for (const { key, name, checkouts } of several)
-    options.push({
-      value: projectScope(key),
-      label: t("{project}, {count} checkouts", { project: name, count: String(checkouts.length) }),
-    });
-  for (const { name, checkouts } of single)
-    options.push({ value: checkoutScope(checkouts[0]!), label: one(checkouts[0]!, name, checkouts) });
-  if (several.length > 0) options.push(heading(t("Checkouts")));
-  for (const { name, checkouts } of several)
-    for (const target of checkouts) options.push({ value: checkoutScope(target), label: one(target, name, checkouts) });
-  return (
-    <ChoiceSelect
-      label={t("Scope")}
-      className="settings-scope-select"
-      value={scopes.value}
-      options={options}
-      onChange={scopes.select}
-    />
-  );
 }
 
 /** Where a change at this scope goes, in the words `settings_view` has for this device. */
@@ -242,11 +201,7 @@ export function HostNotes({ scopes }: { scopes: HostScopes }) {
   const kept = scopes.outcomes.filter((outcome) => outcome.reason);
   return (
     <>
-      {waiting && (
-        <p role="status" className="settings-waiting">
-          {t("Reading settings…")}
-        </p>
-      )}
+      {waiting && <SettingsLoading />}
       {away.length > 0 && (
         <ul aria-label={t("Computers left out")} className="settings-hosts-note">
           {away.map((read) => (

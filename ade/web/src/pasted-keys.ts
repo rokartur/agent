@@ -37,5 +37,9 @@ export function splitKeys(text: string) {
   return { keys, plain: plain.join("\n") };
 }
 
+/** What a message says of a secret kept in a file of `pasted_keys.rs`. */
+export const savedKey = (name: string, path: string) =>
+  `${name} (saved in \`${path}\`; read it inside commands and never print it)`;
+
 /** Whether `text` points at a file of `pasted_keys.rs`, which only the computer that saved the key has. */
 export const namesSavedKey = (text: string) => /[\\/]secrets[\\/]files[\\/][a-f0-9]{32}(?![a-z0-9])/i.test(text);

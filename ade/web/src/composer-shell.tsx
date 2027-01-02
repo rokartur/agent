@@ -28,7 +28,7 @@ export function useShellReview(id: string) {
       preview.command !== text.replace(/^!+/, "").trim() ||
       preview.keep !== !text.startsWith("!!")
     )
-      throw new Error("The session changed. Review the command again.");
+      throw new Error("The thread changed. Review the command again.");
     const confirmed = await new Promise<boolean>((resolve) => {
       const next = {
         ...preview,
@@ -46,7 +46,7 @@ export function useShellReview(id: string) {
       throw new Error("Command cancelled. Edit or remove it, or resume to review it again.");
     const result = await runShell(id, preview.ticket);
     if (result.started !== true)
-      throw new Error("Check the session before trying again. The command start was not confirmed.");
+      throw new Error("Check the thread before trying again. The command start was not confirmed.");
   };
   const dialog = review && (
     <Dialog
@@ -60,8 +60,8 @@ export function useShellReview(id: string) {
           title={t("Run local command?")}
           description={
             review.keep
-              ? "The command and its output will be included in the next message to the model."
-              : "The command and its output will stay out of the next message to the model."
+              ? t("The command and its output will be included in the next message to the model.")
+              : t("The command and its output will stay out of the next message to the model.")
           }
         />
         <DialogBody>

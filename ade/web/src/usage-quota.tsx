@@ -11,7 +11,7 @@ import { useDevicePreferences } from "./settings-store";
 import { UsageMeter } from "./usage-meter";
 import { limitDisplay } from "./usage-model";
 import type { CardLimit } from "./thread-usage-model";
-import { LimitRows } from "./thread-usage-rows";
+import { LimitGroup } from "./thread-usage-rows";
 
 function useSources() {
   return useQuery({
@@ -60,7 +60,7 @@ export function UsageProviders() {
           }}
           disabled={change.isPending || url !== null}
         >
-          Add HTTP source
+          {t("Add HTTP source")}
         </Button>
       </div>
       {sources.data?.map((source) => (
@@ -78,7 +78,7 @@ export function UsageProviders() {
                 setError("");
               }}
             >
-              Update token
+              {t("Update token")}
             </Button>
           )}
           <Button
@@ -101,17 +101,18 @@ export function UsageProviders() {
           }}
         >
           <Input
-            label="Quota endpoint"
+            label={t("Quota endpoint")}
             type="url"
             required
             value={url}
             placeholder="https://example.com/quota"
             onChange={(event) => setUrl(event.target.value)}
           />
-          <Input label="Bearer token (optional)" ref={token} type="password" autoComplete="off" maxLength={4096} />
+          <Input label={t("Bearer token (optional)")} ref={token} type="password" autoComplete="off" maxLength={4096} />
           <p className="text-xs text-secondary">
-            Only enter an endpoint you trust. Opening limits requests its quota. Tokens stay in memory until you quit.
-            Saving the same URL replaces its token.
+            {t(
+              "Only enter an endpoint you trust. Opening limits requests its quota. Tokens stay in memory until you quit. Saving the same URL replaces its token.",
+            )}
           </p>
           <div className="flex justify-end gap-2">
             <Button
@@ -126,18 +127,18 @@ export function UsageProviders() {
               {t("Cancel")}
             </Button>
             <Button type="submit" disabled={change.isPending || !url.trim()}>
-              Save source
+              {t("Save source")}
             </Button>
           </div>
         </form>
       )}
       <UsageHubs />
-      {(error || sources.isError) && <p role="alert">{error || "Could not read usage providers."}</p>}
+      {(error || sources.isError) && <p role="alert">{error || t("Could not read usage providers.")}</p>}
     </section>
   );
 }
 
-type ThreadQuota = { instance?: string; openUsage?: () => void };
+type ThreadQuota = { instance?: string; provider?: string; openUsage?: () => void };
 
 const LENGTH: Record<string, string> = { session: "5h", weekly: "7d" };
 function quotaLimit(row: QuotaAccount["windows"][number]): CardLimit {
@@ -152,19 +153,20 @@ function quotaLimit(row: QuotaAccount["windows"][number]): CardLimit {
 }
 
 /** Every source on the usage page; with an `instance`, only that account's rows, as the thread details card draws them. */
-export function QuotaLimits({ instance, openUsage }: ThreadQuota) {
+export function QuotaLimits({ instance, provider, openUsage }: ThreadQuota) {
   const sources = useSources();
   return (
     <>
       {!instance && <UsageHubLimits />}
       {sources.data?.map((source) => (
-        <SourceLimits key={source.id} source={source} instance={instance} openUsage={openUsage} />
+        <SourceLimits key={source.id} source={source} instance={instance} provider={provider} openUsage={openUsage} />
       ))}
     </>
   );
 }
 
-function SourceLimits({ source, instance, openUsage }: ThreadQuota & { source: QuotaSource }) {
+function SourceLimits({ source, instance, provider, openUsage }: ThreadQuota & { source: QuotaSource }) {
+  const t = useTranslation();
   const { usageLimitsShowUsed } = useDevicePreferences();
   const { formattingLocale } = useLocale();
   const query = useQuery({
@@ -182,15 +184,17 @@ function SourceLimits({ source, instance, openUsage }: ThreadQuota & { source: Q
   if (query.isPending)
     return instance ? null : (
       <p role="status" className="text-xs text-secondary">
-        Reading quota…
+        {t("Reading quota…")}
       </p>
     );
   if (instance)
     return query.data
       .filter((account) => account.providerInstanceId === instance)
       .map((account) => (
-        <LimitRows
+        <LimitGroup
           key={account.id}
+          id={`${source.id}:${account.id}`}
+          provider={provider ?? instance}
           account={account.label}
           limits={account.windows.map(quotaLimit)}
           openUsage={openUsage}
@@ -216,7 +220,7 @@ function SourceLimits({ source, instance, openUsage }: ThreadQuota & { source: Q
                 <UsageMeter name={row.label} percent={display.width} used={row.usedPercent ?? 0} />
                 {Number.isFinite(reset) && (
                   <time dateTime={row.resetsAt ?? undefined}>
-                    Resets {new Date(reset).toLocaleString(formattingLocale)}
+                    {t("Resets {time}", { time: new Date(reset).toLocaleString(formattingLocale) })}
                   </time>
                 )}
               </div>

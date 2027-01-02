@@ -25,7 +25,7 @@ type Preview = Pick<SessionInfo, "id" | "cwd" | "title" | "project"> & {
 };
 
 export const CARD_DELAY = 600;
-export const CARD_CLASS = "w-auto max-w-80";
+export const CARD_CLASS = "w-auto max-w-80 rounded-md!";
 const LISTED = 8;
 
 export function SessionCard({ id, cwd, title, project, label, agent, host, failed }: Preview) {
@@ -48,11 +48,11 @@ export function SessionCard({ id, cwd, title, project, label, agent, host, faile
   const branch = head.data?.branch;
   return (
     <div data-card={id} className="flex min-w-0 flex-col gap-2 text-xs/4 font-normal">
-      <p className="truncate text-xs/[15px] font-medium">{title || t("New session")}</p>
+      <p className="truncate text-xs/[15px] font-medium">{title || t("New thread")}</p>
       <div className="flex flex-col gap-1.5 pl-0.5">
         <Fact
           name="project"
-          mark={<ProjectMark label={label} icon={prefs.projectIcons[project]} scratch={scratch} className="size-3" />}
+          mark={<ProjectMark label={label} icon={prefs.projectIcons[project]} scratch={scratch} className="size-3!" />}
         >
           {label}
         </Fact>

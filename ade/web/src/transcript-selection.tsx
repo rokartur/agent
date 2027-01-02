@@ -1,6 +1,5 @@
 // The bar over a selection in a reply (CHAT-65, CHAT-66, CHAT-67), as T3 Code's AssistantSelectionToolbar: Cite,
-// Ask in side chat and Read from here, and Copy. A formula in the selection comes out as its TeX.
-import { Button } from "@rokartur/ui/button";
+// Ask in side chat and Read from here. A formula in the selection comes out as its TeX.
 import { useEffect, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { IconName } from "../icons";
@@ -116,7 +115,6 @@ export type SelectionActions = {
   onCite?: () => void;
   onAskInSideChat?: () => void;
   onReadFrom?: () => void;
-  onCopy: () => void;
   onDismiss: () => void;
 };
 
@@ -146,8 +144,8 @@ export function SelectionToolbar({
     <div
       ref={ref}
       role="toolbar"
-      aria-label="Selection actions"
-      className="panel fixed z-50 flex -translate-x-1/2 flex-wrap gap-0.5 transition-[opacity,scale] duration-(--duration-standard) ease-spring starting:scale-96 starting:opacity-0"
+      aria-label={t("Selection actions")}
+      className="fixed z-50 flex -translate-x-1/2 flex-wrap gap-0.5 rounded-control border border-border bg-surface-raised p-1 text-foreground shadow-raised"
       style={{
         left,
         top: above ? picked.rect.top - 8 : picked.rect.bottom + 8,
@@ -165,22 +163,21 @@ export function SelectionToolbar({
       {actions.onCite && (
         <ToolbarButton
           icon="quote"
-          label={tooLong ? "Shorten selection" : "Cite"}
-          name={tooLong ? "Selection is too long to cite" : "Cite selection in composer"}
+          label={t(tooLong ? "Shorten selection" : "Cite")}
+          name={t(tooLong ? "Selection is too long to cite" : "Cite selection in composer")}
           disabled={tooLong}
           onClick={actions.onCite}
         />
       )}
       {actions.onAskInSideChat && (
         <ToolbarButton
-          icon="message-circle"
-          label="Ask in side chat"
+          icon="messages-square"
+          label={t("Ask in side chat")}
           disabled={tooLong}
           onClick={actions.onAskInSideChat}
         />
       )}
-      {actions.onReadFrom && <ToolbarButton icon="volume-2" label="Read from here" onClick={actions.onReadFrom} />}
-      <ToolbarButton icon="copy" label={t("Copy")} onClick={actions.onCopy} />
+      {actions.onReadFrom && <ToolbarButton icon="volume-2" label={t("Read from here")} onClick={actions.onReadFrom} />}
     </div>,
     document.body,
   );
@@ -200,9 +197,15 @@ function ToolbarButton({
   onClick: () => void;
 }) {
   return (
-    <Button type="button" variant="ghost" size="xs" aria-label={name} disabled={disabled} onClick={onClick}>
-      <Icon name={icon} className="size-3.5" />
+    <button
+      type="button"
+      aria-label={name}
+      disabled={disabled}
+      onClick={onClick}
+      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-sm font-medium text-foreground hover:bg-surface-muted disabled:pointer-events-none disabled:opacity-50"
+    >
+      <Icon name={icon} className="size-4" />
       {label}
-    </Button>
+    </button>
   );
 }

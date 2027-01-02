@@ -28,7 +28,7 @@ import { composing, labelParts, useKeys, type CommandId } from "./keys";
 import { useKeyContextValues } from "./keys-context";
 import { LimitLine, useModelLimits } from "./model-limits-line";
 import { Bolts, ModelLogo } from "./model-logo";
-import { favoriteRows, orderedModels, useModelPreferences } from "./model-preferences";
+import { favoriteRows, isCustom, isHidden, orderedModels, useModelPreferences } from "./model-preferences";
 import { ParallelContext } from "./parallel-models";
 import { PickerButton } from "./picker-button";
 import { Tip } from "./tooltip";
@@ -143,7 +143,7 @@ function listHeight({ recent, rest, hidden, more }: Listed, row: number) {
 
 const plain = (event: KeyboardEvent) => !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
 
-function ModelBrowser({
+export function ModelBrowser({
   session,
   builtIn,
   provider: agent,
@@ -183,8 +183,7 @@ function ModelBrowser({
       return { recent: used, rest: favorites, hidden: [], more: false };
     }
     const hidden = option.choices.filter(
-      (choice) =>
-        pref.hidden.includes(choice.value) && choice.value !== option.current && modelProvider(choice) === name,
+      (choice) => isHidden(choice, pref) && choice.value !== option.current && modelProvider(choice) === name,
     );
     return {
       recent: [],
@@ -317,7 +316,7 @@ function ModelBrowser({
     const chosen = place === at;
     const current = value === option.current;
     const favorite = starred.has(value);
-    const hidden = pref.hidden.includes(value);
+    const hidden = isHidden(choice, pref);
     const checked = parallel?.values.length ? parallel.values.includes(value) : current;
     // The mark says whose it is; two of one name are told apart by the rest of what is known.
     const second = hidden && current ? t("Hidden · in use") : twins.has(name) ? description : "";
@@ -364,7 +363,9 @@ function ModelBrowser({
                 <MenuItem disabled={neighbour(rows, starred, value, 1) === null} onSelect={() => move(value, 1)}>
                   {t("Move down")}
                 </MenuItem>
-                <MenuItem onSelect={() => hide(value)}>{t(hidden ? "Show model" : "Hide model")}</MenuItem>
+                {!isCustom(choice) && (
+                  <MenuItem onSelect={() => hide(value)}>{t(hidden ? "Show model" : "Hide model")}</MenuItem>
+                )}
               </MenuContent>
             </Menu>
           )}

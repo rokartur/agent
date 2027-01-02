@@ -5,13 +5,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { FindBar } from "./find-bar";
 import { useRetry } from "./file-listing";
 import { previewSize } from "./file-preview-binary";
-import { findCount, rangesIn, paintMatches, clearMatches, stepMatch } from "./file-preview-find";
+import { rangesIn, paintMatches, clearMatches, stepMatch } from "./file-preview-find";
 import { previewRead, READ_LIMIT } from "./file-preview-ipc";
 import { centeredTop, previewRows } from "./file-preview-scroll";
 import { useRowCopy } from "./file-row-copy";
 import type { RowSpan } from "./file-row-text";
 import { PAGE_ROWS, type TextRequest, type TextResult } from "./file-preview-text-protocol";
 import { useTranslation } from "./internationalization";
+import { PanelFailure } from "./panel-loading";
 
 const ROW_PX = 29;
 const gutterWidth = (count: number) => Math.max(56, 16 + 8 * String(count).length);
@@ -220,7 +221,7 @@ function useWorkerFind(source: Source, reveal: (row: number, column: number) => 
 function Progress({ loaded, size }: { loaded: number; size: number }) {
   const t = useTranslation();
   return (
-    <p role="status" className="p-4 text-sm text-secondary">
+    <p role="status" className="flex h-full items-center justify-center p-4 text-xs text-muted">
       {t("Loading {percent}%…", { percent: Math.round((loaded / Math.max(size, 1)) * 100) })}
     </p>
   );
@@ -285,6 +286,7 @@ export function LargeTextViewer({
   line?: number;
   suppliedText?: string;
 }) {
+  const t = useTranslation();
   const source = useTextSource(session, path, size, "lines", null, revision, suppliedText);
   const scroller = useRef<HTMLDivElement>(null);
   const count = source.meta?.count ?? 0;
@@ -315,12 +317,7 @@ export function LargeTextViewer({
     // the DOM range on each repaint amplifies rounding errors until it leaves the viewport.
     paintMatches(ranges, activeIndex, { reveal: false });
   });
-  if (source.error)
-    return (
-      <p role="alert" className="p-4 text-sm text-danger">
-        {source.error}
-      </p>
-    );
+  if (source.error) return <PanelFailure>{source.error}</PanelFailure>;
   if (!source.meta) return <Progress loaded={source.loaded} size={size} />;
   return (
     <div
@@ -330,17 +327,22 @@ export function LargeTextViewer({
     >
       <PreviewStatus count={count} size={size} />
       {source.meta.truncated && (
-        <p role="note" className="flex-none border-b border-border-subtle px-3 py-1.5 text-xs text-secondary">
-          Showing the first {count.toLocaleString("en-US")} lines. Open the file in an editor for the rest.
+        <p
+          role="note"
+          className="flex-none border-b border-border-subtle bg-surface-muted px-3 py-1.5 text-xs text-secondary"
+        >
+          {t("Showing the first {count} lines. Open the file in an editor for the rest.", {
+            count: count.toLocaleString("en-US"),
+          })}
         </p>
       )}
       {find.open && (
-        <div className="relative h-11 flex-none border-b border-border-subtle">
+        <div className="relative h-0 flex-none">
           <FindBar
-            label="Find in file"
+            label={t("Find in file")}
             inputRef={find.field}
             query={find.query}
-            count={findCount(find.query, find.matches.length, find.active)}
+            matches={{ active: (find.active ?? -1) + 1, total: find.matches.length }}
             onQuery={find.setQuery}
             onStep={find.step}
             onClose={find.close}
@@ -351,7 +353,7 @@ export function LargeTextViewer({
         ref={scroller}
         tabIndex={0}
         role="document"
-        aria-label={`${path}, ${source.meta.count.toLocaleString("en-US")} lines`}
+        aria-label={t("{path}, {count} lines", { path, count: source.meta.count.toLocaleString("en-US") })}
         className="min-h-0 flex-1 overflow-auto font-mono text-xs [--focus-outline-offset:-2px]"
       >
         <div className="relative w-max min-w-full" style={{ height: trackSize }}>
@@ -407,6 +409,7 @@ export function TableViewer({
   delimiter: "," | "\t";
   revision: number;
 }) {
+  const t = useTranslation();
   const source = useTextSource(session, path, size, "table", delimiter, revision);
   const scroller = useRef<HTMLDivElement>(null);
   const bodyCount = Math.max(0, (source.meta?.count ?? 0) - 1);
@@ -451,12 +454,7 @@ export function TableViewer({
   usePreviewFocus(scroller, !!source.meta, find.open);
   const activeMatch = find.active === null ? undefined : find.matches[find.active];
   const matchedCells = new Set(find.open ? find.matches.map(([row, column]) => `${row}:${column}`) : []);
-  if (source.error)
-    return (
-      <p role="alert" className="p-4 text-sm text-danger">
-        {source.error}
-      </p>
-    );
+  if (source.error) return <PanelFailure>{source.error}</PanelFailure>;
   if (!source.meta) return <Progress loaded={source.loaded} size={size} />;
   const cell = (row: number, column: number, start: number, text: string | undefined, head = false) => {
     const key = `${row}:${column}`;
@@ -518,17 +516,20 @@ export function TableViewer({
         </div>
       )}
       {source.meta.truncated && (
-        <p role="note" className="flex-none border-b border-border-subtle px-3 py-1.5 text-xs text-secondary">
-          The table is larger than the preview shows. Switch to the source to see all of it.
+        <p
+          role="note"
+          className="flex-none border-b border-border-subtle bg-surface-muted px-3 py-1.5 text-xs text-secondary"
+        >
+          {t("The table is larger than the preview shows. Switch to the source to see all of it.")}
         </p>
       )}
       {find.open && (
-        <div className="relative h-11 flex-none border-b border-border-subtle">
+        <div className="relative h-0 flex-none">
           <FindBar
-            label="Find in table"
+            label={t("Find in table")}
             inputRef={find.field}
             query={find.query}
-            count={findCount(find.query, find.matches.length, find.active)}
+            matches={{ active: (find.active ?? -1) + 1, total: find.matches.length }}
             onQuery={find.setQuery}
             onStep={find.step}
             onClose={find.close}
@@ -553,7 +554,7 @@ export function TableViewer({
             role="row"
             aria-rowindex={1}
             data-row={0}
-            className="sticky top-0 z-10 flex bg-surface-muted font-medium"
+            className="sticky top-0 z-10 flex bg-[color-mix(in_srgb,var(--foreground)_4%,var(--background))] font-medium"
             style={{ height: ROW_PX }}
           >
             <div

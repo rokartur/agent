@@ -22,7 +22,7 @@ import {
 import type { Mention, Related } from "./side-chat-bindings";
 import { reasonOf, type Notice } from "./side-chat-flow";
 import { branchDelete, branchMention, branchRelations } from "./side-chat-ipc";
-import { SIDE_CHAT_TITLE, TEXT, deleteTitle, titleOf, type SideThreadOpenTarget } from "./side-chat-model";
+import { SIDE_CHAT_TITLE, TEXT, titleOf, type SideThreadOpenTarget } from "./side-chat-model";
 
 /** The session a fork or a side chat was made from, as a link back to it. A deleted one is only named. */
 export function ContextLink({
@@ -183,7 +183,7 @@ export type SideChatPaneProps = {
 /** The head of side chat `session`, with what the store says about it. */
 export function SideChatPane({
   session,
-  title = SIDE_CHAT_TITLE,
+  title = "",
   revision = 0,
   inPanel,
   panelAvailable,
@@ -252,8 +252,9 @@ export function SideChatPane({
         request={
           confirming
             ? {
-                title: deleteTitle(title.trim() || SIDE_CHAT_TITLE),
-                description: t(TEXT.deleteDescription),
+                title: TEXT.deleteTitle,
+                values: { title: title.trim() || t(SIDE_CHAT_TITLE) },
+                description: TEXT.deleteDescription,
                 action: "Delete",
                 destructive: true,
               }

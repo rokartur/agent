@@ -64,6 +64,25 @@ describe("transport", () => {
     expect(transport.known).toEqual(ME);
   });
 
+  it("tells when the computer wants to be asked again", async () => {
+    const store = memory();
+    store.setItem("agent-mobile:me", JSON.stringify(ME));
+    const headers: Record<string, string> = { "Content-Type": "application/json", "Retry-After": "5" };
+    const transport = createTransport({
+      origin: "https://computer.test",
+      memory: store,
+      fetch: (async () =>
+        new Response(JSON.stringify({ error: { code: "busy", message: "Busy." } }), {
+          status: 409,
+          headers,
+        })) as unknown as typeof fetch,
+      events: () => new FakeStream(),
+    });
+    await expect(transport.call("send_prompt", {})).rejects.toMatchObject({ code: "busy", retryAfter: 5 });
+    delete headers["Retry-After"];
+    await expect(transport.call("send_prompt", {})).rejects.toMatchObject({ code: "busy", retryAfter: 0 });
+  });
+
   it("comes online on the stream's hello and ends the pairing when the computer revokes it", async () => {
     const store = memory();
     store.setItem("agent-mobile:me", JSON.stringify(ME));

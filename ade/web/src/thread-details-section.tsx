@@ -16,6 +16,14 @@ export const ROW = cn(
   "press flex h-8 w-full min-w-0 items-center gap-2.5 rounded-control px-2.5 text-left text-sm font-medium text-foreground/80 hover:bg-hover",
   FOCUS,
 );
+/** The name part of a `SplitRow`. */
+export const SPLIT_PRIMARY = cn(ROW, "w-auto flex-1 rounded-e-none disabled:opacity-50");
+/** The chevron part at the right end of a `SplitRow`. */
+export const SPLIT_CHEVRON = cn(
+  "flex min-h-8 w-8 shrink-0 items-center justify-center self-stretch rounded-s-none rounded-e-control border-0 bg-transparent p-0 text-muted",
+  "hover:bg-hover",
+  FOCUS,
+);
 /** The first line of a row that has a second one under it. */
 export const TITLE_ROW = cn(ROW, "h-auto min-h-8 items-start pt-1.5 pb-0");
 export const META_LINE = "flex h-5 min-w-0 items-center ps-9 pe-2.5 text-xs text-muted";
@@ -34,6 +42,42 @@ export function Glyph({ name, className, label }: { name: SurfaceIcon; className
       className={cn("inline-block size-4 shrink-0 bg-current", className)}
       style={{ maskImage: `url("${surface[name]}")`, maskSize: "100% 100%" }}
     />
+  );
+}
+
+/** A row of two parts, `children` and its chevron. The hairline between them shows only while the pair is in use. */
+export function SplitRow({
+  label,
+  end,
+  compact = false,
+  children,
+}: {
+  label?: string;
+  end: ReactNode;
+  compact?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className={cn(
+        "group/details-split flex min-w-0 items-center rounded-control has-[[aria-expanded=true]]:bg-selected",
+        compact ? "h-6 w-[50px] border border-border" : "w-full hover:bg-hover",
+      )}
+    >
+      {children}
+      <span
+        aria-hidden
+        className={cn(
+          "w-px shrink-0",
+          compact
+            ? "h-full bg-border"
+            : "h-4 bg-transparent group-hover/details-split:bg-border/65 group-has-[[aria-expanded=true]]/details-split:bg-border/65",
+        )}
+      />
+      {end}
+    </div>
   );
 }
 

@@ -1,4 +1,4 @@
-import { useLocale, useTranslation } from "./internationalization";
+import { msg, useLocale, useTranslation } from "./internationalization";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -69,7 +69,7 @@ export function UsageHubs() {
             setEditing(false);
           }}
         >
-          Add hub
+          {t("Add hub")}
         </Button>
       </div>
       {list.data?.map((h) => (
@@ -85,13 +85,13 @@ export function UsageHubs() {
               change.reset();
             }}
           >
-            {h.ready ? "Update key" : "Enter key"}
+            {h.ready ? t("Update key") : t("Enter key")}
           </Button>
           <Button
             size="sm"
             variant="ghost"
             disabled={change.isPending || url !== null}
-            aria-label={"Remove hub " + h.url}
+            aria-label={t("Remove hub {url}", { url: h.url })}
             onClick={() => change.mutate(h.url)}
           >
             {t("Remove")}
@@ -107,11 +107,12 @@ export function UsageHubs() {
           }}
         >
           <p className="text-xs text-secondary">
-            This device · CLIProxyAPI supplies Codex, Claude and Grok limits. Only use a trusted hub. Agent remembers
-            the management key until you quit.
+            {t(
+              "This device · CLIProxyAPI supplies Codex, Claude and Grok limits. Only use a trusted hub. Agent remembers the management key until you quit.",
+            )}
           </p>
           <Input
-            label="Hub URL"
+            label={t("Hub URL")}
             type="url"
             required
             autoComplete="off"
@@ -120,7 +121,7 @@ export function UsageHubs() {
             onChange={(event) => setUrl(event.target.value)}
           />
           <Input
-            label="Management key"
+            label={t("Management key")}
             ref={key}
             type="password"
             autoComplete="off"
@@ -129,7 +130,7 @@ export function UsageHubs() {
           />
           <div className="flex gap-2">
             <Button type="submit" disabled={!url.trim() || change.isPending}>
-              Save hub
+              {t("Save hub")}
             </Button>
             <Button
               type="button"
@@ -184,7 +185,14 @@ export function ResetAction({ label, run }: { label: string; run: () => Promise<
     </div>
   );
 }
+const RESET_OUTCOMES: Record<string, string> = {
+  reset: msg("Limits reset."),
+  nothing_to_reset: msg("No limits need resetting."),
+  already_redeemed: msg("Credit already used."),
+  no_credit: msg("No available credit."),
+};
 function HubLimits({ url }: Hub) {
+  const t = useTranslation();
   const { formattingLocale } = useLocale();
   const { usageLimitsShowUsed } = useDevicePreferences();
   const [message, setMessage] = useState("");
@@ -200,18 +208,18 @@ function HubLimits({ url }: Hub) {
       <div className="flex items-center justify-between gap-2">
         <h3 className="break-all font-medium">CLIProxyAPI · {url}</h3>
         <Button size="sm" variant="ghost" disabled={limits.isFetching} onClick={() => void limits.refetch()}>
-          Refresh hub
+          {t("Refresh hub")}
         </Button>
       </div>
       {message && <p role="status">{message}</p>}
       {limits.isError && <p role="alert">{String(limits.error)}</p>}
-      {limits.isPending && <p role="status">Reading hub limits…</p>}
+      {limits.isPending && <p role="status">{t("Reading hub limits…")}</p>}
       {limits.data?.notices.map((notice, i) => (
         <p key={i} role="alert">
           {notice}
         </p>
       ))}
-      {limits.data?.accounts.length === 0 && !limits.data.notices.length && <p>No active accounts.</p>}
+      {limits.data?.accounts.length === 0 && !limits.data.notices.length && <p>{t("No active accounts.")}</p>}
       {limits.data?.accounts.map((a) => (
         <details key={a.id} className="space-y-2">
           <summary className="cursor-pointer">
@@ -227,16 +235,18 @@ function HubLimits({ url }: Hub) {
                   <span>{display.label}</span>
                 </div>
                 <UsageMeter name={w.label} percent={display.width} used={w.used} />
-                {w.reset && <p>Resets {new Date(w.reset).toLocaleString(formattingLocale)}</p>}
+                {w.reset && <p>{t("Resets {time}", { time: new Date(w.reset).toLocaleString(formattingLocale) })}</p>}
               </div>
             );
           })}
-          {!a.windows.length && <p>No current windows.</p>}
+          {!a.windows.length && <p>{t("No current windows.")}</p>}
           {a.reset && (
             <>
               <p>
-                Reset credits · {a.reset.count} · Next expires{" "}
-                {new Date(a.reset.expires).toLocaleString(formattingLocale)}
+                {t("Reset credits · {count} · Next expires {time}", {
+                  count: a.reset.count,
+                  time: new Date(a.reset.expires).toLocaleString(formattingLocale),
+                })}
               </p>
               <ResetAction
                 key={a.reset.id}
@@ -248,16 +258,8 @@ function HubLimits({ url }: Hub) {
                     credit: a.reset?.id,
                     confirmed: true,
                   });
-                  const notice =
-                    (
-                      {
-                        reset: "Limits reset.",
-                        nothing_to_reset: "No limits need resetting.",
-                        already_redeemed: "Credit already used.",
-                        no_credit: "No available credit.",
-                      } as Record<string, string>
-                    )[result.outcome] ?? "Refresh hub limits.";
-                  setMessage(notice + (result.warning ? " The hub cooldown could not be cleared." : ""));
+                  const notice = t(RESET_OUTCOMES[result.outcome] ?? msg("Refresh hub limits."));
+                  setMessage(result.warning ? `${notice} ${t("The hub cooldown could not be cleared.")}` : notice);
                   await limits.refetch();
                   return "";
                 }}

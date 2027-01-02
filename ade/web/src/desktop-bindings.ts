@@ -7,30 +7,7 @@ export type Action = "settings" | "check-for-updates" | "close-window" | "quit" 
 /**  The window takes the reload from here: it saves what it holds first, and stays when that fails. */
 "reload-held" | 
 /**  The window saved what it holds: reload at once. */
-"reload-now" | "force-reload-now" | "toggle-dev-tools" | "custom-frontend" | "restore-frontend" | "zoom-reset" | "zoom-in" | "zoom-out" | "toggle-full-screen" | "minimize";
-
-/**  A source that opened, for the user to approve. */
-export type Candidate = Candidate_Serialize | Candidate_Deserialize;
-
-/**  A source that opened, for the user to approve. */
-export type Candidate_Deserialize = {
-	selection: Selection,
-	/**
-	 *  Set when the user must compare the server's identity before it is used: a server on another device that is
-	 *  new, or the saved server answering with another key.
-	 */
-	trust?: Trust | null,
-};
-
-/**  A source that opened, for the user to approve. */
-export type Candidate_Serialize = {
-	selection: Selection,
-	/**
-	 *  Set when the user must compare the server's identity before it is used: a server on another device that is
-	 *  new, or the saved server answering with another key.
-	 */
-	trust: Trust | null,
-};
+"reload-now" | "force-reload-now" | "toggle-dev-tools" | "zoom-reset" | "zoom-in" | "zoom-out" | "toggle-full-screen" | "minimize";
 
 export type CliCommandState = CliCommandState_Serialize | CliCommandState_Deserialize;
 
@@ -131,35 +108,6 @@ export type Existing = {
 	version: string,
 };
 
-/**  What the window shows about the custom frontend. */
-export type FrontendState = FrontendState_Serialize | FrontendState_Deserialize;
-
-/**  What the window shows about the custom frontend. */
-export type FrontendState_Deserialize = {
-	saved?: Selection | null,
-	/**  The loopback address the frame loads while the saved frontend is in use; None while the bundled one is. */
-	url?: string | null,
-	/**  Goes up each time the frame must load again: a rebuilt folder, a server that came back, a retry. */
-	generation: number,
-	/**  The frontend's page did not load: its server stopped or its folder has no `index.html` now. */
-	unavailable: boolean,
-	/**  The trusted server's fingerprint. */
-	fingerprint?: string | null,
-};
-
-/**  What the window shows about the custom frontend. */
-export type FrontendState_Serialize = {
-	saved: Selection | null,
-	/**  The loopback address the frame loads while the saved frontend is in use; None while the bundled one is. */
-	url: string | null,
-	/**  Goes up each time the frame must load again: a rebuilt folder, a server that came back, a retry. */
-	generation: number,
-	/**  The frontend's page did not load: its server stopped or its folder has no `index.html` now. */
-	unavailable: boolean,
-	/**  The trusted server's fingerprint. */
-	fingerprint: string | null,
-};
-
 export type MenuRequest = {
 	action: Action,
 };
@@ -175,20 +123,3 @@ export type PathSetup = {
 };
 
 export type Platform = "macos" | "windows" | "linux";
-
-/**  What the user chose and trusted, as saved. */
-export type Selection = 
-/**  A build folder, as its real path. */
-{ kind: "directory"; directory: string } | 
-/**  A development server's origin and the public key it proved it holds. */
-{ kind: "server"; server: string; public_key: string };
-
-export type Trust = {
-	/**  The saved server now answers with another key. */
-	changed: boolean,
-	server: string,
-	/**  Neither this device nor a tailnet: others on the network can read the traffic. */
-	plain_http: boolean,
-	/**  The key's fingerprint, as the server prints it in its terminal. */
-	fingerprint: string,
-};

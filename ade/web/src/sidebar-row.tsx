@@ -7,8 +7,9 @@ import { lines, itemId, resolveLayout, type StoredLayout } from "./sidebar-layou
 import { cn } from "cn";
 import {
   Fragment,
-  useEffect,
+  useLayoutEffect,
   useRef,
+  useState,
   type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
@@ -17,11 +18,13 @@ import {
 } from "react";
 import { Figure } from "./bots-figure";
 import { brands } from "./brands";
-import { groupGlyphs, projectGlyphs } from "./project-glyphs";
+import { groupGlyphs } from "./project-glyphs";
+import { parseProjectIcon } from "./project-icon";
 import { Brand, Icon } from "./icon";
-import { useLocale, useTranslation } from "./internationalization";
+import { msg, useLocale, useTranslation } from "./internationalization";
 import type { IconName } from "../icons";
 import type { Status } from "./ipc";
+import { ease, ms, pauseOffscreen, play } from "./motion";
 import {
   projectColor,
   projectMonogram,
@@ -67,10 +70,11 @@ export const STATUS_LABELS: Record<Status, string> = {
   waiting: "Waiting",
   starting: "Starting",
   idle: "Idle",
-  asleep: "Asleep",
+  asleep: msg("Asleep"),
 };
 
-const STATUS_ICONS: Record<Status, [icon: IconName | null, tone: string]> = {
+type Look = Status | "woke";
+const LOOKS: Record<Look, [icon: IconName | null, tone: string]> = {
   working: [null, "sb-tone-muted"],
   starting: ["loader", "sb-tone-strong"],
   needs_you: ["circle-question-mark", "sb-tone-warning"],
@@ -79,6 +83,7 @@ const STATUS_ICONS: Record<Status, [icon: IconName | null, tone: string]> = {
   waiting: ["bell", "sb-tone-muted"],
   idle: ["message-circle", "sb-tone-muted"],
   asleep: ["moon", "sb-tone-muted"],
+  woke: ["bell", "sb-tone-info"],
 };
 
 /** `now`, `5m`, `3h`, `2d`: core's `ago`, for times the client keeps. */
@@ -90,34 +95,45 @@ export function compactAgo(at: number, now: number) {
   return `${Math.floor(minutes / 1440)}d`;
 }
 
-/** One glyph per status, the same in a row, a card and the bell (BAR-26). */
-export function StatusGlyph({ status }: { status: Status }) {
+/** One glyph per status, the same in a row, a card and the bell (BAR-26). `woke`: its snooze ended, which it says instead. */
+export function StatusGlyph({ status, woke = false }: { status: Status; woke?: boolean }) {
   const t = useTranslation();
-  const [icon, tone] = STATUS_ICONS[status];
+  const look = woke ? "woke" : status;
+  // `IconSwap` in CSS: with its motion components in every row a list of 3,000 took twice as long to scroll and fold.
+  const [swap, setSwap] = useState<{ to: Look; from?: Look }>({ to: look });
+  if (swap.to !== look) setSwap({ to: look, from: swap.to });
+  const [, tone] = LOOKS[look];
+  const asks = look === "needs_you";
   return (
-    <span role="img" aria-label={t(STATUS_LABELS[status])} data-status={status} className={cn("sb-glyph", tone)}>
-      {icon ? <Icon name={icon} className="size-3.5" /> : <Spinner />}
+    <span
+      role="img"
+      aria-label={t(woke ? "Woke" : STATUS_LABELS[status])}
+      data-status={woke ? undefined : status}
+      className={cn("sb-glyph", tone)}
+      onAnimationEnd={({ animationName }) =>
+        animationName === (asks ? "sb-ping" : "sb-look-in") && setSwap({ to: look })
+      }
+    >
+      <Look key={look} look={look} className={swap.from && "sb-look-in"} />
+      {swap.from && <Look key={`${swap.from} goes`} look={swap.from} className="sb-look-out" />}
+      {swap.from && asks && <span className="sb-ping" />}
     </span>
   );
 }
 
-let offscreen: IntersectionObserver | undefined;
-/** Mechanic 9: every spinner turns on the compositor's clock, and one off screen stops. */
-function Spinner() {
-  const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const spinner = ref.current;
-    if (!spinner || typeof IntersectionObserver === "undefined") return;
-    offscreen ??= new IntersectionObserver((entries) => {
-      for (const entry of entries) entry.target.toggleAttribute("data-offscreen", !entry.isIntersecting);
-    });
-    offscreen.observe(spinner);
-    return () => offscreen?.unobserve(spinner);
-  }, []);
-  return <span ref={ref} className="sb-spinner" />;
+function Look({ look, className }: { look: Look; className?: string }) {
+  const [icon, tone] = LOOKS[look];
+  return (
+    <span className={cn("sb-look", tone, className)}>
+      {icon ? (
+        <Icon name={icon} className={look === "woke" ? "size-3" : "size-3.5"} />
+      ) : (
+        <span ref={pauseOffscreen} className="sb-spinner" />
+      )}
+    </span>
+  );
 }
 
-const IMAGE = /^(\/|data:|https?:|asset:|blob:)/;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** Whether a row steps back, as T3's `shouldRecedeThreadListRow`: busy, which also dims it, or read with nothing new. */
@@ -162,38 +178,36 @@ export function ProjectMark({
   scratch?: boolean;
   className?: string;
 }) {
-  if (icon?.startsWith("iconly:")) {
-    const name = projectGlyphs.find((candidate) => icon === "iconly:" + candidate);
-    if (name)
-      return (
-        <span className={cn("sb-mark", className)} data-glyph={name} aria-hidden>
-          <Icon name={name} className="size-4" />
-        </span>
-      );
-  }
-  if (icon && IMAGE.test(icon))
+  const own = parseProjectIcon(icon);
+  if (own?.kind === "glyph")
+    return (
+      <span className={cn("sb-mark", className)} data-glyph={own.name} data-color={own.color ?? undefined} aria-hidden>
+        <Icon name={own.name} className="size-full" />
+      </span>
+    );
+  if (own?.kind === "image")
     return (
       <span className={cn("sb-mark sb-mark-image", className)} aria-hidden>
-        <img src={icon} alt="" />
+        <img src={own.src} alt="" />
       </span>
     );
-  if (icon)
+  if (own?.kind === "emoji")
     return (
       <span className={cn("sb-mark sb-mark-emoji", className)} aria-hidden>
-        {icon}
+        {own.emoji}
       </span>
     );
-  if (scratch)
+  if (scratch && !own)
     return (
       <span className={cn("sb-mark sb-mark-scratch", className)} data-scratch="true" aria-hidden>
         <Icon name="file-text" className="size-3" />
       </span>
     );
   // T3's `ProjectMonogram`: a tinted 16-unit tile, its letters squeezed to one or two glyph widths.
-  const text = projectMonogram(label);
+  const text = own?.text ?? projectMonogram(label);
   const one = [...graphemes.segment(text)].length === 1;
   return (
-    <span className={cn("sb-mark sb-monogram", className)} data-color={projectColor(label)} aria-hidden>
+    <span className={cn("sb-mark sb-monogram", className)} data-color={own?.color ?? projectColor(label)} aria-hidden>
       <svg viewBox="0 0 16 16">
         <text
           x="8"
@@ -341,15 +355,9 @@ export function ThreadCard(props: ThreadCardProps) {
     section === "snoozed"
       ? snoozeWakeLabel(info?.sidebar.snoozedUntil, props.now, locale)
       : section === "settled" && typeof info?.sidebar.settledAt === "string"
-        ? compactAgo(Date.parse(info.sidebar.settledAt), props.now)
-        : row.ago;
-  const glyph = woke ? (
-    <span role="img" aria-label={t("Woke")} className="sb-glyph sb-tone-info">
-      <Icon name="bell" className="size-3" />
-    </span>
-  ) : (
-    <StatusGlyph status={row.status} />
-  );
+        ? t(compactAgo(Date.parse(info.sidebar.settledAt), props.now))
+        : t(row.ago);
+  const glyph = <StatusGlyph status={row.status} woke={woke} />;
   const sweep = (action: SweepAction) => (event: PointerEvent) => {
     if (event.button === 0) handlers.onSweepStart(row.id, action, event);
   };
@@ -390,8 +398,8 @@ export function ThreadCard(props: ThreadCardProps) {
       )}
       <button
         type="button"
-        aria-label={props.woke ? "Woke from snooze" : "Snooze thread"}
-        title={props.woke ? "Woke from snooze" : "Snooze thread"}
+        aria-label={props.woke ? t("Woke from snooze") : t("Snooze thread")}
+        title={props.woke ? t("Woke from snooze") : t("Snooze thread")}
         aria-haspopup="menu"
         className={cn("sb-control", props.woke && "sb-tone-info")}
         onClick={(event) => {
@@ -439,7 +447,7 @@ export function ThreadCard(props: ThreadCardProps) {
   const title = props.renaming ? (
     <RenameField id={row.id} title={row.title} onRename={handlers.onRename} />
   ) : (
-    <span className="sb-title">{row.title}</span>
+    <span className="sb-title">{info?.titled === false ? t("New thread") : row.title}</span>
   );
   const extraState = row.state && row.state !== STATUS_LABELS[row.status] ? row.state : null;
   const pressureMark = handlers.pressure?.includes(row.id) && (
@@ -510,7 +518,7 @@ export function ThreadCard(props: ThreadCardProps) {
   const children = props.childToggle ? (
     <button
       type="button"
-      className="sb-children"
+      className="sb-children press"
       onClick={(event) => {
         event.stopPropagation();
         handlers.onToggleChildren(row.id);
@@ -786,6 +794,31 @@ function Chevron({ expanded }: { expanded: boolean }) {
   return <Icon name="chevron-down" className={cn("sb-chevron", !expanded && "sb-chevron-folded")} />;
 }
 
+/** Rolls in from the side it moved to. Plain text at rest: the digits of `Rolled` sit half a pixel off the sidebar's. */
+export function Count({
+  value,
+  children = value,
+  className = "sb-count",
+}: {
+  value: number;
+  children?: ReactNode;
+  className?: string;
+}) {
+  const text = useRef<HTMLSpanElement>(null);
+  const shown = useRef(value);
+  useLayoutEffect(() => {
+    if (shown.current === value) return;
+    const from = value > shown.current ? "0 0.6em" : "0 -0.6em";
+    shown.current = value;
+    play(text.current!, [{ translate: from, opacity: 0, offset: 0 }], { duration: ms.spring, ease: ease.spring });
+  }, [value]);
+  return (
+    <span ref={text} className={className}>
+      {children}
+    </span>
+  );
+}
+
 function Urgency({ status }: { status: Status }) {
   const t = useTranslation();
   return (
@@ -822,7 +855,7 @@ export function ShelfHeader({
       onClick={onToggle}
     >
       <span className="sb-shelf-label">{label}</span>
-      <span className="sb-count">{count}</span>
+      <Count value={count} />
       <Chevron expanded={expanded} />
     </button>
   );
@@ -946,11 +979,7 @@ export function GroupHeader(props: {
         <Chevron expanded={!group.collapsed} />
         <GroupMark icon={group.icon} color={group.color} />
         <span className="sb-group-name">{group.name}</span>
-        {group.collapsed && props.urgency ? (
-          <Urgency status={props.urgency} />
-        ) : (
-          <span className="sb-count">{props.count}</span>
-        )}
+        {group.collapsed && props.urgency ? <Urgency status={props.urgency} /> : <Count value={props.count} />}
       </button>
       <button
         type="button"
@@ -970,7 +999,7 @@ export function Boundary({ label, count, target }: { label: string; count: numbe
   return (
     <div className="sb-boundary" data-drop={target ? "true" : undefined}>
       <span>{label}</span>
-      {count > 0 && <span className="sb-count">{count}</span>}
+      {count > 0 && <Count value={count} />}
     </div>
   );
 }

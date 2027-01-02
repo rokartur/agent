@@ -78,6 +78,11 @@ export const CLAUDE_METHODS: readonly SignInMethod[] = [
   { id: "sso", name: msg("Single sign-on"), description: msg("Use your organization's SSO.") },
 ];
 
+export const COPILOT_METHODS: readonly SignInMethod[] = [
+  { id: "github", name: "GitHub.com" },
+  { id: "enterprise", name: "GitHub Enterprise Cloud (ghe.com)" },
+];
+
 /** The subscriptions `agent --login-stdio` signs in, with the name `/login` suggests for a first account. The ids of
  * `methods` are the CLI's. */
 export const SUBSCRIPTIONS: { provider: string; name: string; account: string; methods?: readonly SignInMethod[] }[] = [
@@ -87,10 +92,7 @@ export const SUBSCRIPTIONS: { provider: string; name: string; account: string; m
     provider: "github-copilot",
     name: "GitHub Copilot",
     account: "copilot",
-    methods: [
-      { id: "github", name: "GitHub.com" },
-      { id: "enterprise", name: "GitHub Enterprise Cloud (ghe.com)" },
-    ],
+    methods: COPILOT_METHODS,
   },
   { provider: "xai-grok", name: "Grok", account: "grok" },
 ];

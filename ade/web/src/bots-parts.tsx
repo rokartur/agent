@@ -3,6 +3,7 @@ import { Button } from "@rokartur/ui/button";
 import { Markdown, MarkdownLink } from "@rokartur/ui/markdown";
 import { SelectControl, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
 import { useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useState, type ComponentProps, type ReactNode } from "react";
 import { errorText } from "./automations-model";
 import { followSessionLink } from "./bots-events";
@@ -10,6 +11,7 @@ import { Figure } from "./bots-figure";
 import { BOTS_KEY, changeBots, type Bot, type BotChange, type BotsView } from "./bots-ipc";
 import type { BotPlace } from "./bots-model";
 import { useTranslation } from "./internationalization";
+import { rise } from "./motion";
 
 /** What every page gets: the view, where to go, and changes with their error shown on the page. */
 export type PageProps = {
@@ -17,7 +19,7 @@ export type PageProps = {
   now: number;
   go: (place: BotPlace) => void;
   close: () => void;
-  openSession: (id: string) => void;
+  openSession: (id: string, intent?: "new") => void;
   acts: Acts;
 };
 
@@ -120,14 +122,23 @@ export function PageHead({ title, note, children }: { title: ReactNode; note?: R
 
 export function Notices({ acts }: { acts: Acts }) {
   const t = useTranslation();
-  if (!acts.error && !acts.note) return null;
+  const said = acts.error || acts.note;
   return (
-    <p role={acts.error ? "alert" : "status"} className="bots-notice" data-tone={acts.error ? "danger" : undefined}>
-      <span className="flex-1">{acts.error || acts.note}</span>
-      <Button variant="ghost" size="sm" onClick={acts.dismiss}>
-        {t("Dismiss")}
-      </Button>
-    </p>
+    <AnimatePresence initial={false}>
+      {said && (
+        <motion.p
+          {...rise}
+          role={acts.error ? "alert" : "status"}
+          className="bots-notice"
+          data-tone={acts.error ? "danger" : undefined}
+        >
+          <span className="flex-1">{said}</span>
+          <Button variant="ghost" size="sm" onClick={acts.dismiss}>
+            {t("Dismiss")}
+          </Button>
+        </motion.p>
+      )}
+    </AnimatePresence>
   );
 }
 
@@ -158,7 +169,8 @@ export function Text({ text }: { text: string }) {
 
 /** A bot's figure and name in a line of text. */
 export function BotName({ bot, onOpen }: { bot: Bot | undefined; onOpen?: () => void }) {
-  if (!bot) return <span className="bots-quiet">A removed bot</span>;
+  const t = useTranslation();
+  if (!bot) return <span className="bots-quiet">{t("A removed bot")}</span>;
   const inner = (
     <>
       <Figure avatar={bot.avatar} size={14} />

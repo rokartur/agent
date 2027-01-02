@@ -95,6 +95,7 @@ function ToolButton({
 }
 
 function Problem({ title, text, onDismiss }: { title: string; text: string; onDismiss?: () => void }) {
+  const t = useTranslation();
   return (
     <AlertRoot tone="danger" onDismiss={onDismiss}>
       <AlertIcon />
@@ -102,7 +103,7 @@ function Problem({ title, text, onDismiss }: { title: string; text: string; onDi
         <AlertTitle>{title}</AlertTitle>
         <AlertDescription>{text}</AlertDescription>
       </AlertContent>
-      {onDismiss && <AlertDismiss aria-label="Dismiss device error" />}
+      {onDismiss && <AlertDismiss aria-label={t("Dismiss device error")} />}
     </AlertRoot>
   );
 }
@@ -140,7 +141,7 @@ export function DevicePanel({ threadId, active = true, floating = false, onFloat
     return (
       <section ref={ref} aria-label={t("Device")} className="device-panel">
         <p role="status" className="p-4 text-sm text-secondary">
-          Reading devices…
+          {t("Reading devices…")}
         </p>
       </section>
     );
@@ -148,7 +149,7 @@ export function DevicePanel({ threadId, active = true, floating = false, onFloat
   if (!view) {
     return (
       <section ref={ref} aria-label={t("Device")} className="device-panel p-3">
-        <Problem title="Device support could not start." text={String(state.error)} />
+        <Problem title={t("Device support could not start.")} text={String(state.error)} />
       </section>
     );
   }
@@ -158,12 +159,12 @@ export function DevicePanel({ threadId, active = true, floating = false, onFloat
     <section ref={ref} aria-label={t("Device")} className="device-panel" data-floating={floating || undefined}>
       {view.notice && (
         <div className="p-3">
-          <Problem title="Device settings could not be read" text={view.notice} />
+          <Problem title={t("Device settings could not be read")} text={view.notice} />
         </div>
       )}
       {error && (
         <div className="p-3 pb-0">
-          <Problem title="Device error" text={error} onDismiss={() => setError("")} />
+          <Problem title={t("Device error")} text={error} onDismiss={() => setError("")} />
         </div>
       )}
       {!view.enabled ? (
@@ -212,18 +213,24 @@ function DeviceSetup({ onEnable, disabled }: { onEnable: (agents: boolean) => vo
   const [agents, setAgents] = useState(false);
   return (
     <div className="flex flex-col gap-3 p-4 text-sm">
-      <h2 className="text-base font-medium">Set up devices</h2>
-      <p className="text-secondary">Review what runs on this environment before using simulators and emulators.</p>
+      <h2 className="text-base font-medium">{t("Set up devices")}</h2>
+      <p className="text-secondary">
+        {t("Review what runs on this environment before using simulators and emulators.")}
+      </p>
       <ul className="flex list-disc flex-col gap-1 pl-5 text-secondary">
-        <li>iOS Simulators: Xcode's simctl lists, starts and shows them.</li>
-        <li>Android Emulators and phones: adb and the Android Emulator of the Android SDK.</li>
+        <li>{t("iOS Simulators: Xcode's simctl lists, starts and shows them.")}</li>
+        <li>{t("Android Emulators and phones: adb and the Android Emulator of the Android SDK.")}</li>
         <li>
-          Taps and typing on iOS Simulators go through AXe or idb when one is installed. Nothing is installed for you.
+          {t(
+            "Taps and typing on iOS Simulators go through AXe or idb when one is installed. Nothing is installed for you.",
+          )}
         </li>
-        <li>Nothing runs until you turn this on, and a phone is never powered off from here.</li>
+        <li>{t("Nothing runs until you turn this on, and a phone is never powered off from here.")}</li>
       </ul>
-      <Switch checked={agents} onCheckedChange={setAgents} label="Allow agent control" />
-      <p className="text-secondary">Leave this off to keep manual device controls without giving agents access.</p>
+      <Switch checked={agents} onCheckedChange={setAgents} label={t("Allow agent control")} />
+      <p className="text-secondary">
+        {t("Leave this off to keep manual device controls without giving agents access.")}
+      </p>
       <div>
         <Button variant="primary" disabled={disabled} onClick={() => onEnable(agents)}>
           {t("Use devices")}
@@ -235,17 +242,22 @@ function DeviceSetup({ onEnable, disabled }: { onEnable: (agents: boolean) => vo
 
 function HostHeader({ host, onRetry }: { host: HostSummary; onRetry: () => void }) {
   const t = useTranslation();
-  const note = incompleteNote(host);
+  const note = incompleteNote(host, t);
   const missing = host.platforms.filter((platform) => !platform.available);
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
         <h3 className="flex-1 truncate text-xs font-medium text-secondary">{host.label}</h3>
         <Badge tone={host.status === "failed" ? "danger" : host.status === "ready" ? "success" : "neutral"} size="sm">
-          {hostStatus(host)}
+          {hostStatus(host, t)}
         </Badge>
         {host.status === "failed" && (
-          <Button size="sm" variant="ghost" aria-label={`Retry device discovery on ${host.label}`} onClick={onRetry}>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={t("Retry device discovery on {name}", { name: host.label })}
+            onClick={onRetry}
+          >
             {t("Retry")}
           </Button>
         )}
@@ -299,22 +311,22 @@ function DeviceList({
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-center gap-1 border-b border-border px-3 py-2">
         <h2 className="flex-1 text-sm font-medium">{t("Devices")}</h2>
-        <ToolButton label="Refresh devices" icon="refresh-cw" disabled={refreshing} onClick={() => refresh()} />
+        <ToolButton label={t("Refresh devices")} icon="refresh-cw" disabled={refreshing} onClick={() => refresh()} />
         {running.length > 1 && (
           <Button
             size="sm"
             variant="ghost"
             onClick={() => void Promise.all(running.map((device) => run(deviceShutdown(device.host, device.id))))}
           >
-            Stop all devices
+            {t("Stop all devices")}
           </Button>
         )}
-        {onClose && <ToolButton label="Close device panel" icon="close" onClick={onClose} />}
+        {onClose && <ToolButton label={t("Close device panel")} icon="close" onClick={onClose} />}
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
         {refreshing && view.devices.length === 0 && (
           <p role="status" className="text-sm text-secondary">
-            Finding devices…
+            {t("Finding devices…")}
           </p>
         )}
         {view.hosts.map((host) => {
@@ -325,7 +337,7 @@ function DeviceList({
               <HostHeader host={host} onRetry={() => refresh(host.id)} />
               {sections(devices).map((section) => (
                 <div key={section.title} className="flex flex-col gap-1">
-                  <h4 className="text-xs text-secondary">{section.title}</h4>
+                  <h4 className="text-xs text-secondary">{t(section.title)}</h4>
                   <ul className="flex flex-col">
                     {section.devices.map((device) => (
                       <DeviceRow
@@ -343,7 +355,7 @@ function DeviceList({
           );
         })}
         {!refreshing && view.listed_at !== null && view.devices.length === 0 && (
-          <p className="text-sm text-secondary">No simulators or emulators were found on this environment.</p>
+          <p className="text-sm text-secondary">{t("No simulators or emulators were found on this environment.")}</p>
         )}
       </div>
     </div>
@@ -370,20 +382,22 @@ function DeviceRow({
       </span>
       {starting ? (
         <span role="status" className="text-xs text-secondary">
-          Starting device…
+          {t("Starting device…")}
         </span>
       ) : (
         <>
           {device.booted && !device.physical && (
-            <ToolButton label={`Stop ${device.name}`} icon="square" onClick={onStop} />
+            <ToolButton label={t("Stop {name}", { name: device.name })} icon="square" onClick={onStop} />
           )}
           <Button
             size="sm"
             variant={device.booted ? "secondary" : "ghost"}
-            aria-label={`${device.booted ? t("Open") : "Start"} ${device.name}`}
+            aria-label={
+              device.booted ? t("Open {name}", { name: device.name }) : t("Start {name}", { name: device.name })
+            }
             onClick={onOpen}
           >
-            {device.booted ? t("Open") : "Start"}
+            {device.booted ? t("Open") : t("Start")}
           </Button>
         </>
       )}
@@ -449,7 +463,7 @@ function OpenDevice({
     setSaving(true);
     const shot = await run(deviceScreenshot(device.host, device.id));
     setSaving(false);
-    if (shot?.path) setSaved(`Saved to ${shot.path}`);
+    if (shot?.path) setSaved(t("Saved to {path}", { path: shot.path }));
   };
   useHotkey(
     "Mod+S",
@@ -474,7 +488,7 @@ function OpenDevice({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-center gap-0.5 border-b border-border px-2 py-1.5">
-        <ToolButton label="All devices" icon="arrow-left" onClick={() => close(false)} />
+        <ToolButton label={t("All devices")} icon="arrow-left" onClick={() => close(false)} />
         <div className="min-w-0 flex-1 px-1">
           {sessions.length > 1 ? (
             <SelectRoot
@@ -487,7 +501,7 @@ function OpenDevice({
               onValueChange={onPick}
             >
               <SelectControl>
-                <SelectTrigger size="sm" aria-label={`Device: ${device.name}`} className="w-auto" />
+                <SelectTrigger aria-label={t("Device: {name}", { name: device.name })} className="w-auto gap-1 px-2" />
                 <SelectPopup />
               </SelectControl>
             </SelectRoot>
@@ -502,10 +516,10 @@ function OpenDevice({
         </div>
         {has("home") && <ToolButton label={t("Home")} icon="layout-dashboard" onClick={() => button("home")} />}
         {has("back") && <ToolButton label={t("Back")} icon="chevron-left" onClick={() => button("back")} />}
-        {has("recents") && <ToolButton label="Recent apps" icon="square" onClick={() => button("recents")} />}
+        {has("recents") && <ToolButton label={t("Recent apps")} icon="square" onClick={() => button("recents")} />}
         {input?.rotate && <RotateButton host={device.host} device={device.id} run={run} />}
         <ToolButton
-          label={saving ? t("Saving…") : "Save screenshot"}
+          label={saving ? t("Saving…") : t("Save screenshot")}
           icon="camera"
           disabled={saving}
           onClick={() => void save()}
@@ -515,16 +529,16 @@ function OpenDevice({
         )}
         {onFloat && (
           <ToolButton
-            label={floating ? "Dock device panel" : "Float device over chat"}
+            label={floating ? t("Dock device panel") : t("Float device over chat")}
             icon="window-restore"
             pressed={floating}
             onClick={() => onFloat(!floating)}
           />
         )}
         {!device.physical && input?.power_off !== false && (
-          <ToolButton label="Power off device" icon="circle-x" onClick={() => close(true)} />
+          <ToolButton label={t("Power off device")} icon="circle-x" onClick={() => close(true)} />
         )}
-        {onClose && <ToolButton label="Close device panel" icon="close" onClick={onClose} />}
+        {onClose && <ToolButton label={t("Close device panel")} icon="close" onClick={onClose} />}
       </header>
       {saved && (
         <p role="status" className="px-3 pt-2 text-xs text-secondary">
@@ -548,10 +562,11 @@ function OpenDevice({
 }
 
 function RotateButton({ host, device, run }: { host: string; device: string; run: Run }) {
+  const t = useTranslation();
   const client = useQueryClient();
   return (
     <ToolButton
-      label="Rotate device"
+      label={t("Rotate device")}
       icon="rotate-cw"
       onClick={() =>
         void run(rotateDevice(host, device)).then(
@@ -580,6 +595,7 @@ function Screen({
   reason: string | null;
   onInput: (input: DeviceInput) => void;
 }) {
+  const t = useTranslation();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<Status>({ kind: "connecting" });
   const [attempt, setAttempt] = useState(0);
@@ -638,7 +654,7 @@ function Screen({
         width={1}
         height={2}
         tabIndex={0}
-        aria-label={screenLabel(device)}
+        aria-label={screenLabel(device, t)}
         aria-describedby={`device-status-${device.id}`}
         data-live={status.kind === "live" || undefined}
         onPointerDown={(event) => {
@@ -670,7 +686,7 @@ function Screen({
               .readText()
               .then(paste)
               .catch(() =>
-                notify({ type: "warning", title: "Could not paste. Check clipboard access and try again." }),
+                notify({ type: "warning", title: t("Could not paste. Check clipboard access and try again.") }),
               );
             return;
           }
@@ -716,15 +732,16 @@ function StatusLine({
   reason: string | null;
   onReconnect: () => void;
 }) {
+  const t = useTranslation();
   let line: ReactNode = null;
-  if (status.kind === "connecting") line = "Connecting video…";
-  if (status.kind === "stalled") line = `Waiting for device video… ${status.reason}`;
+  if (status.kind === "connecting") line = t("Connecting video…");
+  if (status.kind === "stalled") line = `${t("Waiting for device video…")} ${status.reason}`;
   if (status.kind === "ended")
     line = (
       <>
-        {status.reason ? `Stream failed. ${status.reason}` : "Stream stopped."}{" "}
-        <Button size="xs" variant="ghost" onClick={onReconnect}>
-          Reconnect
+        {status.reason ? `${t("Stream failed.")} ${status.reason}` : t("Stream stopped.")}{" "}
+        <Button size="sm" variant="ghost" onClick={onReconnect}>
+          {t("Reconnect")}
         </Button>
       </>
     );

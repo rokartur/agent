@@ -8,6 +8,7 @@ import { editorAppearance } from "./editor-appearance";
 import { recoveryWriter } from "./editor-drafts";
 import { openRemoteDraft } from "./file-remote-drafts";
 import { languageOf } from "./file-language";
+import { editorFind, EditorFindBar, type EditorFind } from "./file-editor-find";
 import { FileEvent, useRetry } from "./file-listing";
 import { sourceReview } from "./file-comments";
 import { FileReview } from "./file-review";
@@ -15,6 +16,7 @@ import { fileBlame, formatFile, readEditorDraft, readTextFile, writeTextFile } f
 
 import type { OpenFile } from "./files-tab";
 import { useTranslation } from "./internationalization";
+import { editorPhrases } from "./text-editor-phrases";
 
 export { flushEditorDrafts, recoveryWriter } from "./editor-drafts";
 
@@ -97,6 +99,8 @@ export function FileEditor({
   const [recovered, setRecovered] = useState(false);
   const [line, setLine] = useState(1);
   const [attribution, setAttribution] = useState("");
+  const [find, setFind] = useState<EditorFind | null>(null);
+  const [replacing, setReplacing] = useState(false);
   // A commit leaves the file as it is but not who wrote its lines.
   const event = useContext(FileEvent);
   useEffect(() => {
@@ -151,10 +155,10 @@ export function FileEditor({
         if (contents(open) !== text || open.blocked) continue;
         const committed = await open.copy.commit(text, async (current?: string) => {
           if (remote) {
-            if (!open.hostRevision) throw new Error("Reload the file from its host before saving.");
+            if (!open.hostRevision) throw new Error(t("Reload the file from its host before saving."));
             open.hostRevision = await remote.write(open.hostRevision, text);
           } else {
-            if (!current) throw new Error("The recovery draft changed. Reopen this file before saving.");
+            if (!current) throw new Error(t("The recovery draft changed. Reopen this file before saving."));
             await writeTextFile(session, path, open.saved, text, current);
           }
         });
@@ -302,7 +306,9 @@ export function FileEditor({
             doc: previous ?? text ?? "",
             extensions: [
               keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void saveAndFormat(), true) }]),
+              editorFind(setFind),
               basicSetup,
+              editorPhrases(),
               appearance.extension,
               wrapping.of(wrap ? EditorView.lineWrapping : []),
               language.of([]),
@@ -395,13 +401,13 @@ export function FileEditor({
   }, [ready, file]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col" data-at-line={file.line}>
       {status === "conflict" && (
         <div
           role="alert"
-          className="flex flex-none flex-wrap items-center gap-2 border-b border-border-subtle bg-warning/8 px-3 py-1.5 text-xs transition-opacity duration-(--duration-standard) dark:bg-warning/16 starting:opacity-0"
+          className="flex flex-none flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-xs"
         >
-          <span className="min-w-48 flex-1">
+          <span className="flex-1">
             {recovered && t("Recovered an unsaved edit. ")}
             {deleted && t("This file was deleted on disk. ")}
             {error ??
@@ -410,17 +416,17 @@ export function FileEditor({
                   ? t("Choose which version to keep.")
                   : remote
                     ? t("The file changed on the host.")
-                    : t("The file changed on disk while it had unsaved edits.")))}
+                    : t("The file changed on disk while you were editing. Saving replaces that change.")))}
           </span>
-          <Button size="xs" variant="secondary" onClick={() => void takeDisk()}>
-            {deleted ? "Discard and close" : remote ? "Use the host's version" : "Use the disk's version"}
+          <Button size="sm" variant="secondary" onClick={() => void keepMine()}>
+            {deleted ? t("Restore my version") : t("Save")}
           </Button>
-          <Button size="xs" variant="secondary" onClick={() => void keepMine()}>
-            {deleted ? "Restore my version" : "Keep mine"}
+          <Button size="sm" variant="ghost" onClick={() => void takeDisk()}>
+            {deleted ? t("Discard and close") : t("Load the file and drop my changes")}
           </Button>
           {remote && (
-            <Button size="xs" variant="ghost" onClick={() => void discardRemote()}>
-              Discard and close
+            <Button size="sm" variant="ghost" onClick={() => void discardRemote()}>
+              {t("Discard and close")}
             </Button>
           )}
         </div>
@@ -436,16 +442,12 @@ export function FileEditor({
         </div>
       )}
       <div ref={host} data-editor={path} className="min-h-0 flex-1 overflow-auto" />
-      {attribution && (
-        <p className="flex-none truncate px-3 py-1 text-xs text-secondary">
-          {t("Line {line}: {attribution}", { line, attribution })}
-        </p>
-      )}
+      {find && <EditorFindBar find={find} replacing={replacing} onReplacing={setReplacing} />}
       {ready && (
         <FileReview
           session={session}
           path={path}
-          label="Comment on selected lines"
+          label={t("Comment on selected lines")}
           selection={() => {
             const state = editor.current?.view.state;
             if (!state) return;
@@ -456,6 +458,11 @@ export function FileEditor({
           <p aria-live="polite" className="flex-none px-1 text-xs text-secondary">
             {status === "saved" ? t("Saved") : status === "unsaved" ? t("Unsaved") : t("Not saved")}
           </p>
+          {attribution && (
+            <p className="min-w-0 flex-1 truncate text-xs text-muted">
+              {t("Line {line}: {attribution}", { line, attribution })}
+            </p>
+          )}
         </FileReview>
       )}
     </div>

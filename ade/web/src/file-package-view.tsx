@@ -4,7 +4,7 @@ import { Sheets } from "./file-package-grid";
 import { Pages } from "./file-package-pages";
 import { Unlock, type Password } from "./file-password";
 import { ArchiveEntryPreview } from "./file-archive";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 
 type State = Exclude<PackageState, { state: "locked" }> | { state: "locked"; lock: Password };
 
@@ -28,7 +28,7 @@ export default function PackagePreview({ path, entry, bytes }: { path: string; e
         close();
         setState({
           state: "error",
-          error: "Could not preview this file within the document limits. Open it in another app.",
+          error: msg("Could not preview this file within the document limits. Open it in another app."),
         });
       };
       try {
@@ -66,7 +66,7 @@ export default function PackagePreview({ path, entry, bytes }: { path: string; e
   if (state.state === "error")
     return (
       <p role="alert" className="p-4 text-sm text-danger">
-        {state.error}
+        {t(state.error)}
       </p>
     );
   if (state.state === "locked") return <Unlock lock={state.lock} />;

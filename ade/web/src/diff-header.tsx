@@ -1,5 +1,4 @@
 // What stands over a diff: what it compares, how it is drawn, and the menu of what is asked for less often.
-import { Button, buttonClass } from "@rokartur/ui/button";
 import { useDiffReviewSurface } from "@rokartur/ui/diff-review";
 import {
   Menu,
@@ -13,19 +12,27 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "@rokartur/ui/menu";
-import { motionTokens } from "@rokartur/ui/motion";
+import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { motion, useReducedMotion } from "motion/react";
-import { useId, useRef, type ComponentProps, type ReactNode } from "react";
-import type { IconName } from "../icons";
+import { useRef, type ComponentProps, type ReactNode } from "react";
+import { relativeTime } from "./diagnostics-model";
+import { BasePicker } from "./diff-base-picker";
+import "./diff-body.css";
+import { commitUrl } from "./diff-refs";
+import { DiffStat } from "./diff-stat";
+import { forgeRepo } from "./forge-ipc";
+import { GlyphButton } from "./forge-panel-parts";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { useLocale, useTranslation } from "./internationalization";
+import { openLink } from "./ipc";
 import { titledKey } from "./key-title";
 import { label, parse } from "./keys";
 import type { CheckoutInfo, DiffScope, EvalBuilderMode, ReviewSnapshot } from "./review-ipc";
-import { checkoutName, plural, sameScope, scopeName } from "./review-model";
+import { checkoutName, sameScope, scopeName } from "./review-model";
+import { SlidingFill } from "./sliding-fill";
 
 type Props = {
+  session: string;
   snapshot: ReviewSnapshot;
   scope: DiffScope;
   onScope: (scope: DiffScope) => void;
@@ -37,7 +44,8 @@ type Props = {
   folded: boolean;
   onFold: (folded: boolean) => void;
   ignoreWhitespace: boolean;
-  onIgnoreWhitespace: (ignore: boolean) => void;
+  /** Undefined where every line has to show. */
+  onIgnoreWhitespace?: (ignore: boolean) => void;
   tests?: { hidden: boolean; count: number; toggle: () => void };
   tree: boolean;
   onTree: () => void;
@@ -47,6 +55,8 @@ type MoreProps = {
   onFind: () => void;
   markWhitespace: boolean;
   onMarkWhitespace: () => void;
+  /** Undefined where nothing can be committed. */
+  commit?: { shown: boolean; toggle: () => void };
   /** Undefined where the agent of the thread cannot review what is shown. */
   review?: { disabled: boolean; run: () => void };
   evalDisabled: boolean;
@@ -54,96 +64,103 @@ type MoreProps = {
   finish?: { disabled: boolean; run: (merge: boolean) => void };
 };
 
-export function DiffHeader({ snapshot, scope, onScope, checkouts, checkout, onCheckout, more, ...props }: Props) {
+export function DiffHeader({
+  session,
+  snapshot,
+  scope,
+  onScope,
+  checkouts,
+  checkout,
+  onCheckout,
+  more,
+  ...props
+}: Props) {
   const t = useTranslation();
-  const thumb = useId();
-  const { state, actions } = useDiffReviewSurface();
+  const { state } = useDiffReviewSurface();
   const { summary, files } = state.review;
+  const repo = useQuery({
+    queryKey: ["forge-repo", session],
+    queryFn: () => forgeRepo({ session }),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const urlOf = (sha: string) => commitUrl(repo.data, sha);
+  const open = (url: string) => void openLink(session, url);
+  const shown = scope.kind === "commit" ? urlOf(scope.sha) : undefined;
   const many = checkouts.length > 1;
-  // Under 520 px, or 470 px with one name, what the toolbar can do without gives its room to the names.
-  const wide = many || scope.kind === "branch" ? "@max-[520px]/diff-review:hidden" : "@max-[470px]/diff-review:hidden";
-  const split = state.layout === "split";
-  const wrapped = state.wrap || split;
+  // Under 520 px what the toolbar can do without gives its room to the names.
+  const wide = (many || scope.kind === "branch") && "@max-[520px]/diff-review:hidden";
   return (
     <div
       data-slot="diff-review-toolbar"
-      className="mb-3 flex h-7 flex-none items-center justify-between gap-2 px-4 text-xs"
+      className="mb-3 flex h-7 flex-none items-center justify-between gap-2 px-2 text-xs"
     >
       <div className="@container/names flex min-w-0 flex-1 items-center gap-3">
         <ScopeMenu
           scope={scope}
           snapshot={snapshot}
           onScope={onScope}
-          className={scope.kind === "branch" && !many ? "flex-none" : undefined}
+          urlOf={urlOf}
+          open={open}
+          className={scope.kind === "commit" || many ? undefined : "flex-none"}
         />
-        {scope.kind === "commit" && <span className="flex-none font-mono text-muted">{scope.sha.slice(0, 7)}</span>}
+        {scope.kind === "commit" &&
+          (shown ? (
+            <button
+              type="button"
+              title={shown}
+              onClick={() => open(shown)}
+              className="flex-none font-mono text-muted underline underline-offset-4"
+            >
+              {scope.sha.slice(0, 7)}
+            </button>
+          ) : (
+            <span className="flex-none font-mono text-muted">{scope.sha.slice(0, 7)}</span>
+          ))}
         {many && <CheckoutMenu checkouts={checkouts} checkout={checkout} onCheckout={onCheckout} />}
         {scope.kind === "branch" && <Compared against={scope.against} snapshot={snapshot} onScope={onScope} />}
       </div>
       <div className="flex flex-none items-center gap-0.5">
         {files.length > 0 && (
-          <span className={cn("mr-1 flex flex-none gap-1 font-mono text-2xs tabular-nums", wide)}>
-            <span className="text-success">+{summary.added.toLocaleString()}</span>
-            <span className="text-danger">−{summary.removed.toLocaleString()}</span>
-          </span>
+          <DiffStat
+            added={summary.added}
+            removed={summary.removed}
+            className={cn("mr-1 @max-[400px]/diff-review:hidden", wide)}
+          />
         )}
         <Tool
           icon="refresh-cw"
-          label={props.loading ? "Refreshing diff" : "Refresh diff"}
-          title={props.loading ? undefined : titledKey("Refresh diff", "mod+shift+r")}
+          label={t(props.loading ? "Refreshing diff" : "Refresh diff")}
+          title={props.loading ? undefined : titledKey(t("Refresh diff"), "mod+shift+r")}
           disabled={props.loading}
           onClick={props.onRefresh}
         />
         {files.length > 0 && (
           <Tool
             icon={props.folded ? "chevrons-up-down" : "chevrons-down-up"}
-            label={props.folded ? "Expand all files" : "Collapse all files"}
+            label={t(props.folded ? "Expand all files" : "Collapse all files")}
             onClick={() => props.onFold(!props.folded)}
           />
         )}
-        <div
-          role="group"
-          aria-label={t("Diff layout")}
-          className={cn("track flex flex-none gap-0.5 rounded-control p-0.5", wide)}
-        >
-          <LayoutButton
-            icon="rows-2"
-            label="Stacked diff view"
-            thumb={thumb}
-            pressed={!split}
-            onClick={() => actions.setLayout("unified")}
-          />
-          <LayoutButton
-            icon="columns-2"
-            label="Split diff view"
-            thumb={thumb}
-            pressed={split}
-            disabled={!state.splitFits}
-            title={state.splitFits ? "Split diff view" : "Split needs more room"}
-            onClick={() => actions.setLayout("split")}
-          />
-        </div>
-        <Tool
-          icon="wrap-text"
-          label={wrapped ? "Disable diff line wrapping" : "Enable diff line wrapping"}
-          aria-pressed={wrapped}
-          disabled={split}
-          onClick={() => actions.setWrap(!state.wrap)}
-        />
+        <LayoutSwitch className={wide || undefined} />
+        <WrapTool />
         <Tool
           icon="pilcrow"
-          label={props.ignoreWhitespace ? "Show whitespace changes" : t("Hide whitespace changes")}
+          label={t(props.ignoreWhitespace ? "Show whitespace changes" : "Hide whitespace changes")}
           aria-pressed={props.ignoreWhitespace}
-          onClick={() => props.onIgnoreWhitespace(!props.ignoreWhitespace)}
+          disabled={!props.onIgnoreWhitespace}
+          onClick={() => props.onIgnoreWhitespace?.(!props.ignoreWhitespace)}
         />
         {props.tests && (
           <Tool
             icon="flask-conical"
-            label="Hide test files"
+            label={t("Hide test files")}
             title={
               props.tests.hidden
-                ? t("Show {label}", { label: plural(props.tests.count, "hidden test file") })
-                : "Hide test files"
+                ? props.tests.count === 1
+                  ? t("Show 1 hidden test file")
+                  : t("Show {count} hidden test files", { count: props.tests.count })
+                : t("Hide test files")
             }
             aria-pressed={props.tests.hidden}
             onClick={props.tests.toggle}
@@ -151,7 +168,7 @@ export function DiffHeader({ snapshot, scope, onScope, checkouts, checkout, onCh
         )}
         <Tool
           icon="list-tree"
-          label={props.tree ? "Hide file tree" : "Show file tree"}
+          label={t(props.tree ? "Hide file tree" : "Show file tree")}
           aria-pressed={props.tree}
           onClick={props.onTree}
         />
@@ -161,11 +178,48 @@ export function DiffHeader({ snapshot, scope, onScope, checkouts, checkout, onCh
   );
 }
 
-function Tool({ icon, label, ...props }: ComponentProps<typeof Button> & { icon: IconName; label: string }) {
+export function Tool(props: ComponentProps<typeof GlyphButton>) {
   return (
-    <Button variant="ghost" size="icon-sm" aria-label={label} title={label} {...props}>
-      <Icon name={icon} className="size-3.5" />
-    </Button>
+    <GlyphButton
+      {...props}
+      className="size-7 min-h-7! rounded-md text-muted hover:text-foreground aria-pressed:bg-foreground/4 aria-pressed:text-foreground"
+    />
+  );
+}
+
+export function LayoutSwitch({ className }: { className?: string }) {
+  const t = useTranslation();
+  const { state, actions } = useDiffReviewSurface();
+  const split = state.layout === "split";
+  return (
+    <div role="group" aria-label={t("Diff layout")} className={cn("segments", className)}>
+      <SlidingFill of={split ? "columns-2" : "rows-2"} />
+      <LayoutButton
+        icon="rows-2"
+        label={t("Stacked diff view")}
+        pressed={!split}
+        onClick={() => actions.setLayout("unified")}
+      />
+      <LayoutButton
+        icon="columns-2"
+        label={t("Split diff view")}
+        pressed={split}
+        onClick={() => actions.setLayout("split")}
+      />
+    </div>
+  );
+}
+
+export function WrapTool() {
+  const t = useTranslation();
+  const { state, actions } = useDiffReviewSurface();
+  return (
+    <Tool
+      icon="wrap-text"
+      label={t(state.wrap ? "Disable diff line wrapping" : "Enable diff line wrapping")}
+      aria-pressed={state.wrap}
+      onClick={() => actions.setWrap(!state.wrap)}
+    />
   );
 }
 
@@ -173,44 +227,23 @@ function LayoutButton({
   icon,
   label,
   pressed,
-  thumb,
   ...props
-}: ComponentProps<"button"> & { icon: "rows-2" | "columns-2"; label: string; pressed: boolean; thumb: string }) {
-  const reduced = useReducedMotion();
+}: ComponentProps<"button"> & { icon: "rows-2" | "columns-2"; label: string; pressed: boolean }) {
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      aria-pressed={pressed}
-      {...props}
-      className="relative isolate flex size-6 items-center justify-center rounded-md text-muted transition-colors enabled:hover:text-foreground disabled:opacity-50 aria-pressed:text-foreground"
-    >
-      {pressed && (
-        <motion.span
-          aria-hidden
-          layoutId={thumb}
-          layoutDependency={pressed}
-          transition={reduced ? { duration: 0 } : motionTokens.spring.snappy}
-          className="thumb absolute inset-0 -z-1"
-        />
-      )}
+    <button data-key={icon} type="button" aria-label={label} title={label} aria-pressed={pressed} {...props}>
       <Icon name={icon} className="size-3.5" />
     </button>
   );
 }
 
+const NAME =
+  "flex h-6 min-w-14 items-center gap-1.5 rounded-control px-2 text-xs font-medium hover:bg-foreground/4 aria-expanded:bg-foreground/4";
+
 function NameTrigger({ className, children, ...props }: ComponentProps<typeof MenuTrigger> & { children: ReactNode }) {
   return (
-    <MenuTrigger
-      {...props}
-      className={cn(
-        "flex h-6 min-w-14 items-center gap-1.5 rounded-md px-2 text-xs font-medium hover:bg-hover aria-expanded:bg-selected",
-        className,
-      )}
-    >
+    <MenuTrigger {...props} className={cn(NAME, className)}>
       <span className="min-w-0 truncate">{children}</span>
-      <Icon name="chevron-down" className="size-3.5 flex-none opacity-70" />
+      <Icon name="chevron-down" className="-mx-0.5 size-3.5 flex-none opacity-70" />
     </MenuTrigger>
   );
 }
@@ -228,9 +261,16 @@ function ScopeMenu({
   scope,
   snapshot,
   onScope,
+  urlOf,
+  open,
   className,
-}: Pick<Props, "scope" | "snapshot" | "onScope"> & { className?: string }) {
+}: Pick<Props, "scope" | "snapshot" | "onScope"> & {
+  urlOf: (sha: string) => string | undefined;
+  open: (url: string) => void;
+  className?: string;
+}) {
   const t = useTranslation();
+  const locale = useLocale();
   const choice = (next: DiffScope, children: ReactNode, key?: string | number) => (
     <Choice key={key} chosen={sameScope(scope, next)} onSelect={() => onScope(next)}>
       {children}
@@ -239,43 +279,75 @@ function ScopeMenu({
   const name = t(scopeName(scope, snapshot.commits));
   return (
     <Menu>
-      <NameTrigger aria-label={t("Diff scope: {name}", { name })} className={cn("bg-selected", className)}>
+      <NameTrigger aria-label={t("Diff scope: {name}", { name })} className={cn("bg-foreground/3", className)}>
         {name}
       </NameTrigger>
       <MenuContent align="start">
         {choice({ kind: "branch", against: scope.kind === "branch" ? scope.against : null }, t("Changes"))}
-        {choice({ kind: "uncommitted" }, "Uncommitted")}
-        {choice({ kind: "unstaged" }, "Unstaged")}
-        {choice({ kind: "staged" }, "Staged")}
-        {choice({ kind: "turn", turn_index: null }, "Latest turn")}
-        {choice({ kind: "session" }, "This thread")}
+        {choice({ kind: "uncommitted" }, t("Uncommitted"))}
+        {snapshot.turns.length > 0 && choice({ kind: "turn", turn_index: null }, t("Latest turn"))}
+        {snapshot.turns.length > 0 && (
+          <MenuSub>
+            <MenuSubTrigger>{t("Turn")}</MenuSubTrigger>
+            <MenuSubContent className="max-h-80 max-w-96">
+              {snapshot.turns.toReversed().map(({ index, prompt, at }) =>
+                choice(
+                  { kind: "turn", turn_index: index },
+                  <>
+                    <span className="flex-none">{t("Turn {number}", { number: index + 1 })}</span>
+                    <span className="min-w-0 flex-1 truncate text-xs text-muted">{prompt}</span>
+                    {!!at && (
+                      <span className="flex-none text-xs text-muted tabular-nums">{locale.time(new Date(at))}</span>
+                    )}
+                  </>,
+                  index,
+                ),
+              )}
+            </MenuSubContent>
+          </MenuSub>
+        )}
         <MenuSub>
-          <MenuSubTrigger disabled={!snapshot.turns.length}>Turn</MenuSubTrigger>
-          <MenuSubContent className="max-h-80 max-w-96">
-            {snapshot.turns.map(({ index, prompt }) =>
-              choice(
-                { kind: "turn", turn_index: index },
-                <span className="min-w-0 truncate">{`Turn ${index + 1}${prompt ? ` · ${prompt}` : ""}`}</span>,
-                index,
-              ),
-            )}
-          </MenuSubContent>
-        </MenuSub>
-        <MenuSub>
-          <MenuSubTrigger disabled={!snapshot.commits.length}>Commits</MenuSubTrigger>
+          <MenuSubTrigger>{t("Commits")}</MenuSubTrigger>
           <MenuSubContent className="max-h-80 w-96">
-            {snapshot.commits.map(({ sha, short_sha, subject }) =>
-              choice(
-                { kind: "commit", sha },
-                <>
-                  <span className="min-w-0 flex-1 truncate">{subject}</span>
-                  <span className="flex-none pl-1 font-mono text-xs text-muted">{short_sha}</span>
-                </>,
-                sha,
-              ),
-            )}
+            {snapshot.commits.map(({ sha, short_sha, subject, committed_at }) => {
+              const url = urlOf(sha);
+              const chosen = scope.kind === "commit" && scope.sha === sha;
+              return (
+                <div key={sha} className={cn("flex items-center rounded-md", chosen && "bg-foreground/8")}>
+                  <MenuItem
+                    role="menuitemradio"
+                    aria-checked={chosen}
+                    title={subject}
+                    // The commit already shown leads back to all of them.
+                    onSelect={() => onScope(chosen ? { kind: "branch", against: null } : { kind: "commit", sha })}
+                    className="min-w-0 flex-1 gap-3"
+                  >
+                    <span className="min-w-0 flex-1 truncate">{subject}</span>
+                    <span className="flex-none text-xs text-muted tabular-nums">
+                      {relativeTime(Date.now() - Date.parse(committed_at), t).label}
+                    </span>
+                  </MenuItem>
+                  {url ? (
+                    <MenuItem
+                      aria-label={t("Open commit {sha}", { sha: short_sha })}
+                      onSelect={() => open(url)}
+                      className="flex-none font-mono text-xs text-muted underline underline-offset-4"
+                    >
+                      {short_sha}
+                    </MenuItem>
+                  ) : (
+                    <span className="flex-none px-2 font-mono text-xs text-muted">{short_sha}</span>
+                  )}
+                </div>
+              );
+            })}
+            {snapshot.commits.length === 0 && <MenuItem disabled>{t("No commits on this branch.")}</MenuItem>}
           </MenuSubContent>
         </MenuSub>
+        <MenuSeparator />
+        {choice({ kind: "unstaged" }, t("Unstaged"))}
+        {choice({ kind: "staged" }, t("Staged"))}
+        {choice({ kind: "session" }, t("This thread"))}
       </MenuContent>
     </Menu>
   );
@@ -289,32 +361,28 @@ function Compared({
 }: Pick<Props, "snapshot" | "onScope"> & { against: string | null | undefined }) {
   const t = useTranslation();
   const head = snapshot.branch || "HEAD";
-  const base = against ?? (snapshot.start_from || "Start commit");
-  const choice = (next: string | null, name: string) => (
-    <Choice key={next} chosen={(against ?? null) === next} onSelect={() => onScope({ kind: "branch", against: next })}>
-      <span className="min-w-0 truncate">{name}</span>
-    </Choice>
-  );
+  const base = against ?? (snapshot.start_from || t("Start commit"));
   return (
-    <div className="flex min-w-0 items-center gap-2 overflow-hidden text-muted">
+    <div className="flex min-w-0 items-center gap-2 overflow-hidden text-muted @max-[150px]/names:hidden">
       <span className="flex min-w-0 items-center gap-2 @max-[320px]/names:hidden">
         <span className="max-w-48 min-w-12 truncate" title={`${head} → ${base}`}>
           {head}
         </span>
         <Icon name="arrow-right" className="size-3.5 flex-none opacity-70" />
       </span>
-      <Menu>
-        <NameTrigger
-          aria-label={t("Change comparison target. Currently {base}", { base })}
-          className="max-w-48 min-w-9 text-muted hover:text-foreground"
-        >
-          {base}
-        </NameTrigger>
-        <MenuContent align="start" className="max-h-80 w-72">
-          {choice(null, t("Automatic"))}
-          {snapshot.refs.map((name) => choice(name, name))}
-        </MenuContent>
-      </Menu>
+      <span aria-hidden className="hidden @max-[320px]/names:inline" title={`${head} → ${base}`}>
+        {t("vs")}
+      </span>
+      <BasePicker
+        against={against ?? null}
+        refs={snapshot.refs}
+        onPick={(next) => onScope({ kind: "branch", against: next })}
+        label={t("Change comparison target. Currently {base}", { base })}
+        className={cn(NAME, "max-w-48 min-w-9 text-muted hover:text-foreground")}
+      >
+        <span className="min-w-0 truncate">{base}</span>
+        <Icon name="chevron-down" className="-mx-0.5 size-3.5 flex-none opacity-70" />
+      </BasePicker>
     </div>
   );
 }
@@ -322,7 +390,7 @@ function Compared({
 function CheckoutMenu({ checkouts, checkout, onCheckout }: Pick<Props, "checkouts" | "checkout" | "onCheckout">) {
   const t = useTranslation();
   const own = checkouts.find(({ path, is_current }) => (checkout === null ? is_current : path === checkout));
-  const name = own?.repo_name ?? "Checkout";
+  const name = own?.repo_name ?? t("Checkout");
   return (
     <Menu>
       <NameTrigger aria-label={t("Repository: {name}", { name })} className="max-w-48 text-muted hover:text-foreground">
@@ -339,7 +407,7 @@ function CheckoutMenu({ checkouts, checkout, onCheckout }: Pick<Props, "checkout
   );
 }
 
-function More({ onFind, markWhitespace, onMarkWhitespace, review, evalDisabled, onEval, finish }: MoreProps) {
+function More({ onFind, markWhitespace, onMarkWhitespace, commit, review, evalDisabled, onEval, finish }: MoreProps) {
   const t = useTranslation();
   const trigger = useRef<HTMLButtonElement>(null);
   // The find bar takes the keyboard, which the menu would otherwise give back to its button.
@@ -350,10 +418,7 @@ function More({ onFind, markWhitespace, onMarkWhitespace, review, evalDisabled, 
         ref={trigger}
         aria-label={t("More diff actions")}
         title={t("More diff actions")}
-        className={cn(
-          buttonClass({ variant: "ghost", size: "icon-sm" }),
-          "flex-none aria-expanded:bg-selected aria-expanded:text-foreground",
-        )}
+        className="flex h-7 w-4.5 flex-none items-center justify-center rounded-md text-muted hover:bg-foreground/4 hover:text-foreground aria-expanded:bg-foreground/4"
       >
         <Icon name="ellipsis" className="size-3.5" />
       </MenuTrigger>
@@ -363,7 +428,7 @@ function More({ onFind, markWhitespace, onMarkWhitespace, review, evalDisabled, 
           const found = finds.current;
           finds.current = false;
           return found
-            ? trigger.current?.closest("[data-diff-review]")?.querySelector<HTMLElement>("[data-diff-find]")
+            ? trigger.current?.closest("[data-diff-review]")?.querySelector<HTMLElement>(".find-bar input")
             : trigger.current;
         }}
       >
@@ -374,17 +439,23 @@ function More({ onFind, markWhitespace, onMarkWhitespace, review, evalDisabled, 
           }}
         >
           <Icon name="search" className="size-4" />
-          Find in diff
+          {t("Find in diff")}
           <MenuShortcut>{label(parse("mod+f")!)}</MenuShortcut>
         </MenuItem>
         <MenuCheckboxItem value="mark" checked={markWhitespace} onCheckedChange={onMarkWhitespace}>
-          Mark tabs and trailing whitespace
+          {t("Mark tabs and trailing whitespace")}
         </MenuCheckboxItem>
+        {commit && (
+          <MenuItem onSelect={commit.toggle}>
+            <Icon name="git-commit-horizontal" className="size-4" />
+            {t(commit.shown ? "Hide commit form" : "Commit changes…")}
+          </MenuItem>
+        )}
         <MenuSeparator />
         {review && (
           <MenuItem disabled={review.disabled} onSelect={review.run}>
             <Icon name="wand-sparkles" className="size-4" />
-            Review changes
+            {t("Review changes")}
           </MenuItem>
         )}
         <MenuSub>
@@ -393,8 +464,8 @@ function More({ onFind, markWhitespace, onMarkWhitespace, review, evalDisabled, 
             Eval Builder
           </MenuSubTrigger>
           <MenuSubContent>
-            <MenuItem onSelect={() => onEval("code-review")}>Run /eval-builder (code review)</MenuItem>
-            <MenuItem onSelect={() => onEval("reviewer")}>Run /eval-builder reviewer (auto-mode)</MenuItem>
+            <MenuItem onSelect={() => onEval("code-review")}>{t("Run /eval-builder (code review)")}</MenuItem>
+            <MenuItem onSelect={() => onEval("reviewer")}>{t("Run /eval-builder reviewer (auto-mode)")}</MenuItem>
           </MenuSubContent>
         </MenuSub>
         {finish && (
@@ -402,11 +473,11 @@ function More({ onFind, markWhitespace, onMarkWhitespace, review, evalDisabled, 
             <MenuSeparator />
             <MenuItem disabled={finish.disabled} onSelect={() => finish.run(true)}>
               <Icon name="git-merge" className="size-4" />
-              Merge worktree
+              {t("Merge worktree")}
             </MenuItem>
             <MenuItem variant="danger" disabled={finish.disabled} onSelect={() => finish.run(false)}>
               <Icon name="delete" className="size-4" />
-              Discard worktree
+              {t("Discard worktree")}
             </MenuItem>
           </>
         )}

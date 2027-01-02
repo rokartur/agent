@@ -26,7 +26,7 @@ import {
   type Picker,
   type Values,
 } from "./date-value";
-import { useLocale } from "./internationalization";
+import { msg, useLocale } from "./internationalization";
 import { systemLanguages } from "./locale";
 
 type DateInputProps = {
@@ -54,9 +54,9 @@ export function DateInput(props: DateInputProps) {
 }
 
 const PICKER_NAMES: Record<DateKind, string> = {
-  date: "Show date picker",
-  time: "Show time picker",
-  datetime: "Show local date and time picker",
+  date: msg("Show date picker"),
+  time: msg("Show time picker"),
+  datetime: msg("Show local date and time picker"),
 };
 
 function Segments({
@@ -308,7 +308,7 @@ export function DateField({ hideLabel, description, error, describedBy, classNam
         invalid={!!error}
         describedBy={[describedBy, hintId, errorId].filter(Boolean).join(" ") || undefined}
         className={cn(
-          "date-box field min-h-control-md w-full rounded-control border px-3 text-sm text-foreground",
+          "date-box min-h-control-md w-full rounded-control border bg-control-surface px-[calc(0.75rem-1px)] text-sm text-foreground",
           className,
         )}
       />

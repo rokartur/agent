@@ -20,16 +20,20 @@ import {
 } from "./bots-model";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
+import { attend, nudge } from "./bots-motion";
+import { ease, ms, pauseOffscreen, play, still } from "./motion";
 
 /** The bot's color, for what glows, lights up or is ringed in it. */
 export const tint = (bot: Bot) => ({ "--bot": FIGURE_COLORS[figureOf(bot.avatar).color] }) as CSSProperties;
 
 /** What a bot or a conversation is at, as a dot; work is a bubble with three dots that type. */
 export function Mark({ status, silent }: { status: BotStatus; silent?: boolean }) {
+  const t = useTranslation();
   if (status === "idle" || status === "paused") return null;
   return (
     <span
-      {...(silent ? { "aria-hidden": true } : { role: "img", "aria-label": STATUS_LABEL[status] })}
+      {...(silent ? { "aria-hidden": true } : { role: "img", "aria-label": t(STATUS_LABEL[status]) })}
+      ref={status === "working" ? pauseOffscreen : undefined}
       className="bots-mark"
       data-status={status}
     >
@@ -38,11 +42,41 @@ export function Mark({ status, silent }: { status: BotStatus; silent?: boolean }
   );
 }
 
-/** A bot's figure, which moves by its status, with a mark for it. */
-export function Marked({ bot, size, status }: { bot: Bot; size: number; status: BotStatus }) {
+/** A bot's figure, which moves by its status and by what stands under it, with a mark for the status. */
+export function Marked({
+  bot,
+  size,
+  status,
+  line,
+  offered,
+}: {
+  bot: Bot;
+  size: number;
+  status: BotStatus;
+  line: string;
+  offered: boolean;
+}) {
+  const marked = useRef<HTMLSpanElement>(null);
+  const before = useRef({ status, line });
+  useEffect(() => {
+    const was = before.current;
+    before.current = { status, line };
+    if (was.status !== status) {
+      const mark = marked.current!.querySelector(".bots-mark");
+      if (mark)
+        play(
+          mark,
+          [
+            { scale: 0.4, opacity: 0 },
+            { scale: 1, opacity: 1 },
+          ],
+          { duration: ms.spring, ease: ease.pop },
+        );
+    } else if (was.line !== line) nudge(marked.current!);
+  }, [status, line]);
   return (
-    <span className="bots-marked" style={{ width: size, height: size }}>
-      <Figure avatar={bot.avatar} size={size} status={status} asleep={bot.state === "paused"} />
+    <span ref={marked} className="bots-marked" style={{ width: size, height: size }}>
+      <Figure avatar={bot.avatar} size={size} status={status} asleep={bot.state === "paused"} offered={offered} />
       <Mark status={status} />
     </span>
   );
@@ -71,8 +105,10 @@ export function Face({
   reachable: boolean;
   onUnfold: () => void;
   openSession: (id: string) => void;
-} & ComponentProps<"button">) {
+} & ComponentProps<"button"> & { "data-drop"?: boolean }) {
+  const t = useTranslation();
   const status = statusOf(bot, of);
+  const line = lineOf(bot, of, status, t).text;
   const talks = talksOf(of).length;
   return (
     <WithCard bot={bot} of={of} now={now} openSession={openSession}>
@@ -82,15 +118,15 @@ export function Face({
           className="bots-face-tile press"
           aria-label={[
             bot.name,
-            bot.captain ? "captain" : "",
-            status === "idle" ? "" : STATUS_LABEL[status],
-            lineOf(bot, of, status).text,
+            bot.captain ? t("captain") : "",
+            status === "idle" ? "" : t(STATUS_LABEL[status]),
+            line,
           ]
             .filter(Boolean)
             .join(", ")}
           {...tile}
         >
-          <Marked bot={bot} size={FACE} status={status} />
+          <Marked bot={bot} size={FACE} status={status} line={line} offered={!!tile["data-drop"]} />
           <span className="bots-face-name" data-new={status === "unread" || undefined}>
             {bot.name}
           </span>
@@ -102,7 +138,7 @@ export function Face({
           data-none={!talks || undefined}
           tabIndex={reachable ? 0 : -1}
           aria-expanded={unfolded}
-          aria-label={`Conversations of ${bot.name}, ${talks}`}
+          aria-label={t("Conversations of {name}: {count}", { name: bot.name, count: talks })}
           onClick={onUnfold}
         >
           {talks > 99 ? "99+" : talks || ""}
@@ -134,7 +170,7 @@ export function WithCard({
           <Held>{children}</Held>
         </div>
       </HoverCardTrigger>
-      <HoverCardContent side="right" align="start">
+      <HoverCardContent side="right" align="start" className="rounded-[0.99rem]! border-border bg-surface-raised">
         <Card bot={bot} of={of} now={now} openSession={openSession} />
       </HoverCardContent>
     </HoverCardRoot>
@@ -174,7 +210,7 @@ function Card({
   const t = useTranslation();
   const status = statusOf(bot, of);
   // What it works on is among the conversations below, so while it works the card has its last words.
-  const line = lineOf(bot, of, status === "working" ? "idle" : status);
+  const line = lineOf(bot, of, status === "working" ? "idle" : status, t);
   const talks = talksOf(of);
   return (
     <div className="bots-peek">
@@ -182,9 +218,9 @@ function Card({
         <Figure avatar={bot.avatar} size={40} status={status} asleep={bot.state === "paused"} />
         <span className="bots-peek-who">
           <strong>{bot.name}</strong>
-          <span>{bot.role || (bot.captain ? "Captain" : "Bot")}</span>
+          <span>{bot.role || (bot.captain ? t("Captain") : t("Bot"))}</span>
         </span>
-        <span className="bots-time">{age(lastActive(of), now)}</span>
+        <span className="bots-time">{age(lastActive(of), now, t)}</span>
       </header>
       {line.text !== bot.role && (
         <p className="bots-peek-line" data-tone={line.tone || undefined}>
@@ -218,11 +254,12 @@ export function Talk({
   now,
   ...row
 }: { bot: Bot; session: BotSession; now: number } & ComponentProps<"button">) {
+  const t = useTranslation();
   return (
     <button type="button" className="bots-talk" style={tint(bot)} {...row}>
       <span className="bots-chat-name">{session.title}</span>
       <Mark status={talkStatus(session)} />
-      <span className="bots-time">{age(session.updated, now)}</span>
+      <span className="bots-time">{age(session.updated, now, t)}</span>
     </button>
   );
 }
@@ -245,6 +282,7 @@ export function Order({
   onText: (text: string) => void;
   onSend: () => void;
 } & Omit<ComponentProps<"input">, "onChange">) {
+  const t = useTranslation();
   return (
     <form
       className="bots-order"
@@ -255,20 +293,27 @@ export function Order({
       }}
     >
       <input
-        aria-label={`Give ${bot.name} a job`}
-        placeholder={locked ? "Takes no work now" : `Give ${bot.name} a job…`}
+        aria-label={t("Give {name} a job", { name: bot.name })}
+        placeholder={locked ? t("Takes no work now") : t("Give {name} a job…", { name: bot.name })}
         value={text}
         // Not `disabled`: the arrow keys stop here, and the field says why it takes nothing.
         readOnly={locked || sending}
-        onChange={(event) => onText(event.target.value)}
+        onChange={(event) => {
+          onText(event.target.value);
+          attend(faceOf(bot, event.target), event.target);
+        }}
         {...field}
       />
-      <button type="submit" aria-label="Start the job" className="press" disabled={!text.trim() || locked || sending}>
+      <button type="submit" aria-label={t("Start the job")} disabled={!text.trim() || locked || sending}>
         <Icon name="arrow-up" className="size-3.5" />
       </button>
     </form>
   );
 }
+
+/** The bot in the list `from` is in. */
+export const faceOf = (bot: Bot, from: Element) =>
+  from.closest(".session-list")?.querySelector(`[data-bot="${CSS.escape(bot.id)}"]`);
 
 // A drag's own picture cannot change on the way, so it is one clear pixel and `Carried` follows the pointer instead.
 const CLEAR = typeof Image === "undefined" ? null : new Image();
@@ -279,6 +324,7 @@ export function clearPicture(data: DataTransfer) {
 
 /** The session on its way, and the bot that would take it. */
 export function Carried({ title, to }: { title: string; to: Bot | undefined }) {
+  const t = useTranslation();
   const chip = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const follow = (event: DragEvent) => {
@@ -295,10 +341,34 @@ export function Carried({ title, to }: { title: string; to: Bot | undefined }) {
       <strong>{title}</strong>
       {to && (
         <span>
-          <Figure avatar={to.avatar} size={14} /> Give to {to.name}
+          <Figure avatar={to.avatar} size={14} /> {t("Give to {name}", { name: to.name })}
         </span>
       )}
     </div>,
     document.body,
   );
+}
+
+/** The session that is let go over a bot goes into its face; settles once it is in. Called before `Carried` leaves. */
+export async function swallowed(face: Element) {
+  const chip = document.querySelector<HTMLElement>(".bots-carried");
+  if (!chip || still()) return;
+  const flying = chip.cloneNode(true) as HTMLElement;
+  // The look it ends with, for the frame between the end of the flight and its removal.
+  flying.style.opacity = "0";
+  document.body.append(flying);
+  const to = (face.querySelector("[data-does]") ?? face).getBoundingClientRect();
+  const x = to.x + to.width / 2 - chip.offsetWidth / 2;
+  const y = to.y + to.height / 2 - chip.offsetHeight / 2;
+  const flight = play(
+    flying,
+    [
+      { transform: `${chip.style.transform} scale(1)`, opacity: 1 },
+      { opacity: 0.9, offset: 0.7 },
+      { transform: `translate(${x}px, ${y}px) rotate(0deg) scale(0.2)`, opacity: 0 },
+    ],
+    { duration: ms.spring, ease: ease.exit },
+  );
+  await flight!.finished;
+  flying.remove();
 }

@@ -5,10 +5,14 @@ import { worktreeActionCommand } from "./worktrees-ipc";
 
 export type ProjectCommand = { session: SessionInfo; action: Action };
 
-/** Prepares the terminal a script runs in and names it. The app gives the command only for a script the project has. */
-export async function prepareScript({ session, action }: ProjectCommand, started?: () => void) {
+/** Prepares the terminal a script runs in, named by `terminalId`. The app gives the command only for a script the project has. */
+export async function prepareScript(
+  { session, action }: ProjectCommand,
+  terminalId: (owner: string) => string,
+  started?: () => void,
+) {
   const command = await worktreeActionCommand(session.id, session.cwd, action);
-  const terminal = session.id + "-" + crypto.randomUUID().replaceAll("-", "");
+  const terminal = terminalId(session.id);
   prepareCommandTerminal(terminal, session.cwd, command, action.stop_on_settle ? action.id : undefined, started);
   return terminal;
 }

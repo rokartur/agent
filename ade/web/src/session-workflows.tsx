@@ -76,7 +76,7 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
     enabled: !update.isPending && details === undefined,
     queryFn: async () => {
       const state = await sessionAction(session, "command", "/workflows");
-      if (!state.workflows || state.panel) throw new Error("The workflow list changed. Reopen /workflows.");
+      if (!state.workflows || state.panel) throw new Error(t("The workflow list changed. Reopen /workflows."));
       return state;
     },
     refetchInterval: (query) =>
@@ -234,7 +234,7 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
               <div
                 ref={list}
                 tabIndex={-1}
-                aria-label="Workflow runs"
+                aria-label={t("Workflow runs")}
                 role="group"
                 className="min-h-10 space-y-3 overflow-y-auto"
               >
@@ -263,7 +263,7 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
                           {controls.toggle && (
-                            <Tip label="Pause or resume" keys="p">
+                            <Tip label={t("Pause or resume")} keys="p">
                               <Button
                                 size="sm"
                                 variant="secondary"
@@ -271,17 +271,17 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                                 disabled={disabled}
                                 onClick={() => perform(controls.toggle)}
                               >
-                                {run.status === "paused" ? t("Resume") : "Pause"}
+                                {run.status === "paused" ? t("Resume") : t("Pause")}
                               </Button>
                             </Tip>
                           )}
                           {controls.stop && (
-                            <Tip label="Stop workflow" keys="x">
+                            <Tip label={t("Stop workflow")} keys="x">
                               <Button
                                 size="sm"
                                 variant="secondary"
                                 aria-keyshortcuts="X"
-                                aria-label="Stop workflow"
+                                aria-label={t("Stop workflow")}
                                 disabled={disabled}
                                 onClick={() => perform(controls.stop)}
                               >
@@ -290,12 +290,12 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                             </Tip>
                           )}
                           {(controls.project || controls.personal) && (
-                            <Tip label="Save workflow" keys="s">
+                            <Tip label={t("Save workflow")} keys="s">
                               <Button
                                 size="sm"
                                 variant="secondary"
                                 aria-keyshortcuts="S"
-                                aria-label="Save workflow"
+                                aria-label={t("Save workflow")}
                                 aria-expanded={saving === run.id}
                                 disabled={disabled}
                                 onClick={() => save(run)}
@@ -309,10 +309,10 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                       {saving === run.id && (
                         <div
                           role="group"
-                          aria-label={"Save workflow as /" + run.name}
+                          aria-label={t("Save workflow as {name}", { name: `/${run.name}` })}
                           className="flex flex-wrap items-center gap-2 rounded-md bg-surface-muted p-2 text-xs"
                         >
-                          <span className="me-auto">Save workflow as /{run.name}</span>
+                          <span className="me-auto">{t("Save workflow as {name}", { name: `/${run.name}` })}</span>
                           {controls.project && (
                             <Button
                               size="sm"
@@ -322,7 +322,7 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                               data-destination=""
                               onClick={() => perform(controls.project)}
                             >
-                              Project
+                              {t("Project")}
                             </Button>
                           )}
                           {controls.personal && (
@@ -334,7 +334,7 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                               data-destination=""
                               onClick={() => perform(controls.personal)}
                             >
-                              Personal
+                              {t("Personal")}
                             </Button>
                           )}
                           <Button size="sm" variant="ghost" onClick={() => setSaving(undefined)}>
@@ -367,19 +367,19 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                                   <Button
                                     size="sm"
                                     variant="ghost"
-                                    aria-label={"View agent " + step.label}
+                                    aria-label={t("View agent {name}", { name: step.label })}
                                     disabled={disabled}
                                     onClick={() => perform(choice.view)}
                                   >
-                                    {t("View")}
+                                    {t("View|button")}
                                   </Button>
                                 )}
                                 {choice.stopAgent && (
-                                  <Tip label="Stop agent" keys="x">
+                                  <Tip label={t("Stop agent")} keys="x">
                                     <Button
                                       size="sm"
                                       variant="ghost"
-                                      aria-label={"Stop agent " + step.label}
+                                      aria-label={t("Stop agent {name}", { name: step.label })}
                                       aria-keyshortcuts="X"
                                       disabled={disabled}
                                       onClick={() => perform(choice.stopAgent)}
@@ -398,7 +398,8 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                       )}
                       {run.resumeFromRunId && (
                         <p className="text-xs select-text">
-                          Relaunch with resumeFromRunId <code>{run.resumeFromRunId}</code> to reuse finished agents.
+                          {t("To reuse finished agents, relaunch with resumeFromRunId")}{" "}
+                          <code>{run.resumeFromRunId}</code>.
                         </p>
                       )}
                     </section>
@@ -418,13 +419,13 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
             )}
             {copy === "failed" && (
               <p role="alert" className="text-danger">
-                Could not write to the clipboard. Allow clipboard access and try again.
+                {t("Could not write to the clipboard. Allow clipboard access and try again.")}
               </p>
             )}
             <div className="flex flex-wrap justify-end gap-2">
               {details !== undefined ? (
                 <Button className="me-auto" size="sm" variant="secondary" onClick={back}>
-                  Back to workflow
+                  {t("Back to workflow")}
                 </Button>
               ) : (
                 <Button
@@ -446,7 +447,7 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                   : copy === "working"
                     ? t("Copying…")
                     : copy === "failed"
-                      ? "Retry copy"
+                      ? t("Retry copy")
                       : t("Copy")}
               </Button>
               <Button size="sm" onClick={close}>

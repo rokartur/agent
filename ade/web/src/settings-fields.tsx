@@ -1,103 +1,104 @@
-// The keys of a generated page as rows: each one written to this device's settings.json or the chat project's
-// override, marked with where its value comes from, with a reset while it is set at this scope. A key the policy
-// locks is drawn disabled. The environment's values arrive masked and are typed blind, as before.
-// Also the list the page had: the MCP servers.
+// The keys of settings.json as rows: each one written to this device's settings.json, to a project's override or to
+// the computers the page edits, with where its value comes from behind a layers button and a reset while it is set at
+// this scope. `KeyRow` draws one key where its section wants it, in the words of settings-keys.ts; `GeneratedFields`
+// draws what is left, such as a key the schema gained since. A key the policy locks is drawn disabled. The
+// environment's values arrive masked and are typed blind. Also the MCP servers of settings.json.
 import "./settings-page.css";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
-import {
-  SelectControl,
-  SelectDescription,
-  SelectLabel,
-  SelectPopup,
-  SelectRoot,
-  SelectTrigger,
-} from "@rokartur/ui/select";
 import { Switch } from "@rokartur/ui/switch";
-import { useId, useState, type ReactNode } from "react";
+import { createContext, use, useId, useState, type ReactNode } from "react";
 import { ChoiceSelect } from "./choice-select";
 import { msg, useTranslation } from "./internationalization";
 import { PanelText } from "./panel-text";
 import type { SettingField, SettingsView } from "./ipc";
 import { hostValues, type HostField } from "./settings-hosts";
-import { displayValue, fieldInheritance, type FieldInheritance } from "./settings-inheritance";
-import { AdvancedSettings, SettingResetButton, SettingsGroup, SettingsRow } from "./settings-layout";
+import { fieldInheritance, type FieldInheritance } from "./settings-inheritance";
+import { flipped, isPlacedField, keyWords } from "./settings-keys";
+import {
+  AdvancedSettings,
+  SettingResetButton,
+  SettingsGroup,
+  SettingsLockContext,
+  SettingsRow,
+} from "./settings-layout";
+import { HostLayers } from "./settings-host-layers";
 import { SettingInheritance } from "./settings-scope";
-import { fieldAnchor, isAdvancedField, isReplacedField } from "./settings-sections";
+import { fieldAnchor, isAdvancedField } from "./settings-sections";
 
-export interface GeneratedFieldsProps {
-  readonly fields: readonly SettingField[];
+/** Why a setting only this device has takes no input at another scope. */
+export const DEVICE_ONLY_REASON = msg("Saved on this device. Select All projects to change it.");
+
+export interface SettingKeys {
   readonly scope: "device" | "project";
-  /** The chat project's folder name, when it has a project. */
+  /** Every key the scope can write. One read on several computers carries what each of them holds. */
+  readonly fields: readonly (SettingField | HostField)[];
+  /** At a project's scope: the keys only this device sets, shown and not written. */
+  readonly inherited: readonly SettingField[];
+  /** The picked project's folder name. */
   readonly projectName?: string;
   /** The same keys read at device scope, under a project's own. */
   readonly device?: readonly SettingField[];
-  /** The same keys read for the chat's project, while the page shows this device. */
+  /** At device scope: the projects whose own settings win, by the key's path as JSON. */
   readonly projects?: ReadonlyMap<string, FieldInheritance["overriddenBy"]>;
-  readonly overrides?: readonly SettingField[];
   readonly set: (field: SettingField, value: unknown) => void;
   readonly type: (field: SettingField, typed: string) => Promise<boolean>;
-  /** Drops the project's own value of a key. */
+  /** Drops the projects' own values of a key. */
   readonly resetOverride: (field: SettingField) => void;
-  /** Shows a key at the project's scope. */
+  /** Shows a key at a project's scope. */
   readonly openProject: (field: SettingField, path?: string) => void;
 }
 
-export interface HostFieldsProps {
-  readonly fields: readonly HostField[];
-  /** The scope is a project's: a value set there can go back to what its computer says. */
-  readonly project: boolean;
-  readonly set: (field: HostField, value: unknown) => void;
-  readonly type: (field: HostField, typed: string) => Promise<boolean>;
+export const SettingKeysContext = createContext<SettingKeys | null>(null);
+
+const named = (path: string) => (field: SettingField) => field.path.join(".") === path;
+
+/** The key `path` at the page's scope; undefined while it is read and where the scope has none. */
+export function useSettingKey(path: string): SettingField | HostField | undefined {
+  const keys = use(SettingKeysContext);
+  return keys?.fields.find(named(path)) ?? keys?.inherited.find(named(path));
 }
 
-const NO_CHAIN = { resetOverride: () => undefined, openProject: () => undefined };
-
-/** The rows of a page read on other computers, every key they answered with: no page of theirs draws one apart. */
-export function HostFields({ fields, project, set, type }: HostFieldsProps) {
-  if (fields.length === 0) return null;
+/** One key's row, or nothing where the scope does not have the key. */
+export function KeyRow({
+  path,
+  status,
+  disabled,
+}: {
+  /** The key's path in settings.json, joined with dots. */
+  path: string;
+  status?: ReactNode;
+  /** A switch another setting leaves without effect. */
+  disabled?: boolean;
+}) {
+  const t = useTranslation();
+  const keys = use(SettingKeysContext);
+  const field = useSettingKey(path);
+  if (!keys || !field) return null;
+  const own = keys.fields.includes(field);
   return (
-    <SettingsGroup>
-      {fields.map((field) => (
-        <GeneratedRow
-          key={field.path.join(".")}
-          field={field}
-          host={field}
-          scope={project ? "project" : "device"}
-          set={(value) => set(field, value)}
-          type={(typed) => type(field, typed)}
-          {...NO_CHAIN}
-        />
-      ))}
-    </SettingsGroup>
+    // A key a project can set takes input there although the rows beside it are this device's.
+    <SettingsLockContext value={own ? "" : t(DEVICE_ONLY_REASON)}>
+      <GeneratedRow
+        // The scope is part of the key: a draft typed at one scope is not the other's.
+        key={`${keys.scope}:${keys.projectName ?? ""}:${path}`}
+        field={field}
+        keys={keys}
+        note={status}
+        disabled={disabled}
+      />
+    </SettingsLockContext>
   );
 }
 
-const samePath = (path: readonly string[]) => (field: SettingField) => field.path.join("\n") === path.join("\n");
-
-/** The rows of a generated page. Lists and maps a menu elsewhere edits fold under Advanced where plain keys lead. */
-export function GeneratedFields(props: GeneratedFieldsProps) {
-  const shown = props.fields.filter((field) => !isReplacedField(field));
+/** The keys of `fields` no section draws by hand. Lists and maps fold under Advanced where plain keys lead. */
+export function GeneratedFields({ fields }: { fields: readonly SettingField[] }) {
+  const shown = fields.filter((field) => !isPlacedField(field));
   if (shown.length === 0) return null;
   const plain = shown.filter((field) => !isAdvancedField(field));
   const advanced = shown.filter(isAdvancedField);
   const fold = plain.length > 0 && advanced.length > 0;
-  const row = (field: SettingField) => (
-    <GeneratedRow
-      // The scope is part of the key: a draft typed at one scope is not the other's.
-      key={`${props.scope}:${field.path.join(".")}`}
-      field={field}
-      scope={props.scope}
-      projectName={props.projectName}
-      device={props.device?.find(samePath(field.path))}
-      projects={props.projects?.get(JSON.stringify(field.path))}
-      override={props.overrides?.find(samePath(field.path))}
-      set={(value) => props.set(field, value)}
-      type={(typed) => props.type(field, typed)}
-      resetOverride={() => props.resetOverride(field)}
-      openProject={(path) => props.openProject(field, path)}
-    />
-  );
+  const row = (field: SettingField) => <KeyRow key={field.path.join(".")} path={field.path.join(".")} />;
   return (
     <SettingsGroup>
       {(fold ? plain : shown).map(row)}
@@ -110,151 +111,126 @@ export function GeneratedFields(props: GeneratedFieldsProps) {
   );
 }
 
-/** T3 Code's words for a key, in place of its name: the title, and what it does at each scope. */
-const WORDS: Partial<Record<string, { title: string; device: string; project: string }>> = {
-  enableAgentBrowserAccess: {
-    title: msg("Agent browser access"),
-    device: msg("Allow agents to use the shared browser. Projects can override it."),
-    project: msg("Allow agents in this project to use the shared browser. Applies when the agent session next starts."),
-  },
-};
-
 function GeneratedRow({
   field,
-  host,
-  scope,
-  projectName,
-  device,
-  override,
-  projects,
-  set,
-  type,
-  resetOverride,
-  openProject,
+  keys,
+  note,
+  disabled,
 }: {
-  field: SettingField;
-  /** The key as other computers hold it: their own words say where it comes from, not this device's chain. */
-  host?: HostField;
-  scope: "device" | "project";
-  projectName?: string;
-  device?: SettingField;
-  override?: SettingField;
-  projects?: FieldInheritance["overriddenBy"];
-  set: (value: unknown) => void;
-  type: (typed: string) => Promise<boolean>;
-  resetOverride: () => void;
-  openProject: (path?: string) => void;
+  field: SettingField | HostField;
+  keys: SettingKeys;
+  note?: ReactNode;
+  disabled?: boolean;
 }) {
   const t = useTranslation();
-  const words = WORDS[field.path.join(".")];
-  const title = words ? t(words.title) : field.label;
   const titleId = useId();
   const statusId = useId();
-  const inheritance = fieldInheritance({ scope, project: projectName, field, device, override, projects });
-  // The value of a list, a map or the environment needs the row's whole width.
-  const wide = field.path[0] === "defaultProjectScripts" || field.path[0] === "env" || isAdvancedField(field);
+  const words = keyWords(field.path);
+  const title = t(words?.title ?? field.label);
+  const description = keys.scope === "project" ? (words?.project ?? words?.description) : words?.description;
+  const host = "on" in field ? field : undefined;
+  const same = named(field.path.join("."));
+  const inheritance = fieldInheritance({
+    scope: keys.scope,
+    project: keys.projectName,
+    field,
+    device: keys.device?.find(same),
+    projects: keys.projects?.get(JSON.stringify(field.path)) ?? [],
+  });
+  const set = (value: unknown) => keys.set(field, value);
+  const type = (typed: string) => keys.type(field, typed);
+  // The value of a list, a map, the environment or a script needs the row's whole width.
+  const wide = !!words?.long || field.path[0] === "env" || (isAdvancedField(field) && !words);
+  const differs = host && (host.mixed || hostValues(host).some((entry) => entry.overrides));
+  const shownStatus = field.locked ? (
+    // The policy's marker names the organization and its support page.
+    <PanelText text={field.marker} session="" />
+  ) : differs ? (
+    <HostStatus field={host} />
+  ) : (
+    note
+  );
+  const describedBy = shownStatus ? statusId : undefined;
   let control: ReactNode;
-  if (host?.mixed && (field.kind === "switch" || field.kind === "choice"))
-    control = <MixedSelect field={field} label={title} describedBy={statusId} set={set} />;
+  if (field.kind === "choice" || (host?.mixed && field.kind === "switch"))
+    control = <KeySelect field={field} mixed={!!host?.mixed} label={title} describedBy={describedBy} set={set} />;
   else if (field.kind === "switch")
     control = (
       <Switch
         aria-label={title}
-        aria-describedby={statusId}
-        checked={field.value === true}
-        disabled={field.locked}
-        onCheckedChange={(on) => set(on)}
+        aria-describedby={describedBy}
+        checked={flipped(field.path, field.value === true)}
+        disabled={field.locked || disabled}
+        onCheckedChange={(on) => set(flipped(field.path, !!on))}
       />
     );
-  else if (field.kind === "choice")
+  else
     control = (
-      <SelectRoot
-        label={field.label}
-        description={field.marker}
-        options={field.choices.map((choice) => ({ value: choice, label: choice }))}
-        value={typeof field.value === "string" ? field.value : ""}
-        onValueChange={(choice) => set(choice)}
-      >
-        <SelectLabel className="sr-only" />
-        <SelectControl disabled={field.locked}>
-          <SelectTrigger />
-          <SelectPopup />
-        </SelectControl>
-        {/* The row shows the source under its title; the trigger is described by this copy of it. */}
-        <SelectDescription className="sr-only" />
-      </SelectRoot>
+      <TextField
+        field={field}
+        label={title}
+        placeholder={words?.placeholder && t(words.placeholder)}
+        long={!!words?.long}
+        mixed={host?.mixed}
+        describedBy={describedBy}
+        set={set}
+        type={type}
+      />
     );
-  else control = <TextField field={field} mixed={host?.mixed} describedBy={statusId} set={set} type={type} />;
-  let status: ReactNode = field.locked ? <PanelText text={field.marker} session="" /> : field.marker;
-  if (host) status = host.on.length > 1 ? <HostStatus field={host} /> : field.marker;
   return (
     <SettingsRow
       id={fieldAnchor(field.path)}
       title={title}
       titleId={titleId}
-      description={words && t(words[scope])}
-      // The policy's marker names the organization and its support page.
-      status={status}
+      description={description && t(description)}
+      status={shownStatus}
       statusId={statusId}
       reset={
         field.set_here && !field.locked ? (
           <SettingResetButton
             // The name leaves the key's label to the description: the label names the key's own control alone.
-            label={scope === "project" ? t("Reset to inherited value") : t("Reset to default")}
+            label={keys.scope === "project" ? t("Reset to inherited value") : t("Reset to default")}
             describedBy={titleId}
             onReset={() => set(null)}
           />
         ) : undefined
       }
       inheritance={
-        host ? undefined : (
+        host ? (
+          host.on.length > 1 && (
+            <HostLayers field={host} names={words?.choices} describedBy={titleId} apply={(value) => set(value)} />
+          )
+        ) : (
           <SettingInheritance
             inheritance={inheritance}
+            names={words?.choices}
             describedBy={titleId}
-            resetOverride={resetOverride}
-            openProject={openProject}
+            resetOverride={() => keys.resetOverride(field)}
+            openProject={(path) => keys.openProject(field, path)}
           />
         )
       }
       quietInheritance={
-        inheritance.state !== "overridden" && inheritance.state !== "locked" && inheritance.overriddenBy.length === 0
+        host
+          ? !host.mixed
+          : inheritance.state !== "overridden" &&
+            inheritance.state !== "locked" &&
+            inheritance.overriddenBy.length === 0
       }
       control={wide ? undefined : control}
     >
-      {field.path[0] === "defaultProjectScripts" && (
-        <p className="text-sm text-secondary">
-          Set up to 50 actions as a JSON array. Project actions here override device defaults, then t3.json. Leave empty
-          to inherit or enter [] to disable inherited scripts. Automatic setup needs Full access and approval.
-        </p>
-      )}
-      {field.path.join(".") === "worktree.branchNamingMode" && (
-        <p className="text-sm text-secondary">
-          {t(
-            "Manual keeps the original branch. Static uses up to five words from the first request with the branch name prefix (default t3). Semantic asks the model for a matching prefix. Custom uses your instructions. Both can cost an extra model call and fall back to Static.",
-          )}{" "}
-          {t(
-            "Automatic names can expose request text in Git. They apply after the first successful turn in a new, unpushed local worktree. Private chats are excluded. Only your settings can enable this.",
-          )}
-        </p>
-      )}
       {wide ? control : undefined}
     </SettingsRow>
   );
 }
 
-/** What each computer holds of a key: one line while they agree, and one for each where they differ or override. */
+/** What each computer holds of a key they do not agree on, or that a project's own settings change on one. */
 function HostStatus({ field }: { field: HostField }) {
   const t = useTranslation();
-  const values = hostValues(field);
-  if (!field.mixed && !values.some((entry) => entry.overrides)) {
-    // A text field shows only what the scope itself sets, and not even that when one of the computers does not.
-    const value = field.kind === "text" && !field.own ? displayValue(field) : "";
-    return <>{value ? t("{value}, the same on each computer", { value }) : t("The same on each computer")}</>;
-  }
   return (
     <span className="settings-hosts-values">
       {field.mixed && <strong>{t("Mixed")}</strong>}
-      {values.map((entry) => (
+      {hostValues(field).map((entry) => (
         <span key={entry.name}>
           {entry.overrides
             ? t("{computer}: {value}, set for this project", { computer: entry.name, value: entry.value })
@@ -265,34 +241,39 @@ function HostStatus({ field }: { field: HostField }) {
   );
 }
 
-/** A switch or a choice the computers hold different values of: nothing is chosen until one is chosen for all. */
-function MixedSelect({
+/** A choice, or a switch the computers hold different values of: nothing is chosen until one is chosen for all. */
+function KeySelect({
   field,
+  mixed,
   label,
   describedBy,
   set,
 }: {
   field: SettingField;
+  mixed: boolean;
   label: string;
-  describedBy: string;
+  describedBy?: string;
   set: (value: unknown) => void;
 }) {
   const t = useTranslation();
+  const words = keyWords(field.path);
+  const names = words?.choices;
   const options =
     field.kind === "switch"
       ? [
           { value: "true", label: t("On") },
           { value: "false", label: t("Off") },
         ]
-      : field.choices.map((choice) => ({ value: choice, label: choice }));
+      : field.choices.map((choice) => ({ value: choice, label: names?.[choice] ? t(names[choice]) : choice }));
   return (
     <ChoiceSelect
       label={label}
       describedBy={describedBy}
-      value=""
+      className={words?.width}
+      value={mixed ? "" : String(field.value ?? "")}
       disabled={field.locked}
-      options={[{ value: "", label: t("Mixed"), disabled: true }, ...options]}
-      onChange={(value) => set(field.kind === "switch" ? value === "true" : value)}
+      options={mixed ? [{ value: "", label: t("Mixed"), disabled: true }, ...options] : options}
+      onChange={(value) => set(field.kind === "switch" ? flipped(field.path, value === "true") : value)}
     />
   );
 }
@@ -300,15 +281,21 @@ function MixedSelect({
 /** A number or text key: written when the field is left or Enter is pressed, so each keystroke is not a write. */
 function TextField({
   field,
+  label,
+  placeholder,
+  long,
   mixed = false,
   describedBy,
   set,
   type,
 }: {
   field: SettingField;
+  label: string;
+  placeholder?: string;
+  long: boolean;
   /** The computers hold different values: the field is empty and says so. */
   mixed?: boolean;
-  describedBy: string;
+  describedBy?: string;
   set: (value: unknown) => void;
   type: (typed: string) => Promise<boolean>;
 }) {
@@ -338,14 +325,14 @@ function TextField({
     if (Number.isNaN(parsed) || parsed < 0) return setDraft(stored);
     set(field.kind === "whole" ? Math.round(parsed) : parsed);
   };
-  if (field.path[0] === "defaultProjectScripts")
+  if (long)
     return (
       <textarea
-        className="field min-h-24 w-full rounded-control border p-2 font-mono text-xs"
-        aria-label={field.label}
+        className="settings-textarea"
+        aria-label={label}
         aria-describedby={describedBy}
         spellCheck={false}
-        placeholder={mixed ? t("Mixed") : '[{"name":"Build","command":"bun run build","icon":"build"}]'}
+        placeholder={mixed ? t("Mixed") : placeholder}
         value={draft}
         disabled={field.locked}
         onChange={(event) => setDraft(event.target.value)}
@@ -362,14 +349,14 @@ function TextField({
   return (
     <div className={number ? "settings-field-number" : "settings-field-text"}>
       <Input
-        label={field.label}
+        label={label}
         hideLabel
         aria-describedby={describedBy}
         type={environment && draft !== stored ? "password" : "text"}
         autoComplete={environment ? "off" : undefined}
         spellCheck={environment ? false : undefined}
         inputMode={number ? "decimal" : undefined}
-        placeholder={mixed ? t("Mixed") : number ? String(field.value) : undefined}
+        placeholder={mixed ? t("Mixed") : number ? String(field.value) : placeholder}
         value={draft}
         disabled={field.locked}
         onChange={(event) => setDraft(event.target.value)}
@@ -406,7 +393,10 @@ export function McpServers({
   const [name, setName] = useState("");
   const [target, setTarget] = useState("");
   return (
-    <SettingsGroup>
+    <SettingsRow
+      title={t("MCP servers in settings.json")}
+      description={t("Every thread Agent starts gets these servers.")}
+    >
       <ul aria-label={t("MCP servers")} className="settings-servers">
         {servers.map((server, at) => (
           <li key={server.name} aria-label={server.name}>
@@ -440,6 +430,6 @@ export function McpServers({
           {t("Add server")}
         </Button>
       </form>
-    </SettingsGroup>
+    </SettingsRow>
   );
 }

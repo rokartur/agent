@@ -392,14 +392,14 @@ function Connection() {
 
 const COMMANDS: { type: KeyCommand["type"]; text: string }[] = [
   { type: "palette", text: "Command palette (type > for actions only)" },
-  { type: "newTask", text: "New session" },
-  { type: "find", text: "Search sessions" },
-  { type: "jump", text: "Open the first to ninth session of the list" },
+  { type: "newTask", text: "New thread" },
+  { type: "find", text: "Search threads" },
+  { type: "jump", text: "Open the first to ninth thread of the list" },
   { type: "back", text: "Back" },
-  { type: "toggleSidebar", text: "Show or hide the list beside a session (wide screens)" },
-  { type: "terminal", text: "Terminal of the open session" },
+  { type: "toggleSidebar", text: "Show or hide the list beside a thread (wide screens)" },
+  { type: "terminal", text: "Terminal of the open thread" },
   { type: "review", text: "Pull requests" },
-  { type: "copyReference", text: "Copy a reference to the open session" },
+  { type: "copyReference", text: "Copy a reference to the open thread" },
   { type: "cycleHost", text: "Next computer" },
   { type: "undo", text: "Undo a settle, an archive or an unpin while its notice shows" },
 ];
@@ -532,7 +532,7 @@ function Storage() {
         )}
         <p className="m-hint">
           Saved are the lists, conversations and pull requests read last, drafts and messages written offline, and files
-          attached to them. Private sessions are never saved here: they work only while the computer is connected.
+          attached to them. Private threads are never saved here: they work only while the computer is connected.
         </p>
       </Section>
       <Section title="Clear">
@@ -595,7 +595,7 @@ function Widgets() {
     <>
       <p className="m-hint">
         Ask an agent for a widget, such as “a widget with my open PRs”. Then add it to Home here, or from its card in
-        the session. Android and iOS home screen widgets are not open to web apps.
+        the thread. Android and iOS home screen widgets are not open to web apps.
       </p>
       <StaleNote at={stale} what="the widgets" />
       <ul className="m-widget-entries" aria-label="Widgets">
@@ -669,7 +669,7 @@ function WidgetEntry({
         type="button"
         className="m-widget-entry-text"
         disabled={!session}
-        aria-label={session ? `Open the session of ${title}` : undefined}
+        aria-label={session ? `Open the thread of ${title}` : undefined}
         onClick={() => session && go({ name: "session", id: session })}
       >
         <span className="m-widget-entry-title">{title}</span>

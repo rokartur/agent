@@ -76,8 +76,8 @@ function PlanDialog({ plan, cancel, confirm }: { plan: Plan; cancel: () => void;
   const t = useTranslation();
   return (
     <Dialog open onOpenChange={(shown) => !shown && cancel()}>
-      <DialogPopup size="lg">
-        <DialogHeader title={plan.title} description="Nothing has changed yet. This is what continuing does:" />
+      <DialogPopup className="w-[34rem] max-w-[94vw]">
+        <DialogHeader title={plan.title} description={t("Nothing has changed yet. This is what continuing does:")} />
         <DialogBody>
           <ol aria-label={t("What this does")} className="grid list-decimal gap-2 pl-5 text-sm">
             {plan.effects.map((effect) => (
@@ -89,7 +89,7 @@ function PlanDialog({ plan, cancel, confirm }: { plan: Plan; cancel: () => void;
               {t("Cancel")}
             </Button>
             <Button variant={plan.danger ? "danger" : "primary"} onClick={confirm}>
-              {plan.danger ? "Stop accepting" : t("Continue")}
+              {plan.danger ? t("Stop accepting") : t("Continue")}
             </Button>
           </div>
         </DialogBody>
@@ -191,7 +191,7 @@ export function JobDialog({ job, title, close }: { job: string; title: string; c
             <div
               ref={log}
               role="log"
-              aria-label="Output"
+              aria-label={t("Output")}
               tabIndex={0}
               className="max-h-[40vh] min-h-16 overflow-auto rounded-control border border-border bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap"
             >
@@ -218,7 +218,7 @@ export function JobDialog({ job, title, close }: { job: string; title: string; c
             ) : (
               !prompt && (
                 <p role="status" className="text-xs text-secondary">
-                  Running…
+                  {t("Running…")}
                 </p>
               )
             )}
@@ -260,26 +260,27 @@ export function PromptForm({
   };
   if (prompt.confirm)
     return (
-      <section aria-label="Question from ssh" className="grid gap-2 rounded-panel border border-border p-3">
-        <p className="text-sm font-medium">ssh asks before it continues</p>
+      <section aria-label={t("Question from ssh")} className="grid gap-2 rounded-panel border border-border p-3">
+        <p className="text-sm font-medium">{t("ssh asks before it continues")}</p>
         <pre className="text-xs whitespace-pre-wrap">{prompt.text}</pre>
         <p className="text-xs text-secondary">
-          Compare the fingerprint with the host's own before you trust it. Declining ends the action and runs nothing on
-          the host.
+          {t(
+            "Compare the fingerprint with the host's own before you trust it. Declining ends the action and runs nothing on the host.",
+          )}
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" disabled={sending} onClick={() => void send(null)}>
             {t("Decline")}
           </Button>
           <Button variant="secondary" disabled={sending} onClick={() => void send("yes")}>
-            Trust this host
+            {t("Trust this host")}
           </Button>
         </div>
       </section>
     );
   if (!prompt.secret)
     return (
-      <section aria-label="Message from ssh" className="grid gap-2 rounded-panel border border-border p-3">
+      <section aria-label={t("Message from ssh")} className="grid gap-2 rounded-panel border border-border p-3">
         <pre className="text-xs whitespace-pre-wrap">{prompt.text}</pre>
         <div className="flex justify-end">
           <Button variant="secondary" disabled={sending} onClick={() => void send("")}>
@@ -290,7 +291,7 @@ export function PromptForm({
     );
   return (
     <form
-      aria-label="Question from ssh"
+      aria-label={t("Question from ssh")}
       className="grid gap-2 rounded-panel border border-border p-3"
       onSubmit={(event) => {
         event.preventDefault();
@@ -298,21 +299,21 @@ export function PromptForm({
       }}
     >
       <Input
-        label={prompt.text || "ssh asks for a secret"}
+        label={prompt.text || t("ssh asks for a secret")}
         type="password"
         autoFocus
         autoComplete="off"
         spellCheck={false}
         value={typed}
         onChange={(event) => setTyped(event.target.value)}
-        description="Sent to ssh once. Agent does not save or log it."
+        description={t("Sent to ssh once. Agent does not save or log it.")}
       />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" disabled={sending} onClick={() => void send(null)}>
           {t("Decline")}
         </Button>
         <Button type="submit" variant="secondary" disabled={sending || !typed}>
-          Send
+          {t("Send")}
         </Button>
       </div>
     </form>

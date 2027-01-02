@@ -239,7 +239,7 @@ export function SessionReplyDialog({
         if (event.repeat) return;
         if (event.key === " ") run(choice.command);
         else if (repositories.has(name)) run("/skills repo " + name);
-        else warn("This skill has no source repository.");
+        else warn(t("This skill has no source repository."));
         return;
       }
       if (event.key.length === 1) {
@@ -346,12 +346,12 @@ export function SessionReplyDialog({
         const first = choice === allChoices[0];
         warn(
           first
-            ? "The main worktree cannot be removed."
+            ? t("The main worktree cannot be removed.")
             : choice.label.startsWith("✓ ")
-              ? "This session runs in that worktree; move it first."
+              ? t("This thread runs in that worktree; move it first.")
               : choice.label.endsWith(" · branch, switch here")
-                ? "Only a worktree is removed here; the branch stays."
-                : "This worktree cannot be removed.",
+                ? t("Only a worktree is removed here; the branch stays.")
+                : t("This worktree cannot be removed."),
         );
       }
     },
@@ -482,7 +482,7 @@ export function SessionReplyDialog({
             run(trust.command);
           else {
             close();
-            notify({ type: "warning", title: "Project files stay unloaded for now. /trust loads them." });
+            notify({ type: "warning", title: t("Project files stay unloaded for now. /trust loads them.") });
           }
         }}
         initialFocus={
@@ -509,12 +509,14 @@ export function SessionReplyDialog({
             ref={controls}
             onKeyDown={handleKeys}
             tabIndex={-1}
-            aria-label={confirmed ? "Confirm worktree removal" : undefined}
+            aria-label={confirmed ? t("Confirm worktree removal") : undefined}
             className="flex max-h-[72vh] flex-col gap-3 text-sm"
           >
             {copied && (
               <p role="status" className="break-words">
-                {command === "/copy" ? "Copied last agent message to clipboard." : "Copied " + reply.copy}
+                {command === "/copy"
+                  ? t("Copied last agent message to clipboard.")
+                  : t("Copied {text}", { text: reply.copy ?? "" })}
               </p>
             )}
             {tasks && <SessionTasks initialScope={taskScope} reply={reply} run={run} pending={pending} />}
@@ -547,9 +549,9 @@ export function SessionReplyDialog({
             )}
             {!models && !tasks && !effort && (skills || allChoices.length > 8) && (
               <SearchField
-                label="Filter choices"
+                label={t("Filter choices")}
                 hideLabel
-                placeholder="Filter choices"
+                placeholder={t("Filter choices")}
                 value={query}
                 onValueChange={(q) => {
                   filter(q);
@@ -590,7 +592,7 @@ export function SessionReplyDialog({
                       {row.label}
                     </button>
                   ))}
-                  {!candidates.length && <span className="text-secondary">No matching servers.</span>}
+                  {!candidates.length && <span className="text-secondary">{t("No matching servers.")}</span>}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {actions.map((row) => (
@@ -612,7 +614,7 @@ export function SessionReplyDialog({
                 ref={ref}
                 className="relative max-h-[36vh] min-h-10 shrink-0 overflow-auto"
                 role="list"
-                aria-label="Choices"
+                aria-label={t("Choices")}
               >
                 <div className="relative" style={{ height: virtual.getTotalSize() }}>
                   {virtual.getVirtualItems().map((item) => {
@@ -656,7 +658,7 @@ export function SessionReplyDialog({
                             size="sm"
                             disabled={pending}
                             aria-label={t("Remove {label}", { label: choice.label })}
-                            title="Remove worktree (D)"
+                            title={`${t("Remove worktree")} (D)`}
                             onClick={() => {
                               if (choice.remove) run(choice.remove);
                             }}
@@ -667,7 +669,7 @@ export function SessionReplyDialog({
                       </div>
                     );
                   })}
-                  {choices.length === 0 && <span className="text-secondary">No matching choices.</span>}
+                  {choices.length === 0 && <span className="text-secondary">{t("No matching choices.")}</span>}
                 </div>
               </div>
             )}
@@ -675,7 +677,7 @@ export function SessionReplyDialog({
             {pending && <p role="status">{t("Waiting for Agent…")}</p>}
             {(error || copyState === "failed") && (
               <p role="alert" className="text-danger">
-                {error || "Could not write to the clipboard. Allow clipboard access and try again."}
+                {error || t("Could not write to the clipboard. Allow clipboard access and try again.")}
               </p>
             )}
             <div className="flex justify-end gap-2">
@@ -686,7 +688,7 @@ export function SessionReplyDialog({
                 onClick={() => void copy()}
               >
                 {copyState === "failed"
-                  ? "Retry copy"
+                  ? t("Retry copy")
                   : copyState === "copied"
                     ? t("Copied")
                     : copyState === "copying"

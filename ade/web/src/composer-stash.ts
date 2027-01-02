@@ -1,7 +1,7 @@
 // Drafts set aside with mod+S, after T3 Code's `useComposerStash.ts`, `ComposerStashBadge.tsx` and
 // `docs/user/composer.md` at 3f4e5a2. The list is the window's: a draft stashed in one session can be taken out in
 // another. What is stored outlives a restart; the files of a stashed draft live only as long as the window does.
-import { interpolate, type Translate } from "./internationalization";
+import { interpolate, translate, type Translate } from "./internationalization";
 import { namesSavedKey } from "./pasted-keys";
 import { ATTACHMENT_LIMITS, checkAttachments, largeAttachmentsAllowed, type Sized } from "./media";
 
@@ -21,12 +21,15 @@ export type StashEntry = {
   at: number;
 };
 
-export const STASH_FULL = `The stash holds ${MAX_STASH_ENTRIES} prompts. Restore or delete one to make room; the composer was left as-is.`;
+export const stashFull = () =>
+  translate("The stash holds {count} prompts. Restore or delete one to make room; the composer was left as-is.", {
+    count: MAX_STASH_ENTRIES,
+  });
 
 /** The list with `entry` first, or the list as it was with why not: a full stash, or nothing to stash. */
 export function stashAdd(list: StashEntry[], entry: StashEntry): { list: StashEntry[]; problem: string | null } {
   if (!entry.text.trim() && !entry.files.length) return { list, problem: null };
-  if (list.length >= MAX_STASH_ENTRIES) return { list, problem: STASH_FULL };
+  if (list.length >= MAX_STASH_ENTRIES) return { list, problem: stashFull() };
   return { list: [entry, ...list], problem: null };
 }
 
@@ -88,13 +91,22 @@ export function restoreInto(draft: string, stashed: string) {
  * message, with its limits (`media.ts`). Nothing is taken then, so nothing is lost. A composer without files takes the
  * stashed draft as it was set aside, whatever it holds.
  */
-export function restoreProblem(draft: readonly Sized[], stashed: readonly Sized[]): string | null {
+export function restoreProblem(
+  draft: readonly Sized[],
+  stashed: readonly Sized[],
+  t: Translate = interpolate,
+): string | null {
   if (draft.length === 0 || stashed.length === 0) return null;
-  const kept = "The stashed prompt was left in the stash; send or remove the composer's attachments first.";
+  const kept = t("The stashed prompt was left in the stash; send or remove the composer's attachments first.");
   if (draft.length + stashed.length > ATTACHMENT_LIMITS.files) {
-    return `Only ${ATTACHMENT_LIMITS.files} files fit in one message: the composer has ${draft.length} and the stashed prompt ${stashed.length}. ${kept}`;
+    const count = t("Only {max} files fit in one message: the composer has {draft} and the stashed prompt {stashed}.", {
+      max: ATTACHMENT_LIMITS.files,
+      draft: draft.length,
+      stashed: stashed.length,
+    });
+    return `${count} ${kept}`;
   }
-  const refused = checkAttachments([...draft], [...stashed], largeAttachmentsAllowed()).rejected[0];
+  const refused = checkAttachments([...draft], [...stashed], largeAttachmentsAllowed(), t).rejected[0];
   return refused ? `${refused.reason} ${kept}` : null;
 }
 

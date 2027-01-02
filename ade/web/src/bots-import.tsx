@@ -32,49 +32,53 @@ import {
 } from "./bots-ipc";
 import { dayIn, readInPass, timeIn } from "./bots-model";
 import { botOptions, Choice, Empty, Notices, PageHead, Text, type PageProps } from "./bots-parts";
-import { useLocale, useTranslation } from "./internationalization";
+import { msg, useLocale, useTranslation, type Translate } from "./internationalization";
 import { pickFolder } from "./project-sources-ipc";
 
 const COMPLETE: Record<Completeness, { label: string; tone: "success" | "warning" | "danger" }> = {
-  complete: { label: "Complete", tone: "success" },
-  unverified: { label: "Not verified", tone: "warning" },
-  incomplete: { label: "Incomplete", tone: "danger" },
+  complete: { label: msg("Complete"), tone: "success" },
+  unverified: { label: msg("Not verified"), tone: "warning" },
+  incomplete: { label: msg("Incomplete"), tone: "danger" },
 };
 const PHASE: Record<Import["analysis"]["phase"], string> = {
-  reading: "Reading the conversations",
-  checking: "Checking what the first pass missed",
-  summing: "Writing the summary",
-  done: "Read",
+  reading: msg("Reading the conversations"),
+  checking: msg("Checking what the first pass missed"),
+  summing: msg("Writing the summary"),
+  done: msg("Read to the end"),
 };
 const FINDING: Record<FindingKind, string> = {
-  rule: "Rule",
-  preference: "Preference",
-  decision: "Decision",
-  open: "Open task",
-  commitment: "Commitment",
-  one_off: "One-off, kept in the history",
-  quote: "Quote, kept in the history",
+  rule: msg("Rule"),
+  preference: msg("Preference"),
+  decision: msg("Decision"),
+  open: msg("Open task"),
+  commitment: msg("Commitment"),
+  one_off: msg("One-off, kept in the history"),
+  quote: msg("Quote, kept in the history"),
 };
-const STANDING: Record<Standing, string> = { holds: "Holds", replaced: "Replaced later", withdrawn: "Taken back" };
+const STANDING: Record<Standing, string> = {
+  holds: msg("Holds"),
+  replaced: msg("Replaced later"),
+  withdrawn: msg("Taken back"),
+};
 const SECTION: Record<Section, string> = {
-  profile: "Profile",
-  rule: "Rules and facts",
-  open: "Open tasks",
-  summary: "Where the work stands",
-  procedure: "Procedures",
-  routine: "Routines",
+  profile: msg("Profile"),
+  rule: msg("Rules and facts"),
+  open: msg("Open tasks"),
+  summary: msg("Where the work stands"),
+  procedure: msg("Procedures"),
+  routine: msg("Routines"),
 };
 const CHANGE: Record<Change, { label: string; tone: "success" | "info" | "neutral" | "warning" | "danger" }> = {
-  add: { label: "New", tone: "success" },
-  update: { label: "Changed", tone: "info" },
-  same: { label: "Already there", tone: "neutral" },
-  conflict: { label: "Conflict", tone: "warning" },
-  remove: { label: "Taken back in the source", tone: "danger" },
+  add: { label: msg("New"), tone: "success" },
+  update: { label: msg("Changed"), tone: "info" },
+  same: { label: msg("Already there"), tone: "neutral" },
+  conflict: { label: msg("Conflict"), tone: "warning" },
+  remove: { label: msg("Taken back in the source"), tone: "danger" },
 };
 const STATUS: Record<Status, { label: string; tone: "success" | "warning" | "danger" }> = {
-  restored: { label: "Restored", tone: "success" },
-  needs_input: { label: "Needs you", tone: "warning" },
-  unsupported: { label: "Not supported", tone: "danger" },
+  restored: { label: msg("Restored"), tone: "success" },
+  needs_input: { label: msg("Needs you"), tone: "warning" },
+  unsupported: { label: msg("Not supported"), tone: "danger" },
 };
 
 export function ImportPage(props: PageProps & { id: string }) {
@@ -84,12 +88,14 @@ export function ImportPage(props: PageProps & { id: string }) {
   return (
     <section aria-label={t("Import from Grok Bot")} className="bots-page">
       <PageHead
-        title={one ? `Import of ${one.name}` : t("Import from Grok Bot")}
-        note="The source is only read. Passwords and tokens are never taken, and are removed from what an export holds."
+        title={one ? t("Import of {name}", { name: one.name }) : t("Import from Grok Bot")}
+        note={t(
+          "The source is only read. Passwords and tokens are never taken, and are removed from what an export holds.",
+        )}
       >
         {one && (
           <Button size="sm" variant="secondary" onClick={() => go({ page: "import", id: "" })}>
-            All imports
+            {t("All imports")}
           </Button>
         )}
       </PageHead>
@@ -102,6 +108,7 @@ export function ImportPage(props: PageProps & { id: string }) {
 // ---- Where from, and what -------------------------------------------------------------------------------------------
 
 function Start({ view, go, acts, into = "" }: PageProps & { into?: string }) {
+  const t = useTranslation();
   const [path, setPath] = useState("");
   const [found, setFound] = useState<{ path: string; packages: Offer[] } | null>(null);
   const [asking, setAsking] = useState(false);
@@ -115,26 +122,27 @@ function Start({ view, go, acts, into = "" }: PageProps & { into?: string }) {
   return (
     <>
       {!into && view.imports.length > 0 && (
-        <section aria-label="Imports so far">
-          <h2 className="bots-subhead">Imports so far</h2>
+        <section aria-label={t("Imports so far")}>
+          <h2 className="bots-subhead">{t("Imports so far")}</h2>
           <ul className="bots-stacked">
             {view.imports.map((one) => (
               <li key={one.id} className="bots-line-row">
                 <button type="button" className="bots-link" onClick={() => go({ page: "import", id: one.id })}>
                   {one.name}
                 </button>
-                <span className="bots-quiet">{whereItIs(one, view)}</span>
+                <span className="bots-quiet">{whereItIs(one, view, t)}</span>
                 <time className="bots-quiet">{formatWhen(one.updated)}</time>
               </li>
             ))}
           </ul>
         </section>
       )}
-      <section aria-label="Export" className="bots-card">
-        <h2>1. Get an export</h2>
+      <section aria-label={t("Export")} className="bots-card">
+        <h2>{t("1. Get an export")}</h2>
         <p>
-          Ask Grok Bot for its own export and save the ZIP. The copy its app keeps on this computer often holds only the
-          last messages, so an import of it can say “incomplete”.
+          {t(
+            "Ask Grok Bot for its own export and save the ZIP. The copy its app keeps on this computer often holds only the last messages, so an import of it can say “incomplete”.",
+          )}
         </p>
         <footer>
           <Button
@@ -143,10 +151,10 @@ function Start({ view, go, acts, into = "" }: PageProps & { into?: string }) {
             disabled={!prompt.data}
             onClick={() => void navigator.clipboard.writeText(prompt.data ?? "")}
           >
-            Copy the message for Grok Bot
+            {t("Copy the message for Grok Bot")}
           </Button>
           <Button size="sm" variant="ghost" aria-expanded={asking} onClick={() => setAsking(!asking)}>
-            {asking ? "Hide it" : "Read it"}
+            {asking ? t("Hide it") : t("Read it")}
           </Button>
         </footer>
         {asking && <pre className="bots-pre">{prompt.data}</pre>}
@@ -158,15 +166,15 @@ function Start({ view, go, acts, into = "" }: PageProps & { into?: string }) {
           void read(path);
         }}
       >
-        <h2>2. Choose what to read</h2>
+        <h2>{t("2. Choose what to read")}</h2>
         <Input
-          label="A ZIP, a transcript.md, or a folder with exports of several bots"
+          label={t("A ZIP, a transcript.md, or a folder with exports of several bots")}
           value={path}
           onChange={(event) => setPath(event.target.value)}
         />
         <footer>
           <Button size="sm" type="submit" disabled={!path.trim()} loading={acts.busy === "read"}>
-            Look inside
+            {t("Look inside")}
           </Button>
           <Button
             size="sm"
@@ -182,7 +190,7 @@ function Start({ view, go, acts, into = "" }: PageProps & { into?: string }) {
                 })
             }
           >
-            Choose a folder…
+            {t("Choose a folder…")}
           </Button>
           {local.data && (
             <Button
@@ -194,12 +202,12 @@ function Start({ view, go, acts, into = "" }: PageProps & { into?: string }) {
                 void read(local.data);
               }}
             >
-              Use Grok Bot's copy on this computer
+              {t("Use Grok Bot's copy on this computer")}
             </Button>
           )}
         </footer>
       </form>
-      {found && !found.packages.length && <Empty title="Nothing to import was found there." />}
+      {found && !found.packages.length && <Empty title={t("Nothing to import was found there.")} />}
       {found?.packages.map((offer, index) => (
         <Package
           key={index}
@@ -216,11 +224,12 @@ function Start({ view, go, acts, into = "" }: PageProps & { into?: string }) {
   );
 }
 
-function whereItIs({ applied, analysis, bot }: Import, view: PageProps["view"]) {
-  if (applied && !applied.undone) return `In ${view.bots.find((each) => each.id === bot)?.name ?? "a removed bot"}`;
-  if (analysis.stopped) return "Stopped";
-  if (analysis.phase === "done") return "Read, not in a bot yet";
-  return PHASE[analysis.phase];
+function whereItIs({ applied, analysis, bot }: Import, view: PageProps["view"], t: Translate) {
+  if (applied && !applied.undone)
+    return t("In {name}", { name: view.bots.find((each) => each.id === bot)?.name ?? t("a removed bot") });
+  if (analysis.stopped) return t("Stopped");
+  if (analysis.phase === "done") return t("Read, not in a bot yet");
+  return t(PHASE[analysis.phase]);
 }
 
 function Package({
@@ -232,21 +241,27 @@ function Package({
   acts,
   view,
 }: Pick<PageProps, "go" | "acts" | "view"> & { offer: Offer; index: number; path: string; into: string }) {
+  const t = useTranslation();
   const [chosen, setChosen] = useState(() => offer.conversations.map((one) => one.id));
   const target = into || offer.known;
   const known = view.imports.find((one) => one.id === target);
   return (
-    <section aria-label={offer.name || "Export"} className="bots-card">
-      <h2>{offer.name || "An unnamed bot"}</h2>
+    <section aria-label={offer.name || t("Export")} className="bots-card">
+      <h2>{offer.name || t("An unnamed bot")}</h2>
       {offer.role && <p>{offer.role}</p>}
       <p className="bots-quiet">
-        {offer.memories} memories · {offer.skills} skills · {offer.routines} routines · {offer.formats.join(", ")}
+        {t("{memories} memories · {skills} skills · {routines} routines", {
+          memories: offer.memories,
+          skills: offer.skills,
+          routines: offer.routines,
+        })}{" "}
+        · {offer.formats.join(", ")}
       </p>
-      <div role="group" aria-label="Conversations" className="bots-checks">
+      <div role="group" aria-label={t("Conversations")} className="bots-checks">
         {offer.conversations.map((one) => (
           <div key={one.id}>
             <Checkbox
-              label={one.title || "Untitled"}
+              label={one.title || t("Untitled")}
               checked={chosen.includes(one.id)}
               onCheckedChange={(on) =>
                 setChosen(on === true ? [...chosen, one.id] : chosen.filter((id) => id !== one.id))
@@ -258,7 +273,7 @@ function Package({
       </div>
       {offer.skipped.length > 0 && (
         <details>
-          <summary>{offer.skipped.length} files were left out</summary>
+          <summary>{t("{count} files were left out", { count: offer.skipped.length })}</summary>
           <ul>
             {offer.skipped.map((line) => (
               <li key={line} className="bots-quiet">
@@ -278,25 +293,28 @@ function Package({
               .then((changed) => changed && go({ page: "import", id: changed.made }))
           }
         >
-          {known ? `Add to the import of ${known.name}` : "Import and read"}
+          {known ? t("Add to the import of {name}", { name: known.name }) : t("Import and read")}
         </Button>
-        {known && <span className="bots-quiet">Messages it already has are not taken twice.</span>}
+        {known && <span className="bots-quiet">{t("Messages it already has are not taken twice.")}</span>}
       </footer>
     </section>
   );
 }
 
 function Conversation({ found }: { found: Found }) {
+  const t = useTranslation();
   const { label, tone } = COMPLETE[found.completeness];
   return (
     <div className="bots-under">
       <p className="bots-quiet">
         <Badge size="sm" tone={tone}>
-          {label}
+          {t(label)}
         </Badge>{" "}
-        {found.messages} messages
-        {found.first && found.last ? `, ${formatWhen(found.first)} to ${formatWhen(found.last)}` : ""}
-        {found.attachments ? `, ${found.attachments} attachments` : ""}
+        {t("{count} messages", { count: found.messages })}
+        {found.first && found.last
+          ? `, ${t("{from} to {to}", { from: formatWhen(found.first), to: formatWhen(found.last) })}`
+          : ""}
+        {found.attachments ? `, ${t("{count} attachments", { count: found.attachments })}` : ""}
       </p>
       {found.gaps.map((gap) => (
         <p key={gap} className="bots-quiet">
@@ -320,9 +338,9 @@ function One(props: PageProps & { one: Import }) {
   const bot = view.bots.find((each) => each.id === one.bot);
   return (
     <>
-      <section aria-label="Progress" className="bots-card">
+      <section aria-label={t("Progress")} className="bots-card">
         <header>
-          <h2>{PHASE[analysis.phase]}</h2>
+          <h2>{t(PHASE[analysis.phase])}</h2>
           <span className="flex-1" />
           {!done && (
             <Button
@@ -331,15 +349,19 @@ function One(props: PageProps & { one: Import }) {
               disabled={!!acts.busy}
               onClick={() => void acts.run(() => importRun(one.id, !one.running))}
             >
-              {one.running ? "Pause" : "Go on"}
+              {one.running ? t("Pause") : t("Go on")}
             </Button>
           )}
         </header>
         {!done && (
           <>
-            <progress aria-label="Messages read" value={read} max={all || 1} />
+            <progress aria-label={t("Messages read")} value={read} max={all || 1} />
             <p className="bots-quiet">
-              {read} of {all} messages in this pass, {analysis.batches} parts read. It goes on after a restart.
+              {t("{read} of {all} messages in this pass, {parts} parts read. It goes on after a restart.", {
+                read,
+                all,
+                parts: analysis.batches,
+              })}
             </p>
           </>
         )}
@@ -347,16 +369,16 @@ function One(props: PageProps & { one: Import }) {
         {analysis.summary && <Text text={analysis.summary} />}
         {analysis.next_step && (
           <p>
-            <strong>Next step:</strong> {analysis.next_step}
+            <strong>{t("Next step:")}</strong> {analysis.next_step}
           </p>
         )}
       </section>
       {done && <Preview {...props} one={one} />}
-      <section aria-label="Conversations">
+      <section aria-label={t("Conversations")}>
         <div className="bots-subhead">
-          <h2>Conversations</h2>
+          <h2>{t("Conversations")}</h2>
           <Button size="sm" variant="ghost" onClick={() => setAdding(!adding)}>
-            {adding ? t("Close") : "Add a newer export"}
+            {adding ? t("Close") : t("Add a newer export")}
           </Button>
         </div>
         {adding && <Start {...props} into={one.id} />}
@@ -364,10 +386,10 @@ function One(props: PageProps & { one: Import }) {
           {one.conversations.map((each) => (
             <li key={each.id} className="bots-card">
               <header>
-                <h2>{each.title || "Untitled"}</h2>
+                <h2>{each.title || t("Untitled")}</h2>
                 <span className="flex-1" />
                 <Button size="sm" variant="ghost" onClick={() => setReading(reading === each.id ? "" : each.id)}>
-                  {reading === each.id ? t("Close") : t("Read")}
+                  {reading === each.id ? t("Close") : t("Read it")}
                 </Button>
               </header>
               <Conversation found={each} />
@@ -381,8 +403,8 @@ function One(props: PageProps & { one: Import }) {
         <section aria-label={t("Undo")} className="bots-card">
           <p>
             {applied.undone
-              ? "This import was undone. The history stays here."
-              : `In ${bot?.name ?? "a removed bot"} since ${formatWhen(applied.at)}.`}
+              ? t("This import was undone. The history stays here.")
+              : t("In {name} since {when}.", { name: bot?.name ?? t("a removed bot"), when: formatWhen(applied.at) })}
           </p>
           {!applied.undone && (
             <footer>
@@ -398,11 +420,11 @@ function One(props: PageProps & { one: Import }) {
                 onClick={() =>
                   void acts.run(
                     () => importUndo(one.id),
-                    "Undone. Its routines are gone; the history, your sessions and your own edits stay.",
+                    t("Undone. Its routines are gone; the history, your threads and your own edits stay."),
                   )
                 }
               >
-                Undo the import
+                {t("Undo the import")}
               </Button>
             </footer>
           )}
@@ -412,7 +434,7 @@ function One(props: PageProps & { one: Import }) {
   );
 }
 
-const ROLE: Record<Role, string> = { user: "User", bot: "Bot", tool: "Tool", event: "Event" };
+const ROLE: Record<Role, string> = { user: msg("User"), bot: msg("Bot"), tool: msg("Tool"), event: msg("Event") };
 
 function History({ id, conversation, from }: { id: string; conversation: string; from?: string }) {
   const t = useTranslation();
@@ -428,7 +450,7 @@ function History({ id, conversation, from }: { id: string; conversation: string;
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- only when the conversation came
   }, [read.data, from]);
   if (read.isError) return <p role="alert">{String(read.error)}</p>;
-  if (read.isPending) return <p role="status">Reading the conversation…</p>;
+  if (read.isPending) return <p role="status">{t("Reading the conversation…")}</p>;
   const PAGE = 50;
   return (
     <>
@@ -440,15 +462,14 @@ function History({ id, conversation, from }: { id: string; conversation: string;
             data-source={message.id === from || undefined}
           >
             <header>
-              <span>{message.author || ROLE[message.role]}</span>
+              <span>{message.author || t(ROLE[message.role])}</span>
               {message.tool && <span className="bots-quiet">{message.tool}</span>}
               {message.at !== null && <time className="bots-quiet">{formatWhen(message.at)}</time>}
             </header>
             <Text text={message.text} />
             {message.attachments.map((file) => (
               <p key={file.name} className="bots-quiet">
-                {file.name}
-                {file.path ? "" : ", not in the export"}
+                {file.path ? file.name : t("{name}, not in the export", { name: file.name })}
               </p>
             ))}
           </li>
@@ -457,10 +478,14 @@ function History({ id, conversation, from }: { id: string; conversation: string;
       {messages.length > PAGE && (
         <div className="bots-bar">
           <Button size="sm" variant="ghost" disabled={first === 0} onClick={() => setFirst(Math.max(0, first - PAGE))}>
-            Earlier
+            {t("Earlier")}
           </Button>
           <span className="bots-quiet">
-            {first + 1} to {Math.min(messages.length, first + PAGE)} of {messages.length}
+            {t("{from} to {to} of {total}", {
+              from: first + 1,
+              to: Math.min(messages.length, first + PAGE),
+              total: messages.length,
+            })}
           </span>
           <Button
             size="sm"
@@ -484,14 +509,17 @@ function Findings({ one }: { one: Import }) {
   const shown = findings.filter((finding) => !kind || finding.kind === kind);
   const text = new Map(findings.map((finding) => [finding.id, finding.text]));
   return (
-    <section aria-label="What was found">
+    <section aria-label={t("What was found")}>
       <div className="bots-subhead">
-        <h2>What was found</h2>
+        <h2>{t("What was found")}</h2>
         <Choice
           hideLabel
           label={t("Kind")}
           value={kind}
-          options={[["", `Everything (${findings.length})`], ...(Object.entries(FINDING) as [string, string][])]}
+          options={[
+            ["", `${t("Everything")} (${findings.length})`],
+            ...Object.entries(FINDING).map(([each, label]) => [each, t(label)] as [string, string]),
+          ]}
           onChange={setKind}
         />
       </div>
@@ -499,40 +527,52 @@ function Findings({ one }: { one: Import }) {
         {shown.slice(0, 200).map((finding: Finding) => (
           <li key={finding.id} className="bots-card">
             <header>
-              <Badge size="sm">{FINDING[finding.kind]}</Badge>
+              <Badge size="sm">{t(FINDING[finding.kind])}</Badge>
               <Badge size="sm" tone={finding.standing === "holds" ? "success" : "neutral"}>
-                {STANDING[finding.standing]}
+                {t(STANDING[finding.standing])}
               </Badge>
               {finding.origin !== "user" && (
                 <Badge size="sm">
                   {finding.origin === "bot"
-                    ? "Proposed by the bot"
+                    ? t("Proposed by the bot")
                     : finding.origin === "quote"
-                      ? "Quoted"
-                      : "Inferred"}
+                      ? t("Quoted")
+                      : t("Inferred")}
                 </Badge>
               )}
               {finding.priority === "high" && (
                 <Badge size="sm" tone="warning">
-                  Important
+                  {t("Important")}
                 </Badge>
               )}
             </header>
             <p>{finding.text}</p>
-            {finding.scope && <p className="bots-quiet">When: {finding.scope}</p>}
-            {finding.exceptions && <p className="bots-quiet">Except: {finding.exceptions}</p>}
+            {finding.scope && (
+              <p className="bots-quiet">
+                {t("When:")} {finding.scope}
+              </p>
+            )}
+            {finding.exceptions && (
+              <p className="bots-quiet">
+                {t("Except:")} {finding.exceptions}
+              </p>
+            )}
             {finding.ended_by && text.has(finding.ended_by) && (
-              <p className="bots-quiet">Now: {text.get(finding.ended_by)}</p>
+              <p className="bots-quiet">
+                {t("Now:")} {text.get(finding.ended_by)}
+              </p>
             )}
             {finding.conflicts.map((id) => (
               <p key={id} className="bots-quiet">
-                Contradicts: {text.get(id)}
+                {t("Contradicts:")} {text.get(id)}
               </p>
             ))}
             <Button size="sm" variant="ghost" onClick={() => setOpen(open === finding.id ? "" : finding.id)}>
               {open === finding.id
-                ? "Close the source"
-                : `Source: ${finding.sources.length === 1 ? "1 message" : `${finding.sources.length} messages`}`}
+                ? t("Close the source")
+                : finding.sources.length === 1
+                  ? t("Source: 1 message")
+                  : t("Source: {count} messages", { count: finding.sources.length })}
             </Button>
             {open === finding.id && (
               <History id={one.id} conversation={finding.conversation} from={finding.sources[0]} />
@@ -560,11 +600,11 @@ function Preview({ one, view, acts, go }: PageProps & { one: Import }) {
   });
   const head = (
     <div className="bots-subhead">
-      <h2>What changes</h2>
+      <h2>{t("What changes")}</h2>
       <Choice
-        label="Goes to"
+        label={t("Goes to")}
         value={bot}
-        options={botOptions(view, ["", "A new bot"])}
+        options={botOptions(view, ["", t("A new bot")])}
         onChange={(next) => {
           setBot(next);
           setChanged({});
@@ -576,7 +616,11 @@ function Preview({ one, view, acts, go }: PageProps & { one: Import }) {
     return (
       <section aria-label={t("Preview")}>
         {head}
-        {plan.isError ? <p role="alert">{String(plan.error)}</p> : <p role="status">Working out what changes…</p>}
+        {plan.isError ? (
+          <p role="alert">{String(plan.error)}</p>
+        ) : (
+          <p role="status">{t("Working out what changes…")}</p>
+        )}
       </section>
     );
   const { items, routines } = plan.data;
@@ -590,11 +634,11 @@ function Preview({ one, view, acts, go }: PageProps & { one: Import }) {
     <section aria-label={t("Preview")}>
       {head}
       {plan.isError && <p role="alert">{String(plan.error)}</p>}
-      {open.length === 0 && <Empty title="Everything is there already." />}
+      {open.length === 0 && <Empty title={t("Everything is there already.")} />}
       <div className="bots-card">
         <Checkbox
-          label="Switch its routines on at once"
-          description="Off by default, so a routine does not run twice while Grok Bot still has it."
+          label={t("Switch its routines on at once")}
+          description={t("Off by default, so a routine does not run twice while Grok Bot still has it.")}
           checked={enable}
           onCheckedChange={(on) => setEnable(on === true)}
         />
@@ -611,7 +655,7 @@ function Preview({ one, view, acts, go }: PageProps & { one: Import }) {
                       taken.map((item) => item.id),
                       enable,
                     ),
-                  "Imported.",
+                  t("Imported."),
                   "apply",
                 )
                 .then((result) => {
@@ -621,23 +665,23 @@ function Preview({ one, view, acts, go }: PageProps & { one: Import }) {
                 })
             }
           >
-            {`Import ${taken.length} of ${open.length}`}
+            {t("Import {count} of {total}", { count: taken.length, total: open.length })}
           </Button>
-          {view.read_only && <span className="bots-quiet">Bots are read-only.</span>}
+          {view.read_only && <span className="bots-quiet">{t("Bots are read-only.")}</span>}
         </footer>
       </div>
       {sections.map((section) => {
         const list = items.filter((item) => item.section === section);
         const own = list.filter((item) => item.change !== "same");
         return (
-          <section key={section} aria-label={SECTION[section]} className="bots-card">
+          <section key={section} aria-label={t(SECTION[section])} className="bots-card">
             <header>
-              <h2>{SECTION[section]}</h2>
+              <h2>{t(SECTION[section])}</h2>
               <span className="flex-1" />
               {own.length > 1 && (
                 <>
                   <Button size="sm" variant="ghost" onClick={() => set(own, true)}>
-                    Take all
+                    {t("Take all")}
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => set(own, false)}>
                     {t("None")}
@@ -656,9 +700,9 @@ function Preview({ one, view, acts, go }: PageProps & { one: Import }) {
         );
       })}
       {routines.length > 0 && (
-        <section aria-label="Routines and when they would run" className="bots-card">
-          <h2>Routines and when they would run</h2>
-          <p className="bots-quiet">A simulation: nothing is sent and nothing starts.</p>
+        <section aria-label={t("Routines and when they would run")} className="bots-card">
+          <h2>{t("Routines and when they would run")}</h2>
+          <p className="bots-quiet">{t("A simulation: nothing is sent and nothing starts.")}</p>
           <ul className="bots-stacked">
             {routines.map((each) => (
               <li key={each.routine.id}>
@@ -673,6 +717,7 @@ function Preview({ one, view, acts, go }: PageProps & { one: Import }) {
 }
 
 function Diff({ item, one, chosen, set }: { item: Item; one: Import; chosen: boolean; set: (on: boolean) => void }) {
+  const t = useTranslation();
   const [source, setSource] = useState(false);
   const { label, tone } = CHANGE[item.change];
   return (
@@ -686,7 +731,7 @@ function Diff({ item, one, chosen, set }: { item: Item; one: Import; chosen: boo
           </div>
         )}
         <Badge size="sm" tone={tone}>
-          {label}
+          {t(label)}
         </Badge>
       </div>
       {item.change !== "same" && (
@@ -698,13 +743,21 @@ function Diff({ item, one, chosen, set }: { item: Item; one: Import; chosen: boo
       {item.why && <p className="bots-quiet">{item.why}</p>}
       {item.source.conversation && (
         <Button size="sm" variant="ghost" onClick={() => setSource(!source)}>
-          {source ? "Close the source" : "Source"}
+          {source ? t("Close the source") : t("Source")}
         </Button>
       )}
       {source && <History id={one.id} conversation={item.source.conversation} from={item.source.message} />}
     </div>
   );
 }
+
+const WHEN: Record<Routine["when"], string> = {
+  cron: msg("By cron"),
+  interval: msg("Every number of minutes"),
+  once: msg("Once"),
+  event: msg("When something happens"),
+  unknown: msg("Not known"),
+};
 
 function RoutineCard({
   view,
@@ -715,8 +768,7 @@ function RoutineCard({
   one: Import;
   acts: PageProps["acts"];
 }) {
-  const t = useTranslation();
-  const { formattingLocale } = useLocale();
+  const { translate: t, formattingLocale } = useLocale();
   const { routine, next } = view;
   const [form, setForm] = useState<Routine | null>(null);
   const set = (patch: Partial<Routine>) => setForm((old) => old && { ...old, ...patch });
@@ -726,15 +778,16 @@ function RoutineCard({
       <div className="flex items-center gap-2">
         <span className="flex-1">{routine.name}</span>
         <Badge size="sm" tone={tone}>
-          {label}
+          {t(label)}
         </Badge>
       </div>
       <p className="bots-quiet">
-        {routine.when === "unknown" ? "No schedule in the source" : `${routine.when}: ${routine.schedule}`}
+        {routine.when === "unknown" ? t("No schedule in the source") : `${t(WHEN[routine.when])}: ${routine.schedule}`}
         {routine.when === "cron" || routine.when === "once"
-          ? `, ${routine.time_zone || "no time zone in the source"}`
+          ? `, ${routine.time_zone || t("no time zone in the source")}`
           : ""}
-        {routine.recipients.length ? `. Goes to ${routine.recipients.join(", ")}` : ". No recipient"}
+        {". "}
+        {routine.recipients.length ? t("Goes to {names}", { names: routine.recipients.join(", ") }) : t("No recipient")}
       </p>
       {routine.why.map((line) => (
         <p key={line} className="bots-quiet">
@@ -743,7 +796,7 @@ function RoutineCard({
       ))}
       {next.length > 0 && (
         <p className="bots-quiet">
-          Next:{" "}
+          {t("Next:")}{" "}
           {next
             .map((at) => `${dayIn(at, routine.time_zone)} ${timeIn(at, routine.time_zone, formattingLocale)}`)
             .join(", ")}
@@ -754,36 +807,34 @@ function RoutineCard({
           className="flex flex-col gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            void acts.run(() => importRoutine(one.id, form), "Saved.").then((done) => done && setForm(null));
+            void acts.run(() => importRoutine(one.id, form), t("Saved.")).then((done) => done && setForm(null));
           }}
         >
           <Choice
-            label="Runs"
+            label={t("Runs")}
             value={form.when}
-            options={[
-              ["cron", "By cron"],
-              ["interval", "Every number of minutes"],
-              ["once", "Once"],
-              ["event", "When something happens"],
-              ["unknown", "Not known"],
-            ]}
+            options={Object.entries(WHEN).map(([when, name]) => [when, t(name)] as [string, string])}
             onChange={(when) => set({ when: when as Routine["when"] })}
           />
-          <Input label="Schedule" value={form.schedule} onChange={(event) => set({ schedule: event.target.value })} />
+          <Input
+            label={t("Schedule")}
+            value={form.schedule}
+            onChange={(event) => set({ schedule: event.target.value })}
+          />
           <Choice
-            label="Time zone"
+            label={t("Time zone")}
             value={form.time_zone}
-            options={zoneOptions(["", "Not known"])}
+            options={zoneOptions(["", t("Not known")])}
             onChange={(time_zone) => set({ time_zone })}
           />
           <Textarea
-            label="Steps"
+            label={t("Steps")}
             rows={4}
             value={form.steps}
             onChange={(event) => set({ steps: event.target.value })}
           />
           <Input
-            label="Recipients"
+            label={t("Recipients")}
             value={form.recipients.join(", ")}
             onChange={(event) =>
               set({
@@ -805,7 +856,7 @@ function RoutineCard({
         </form>
       ) : (
         <Button size="sm" variant="ghost" onClick={() => setForm(routine)}>
-          {routine.status === "needs_input" ? "Fill in what is missing" : t("Edit")}
+          {routine.status === "needs_input" ? t("Fill in what is missing") : t("Edit")}
         </Button>
       )}
     </div>

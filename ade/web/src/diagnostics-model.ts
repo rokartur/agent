@@ -19,7 +19,7 @@ import type {
   ProcessInfo,
   ResourceSnapshot,
 } from "./diagnostics-ipc";
-import type { Translate } from "./internationalization";
+import { msg, type Translate } from "./internationalization";
 
 export type Tone = "default" | "warning" | "danger";
 
@@ -371,9 +371,9 @@ export interface EndpointCheck {
 export const isHttpUrl = (url: string) => /^https?:\/\/./i.test(url);
 
 export const OTLP_SIGNALS: readonly { signal: OtlpSignal; label: string }[] = [
-  { signal: "traces", label: "Traces endpoint" },
-  { signal: "metrics", label: "Metrics endpoint" },
-  { signal: "logs", label: "Logs endpoint" },
+  { signal: "traces", label: msg("Traces endpoint") },
+  { signal: "metrics", label: msg("Metrics endpoint") },
+  { signal: "logs", label: msg("Logs endpoint") },
 ];
 
 /** What a signal's row says about its address, and the dot beside it. */

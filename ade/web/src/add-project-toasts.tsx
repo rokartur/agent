@@ -1,20 +1,10 @@
 // Add project's toasts, after T3 Code's: one per background clone (Cloning, Cloned, Failed to clone, Cancelled cloning)
 // and the palette's own notices (Created, Failed to add project). Clones come from a polled query, so every window
 // follows them. A clone toast the user closed stays closed for that attempt, unless the clone then fails.
-import {
-  ToastStackAction,
-  ToastStackClose,
-  ToastStackIcon,
-  ToastStackProvider,
-  ToastStackText,
-  ToastStackViewport,
-  useToastStack,
-  useToastStackItem,
-  type ToastOptions,
-} from "@rokartur/ui/toast-stack";
+import { ToastStackProvider, ToastStackViewport, useToastStack, type ToastOptions } from "@rokartur/ui/toast-stack";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { useTranslation } from "./internationalization";
+import { useTranslation, type Translate } from "./internationalization";
 import { cancelClone, clones, errorText, retryClone } from "./project-sources-ipc";
 import {
   cloneDisplayName,
@@ -23,6 +13,7 @@ import {
   type ClonePhase,
   type CloneSnapshot,
 } from "./project-sources-model";
+import { ToastCard } from "./toast-card";
 
 export { cloneSendBlockReason };
 
@@ -65,29 +56,29 @@ export type CloneBanner = {
 };
 
 /** The banner over a project whose clone has not finished, as T3 Code shows it above the composer. */
-export function cloneBannerFor(snapshot: CloneSnapshot | null | undefined): CloneBanner | null {
+export function cloneBannerFor(snapshot: CloneSnapshot | null | undefined, t: Translate): CloneBanner | null {
   if (!snapshot || snapshot.phase === "done") return null;
   const name = cloneDisplayName(snapshot);
   if (snapshot.phase === "running") {
     return {
       tone: "progress",
-      title: `Cloning ${name}`,
-      description: cloneProgressSummary(snapshot),
+      title: t("Cloning {name}", { name }),
+      description: cloneProgressSummary(snapshot, t),
       action: "cancel",
     };
   }
   if (snapshot.phase === "failed") {
     return {
       tone: "error",
-      title: `Failed to clone ${name}`,
-      description: snapshot.error ?? "The clone failed.",
+      title: t("Failed to clone {name}", { name }),
+      description: snapshot.error ?? t("The clone failed."),
       action: "retry",
     };
   }
   return {
     tone: "info",
-    title: `Cancelled cloning ${name}`,
-    description: "Retry to bring in the repository.",
+    title: t("Cancelled cloning {name}", { name }),
+    description: t("Retry to bring in the repository."),
     action: "retry",
   };
 }
@@ -95,7 +86,7 @@ export function cloneBannerFor(snapshot: CloneSnapshot | null | undefined): Clon
 type CloneActions = { cancel: (path: string) => void; retry: (path: string) => void; open: (path: string) => void };
 
 /** The toast a clone shows in its phase. */
-export function cloneToast(snapshot: CloneSnapshot, actions: CloneActions): ToastOptions {
+export function cloneToast(snapshot: CloneSnapshot, actions: CloneActions, t: Translate): ToastOptions {
   const id = `clone:${snapshot.path}`;
   const name = cloneDisplayName(snapshot);
   switch (snapshot.phase) {
@@ -103,34 +94,34 @@ export function cloneToast(snapshot: CloneSnapshot, actions: CloneActions): Toas
       return {
         id,
         type: "loading",
-        title: `Cloning ${name}`,
-        description: cloneProgressSummary(snapshot),
-        action: { label: "Cancel", onClick: () => actions.cancel(snapshot.path) },
+        title: t("Cloning {name}", { name }),
+        description: cloneProgressSummary(snapshot, t),
+        action: { label: t("Cancel"), onClick: () => actions.cancel(snapshot.path) },
       };
     case "done":
       return {
         id,
         type: "success",
-        title: `Cloned ${name}`,
+        title: t("Cloned {name}", { name }),
         description: snapshot.path,
         duration: 8000,
-        action: { label: "Open project", onClick: () => actions.open(snapshot.path) },
+        action: { label: t("Open project"), onClick: () => actions.open(snapshot.path) },
       };
     case "failed":
       return {
         id,
         type: "error",
-        title: `Failed to clone ${name}`,
-        description: snapshot.error ?? "The clone failed.",
-        action: { label: "Retry", onClick: () => actions.retry(snapshot.path) },
+        title: t("Failed to clone {name}", { name }),
+        description: snapshot.error ?? t("The clone failed."),
+        action: { label: t("Retry"), onClick: () => actions.retry(snapshot.path) },
       };
     case "cancelled":
       return {
         id,
         type: "info",
-        title: `Cancelled cloning ${name}`,
+        title: t("Cancelled cloning {name}", { name }),
         description: snapshot.path,
-        action: { label: "Retry", onClick: () => actions.retry(snapshot.path) },
+        action: { label: t("Retry"), onClick: () => actions.retry(snapshot.path) },
       };
   }
 }
@@ -155,6 +146,7 @@ export function AddProjectToaster({
   /** The project the window shows, whose clone the banner reports instead. */
   activeProject: string | null;
 }) {
+  const t = useTranslation();
   const closed = useRef(new Map<string, ClonePhase>());
   const attempts = useRef(new Map<string, { attempt: string; phase: ClonePhase }>());
   const recordClose = (id: string) => {
@@ -165,11 +157,8 @@ export function AddProjectToaster({
     <ToastStackProvider limit={5}>
       <NoticeBridge />
       <CloneToasts openProject={openProject} activeProject={activeProject} closed={closed} attempts={attempts} />
-      <ToastStackViewport label="Add project notifications" className="add-project-toasts">
-        <ToastStackIcon />
-        <ToastStackText />
-        <ToastStackAction />
-        <RecordedClose onClose={recordClose} />
+      <ToastStackViewport label={t("Notifications")} className="add-project-toasts">
+        <ToastCard onClose={recordClose} />
       </ToastStackViewport>
     </ToastStackProvider>
   );
@@ -182,21 +171,9 @@ export function NoticeToaster() {
     <ToastStackProvider limit={5}>
       <NoticeBridge />
       <ToastStackViewport label={t("Notifications")} className="add-project-toasts">
-        <ToastStackIcon />
-        <ToastStackText />
-        <ToastStackAction />
-        <ToastStackClose />
+        <ToastCard />
       </ToastStackViewport>
     </ToastStackProvider>
-  );
-}
-
-function RecordedClose({ onClose }: { onClose: (id: string) => void }) {
-  const { toast } = useToastStackItem();
-  return (
-    <span className="contents" onClickCapture={() => onClose(toast.id)}>
-      <ToastStackClose />
-    </span>
   );
 }
 
@@ -228,6 +205,7 @@ function CloneToasts({
   closed: { current: Map<string, ClonePhase> };
   attempts: { current: Map<string, { attempt: string; phase: ClonePhase }> };
 }) {
+  const t = useTranslation();
   const { toast, dismiss } = useToastStack();
   const all = useProjectClones();
   const queryClient = useQueryClient();
@@ -248,13 +226,13 @@ function CloneToasts({
       }
     }
     const actions: CloneActions = {
-      cancel: (path) => void act(cancelClone(path), "Could not cancel the clone"),
-      retry: (path) => void act(retryClone(path), "Could not retry the clone"),
+      cancel: (path) => void act(cancelClone(path), t("Could not cancel the clone")),
+      retry: (path) => void act(retryClone(path), t("Could not retry the clone")),
       open: (path) => open.current(path),
     };
     const live = new Set<string>();
     for (const snapshot of all) {
-      const options = cloneToast(snapshot, actions);
+      const options = cloneToast(snapshot, actions, t);
       const key = options.id!;
       const previous = shown.current.get(key);
       live.add(key);
@@ -282,6 +260,6 @@ function CloneToasts({
       attempts.current.delete(item.id);
       dismiss(item.id);
     }
-  }, [all, activeProject, toast, dismiss, queryClient, closed, attempts]);
+  }, [all, activeProject, toast, dismiss, queryClient, closed, attempts, t]);
   return null;
 }

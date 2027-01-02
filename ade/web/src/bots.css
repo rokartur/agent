@@ -28,6 +28,7 @@
 }
 
 .bots-faces {
+  position: relative;
   display: grid;
   height: 100%;
 }
@@ -64,6 +65,10 @@
 .bots-face-tile:hover {
   background: var(--sb-hover);
 }
+:is(.bots-face-tile, .bots-row, .bots-chat, .bots-group, .bots-talk):active {
+  --sb-hover: var(--sb-pressed);
+  transition-duration: 0s;
+}
 .bots-face-tile[aria-current],
 .bots-face[data-unfolded] > .bots-face-tile {
   background: color-mix(in srgb, var(--bot) 15%, transparent);
@@ -75,7 +80,7 @@
   --focus-outline-offset: -2px;
 }
 .bots-face-tile .bots-marked {
-  transition: transform var(--duration-spring) var(--ease-lively);
+  transition: transform var(--duration-spring) var(--ease-pop);
 }
 .bots-face-tile[data-drop] {
   background: color-mix(in srgb, var(--bot) 24%, transparent);
@@ -738,6 +743,29 @@
 .bots-card h2 {
   font-weight: 600;
 }
+/* An answered entry of the Inbox: its box stays, and what became of it stands in it. */
+.bots-card[data-kind] {
+  position: relative;
+}
+.bots-card[data-answered] > :not(.bots-result) {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-exit) var(--ease-exit),
+    visibility 0s var(--duration-exit);
+}
+.bots-result {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.bots-result > svg {
+  color: var(--success);
+}
 .bots-card :is(header, footer),
 .bots-compose footer {
   display: flex;
@@ -766,6 +794,15 @@
   align-items: center;
   gap: 6px;
   font-weight: 500;
+}
+/* A figure in a line of text does not live, but it gives way too. */
+button.bots-name > svg {
+  transform-origin: 50% 90%;
+  transition: scale var(--duration-spring) var(--ease-pop);
+}
+button.bots-name:active > svg {
+  scale: 1.08 0.86;
+  transition: scale var(--duration-instant) var(--ease-press);
 }
 .bots-link {
   min-width: 0;
@@ -947,6 +984,9 @@ div.bots-subhead {
   margin: 0 auto;
   padding: 0 16px 8px;
 }
+.bots-answers:empty {
+  display: none;
+}
 .bots-answers header {
   min-width: 0;
 }
@@ -988,6 +1028,14 @@ div.bots-subhead {
   border-radius: 999px;
 }
 
+/* Two weeks lie on each other while one makes room for the other. */
+.bots-weeks {
+  display: grid;
+  overflow-x: clip;
+}
+.bots-weeks > * {
+  grid-area: 1 / 1;
+}
 .bots-week {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
@@ -1068,6 +1116,28 @@ div.bots-subhead {
   bottom: calc(100% + 4px);
   left: 0;
   width: min(100%, 22rem);
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+.bots-mentions {
+  animation: bots-appear var(--duration-instant) var(--ease-standard);
+}
+@keyframes bots-appear {
+  from {
+    opacity: 0;
+  }
+}
+.bots-mentions li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 5px;
+}
+.bots-mentions li[aria-selected="true"] {
+  background: var(--surface-muted);
 }
 .bots-pre,
 .bots-diff pre {

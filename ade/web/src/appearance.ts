@@ -3,15 +3,14 @@
 //   main.tsx          `installAppearance()` instead of `showTheme()`, before `createRoot`: it paints the saved theme,
 //                     fonts and sizes synchronously, so the first frame is already the user's, and it keeps the page in
 //                     step with the system (scheme, reduced motion, contrast, forced colors), with other windows
-//                     (the `storage` event), with the themes published for this computer and with two keys (below). It returns what undoes it.
+//                     (the `storage` event), with the themes published for this computer and with its keys (below). It returns what undoes it.
 //   settings page     `<AppearancePage close={...} />` from ./appearance-page, a page like SettingsPage.
 //   consumers         `useAppearance()` in React, `appearanceSnapshot()` / `subscribeAppearance()` outside it (xterm,
 //                     CodeMirror): the family and size the terminal and code draw with, the chat width, the shared
 //                     panel width, whether the composer keeps its branch and worktree controls in a started thread
 //                     (`persistComposerContextStrip`), the panel animation time and the environment mark.
-//   keys              `mod+alt+shift+a` cycles system, light, dark. `mod+alt+a` takes custom CSS off when it is in use
-//                     (the way back from CSS that hides the interface), otherwise it calls `openPage` and sends the
-//                     `appearance:select-theme` event, for whatever picks a theme. Both work from any field.
+//   keys              theme.select, appearance.cycle and themeEditor.toggle of keys.ts. `mod+alt+a` first takes custom CSS
+//                     off when it is in use, the way back from CSS that hides the interface, whatever the key file says.
 //   CSS variables     on the root: --appearance-font-{sans,code,composer,terminal}, --appearance-font-size-{ui,prompt,
 //                     code,terminal}, --appearance-panel-duration, --appearance-glass, --appearance-syntax-*;
 //                     attributes data-chat-width, data-env-identification, data-shared-panel-width,
@@ -19,9 +18,10 @@
 import "./appearance.css";
 import { createDocumentApplier, mediaQueries, readEnv } from "./appearance-apply";
 import { STORAGE_KEY, resolveEffective, terminalChoices, terminalFontOf, type Env } from "./appearance-model";
-import { createAppearanceStore, knownThemes, type AppearanceStore, type State } from "./appearance-store";
+import { createAppearanceStore, knownThemes, type AppearanceStore, type State, type View } from "./appearance-store";
 import { startPublishedThemes } from "./appearance-published";
 import { startAppIcon } from "./app-icon";
+import { still } from "./motion";
 import { useSyncExternalStore } from "react";
 
 let singleton: AppearanceStore | null = null;
@@ -36,16 +36,36 @@ function deviceStorage(): Pick<Storage, "getItem" | "setItem"> | null {
 
 /** The one store of this window. Made on first use, which also paints it. */
 export function appearanceStore(): AppearanceStore {
-  singleton ??= createAppearanceStore({ storage: deviceStorage(), env: readEnv, apply: createDocumentApplier().apply });
+  singleton ??= createAppearanceStore({ storage: deviceStorage(), env: readEnv, apply: crossfading() });
   return singleton;
 }
 
+/** Paints each view on the document. Another theme or mode fades in over the one before, but not while one is tried. */
+function crossfading() {
+  const painter = createDocumentApplier();
+  let shown: { look: string; preview: boolean } | null = null;
+  let latest: View;
+  return (view: View) => {
+    const { mode, themeId } = resolveEffective(view.settings, view.env);
+    const before = shown;
+    shown = { look: `${mode} ${themeId}`, preview: view.preview };
+    latest = view;
+    const fades = before && before.look !== shown.look && !before.preview && !view.preview && !still();
+    // Safari has it since version 18.
+    if (fades && "startViewTransition" in document) document.startViewTransition(() => painter.apply(latest));
+    else painter.apply(view);
+  };
+}
+
 export type InstallOptions = {
-  /** What `mod+alt+a` does when no custom CSS is in use: open the appearance page, say. */
+  /** Opens the appearance page, on the phone page: it has no keybindings.json, so the theme keys work here. */
   openPage?: () => void;
 };
 
-const NEXT_SCHEME = { system: "light", light: "dark", dark: "system" } as const;
+/** Opens or closes the theme editor; the appearance page takes it when it is on the screen (`preventDefault`). */
+export const THEME_EDITOR = "appearance:theme-editor";
+
+export const NEXT_SCHEME = { system: "light", light: "dark", dark: "system" } as const;
 
 let installed: (() => void) | null = null;
 
@@ -65,26 +85,18 @@ export function installAppearance(options: InstallOptions = {}): () => void {
     "keydown",
     (event) => {
       // AltGr is Ctrl+Alt on Windows and Linux layouts such as the Polish one: it types, it is not a shortcut.
-      if (
-        event.isComposing ||
-        event.repeat ||
-        event.getModifierState("AltGraph") ||
-        event.code !== "KeyA" ||
-        !event.altKey
-      )
-        return;
+      if (event.isComposing || event.repeat || event.getModifierState("AltGraph") || !event.altKey) return;
       const mac = readEnv().mac;
       if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return;
+      const rescues = event.code === "KeyA" && !event.shiftKey && !!store.getState().activeCss;
+      if (!rescues && !options.openPage) return;
+      if (event.code !== "KeyA" && !(event.code === "KeyT" && event.shiftKey)) return;
       event.preventDefault();
-      if (event.shiftKey) {
-        store.update({ scheme: NEXT_SCHEME[store.getState().settings.scheme] });
-        return;
-      }
-      if (store.getState().activeCss) store.rescue();
-      else {
-        window.dispatchEvent(new CustomEvent("appearance:select-theme"));
-        options.openPage?.();
-      }
+      event.stopImmediatePropagation();
+      if (rescues) store.rescue();
+      else if (event.code === "KeyT") window.dispatchEvent(new Event(THEME_EDITOR));
+      else if (event.shiftKey) store.update({ scheme: NEXT_SCHEME[store.getState().settings.scheme] });
+      else options.openPage!();
     },
     { capture: true, signal },
   );

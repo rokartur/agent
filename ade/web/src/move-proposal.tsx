@@ -1,10 +1,11 @@
 import { listen } from "@tauri-apps/api/event";
-import { Button } from "@rokartur/ui/button";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { BannerButton, ComposerBanner, ComposerBanners } from "./composer-banner";
 import { queueOf, subscribeQueues } from "./composer-queue-store";
 import { flushDrafts } from "./drafts";
-import { useTranslation } from "./internationalization";
+import { Icon } from "./icon";
+import { translate, useTranslation } from "./internationalization";
 import { sessionHandoff, type SessionInfo } from "./ipc";
 import { onRecords } from "./live";
 
@@ -62,7 +63,8 @@ export function MoveProposal({ session, onOpen, onError }: Props) {
         .then(async () => {
           if (!live || state.current !== pending || queued()) return;
           const reply = await sessionHandoff(id, command, {});
-          if (!reply.moved) throw new Error(reply.text || "Could not move the thread. Review the destination again.");
+          if (!reply.moved)
+            throw new Error(reply.text || translate("Could not move the thread. Review the destination again."));
         })
         .catch((error: unknown) => {
           if (live) report.current(String(error));
@@ -91,7 +93,7 @@ export function MoveProposal({ session, onOpen, onError }: Props) {
           close={dismiss}
           defer={(command) => {
             const proposal = state.current;
-            if (!proposal) throw new Error("The move was cancelled.");
+            if (!proposal) throw new Error(translate("The move was cancelled."));
             if (proposal.ready) return false;
             proposal.accepted = command;
             show("waiting");
@@ -101,27 +103,27 @@ export function MoveProposal({ session, onOpen, onError }: Props) {
       </Suspense>
     );
   return (
-    <section
-      aria-label="Suggested move"
-      className="mx-4 my-2 flex flex-wrap items-center gap-2 rounded-panel border border-border bg-surface p-3 text-sm"
-    >
-      <span role="status" className="flex-1">
-        {step === "moving"
-          ? "Moving the thread…"
-          : step === "waiting"
-            ? "The thread will move after this reply. Sending a message cancels the move."
-            : "The agent suggests continuing this thread on another machine."}
-      </span>
-      {step !== "moving" && (
-        <Button size="sm" variant="secondary" onClick={dismiss}>
-          {step === "waiting" ? "Cancel move" : t("Decline")}
-        </Button>
-      )}
-      {step === "offer" && (
-        <Button size="sm" onClick={() => show("review")}>
-          Choose machine
-        </Button>
-      )}
-    </section>
+    <div className="mx-auto w-(--content-width) flex-none pt-2">
+      <ComposerBanners detached>
+        <ComposerBanner
+          icon={<Icon name="laptop" className="size-3" />}
+          title={
+            step === "moving"
+              ? t("Moving the thread…")
+              : step === "waiting"
+                ? t("The thread will move after this reply. Sending a message cancels the move.")
+                : t("The agent suggests continuing this thread on another machine.")
+          }
+          actions={
+            <>
+              {step !== "moving" && (
+                <BannerButton onClick={dismiss}>{step === "waiting" ? t("Cancel move") : t("Decline")}</BannerButton>
+              )}
+              {step === "offer" && <BannerButton onClick={() => show("review")}>{t("Choose machine")}</BannerButton>}
+            </>
+          }
+        />
+      </ComposerBanners>
+    </div>
   );
 }

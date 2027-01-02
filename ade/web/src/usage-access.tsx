@@ -1,7 +1,8 @@
 // Usage access (T3 Code's "Show agent usage?"): which agents' own history Usage may read. The Agent CLI's journals and
-// this window's sessions are Agent's data and are always shown. Claude Code and Codex keep history of their own on this
-// computer, so Usage asks first, per agent, before Rust opens a single file of it. The answer is kept on this device and
-// can be taken back at any time; Rust applies it on every read, so what this page does not ask, it cannot read.
+// this window's sessions are Agent's data and are always shown. Claude Code, Codex and GitHub Copilot keep history of
+// their own on this computer, so Usage asks first, per agent, before Rust opens a single file of it. The answer is kept
+// on this device and can be taken back at any time; Rust applies it on every read, so what this page does not ask, it
+// cannot read.
 import { AlertContent, AlertDescription, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
@@ -9,7 +10,6 @@ import { SkeletonPlaceholder } from "@rokartur/ui/skeleton";
 import { Switch } from "@rokartur/ui/switch";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { ToolbarGlyph } from "./icon";
 import { useTranslation } from "./internationalization";
 import { setUsageAccess, usageAccess, type UsageAgent } from "./usage-ipc";
 import { ProviderMark } from "./usage-mark";
@@ -52,6 +52,7 @@ function Rows({
   disabled: boolean;
   onToggle: (agent: AccessAgent, on: boolean) => void;
 }) {
+  const t = useTranslation();
   return (
     <ul className="divide-y divide-border overflow-hidden rounded-surface border border-border bg-surface">
       {agents.map((agent) => (
@@ -59,7 +60,7 @@ function Rows({
           <ProviderMark provider={agent.agent} className="size-4 shrink-0" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="truncate text-sm font-medium">{agent.label}</span>
-            <span className="text-xs text-secondary">{agent.reads}</span>
+            <span className="text-xs text-secondary">{t(agent.reads)}</span>
           </div>
           <Switch
             label=""
@@ -92,7 +93,7 @@ function SaveFailure({ error, onRetry }: { error: unknown; onRetry: () => void }
     <AlertRoot tone="danger" role="alert">
       <AlertIcon />
       <AlertContent>
-        <AlertTitle>Usage access was not saved</AlertTitle>
+        <AlertTitle>{t("Usage access was not saved")}</AlertTitle>
         <AlertDescription>{accessFailure(error)}</AlertDescription>
       </AlertContent>
       <Button variant="secondary" size="sm" onClick={onRetry}>
@@ -131,11 +132,12 @@ export function UsageAccessQuestion({
     >
       <div className="flex flex-col gap-1">
         <h2 id="usage-access-title" className="text-xl leading-snug font-semibold">
-          Show agent usage?
+          {t("Show agent usage?")}
         </h2>
         <p className="text-sm text-secondary">
-          Agent reads these from each agent&apos;s own history on this computer, never from its sign-in. Pick which
-          agents to allow. You can change this later.
+          {t(
+            "Agent reads these from each agent's own history on this computer, never from its sign-in. Pick which agents to allow. You can change this later.",
+          )}
         </p>
       </div>
       <Rows
@@ -155,7 +157,7 @@ export function UsageAccessQuestion({
       {error ? <SaveFailure error={error} onRetry={() => answer(true)} /> : null}
       <div className="flex justify-end gap-2">
         <Button variant="secondary" disabled={saving} onClick={() => answer(false)}>
-          Don&apos;t allow
+          {t("Don't allow")}
         </Button>
         <Button disabled={saving || none} loading={saving} onClick={() => answer(true)}>
           {t("Allow")}
@@ -172,13 +174,13 @@ export function UsageAccessQuestion({
 export function UsageAccessPanel() {
   const t = useTranslation();
   const { query, save, access } = useUsageAccess();
-  if (query.isPending) return <SkeletonPlaceholder lines={2} label="Loading usage access" />;
+  if (query.isPending) return <SkeletonPlaceholder lines={2} label={t("Loading usage access")} />;
   if (!access) {
     return (
       <AlertRoot tone="danger" role="alert">
         <AlertIcon />
         <AlertContent>
-          <AlertTitle>Usage access could not be read</AlertTitle>
+          <AlertTitle>{t("Usage access could not be read")}</AlertTitle>
           <AlertDescription>{accessFailure(query.error)}</AlertDescription>
         </AlertContent>
         <Button variant="secondary" size="sm" onClick={() => void query.refetch()}>
@@ -195,9 +197,9 @@ export function UsageAccessPanel() {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs text-secondary">
-        The Agent CLI&apos;s journals and the sessions run here are always counted. These agents keep history of their
-        own on this computer, and Agent opens it only while a switch is on. Nothing is sent anywhere, and sign-ins are
-        never read.
+        {t(
+          "The Agent CLI's journals and the threads run here are always counted. These agents keep history of their own on this computer, and Agent opens it only while a switch is on. Nothing is sent anywhere, and sign-ins are never read.",
+        )}
       </p>
       {access.notice ? <AccessNotice text={access.notice} /> : null}
       <Rows
@@ -210,7 +212,7 @@ export function UsageAccessPanel() {
         <SaveFailure error={save.error} onRetry={() => save.variables && save.mutate(save.variables)} />
       ) : null}
       {unansweredAgents(access).length > 0 ? (
-        <p className="text-xs text-secondary">An agent that was never answered is treated as off.</p>
+        <p className="text-xs text-secondary">{t("An agent that was never answered is treated as off.")}</p>
       ) : null}
     </div>
   );
@@ -218,28 +220,18 @@ export function UsageAccessPanel() {
 
 /** The panel in a dialog, opened from the page's header. */
 export function UsageAccessDialog({ onClose }: { onClose: () => void }) {
+  const t = useTranslation();
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogPopup>
         <DialogHeader
-          title="Usage access"
-          description="Which agents' own history Usage may read. Turn one off to stop reading it."
+          title={t("Usage access")}
+          description={t("Which agents' own history Usage may read. Turn one off to stop reading it.")}
         />
         <DialogBody>
           <UsageAccessPanel />
         </DialogBody>
       </DialogPopup>
     </Dialog>
-  );
-}
-
-export function AccessButton({ onClick }: { onClick: () => void }) {
-  return (
-    <Button variant="secondary" size="sm" onClick={onClick} aria-label="Usage access" title="Usage access">
-      <span className="flex items-center gap-1.5">
-        <ToolbarGlyph name="shield" />
-        <span className="hidden @2xl:inline">Access</span>
-      </span>
-    </Button>
   );
 }

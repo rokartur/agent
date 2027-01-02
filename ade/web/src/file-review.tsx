@@ -106,7 +106,7 @@ export function FileReview({
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={"Delete comment on " + reviewLabel(item)}
+                aria-label={t("Delete comment on {place}", { place: reviewLabel(item) })}
                 onClick={() => review.remove(item)}
               >
                 <Icon name="close" className="size-3.5" />
@@ -125,12 +125,12 @@ export function FileReview({
         <Button
           size="xs"
           variant="ghost"
-          className="ml-auto"
+          className="ml-auto text-xs text-muted hover:text-foreground"
           onClick={() => setAt(selection())}
           aria-label={label}
           title={label}
         >
-          <Icon name="plus" className="size-3.5" /> {t("Comment")}
+          <Icon name="plus" className="size-3.5" /> {t("Comment|button")}
         </Button>
         {review.comments.length > 0 && (
           <Button size="xs" disabled={review.busy} onClick={() => void review.send(review.comments)}>
@@ -144,13 +144,13 @@ export function FileReview({
       </div>
       {at && (
         <Dialog open onOpenChange={(visible) => !visible && close()}>
-          <DialogPopup size="sm" initialFocus={() => field}>
-            <DialogHeader title="Add review comment" description={reviewLabel(at)} />
+          <DialogPopup className="w-[28rem] max-w-[94vw]" initialFocus={() => field}>
+            <DialogHeader title={t("Add review comment")} description={reviewLabel(at)} />
             <DialogBody className="flex flex-col gap-3">
               <pre
                 tabIndex={0}
                 role="group"
-                aria-label="Selected lines"
+                aria-label={t("Selected lines")}
                 className="max-h-28 overflow-auto rounded-control bg-surface-muted p-2 text-xs whitespace-pre-wrap"
               >
                 {at.excerpt}
@@ -174,7 +174,7 @@ export function FileReview({
                   {t("Cancel")}
                 </Button>
                 <Button disabled={!text.trim()} onClick={add}>
-                  Add comment
+                  {t("Add comment")}
                 </Button>
               </div>
             </DialogBody>
@@ -241,11 +241,11 @@ export function MarkdownReview({
     elements.current[index]?.scrollIntoView({ block: "center", inline: "nearest" });
   };
   return (
-    <FileReview session={session} path={path} selection={() => at} label="Comment on this block">
+    <FileReview session={session} path={path} selection={() => at} label={t("Comment on this block")}>
       <Button
         size="icon-xs"
         variant="ghost"
-        aria-label="Previous Markdown block"
+        aria-label={t("Previous Markdown block")}
         disabled={!current}
         onClick={() => move(current - 1)}
       >
@@ -259,7 +259,7 @@ export function MarkdownReview({
       <Button
         size="icon-xs"
         variant="ghost"
-        aria-label="Next Markdown block"
+        aria-label={t("Next Markdown block")}
         disabled={current === anchors.length - 1}
         onClick={() => move(current + 1)}
       >
@@ -294,14 +294,14 @@ function ChipGroup({ session, scope }: { session: string; scope: string }) {
   return (
     <div className="flex flex-wrap items-center gap-1 text-xs">
       {review.comments.map((item) => {
-        const label = reviewLabel(item) + (item.side === "old" ? " (removed)" : "");
+        const label = reviewLabel(item) + (item.side === "old" ? ` (${t("removed")})` : "");
         return (
           <span key={item.id} className="inline-flex max-w-full items-center gap-1 rounded-md bg-selected pr-0.5 pl-2">
             <button
               type="button"
               className="press max-w-64 truncate py-1 text-left"
               title={item.text}
-              aria-label={"Edit review " + label}
+              aria-label={t("Edit review {place}", { place: label })}
               onClick={() => {
                 setEditing(item);
                 setText(item.text);
@@ -313,8 +313,8 @@ function ChipGroup({ session, scope }: { session: string; scope: string }) {
               size="icon-2xs"
               variant="ghost"
               type="button"
-              className="shrink-0"
-              aria-label={"Remove review " + label}
+              className="shrink-0 rounded p-1 hover:bg-surface"
+              aria-label={t("Remove review {place}", { place: label })}
               onClick={() => review.remove(item)}
             >
               <Icon name="close" className="size-3" />
@@ -333,9 +333,9 @@ function ChipGroup({ session, scope }: { session: string; scope: string }) {
             if (!open) close();
           }}
         >
-          <DialogPopup size="sm" initialFocus={() => field}>
-            <DialogHeader title="Edit review comment" description={reviewLabel(editing)} />
-            <DialogBody className="flex flex-col gap-3">
+          <DialogPopup className="w-[28rem] max-w-[94vw]" initialFocus={() => field}>
+            <DialogHeader title={t("Edit review comment")} description={reviewLabel(editing)} />
+            <DialogBody>
               <Textarea
                 ref={setField}
                 label={t("Review comment")}

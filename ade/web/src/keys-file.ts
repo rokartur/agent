@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { translate } from "./internationalization";
 import { keybindings } from "./ipc";
 import { documentText, keyState, unreadableState, type Edit, type KeyState, type RuleContext } from "./keys-rules";
 
@@ -60,7 +61,9 @@ export async function editKeyFile(client: QueryClient, context: RuleContext, edi
   for (let attempt = 0; ; attempt += 1) {
     const file = await readKeyFile();
     if (file.legacy)
-      throw new Error("This version of Agent cannot save keyboard shortcuts with conditions. Edit keybindings.json.");
+      throw new Error(
+        translate("This version of Agent cannot save keyboard shortcuts with conditions. Edit keybindings.json."),
+      );
     const next = edit(stateOfFile(file, context));
     if (!next.ok) throw new Error(next.error);
     try {

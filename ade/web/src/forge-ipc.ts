@@ -11,6 +11,7 @@ export type Provider =
   | "gitlab"
   | "forgejo"
   | "bitbucket"
+  | "bitbucket-data-center"
   | "azure-devops"
   | "gitcafe"
   | "cursor-origin"
@@ -46,6 +47,24 @@ export type ForgeRow = {
   updated: string;
   head: string;
   draft: boolean;
+  /** The author's shown name, when it is not the login. */
+  author_name: string;
+  /** Where the author's picture is, for `forgePicture`; empty when the host gives none. */
+  picture: string;
+  /** The same of each of `assignees`. */
+  assignee_pictures: string[];
+  /** The color of each of `labels` as `#rrggbb`; empty when the host gives none. */
+  label_colors: string[];
+  created: string;
+  conflicting: boolean;
+  /** The review of whoever is signed in is asked for. */
+  review_requested: boolean;
+  /** How many comments an issue has. */
+  comments: number;
+  private: boolean;
+  /** Who is signed in there; empty when the host does not say. */
+  viewer: string;
+  check_list: ForgeCheck[];
 };
 
 export type ForgeCheck = { name: string; outcome: string; url: string; actions: boolean };
@@ -70,6 +89,14 @@ export type ForgeItem = {
   method: string;
   auto_merge: boolean;
   watching: boolean;
+  /** Who is signed in there; empty when the host does not say. */
+  viewer: string;
+  private: boolean;
+  /**
+   * Where the picture of each person it names is, by login, for `forgePicture`. A copy a paired device saved before
+   * this field existed has none.
+   */
+  pictures?: Partial<Record<string, string>>;
 };
 
 export type ForgeLineComment = { path: string; line: number; start_line?: number; side: string; body: string };
@@ -120,6 +147,8 @@ export type ForgeRepo = {
   provider: Provider | null;
   label: string;
   remote: { host: string; owner: string; name: string } | null;
+  /** The repository's page where that is not `https://host/owner/name`; empty otherwise. */
+  page: string;
   term: string;
   can: string[];
   account: string;
@@ -149,6 +178,8 @@ export type ForgeHostSetting = {
   token: string;
   email: string;
   api_token: string;
+  /** Bitbucket Data Center: the address the server is opened at. */
+  url: string;
 };
 export type ForgeView = {
   name: string;
@@ -223,7 +254,8 @@ export type ForgeDraft = { title: string; body: string };
 export type ForgeCiAction =
   | { type: "logs"; url: string }
   | { type: "rerun"; url: string; failed_only: boolean }
-  | { type: "artifact"; path: string };
+  | { type: "artifact"; path: string }
+  | { type: "commit"; oid: string };
 export type ForgeStackLayer = { number: number; title: string; result: string; detail: string };
 export type ForgeStackOutcome = {
   done: boolean;
@@ -245,11 +277,16 @@ export type ForgeLink = {
   provider: string;
   assignees: string[];
   comments: number;
+  author: string;
+  picture: string;
+  updated: string;
   /** What a pull request adds, once its host was read. */
   pull: ForgeLinkPull | null;
 };
 export type ForgeLinkPull = {
   draft: boolean;
+  /** As in a list's row. */
+  review: string;
   conflicting: boolean;
   mergeable: boolean;
   base: string;
@@ -294,12 +331,27 @@ export type ForgeTrackerRequest =
 export const forgeList = (id: string, kind: ForgeKind) => invoke<ForgeRow[]>("forge_list", { id, kind });
 export const forgeQuery = (scope: ForgeScope, kind: ForgeKind, query: ForgeQuery) =>
   invoke<ForgeRow[]>("forge_query", { scope, kind, query });
-export const forgeItem = (id: string, kind: ForgeKind, number: number) =>
-  invoke<ForgeItem>("forge_item", { id, kind, number });
-export const forgeAct = (id: string, kind: ForgeKind, number: number, action: ForgeAction, confirm?: string) =>
-  invoke<ForgeOutcome>("forge_act", { id, kind, number, action, confirm: confirm ?? null });
-export const forgeGuide = (id: string, number: number, head: string) =>
-  invoke<Stop[]>("forge_guide", { id, number, head });
+/** Where an item is read and changed: a session, by its id or as a scope, or a project no session works in. */
+export type ForgeAt = string | ForgeScope;
+const scopeOf = (at: ForgeAt) => (typeof at === "string" ? { session: at } : at);
+export function forgeItem(at: ForgeAt, kind: ForgeKind, number: number) {
+  const scope = scopeOf(at);
+  if ("project" in scope) return invoke<ForgeItem>("forge_project_item", { project: scope.project, kind, number });
+  return invoke<ForgeItem>("forge_item", { id: scope.session, kind, number });
+}
+export function forgeAct(at: ForgeAt, kind: ForgeKind, number: number, action: ForgeAction, confirm?: string) {
+  const scope = scopeOf(at);
+  const request = { kind, number, action, confirm: confirm ?? null };
+  if ("project" in scope) return invoke<ForgeOutcome>("forge_project_act", { project: scope.project, ...request });
+  return invoke<ForgeOutcome>("forge_act", { id: scope.session, ...request });
+}
+export function forgeGuide(at: ForgeAt, number: number, head: string) {
+  const scope = scopeOf(at);
+  if ("project" in scope) return invoke<Stop[]>("forge_project_guide", { project: scope.project, number, head });
+  return invoke<Stop[]>("forge_guide", { id: scope.session, number, head });
+}
+/** A picture a row or an item names, as a data URL: the page itself may load nothing from a host. */
+export const forgePicture = (scope: ForgeScope, url: string) => invoke<string>("forge_picture", { scope, url });
 export const linkSession = (id: string, kind: ForgeKind, number: number) =>
   invoke<null>("link_session", { id, kind, number });
 export const unlinkSession = (id: string, kind: ForgeKind, number: number) =>

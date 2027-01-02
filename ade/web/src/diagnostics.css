@@ -30,25 +30,11 @@
   z-index: 10;
   background: var(--surface);
 }
-/* The triage heading stands in the welcome's place and class: index.css keeps nothing else in an empty chat. That
-   class makes every span and button medium and puts a chip under a hovered button. Here the version is lighter than
-   the machine's name beside it, and the command is a link. */
+/* The triage heading stands in the welcome's place and class: index.css keeps nothing else in an empty chat. The
+   version is lighter than the machine's name beside it. */
+.welcome[data-triage-hero] {
+  gap: 8px;
+}
 .welcome[data-triage-hero] [data-version] {
   font-weight: 400;
-}
-.welcome[data-triage-hero] button:hover {
-  background: none;
-}
-.diagnostics-spin {
-  animation: diagnostics-spin 1s linear infinite;
-}
-@keyframes diagnostics-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .diagnostics-spin {
-    animation: none;
-  }
 }

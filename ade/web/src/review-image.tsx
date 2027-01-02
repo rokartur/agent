@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { useTranslation } from "./internationalization";
 import type { DiffScope } from "./review-ipc";
 
 type Pair = { before: string | null; after: string | null };
@@ -14,6 +15,7 @@ export function canCompare(file: { binary: boolean; path: string; hunks: readonl
 // Rendered only for expanded files mounted by the virtual list. Drop decoded payloads
 // on unmount and invalidate even if Git again reports the same binary patch text.
 export function ReviewImage({ comparison, path, oldPath }: { comparison: Comparison; path: string; oldPath?: string }) {
+  const t = useTranslation();
   const { revision, ...params } = comparison;
   const query = useQuery({
     queryKey: ["review-image", params, path, oldPath, revision],
@@ -31,26 +33,30 @@ export function ReviewImage({ comparison, path, oldPath }: { comparison: Compari
   if (!query.data)
     return (
       <p role="status" className="p-3 text-xs">
-        Loading images…
+        {t("Loading images…")}
       </p>
     );
   return (
-    <section aria-label={`Image comparison for ${path}`} className="grid grid-cols-2 gap-2 p-2 text-center text-xs">
-      <Side label="Before" src={query.data.before} />
-      <Side label="After" src={query.data.after} />
+    <section
+      aria-label={t("Image comparison for {path}", { path })}
+      className="grid grid-cols-2 gap-2 p-2 text-center text-xs"
+    >
+      <Side label={t("Before")} src={query.data.before} />
+      <Side label={t("After")} src={query.data.after} />
     </section>
   );
 }
 
 function Side({ label, src }: { label: string; src: string | null }) {
+  const t = useTranslation();
   const [failed, setFailed] = useState<string | null>(null);
   return (
     <figure className="min-w-0">
       <figcaption className="mb-1 text-secondary">{label}</figcaption>
       {!src ? (
-        <span>Not present</span>
+        <span>{t("Not present")}</span>
       ) : failed === src ? (
-        <span>Cannot display this image</span>
+        <span>{t("Cannot display this image")}</span>
       ) : (
         <img
           alt={label}

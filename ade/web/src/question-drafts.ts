@@ -1,3 +1,4 @@
+import { msg } from "./internationalization";
 import type { Draft, Question } from "./question";
 import type { QuestionAttachment } from "./question-files";
 import { onRecords } from "./live";
@@ -82,7 +83,7 @@ export class QuestionDrafts {
         file: item.file,
         question: item.question,
         state: "error" as const,
-        error: "Upload interrupted. Upload again.",
+        error: msg("Upload interrupted. Upload again."),
       };
     });
     this.publish({ ...address }, { ...saved, attachments });

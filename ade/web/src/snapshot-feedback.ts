@@ -1,3 +1,5 @@
+import { still } from "./motion";
+
 export const defaultSnapshotShortcut = ["ShiftLeft", "ShiftRight"];
 export function snapshotModifier(code: string) {
   return /^(Shift|Control|Alt|Meta)(Left|Right)$/.test(code);
@@ -83,7 +85,7 @@ export function snapshotSound(prefs: SnapPreferences) {
 
 /** The thumbnail is short lived. Do not retain the captured image in storage or browser history. */
 export function flySnapshot(file: File, target: HTMLElement | null) {
-  if (!target || !target.isConnected || document.documentElement.dataset.reducedMotion === "true") return;
+  if (!target || !target.isConnected || still()) return;
   const image = new Image();
   image.alt = "";
   image.setAttribute("aria-hidden", "true");

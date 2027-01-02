@@ -4,7 +4,8 @@ import { SelectControl, SelectLabel, SelectPopup, SelectRoot, SelectTrigger } fr
 import { Switch } from "@rokartur/ui/switch";
 import { useState, type ReactNode } from "react";
 import type { ProviderRouting, RoutingEdit } from "./bindings";
-import { msg, useTranslation } from "./internationalization";
+import { choiceName } from "./cli-choices";
+import { useTranslation } from "./internationalization";
 import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
 
 type Save = (change: RoutingEdit) => Promise<boolean>;
@@ -189,7 +190,6 @@ export function SessionBehavior({ area, data, disabled, save }: Props) {
     title: string,
     description: string,
     options: string[],
-    translate = true,
   ) => (
     <SettingsRow
       title={title}
@@ -197,7 +197,7 @@ export function SessionBehavior({ area, data, disabled, save }: Props) {
       control={
         <SelectRoot
           label={title}
-          options={options.map((value) => ({ value, label: translate ? t(value) : value }))}
+          options={options.map((value) => ({ value, label: choiceName(value, t) }))}
           value={values[field]}
           onValueChange={(v) => apply(field, v)}
         >
@@ -234,35 +234,27 @@ export function SessionBehavior({ area, data, disabled, save }: Props) {
               "Auto follows the terminal background. Daltonized palettes use blue and orange. NO_COLOR disables colors.",
             ),
             values.themes,
-            false,
           )}
           {choice(
             "syntax_theme",
             t("Terminal code colors"),
             t("Auto adapts OneHalfDark to the terminal palette. Named themes keep their own colors."),
             values.syntax_themes,
-            false,
           )}
           {choice(
             "working_animation",
             t("Activity symbol"),
             t("Shown while working and beside the completed turn."),
             values.animations,
-            false,
           )}
-          {choice(
-            "menu_rows",
-            t("Visible slash commands"),
-            t("Scroll to see the rest of the menu."),
-            [...new Set(["4", "6", "8", "10", "12", values.menu_rows])],
-            false,
-          )}
+          {choice("menu_rows", t("Visible slash commands"), t("Scroll to see the rest of the menu."), [
+            ...new Set(["4", "6", "8", "10", "12", values.menu_rows]),
+          ])}
           {choice(
             "group_tools",
             t("Group completed tools"),
-            t("Group consecutive calls (run) or all calls before the answer (turn). Press Ctrl+O for details."),
+            t("Group consecutive calls or all calls before the answer. Press Ctrl+O for details."),
             ["run", "turn"],
-            false,
           )}
           {toggle(
             "footer_cost",
@@ -305,7 +297,6 @@ export function SessionBehavior({ area, data, disabled, save }: Props) {
                       "Auto tries Git Bash, PowerShell 7 and Windows PowerShell 5.1 in order. Restart the CLI to change the shell for tools and ! commands.",
                     ),
                     ["auto", "bash", "pwsh", "powershell", "cmd"],
-                    false,
                   )
                 : toggle(
                     "shell_snapshot",
@@ -368,7 +359,7 @@ export function SessionBehavior({ area, data, disabled, save }: Props) {
               t(
                 "Vim keys in the message field of Agent CLI conversations and in the terminal. /vim switches them too.",
               ),
-              [msg("normal"), "vim"],
+              ["normal", "vim"],
             ),
           )}
           {section(
@@ -376,22 +367,22 @@ export function SessionBehavior({ area, data, disabled, save }: Props) {
             t("Response style"),
             <>
               {choice("ponytail", t("Ponytail"), t("Keep answers brief and avoid unnecessary work."), [
-                msg("off"),
-                msg("lite"),
-                msg("full"),
-                msg("ultra"),
+                "off",
+                "lite",
+                "full",
+                "ultra",
               ])}
               {choice(
                 "caveman",
                 t("Caveman"),
                 t("Use caveman, ultracave or megacave instructions for shorter replies."),
-                [msg("off"), msg("full"), msg("ultra"), msg("wenyan")],
+                ["off", "full", "ultra", "wenyan"],
               )}
               {choice(
                 "output_style",
                 t("Output style"),
                 t("Include a built-in Claude Code style in the system prompt."),
-                [msg("default"), msg("Proactive"), msg("Concise"), msg("Explanatory"), msg("Learning")],
+                ["default", "Proactive", "Concise", "Explanatory", "Learning"],
               )}
             </>,
           )}
@@ -417,7 +408,7 @@ export function SessionBehavior({ area, data, disabled, save }: Props) {
                 "context_source",
                 t("Context source"),
                 t("Load skills, instructions and memory from the selected directories."),
-                [msg("both"), ".agents", ".claude"],
+                ["both", ".agents", ".claude"],
               )}
               {toggle(
                 "memory_mode",

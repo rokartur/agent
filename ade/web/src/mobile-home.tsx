@@ -6,13 +6,11 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { EmptyStateBody, EmptyStateDescription, EmptyStateRoot, EmptyStateTitle } from "@rokartur/ui/empty-state";
 import { Input } from "@rokartur/ui/input";
-import { motionTokens } from "@rokartur/ui/motion";
 import { SearchField } from "@rokartur/ui/search-field";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useToastStack } from "@rokartur/ui/toast-stack";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   memo,
   useCallback,
@@ -24,7 +22,6 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ChoiceSelect } from "./choice-select";
 import { Icon } from "./icon";
 import {
   projects,
@@ -133,63 +130,56 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
       {!compact && (
         <ScreenTitle
           actions={
-            <Button size="sm" variant="secondary" disabled={!canOperate(known, "start_session")} onClick={create}>
+            <Button size="sm" variant="primary" disabled={!canOperate(known, "start_session")} onClick={create}>
               <Icon name="plus" />
               New
             </Button>
           }
         >
-          <span id="m-home-title">Sessions</span>
+          <span id="m-home-title">Threads</span>
         </ScreenTitle>
       )}
       {compact && (
         <h2 id="m-home-title" className="sr-only">
-          Sessions
+          Threads
         </h2>
       )}
       <div className="m-home-tools" data-home-search>
         <SearchField
-          label="Search sessions"
+          label="Search threads"
           hideLabel
-          placeholder="Search sessions"
+          placeholder="Search threads"
           value={typed}
           onValueChange={setTyped}
         />
         <div className="m-chips" role="group" aria-label="Filter by status">
           {CHIPS.map((chip) => (
-            <Button
+            <button
               key={chip}
-              variant="ghost"
-              size="sm"
+              type="button"
               className="m-chip"
               aria-pressed={state.status === chip}
               onClick={() => setHomeView({ status: state.status === chip ? null : chip })}
             >
               {chip}
-            </Button>
+            </button>
           ))}
-          <Button
-            variant="ghost"
-            size="sm"
+          <button
+            type="button"
             className="m-chip"
             aria-pressed={state.archived}
             onClick={() => setHomeView({ archived: !state.archived })}
           >
             Archived
-          </Button>
+          </button>
         </div>
       </div>
-      <StaleNote at={stale} what="the session list" />
+      <StaleNote at={stale} what="the thread list" />
       {outbox.length > 0 && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="m-outbox-line"
-          onClick={() => go({ name: "session", id: outbox[0]!.session })}
-        >
+        <button type="button" className="m-outbox-line" onClick={() => go({ name: "session", id: outbox[0]!.session })}>
           <Icon name="send" />
           {outbox.length} message{outbox.length === 1 ? "" : "s"} waiting to send
-        </Button>
+        </button>
       )}
       {!compact && !state.query && !state.status && !state.archived && <HomeWidgets />}
       {listing.isError && (
@@ -197,16 +187,12 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
           {String(listing.error)}
         </p>
       )}
-      {listing.isPending && (
-        <p role="status" className="m-loading">
-          Loading sessions…
-        </p>
-      )}
+      {listing.isPending && <p role="status">Loading threads…</p>}
       {(listing.data?.notices.length ?? 0) > 0 && (
         <ul className="m-notices" aria-label="Needs a look">
           {listing.data!.notices.map((notice) => (
             <li key={notice.id + notice.text}>
-              <button type="button" className="m-notice" onClick={() => go({ name: "session", id: notice.id })}>
+              <button type="button" onClick={() => go({ name: "session", id: notice.id })}>
                 <Icon name="circle-alert" />
                 <span>{notice.text}</span>
               </button>
@@ -217,7 +203,7 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
       {empty && (
         <EmptyStateRoot>
           <EmptyStateBody>
-            <EmptyStateTitle>{state.query || state.status ? "No sessions match" : "No sessions yet"}</EmptyStateTitle>
+            <EmptyStateTitle>{state.query || state.status ? "No threads match" : "No threads yet"}</EmptyStateTitle>
             <EmptyStateDescription>
               {state.query || state.status
                 ? "Clear the search or the filter."
@@ -229,7 +215,7 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
       {groups.map(
         (group) =>
           group.rows.length > 0 && (
-            <section key={group.title} className="m-group" aria-label={group.title || "Sessions"}>
+            <section key={group.title} className="m-group" aria-label={group.title || "Threads"}>
               {group.title && <h2 className="m-group-title">{group.title}</h2>}
               <SessionRows rows={group.rows} minutes={minutes} pending={pending} openSheet={openSheet} />
             </section>
@@ -246,15 +232,15 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
         />
       )}
       {!compact && (
-        <Button
-          variant="primary"
+        <button
+          type="button"
           className="m-fab"
-          aria-label="New session"
+          aria-label="New thread"
           disabled={!canOperate(known, "start_session")}
           onClick={create}
         >
-          <Icon name="plus" className="size-6" />
-        </Button>
+          <Icon name="plus" />
+        </button>
       )}
     </section>
   );
@@ -279,7 +265,6 @@ export function SessionRows({
   pending: Set<string>;
   openSheet: (id: string) => void;
 }) {
-  const reduced = useReducedMotion();
   const list = useRef<HTMLUListElement>(null);
   const [margin, setMargin] = useState(0);
   const rowHeight = useRef(62.5);
@@ -332,30 +317,20 @@ export function SessionRows({
 
   const render = (index: number, top?: number) => {
     const row = rows[index]!;
-    const item = {
-      className: "m-row-wrap",
-      "data-nested": row.nested || undefined,
-      "data-index": index,
-      "aria-posinset": index + 1,
-      "aria-setsize": rows.length,
-      onFocus: () => setFocus(row.id),
-      children: <SessionRow row={row} minutes={minutes} pending={pending.has(row.id)} openSheet={openSheet} />,
-    };
-    if (top !== undefined)
-      return (
-        <li key={row.id} {...item} ref={virtual.measureElement} style={{ position: "absolute", insetInline: 0, top }} />
-      );
     return (
-      <motion.li
+      <li
         key={row.id}
-        {...item}
-        layout={reduced ? false : "position"}
-        layoutDependency={index}
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0, transition: { duration: motionTokens.duration.exit } }}
-        transition={reduced ? { duration: 0 } : motionTokens.spring.smooth}
-      />
+        className="m-row-wrap"
+        data-nested={row.nested || undefined}
+        data-index={index}
+        aria-posinset={index + 1}
+        aria-setsize={rows.length}
+        ref={windowed ? virtual.measureElement : undefined}
+        style={top === undefined ? undefined : { position: "absolute", insetInline: 0, top }}
+        onFocus={() => setFocus(row.id)}
+      >
+        <SessionRow row={row} minutes={minutes} pending={pending.has(row.id)} openSheet={openSheet} />
+      </li>
     );
   };
   return (
@@ -365,11 +340,9 @@ export function SessionRows({
       ref={list}
       style={windowed ? { position: "relative", height: virtual.getTotalSize() } : undefined}
     >
-      {windowed ? (
-        virtual.getVirtualItems().map((item) => render(item.index, item.start - margin))
-      ) : (
-        <AnimatePresence initial={false}>{rows.map((_, index) => render(index))}</AnimatePresence>
-      )}
+      {windowed
+        ? virtual.getVirtualItems().map((item) => render(item.index, item.start - margin))
+        : rows.map((_, index) => render(index))}
     </ul>
   );
 }
@@ -452,7 +425,7 @@ const SessionRow = memo(function SessionRow({
             go({ name: "session", id: row.id });
           }}
         >
-          <span className="m-row-title">{row.title || "New session"}</span>
+          <span className="m-row-title">{row.title || "New thread"}</span>
           <span className="m-row-meta">
             {row.project_label} · {row.agent} · {aged(row.ago, minutes)}
           </span>
@@ -461,15 +434,15 @@ const SessionRow = memo(function SessionRow({
         <Badge tone={STATUS_TONES[row.status] ?? "neutral"} size="sm">
           {STATUS_LABELS[row.status]}
         </Badge>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={`Actions for ${row.title || "New session"}`}
+        <button
+          type="button"
+          className="m-icon-button"
+          aria-label={`Actions for ${row.title || "New thread"}`}
           aria-haspopup="dialog"
           onClick={() => openSheet(row.id)}
         >
           <Icon name="ellipsis" />
-        </Button>
+        </button>
       </div>
     </>
   );
@@ -505,7 +478,7 @@ function RowSheet({
       <Dialog open={menu} onOpenChange={setMenu}>
         <DialogPopup className="m-sheet">
           <DialogHeader
-            title={row.title || "New session"}
+            title={row.title || "New thread"}
             description={`${row.project_label} · ${STATUS_LABELS[row.status]}`}
           />
           <DialogBody>
@@ -520,12 +493,12 @@ function RowSheet({
                   void copyText(`ade://session/${row.id}`).then((copied) =>
                     toast({
                       type: copied ? "success" : "warning",
-                      title: copied ? "Session reference copied" : "Copying is not allowed here",
+                      title: copied ? "Thread reference copied" : "Copying is not allowed here",
                     }),
                   )
                 }
               >
-                Copy session reference
+                Copy thread reference
               </SheetAction>
               <SheetAction
                 disabled={!known?.client.scopes.includes(TERMINAL) || !offers(known, "terminal_open")}
@@ -670,7 +643,7 @@ export function RenameDialog({ id, title, close }: { id: string; title: string; 
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogPopup className="m-sheet">
-        <DialogHeader title="Rename session" />
+        <DialogHeader title="Rename thread" />
         <DialogBody>
           <form
             className="m-form"
@@ -741,7 +714,7 @@ export function NewSession({ open, close }: { open: boolean; close: () => void }
   return (
     <Dialog open={open} onOpenChange={(shown) => !shown && close()}>
       <DialogPopup className="m-sheet">
-        <DialogHeader title="New session" description="It runs on the computer, in the project you pick." />
+        <DialogHeader title="New thread" description="It runs on the computer, in the project you pick." />
         <DialogBody>
           <form
             className="m-form"
@@ -755,19 +728,17 @@ export function NewSession({ open, close }: { open: boolean; close: () => void }
                 Use last project: {lastProject.name}
               </Button>
             )}
-            <div className="flex flex-col gap-1.5">
-              <span className="text-sm font-medium">Project</span>
-              <ChoiceSelect
-                label="Project"
-                value={project}
-                options={(list.data ?? []).map((each) => ({
-                  value: each.path,
-                  label: each.path === last ? `${each.name} (last used)` : each.name,
-                }))}
-                onChange={setPicked}
-                className="w-full"
-              />
-            </div>
+            <label className="m-field">
+              <span>Project</span>
+              <select className="m-select" value={project} onChange={(event) => setPicked(event.currentTarget.value)}>
+                {(list.data ?? []).map((each) => (
+                  <option key={each.path} value={each.path}>
+                    {each.name}
+                    {each.path === last ? " (last used)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
             <Textarea
               label="First message (optional)"
               value={first}
@@ -782,7 +753,7 @@ export function NewSession({ open, close }: { open: boolean; close: () => void }
             {list.isSuccess && !list.data.length && (
               <p className="m-hint">The computer has no projects yet. Add one in Agent on the computer.</p>
             )}
-            {!online && <p className="m-hint">Starting a session needs the connection to the computer.</p>}
+            {!online && <p className="m-hint">Starting a thread needs the connection to the computer.</p>}
             {start.isError && (
               <p role="alert" className="m-error">
                 {String(start.error)}

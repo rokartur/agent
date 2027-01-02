@@ -36,21 +36,21 @@ export function AntigravityRuntime({ enabled, locked }: { enabled: boolean; lock
     }
   };
   return (
-    <section className="flex flex-col items-start gap-2 border-t py-3" aria-label="Antigravity runtime">
-      <h3 className="text-sm font-medium">Antigravity runtime</h3>
+    <section className="flex flex-col items-start gap-2 border-t py-3" aria-label={t("Antigravity runtime")}>
+      <h3 className="text-sm font-medium">{t("Antigravity runtime")}</h3>
       {status.error && <p role="alert">{String(status.error)}</p>}
       {version && (
         <p role="status" className="text-sm">
-          Managed runtime {version}
+          {t("Managed runtime {version}", { version })}
         </p>
       )}
       <p className="text-xs text-muted">
         {status.data?.pathAvailable
-          ? "The agy command on PATH takes priority."
-          : "Agent can download the official CLI from Google. Allow at least 1.25 GiB of free space."}
+          ? t("The agy command on PATH takes priority.")
+          : t("Agent can download the official CLI from Google. Allow at least 1.25 GiB of free space.")}
       </p>
       {remove && enabled && (
-        <p className="text-xs text-muted">Finish running turns and disable Antigravity before removal.</p>
+        <p className="text-xs text-muted">{t("Finish running turns and disable Antigravity before removal.")}</p>
       )}
       <Button
         size="sm"
@@ -58,7 +58,7 @@ export function AntigravityRuntime({ enabled, locked }: { enabled: boolean; lock
         disabled={disabled}
         onClick={() => setConfirm(remove ? "remove" : "install")}
       >
-        {remove ? "Remove downloaded runtime" : "Install managed runtime"}
+        {remove ? t("Remove downloaded runtime") : t("Install managed runtime")}
       </Button>
       {confirm && (
         <Dialog
@@ -69,11 +69,15 @@ export function AntigravityRuntime({ enabled, locked }: { enabled: boolean; lock
         >
           <DialogPopup>
             <DialogHeader
-              title={confirm === "remove" ? "Remove the shared runtime?" : "Install Antigravity?"}
+              title={confirm === "remove" ? t("Remove the shared runtime?") : t("Install Antigravity?")}
               description={
                 confirm === "remove"
-                  ? "All Antigravity accounts on this device share this runtime. Your credentials, conversations and other CLI installations will remain."
-                  : "Agent will download the official CLI from Google, verify its SHA-512 checksum and install it for all Antigravity accounts on this device."
+                  ? t(
+                      "All Antigravity accounts on this device share this runtime. Your credentials, conversations and other CLI installations will remain.",
+                    )
+                  : t(
+                      "Agent will download the official CLI from Google, verify its SHA-512 checksum and install it for all Antigravity accounts on this device.",
+                    )
               }
             />
             <DialogBody>
@@ -83,7 +87,7 @@ export function AntigravityRuntime({ enabled, locked }: { enabled: boolean; lock
                 </p>
               )}
               {change.isPending && (
-                <p role="status">{confirm === "install" ? "Downloading and verifying…" : "Removing runtime…"}</p>
+                <p role="status">{confirm === "install" ? t("Downloading and verifying…") : t("Removing runtime…")}</p>
               )}
               <div className="flex justify-end gap-2">
                 <Button variant="secondary" disabled={change.isPending} onClick={close}>
@@ -94,7 +98,7 @@ export function AntigravityRuntime({ enabled, locked }: { enabled: boolean; lock
                   disabled={disabled || remove !== (confirm === "remove")}
                   onClick={() => change.mutate(confirm)}
                 >
-                  {confirm === "remove" ? "Remove runtime" : "Download and install"}
+                  {confirm === "remove" ? t("Remove runtime") : t("Download and install")}
                 </Button>
               </div>
             </DialogBody>

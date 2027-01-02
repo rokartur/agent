@@ -2,14 +2,26 @@
   /* ROW_HEIGHT in file-tree.tsx */
   height: 24px;
   margin: 0;
-  padding-inline: calc(15px + (var(--tree-depth) - 1) * 14px) 6px;
-  border-radius: var(--radius-md);
+  --tree-indent: calc((var(--tree-depth) - 1) * 19px);
+  padding-inline: calc(15px + var(--tree-indent)) 6px;
+  border-radius: 6px;
   font-size: 12px;
-  color: var(--foreground);
+  color: var(--color-foreground);
+  /* A line under the arrow of every folder the row is in. */
+  background: repeating-linear-gradient(
+      to right,
+      color-mix(in srgb, currentColor 18%, transparent) 0 1px,
+      transparent 1px 19px
+    )
+    21px 0 / var(--tree-indent) 100% no-repeat;
+}
+
+[data-file-explorer] [role="treeitem"]:hover {
+  background-color: color-mix(in srgb, currentColor 7%, transparent);
 }
 
 [data-file-explorer] [role="treeitem"][aria-selected="true"] {
-  background: var(--state-selected);
+  background-color: var(--state-selected);
 }
 
 [data-file-explorer][data-drop-target],
@@ -22,11 +34,34 @@
 [data-file-toolbar] > button {
   display: grid;
   place-items: center;
-  border-radius: var(--radius-md);
-  width: 24px;
-  min-width: 24px;
-  height: 24px;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
   padding: 0;
+  border-radius: 8px;
+}
+
+[data-file-toolbar] > button[aria-pressed="true"] {
+  background: var(--state-selected);
+}
+
+[data-file-toolbar] > button > span {
+  width: 14px;
+  height: 14px;
+}
+
+/* The path of an open file scrolls sideways and fades where it goes on. */
+.file-crumbs {
+  align-self: stretch;
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black calc(24px * var(--before, 0)),
+    black calc(100% - 24px * var(--after, 0)),
+    transparent
+  );
 }
 
 .file-actions[role="menu"] {

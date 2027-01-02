@@ -6,22 +6,35 @@
 import "./settings-page.css";
 import { Button } from "@rokartur/ui/button";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
-import { createContext, use, useId, useState, type MouseEvent, type ReactElement, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  createContext,
+  use,
+  useId,
+  useState,
+  type MouseEvent,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+} from "react";
+import { Fold } from "./fold";
 import { ManagedBy } from "./managed-policy";
 import { useTranslation } from "./internationalization";
+import { fadesToContent, pauseOffscreen, rise, still } from "./motion";
 import { SettingsIcon, type SettingsIconName } from "./settings-icons";
 
 /** The row or anchor a link or a search result asked for, without `#`; empty once the page has shown it. */
 export const SettingsHashContext = createContext("");
 export const useSettingsHash = () => use(SettingsHashContext);
 
-const reducedMotion = () => document.documentElement.dataset.reducedMotion === "true";
+/** Why the rows take no input at the scope the page shows; empty where they do. */
+export const SettingsLockContext = createContext("");
 
 const PULSE = "settings-search-target-pulse";
 
-/** Brings a row or a section into view, moves the focus to it and pulses its outline twice. */
+/** Brings a row or a section into view, moves the focus to it and flashes its outline once. */
 export function revealSettingsTarget(target: HTMLElement) {
-  const reduced = reducedMotion();
+  const reduced = still();
   const anchor =
     target.querySelector<HTMLElement>(":scope > [data-settings-scroll-target]") ??
     (target.tagName === "SECTION" ? (target.firstElementChild as HTMLElement | null) : null) ??
@@ -72,9 +85,9 @@ export function SettingsSection({
   );
 }
 
-export function SettingsGroup({ id, children }: { id?: string; children: ReactNode }) {
+export function SettingsGroup({ id, ref, children }: { id?: string; ref?: Ref<HTMLDivElement>; children: ReactNode }) {
   return (
-    <div id={id} tabIndex={id ? -1 : undefined} data-slot="settings-group" className="settings-group">
+    <div ref={ref} id={id} tabIndex={id ? -1 : undefined} data-slot="settings-group" className="settings-group">
       {children}
     </div>
   );
@@ -111,15 +124,24 @@ export function SettingsRow({
   control?: ReactNode;
   children?: ReactNode;
 }) {
+  const lock = use(SettingsLockContext);
+  const ownTitle = useId();
+  const heading = titleId ?? ownTitle;
   return (
     <div id={id} tabIndex={-1} data-slot="settings-row" className="settings-row">
       <div className="settings-row-main">
         <div className="settings-row-text">
           <div className="settings-row-head">
-            <h3 id={titleId} className="settings-row-title">
+            <h3 id={heading} className="settings-row-title">
               {title}
             </h3>
-            {reset && <span className="settings-row-slot">{reset}</span>}
+            <AnimatePresence initial={false}>
+              {reset && !lock && (
+                <motion.span key="reset" className="settings-row-slot" {...rise}>
+                  {reset}
+                </motion.span>
+              )}
+            </AnimatePresence>
             {inheritance && (
               <span className="settings-row-slot" data-quiet={quietInheritance ? "" : undefined}>
                 {inheritance}
@@ -134,9 +156,23 @@ export function SettingsRow({
             </div>
           )}
         </div>
-        {control && <div className="settings-row-control">{control}</div>}
+        {control && (
+          <div className="settings-row-control">
+            {lock ? (
+              <SettingsInertControl titleId={heading} reason={lock}>
+                {control}
+              </SettingsInertControl>
+            ) : (
+              control
+            )}
+          </div>
+        )}
       </div>
-      {children && <div className="settings-row-children">{children}</div>}
+      <Fold open={!!children}>
+        <div className="settings-row-children" inert={!!lock}>
+          {children}
+        </div>
+      </Fold>
     </div>
   );
 }
@@ -232,11 +268,19 @@ export function SettingResetButton({
 }
 
 /** The fold at the foot of a group. A link or a search result for one of `targetIds` opens it. */
-export function AdvancedSettings({ targetIds, children }: { targetIds: readonly string[]; children: ReactNode }) {
+export function AdvancedSettings({
+  targetIds,
+  startsOpen = false,
+  children,
+}: {
+  targetIds: readonly string[];
+  startsOpen?: boolean;
+  children: ReactNode;
+}) {
   const t = useTranslation();
   const hash = useSettingsHash();
   const panel = useId();
-  const [open, setOpen] = useState(() => targetIds.includes(hash));
+  const [open, setOpen] = useState(() => startsOpen || targetIds.includes(hash));
   const [seen, setSeen] = useState(hash);
   if (seen !== hash) {
     setSeen(hash);
@@ -254,12 +298,21 @@ export function AdvancedSettings({ targetIds, children }: { targetIds: readonly 
         <SettingsIcon name="chevron-right" />
         {t("Advanced")}
       </button>
-      {open && (
-        <div id={panel} className="settings-advanced-panel">
-          {children}
-        </div>
-      )}
+      <Fold open={open} id={panel} className="settings-advanced-panel">
+        {children}
+      </Fold>
     </>
+  );
+}
+
+/** What stands in for a page, or a part of it, that is still being read. */
+export function SettingsLoading() {
+  const t = useTranslation();
+  return (
+    <p ref={fadesToContent} role="status" data-settings-loading className="settings-waiting settings-loading">
+      <span ref={pauseOffscreen} aria-hidden className="settings-spinner" />
+      {t("Loading…")}
+    </p>
   );
 }
 

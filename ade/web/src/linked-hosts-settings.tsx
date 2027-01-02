@@ -1,19 +1,20 @@
-// Settings → Environments → Linked environments (HOST-05, HOST-09, HOST-10, HOST-11, HOST-15, HOST-16): the switch,
-// the computers this one links to and those linked to it, as a list or a map, the dialogs that link, invite, rename
-// and forget, an agent's request to link a computer, load balancing and pull request sharing. A pairing code typed
-// here lives in this component's state while its dialog is open and goes to the app in one call; an invitation's code
-// is shown once, in the dialog that made it. Ending a link never waits for the switch: Forget, Revoke and Cancel work
-// while linked environments are off, and under a managed policy.
+// The links of Settings → Environments (HOST-05, HOST-09, HOST-10, HOST-11, HOST-15, HOST-16): the map the page
+// draws its environments on, the switch, the computers this one links to and those linked to it, the dialogs that
+// link, invite, rename and forget, an agent's request to link a computer, load balancing and pull request sharing.
+// A pairing code typed here lives in this component's state while its dialog is open and goes to the app in one call;
+// an invitation's code is shown once, in the dialog that made it. Ending a link never waits for the switch: Forget,
+// Revoke and Cancel work while linked environments are off, and under a managed policy.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
-import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence } from "motion/react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Confirm } from "./client-access-views";
-import { EnvironmentIconPicker } from "./environment-icons";
-import { useTranslation } from "./internationalization";
+import { DialogFooter } from "./dialog-footer";
+import { EnvironmentIcon } from "./environment-icons";
+import { RowMenu } from "./environment-row";
+import { Icon } from "./icon";
+import { useTranslation, type Translate } from "./internationalization";
 import {
   LINKED_HOSTS_QUERY,
   linkedHostsAddRoute,
@@ -50,13 +51,13 @@ import {
 import { LinkedMap } from "./linked-hosts-map";
 import {
   DEFAULT_ACCESS,
-  LOCAL_NODE,
   ended,
   forgottenNotice,
   linkedNotice,
   requestOutcome,
   requestTitle,
   severalDraft,
+  type MapHost,
   type MapNode,
   type Tone,
 } from "./linked-hosts-model";
@@ -71,15 +72,13 @@ import {
   LinkRow,
   LinkSeveralForm,
   LinkedSwitch,
-  Part,
-  PrSharingPart,
+  PrSharingRow,
   RequestCard,
   RequestForm,
-  forgetNote,
-  revokeNote,
   type InviteDraft,
   type LinkDraft,
 } from "./linked-hosts-views";
+import { SettingsGroup, SettingsLoading, SettingsRow, SettingsSection } from "./settings-layout";
 
 /** What a dialog of this part asks or shows. */
 type Asked =
@@ -91,13 +90,15 @@ type Asked =
   | { kind: "forget"; link: LinkView }
   | { kind: "revoke"; inbound: InboundView }
   | { kind: "off" }
+  /** Linking was asked for while linked environments are off: `next` opens once they are on. */
+  | { kind: "on"; next: Asked }
   | { kind: "request"; request: RequestView }
   | { kind: "sessions"; link: LinkView };
 
 type Notice = { tone: Tone; text: string };
 
 /** The Link dialog as it opens: empty, or for a computer known by name and perhaps by address. */
-export function linkDraft(known: Partial<Pick<LinkDraft, "address" | "name" | "access" | "pr">> = {}): LinkDraft {
+function linkDraft(known: Partial<Pick<LinkDraft, "address" | "name" | "access" | "pr">> = {}): LinkDraft {
   return {
     address: known.address ?? "",
     code: "",
@@ -111,7 +112,7 @@ export function linkDraft(known: Partial<Pick<LinkDraft, "address" | "name" | "a
 
 /** The Link dialog for a computer of the list or the map: one this computer linked to before, by its address, or one
  * linked to this computer, by its name. */
-export function draftFor(view: Pick<LinkedHostsView, "links">, node: Pick<MapNode, "id" | "label"> | null): LinkDraft {
+function draftFor(view: Pick<LinkedHostsView, "links">, node: Pick<MapNode, "id" | "label"> | null): LinkDraft {
   if (!node) return linkDraft();
   const link = view.links.find((each) => each.id === node.id);
   if (link)
@@ -120,7 +121,7 @@ export function draftFor(view: Pick<LinkedHostsView, "links">, node: Pick<MapNod
 }
 
 /** The answer a request's dialog sends: the link picked, or the computer linked now. */
-export function answerOf(existing: string, draft: LinkDraft): Answer {
+function answerOf(existing: string, draft: LinkDraft): Answer {
   return existing
     ? { kind: "existing", link: existing }
     : {
@@ -134,18 +135,28 @@ export function answerOf(existing: string, draft: LinkDraft): Answer {
 }
 
 /** What turning linked environments off ends, asked before it is done. */
-export function offNote(view: Pick<LinkedHostsView, "links" | "inbound">): string {
-  const out = view.links.filter((link) => !ended(link)).length;
-  const into = view.inbound.length;
-  const parts = [
-    out ? `agents here stop working on ${out} linked ${out === 1 ? "computer" : "computers"}` : "",
-    into ? `${into} ${into === 1 ? "computer linked to this one is" : "computers linked to this one are"} refused` : "",
-  ].filter(Boolean);
-  return `Until it is on again, ${parts.join(", and ")}. The links stay, and can be forgotten or revoked at any time.`;
+function offNote(view: Pick<LinkedHostsView, "links" | "inbound">, t: Translate): string {
+  return [
+    t("Linked computers agents here stop working on: {count}.", {
+      count: view.links.filter((link) => !ended(link)).length,
+    }),
+    t("Linked computers refused here: {count}.", { count: view.inbound.length }),
+    t("The links stay, and can be forgotten or revoked at any time."),
+  ].join(" ");
 }
 
-/** Settings → Environments → Linked environments. */
-export function LinkedHostsSettings() {
+/** The environments and their links. `children` draws the environments' own section, with the map to put in it. */
+export function LinkedHostsSettings({
+  hosts,
+  hostDetails,
+  children,
+}: {
+  /** The computers sessions run on without a link, for the map. */
+  hosts: readonly MapHost[];
+  /** What shows under the map for this computer or one of `hosts`. */
+  hostDetails: (id: string) => ReactNode;
+  children: (map: ReactNode) => ReactNode;
+}) {
   const t = useTranslation();
   const client = useQueryClient();
   const state = useLinkedHosts();
@@ -154,7 +165,6 @@ export function LinkedHostsSettings() {
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [shownAs, setShownAs] = useState<"list" | "map">("list");
   const [routes, setRoutes] = useState<Record<string, { text: string; error: string }>>({});
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [focus, setFocus] = useState<string | null>(null);
@@ -209,15 +219,16 @@ export function LinkedHostsSettings() {
     if (!busy) open(null);
   };
 
-  if (!view) {
-    return (
-      <p role={state.isError ? "alert" : "status"} className="text-sm text-secondary">
-        {state.isError ? String(state.error) : "Reading linked environments…"}
-      </p>
+  if (!view)
+    return children(
+      state.isError ? (
+        <SettingsRow title={t("Could not load linked environments")} description={String(state.error)} />
+      ) : (
+        <SettingsLoading />
+      ),
     );
-  }
 
-  const here = view.name || "this computer";
+  const here = view.name || t("this computer");
   const toggle = (enabled: boolean) => {
     setNotice(null);
     if (!enabled && (view.inbound.length || view.links.some((link) => !ended(link)))) open({ kind: "off" });
@@ -247,7 +258,7 @@ export function LinkedHostsSettings() {
       setAskedError,
     );
     if (!result) return;
-    setNotice(linkedNotice(result, here, draft.back));
+    setNotice(linkedNotice(result, here, draft.back, t));
     open(null);
   };
   const invite = async (draft: InviteDraft) => {
@@ -267,19 +278,22 @@ export function LinkedHostsSettings() {
   const forget = async (gone: LinkView) => {
     const forgotten = await call(() => linkedHostsForget(gone.id), setAskedError);
     if (!forgotten) return;
-    setNotice(forgottenNotice(forgotten));
+    setNotice(forgottenNotice(forgotten, t));
     setSelected((now) => new Set([...now].filter((id) => id !== gone.id)));
     setFocus((now) => (now === gone.id ? null : now));
     open(null);
   };
   const revoke = async (inbound: InboundView) => {
     if (!(await run(() => linkedHostsRevokeInbound(inbound.id), setAskedError))) return;
-    setNotice({ tone: "success", text: `Revoked ${inbound.label}. Agents there no longer work here.` });
+    setNotice({
+      tone: "success",
+      text: t("Revoked {name}. Agents there no longer work here.", { name: inbound.label }),
+    });
     setFocus((now) => (now === `in:${inbound.id}` ? null : now));
     open(null);
   };
-  const turnOff = async () => {
-    if (await run(() => linkedHostsEnable(false), setAskedError)) open(null);
+  const turn = async (enabled: boolean, next: Asked | null) => {
+    if (await run(() => linkedHostsEnable(enabled), setAskedError)) open(next);
   };
   const decline = (request: RequestView) =>
     void call(() => linkedHostsAnswerRequest(request.id, { kind: "decline" })).then(() =>
@@ -306,21 +320,21 @@ export function LinkedHostsSettings() {
     [order[at], order[to]] = [order[to] as string, order[at] as string];
     void run(() => linkedHostsReorderRoutes(each.id, order));
   };
-  const openLink = (node: Pick<MapNode, "id" | "label"> | null) => {
+  const start = (next: Asked) => {
     setNotice(null);
-    open({ kind: "link", draft: draftFor(view, node) });
+    open(view.enabled ? next : { kind: "on", next });
   };
-  const openSeveral = (ids: readonly string[]) => {
-    setNotice(null);
-    open({ kind: "several", text: severalDraft(view, ids), access: DEFAULT_ACCESS, pr: "off", report: null });
-  };
+  const openLink = (node: Pick<MapNode, "id" | "label"> | null) => start({ kind: "link", draft: draftFor(view, node) });
+  const openSeveral = (ids: readonly string[]) =>
+    start({ kind: "several", text: severalDraft(view, ids), access: DEFAULT_ACCESS, pr: "off", report: null });
 
-  const linkRow = (each: LinkView) => (
+  const linkRow = (each: LinkView, startsOpen = false) => (
     <LinkRow
       key={each.id}
       link={each}
       view={view}
       busy={busy}
+      startsOpen={startsOpen}
       route={routeOf(each.id).text}
       routeError={routeOf(each.id).error}
       onRouteText={(text) => setRoute(each.id, { text, error: "" })}
@@ -336,12 +350,13 @@ export function LinkedHostsSettings() {
       onForget={() => open({ kind: "forget", link: each })}
     />
   );
-  const inboundRow = (inbound: InboundView) => (
+  const inboundRow = (inbound: InboundView, startsOpen = false) => (
     <InboundRow
       key={inbound.id}
       inbound={inbound}
       view={view}
       busy={busy}
+      startsOpen={startsOpen}
       onPr={(pr) => void run(() => linkedHostsInboundPr(inbound.id, pr))}
       onWithdraw={() => void run(() => linkedHostsWithdrawSettings(inbound.id))}
       onRevoke={() => open({ kind: "revoke", inbound })}
@@ -353,39 +368,45 @@ export function LinkedHostsSettings() {
       focus === `in:${inbound.id}` ||
       (!!focusLink && !!inbound.environment && inbound.environment === focusLink.environment),
   );
+  // A linked computer sessions also run on stands once on the map, and shows both of its rows.
+  const focusHost = hosts.find((host) => host.id === focus || host.label === focusLink?.label);
   const details =
-    focus && focus !== LOCAL_NODE && (focusLink || focusInbound.length) ? (
-      <ul aria-label="Details" className="flex flex-col divide-y divide-border border-t border-border">
-        {focusLink && linkRow(focusLink)}
-        {focusInbound.map(inboundRow)}
-      </ul>
-    ) : null;
+    focus === null ? null : focusLink || focusInbound.length ? (
+      <div key={focus} className="divide-y divide-border/50">
+        {focusHost && hostDetails(focusHost.id)}
+        {focusLink && linkRow(focusLink, true)}
+        {focusInbound.map((inbound) => inboundRow(inbound, true))}
+      </div>
+    ) : (
+      hostDetails(focus)
+    );
   const pending = view.requests.filter((request) => request.state === "pending");
-  const anything = view.links.length + view.inbound.length + view.invitations.length > 0;
+  const rows = view.links.length + view.inbound.length + view.invitations.length;
   const off = busy || !view.enabled;
 
   return (
-    // The id is where Settings search for "Linked environments" scrolls to.
-    <section id="linked-environments" aria-label={t("Linked environments")} className="grid max-w-3xl min-w-0 gap-5">
-      <LinkedSwitch view={view} busy={busy} onToggle={toggle} />
-      {notice && (
-        <p
-          role="status"
-          className={`text-sm break-words ${notice.tone === "warning" ? "text-warning" : "text-secondary"}`}
-        >
-          {notice.text}
-        </p>
+    <>
+      {children(
+        <LinkedMap
+          view={view}
+          hosts={hosts}
+          locked={!!view.locked}
+          selected={selected}
+          focus={focus}
+          onFocus={setFocus}
+          onSelect={(ids) => setSelected(new Set(ids))}
+          onLink={openLink}
+          onLinkSeveral={openSeveral}
+          details={details}
+        />,
       )}
-      {error && (
-        <p role="alert" className="text-sm break-words text-danger">
-          {error}
-        </p>
-      )}
-
       {pending.length > 0 && (
-        <Part
-          title="Requests from agents"
-          description="An agent asked to work on another computer. It never sees a pairing code: you link the computer here, or decline."
+        <SettingsSection
+          id="link-requests"
+          title={t("Requests from agents")}
+          description={t(
+            "An agent asked to work on another computer. It never sees a pairing code: you link the computer here, or decline.",
+          )}
         >
           <div className="grid gap-2">
             {pending.map((request) => (
@@ -400,127 +421,91 @@ export function LinkedHostsSettings() {
               />
             ))}
           </div>
-        </Part>
+        </SettingsSection>
       )}
-
-      {(view.enabled || anything) && (
-        <Part
-          title={t("Computers")}
-          description={
-            view.enabled
-              ? `Each link ends after ${view.link_days} days unused, on both computers. Links do not chain: a computer linked to one linked here gets nothing here.`
-              : "Off: these links wait, and no computer is reached or answered. Forget or revoke any of them here at any time."
-          }
-          control={
-            <div className="flex flex-wrap items-center justify-end gap-2">
+      <SettingsSection
+        id="linked-environments"
+        title={t("Linked environments")}
+        headerAction={
+          view.enabled && (
+            <div className="flex items-center gap-1">
+              <RowMenu
+                label={t("Linked environments options")}
+                actions={[
+                  {
+                    label: checking ? t("Checking…") : t("Check now"),
+                    run: () => void check(),
+                    disabled: off || checking || !view.links.length,
+                  },
+                  {
+                    label: view.sharing.on ? t("Invite…") : t("Invite… (turn on client access first)"),
+                    run: () =>
+                      open({
+                        kind: "invite",
+                        draft: { label: "", access: DEFAULT_ACCESS, pr: "off", settings: false },
+                      }),
+                    disabled: off || !view.sharing.on,
+                  },
+                  { label: t("Link several…"), run: () => openSeveral([]), disabled: off },
+                ]}
+              />
               <Button
                 size="sm"
-                variant="ghost"
-                disabled={off || checking || !view.links.length}
-                onClick={() => void check()}
-              >
-                {checking ? t("Checking…") : "Check now"}
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={off || !view.sharing.on}
-                title={
-                  view.sharing.on
-                    ? undefined
-                    : "Turn on client access first: other computers reach this one through it."
-                }
-                onClick={() =>
-                  open({ kind: "invite", draft: { label: "", access: DEFAULT_ACCESS, pr: "off", settings: false } })
-                }
-              >
-                Invite…
-              </Button>
-              <Button size="sm" variant="secondary" disabled={off} onClick={() => openSeveral([])}>
-                Link several…
-              </Button>
-              <Button
-                size="sm"
-                variant={pending.length ? "secondary" : "primary"}
+                variant="primary"
+                className="pointer-fine:min-h-6! px-2 text-xs"
                 disabled={off}
                 onClick={() => openLink(null)}
               >
-                Link…
+                <Icon name="plus" className="size-3.5" />
+                {t("Link")}
               </Button>
             </div>
-          }
-        >
-          <SegmentedControlRoot
-            label="Show computers as"
-            className="justify-self-start"
-            options={[
-              { value: "list", label: t("List") },
-              { value: "map", label: "Map" },
-            ]}
-            value={shownAs}
-            onValueChange={(next) => setShownAs(next === "map" ? "map" : "list")}
-          >
-            <SegmentedControlList />
-          </SegmentedControlRoot>
-          {shownAs === "map" ? (
-            <LinkedMap
-              view={view}
-              locked={!view.enabled}
-              selected={selected}
-              focus={focus}
-              onFocus={setFocus}
-              onSelect={(ids) => setSelected(new Set(ids))}
-              onLink={openLink}
-              onLinkSeveral={openSeveral}
-              details={details}
+          )
+        }
+      >
+        {notice && (
+          <p role="status" className={`settings-note ${notice.tone === "warning" ? "text-warning" : ""}`}>
+            {notice.text}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="settings-alert">
+            {error}
+          </p>
+        )}
+        <SettingsGroup>
+          <LinkedSwitch view={view} busy={busy} onToggle={toggle} />
+          {view.enabled && rows === 0 && (
+            <SettingsRow
+              title={t("No linked environments")}
+              description={t(
+                "Link another machine running Agent, such as a VPS, so agents here can launch and drive threads there.",
+              )}
             />
-          ) : (
-            <div className="grid gap-4">
-              <div className="grid gap-1">
-                <h3 className="text-xs font-medium text-secondary">Linked from here</h3>
-                {view.links.length ? (
-                  <ul
-                    aria-label="Linked from here"
-                    className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
-                  >
-                    <AnimatePresence initial={false}>{view.links.map(linkRow)}</AnimatePresence>
-                  </ul>
-                ) : (
-                  <p className="text-sm text-secondary">No computer yet. Link one with a pairing code made on it.</p>
-                )}
-              </div>
-              <div className="grid gap-1">
-                <h3 className="text-xs font-medium text-secondary">Linked to this computer</h3>
-                {view.inbound.length || view.invitations.length ? (
-                  <ul
-                    aria-label="Linked to this computer"
-                    className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
-                  >
-                    <AnimatePresence initial={false}>
-                      {view.inbound.map(inboundRow)}
-                      {view.invitations.map((invitation) => (
-                        <InvitationRow
-                          key={invitation.id}
-                          invitation={invitation}
-                          view={view}
-                          busy={busy}
-                          onCancel={() => void run(() => linkedHostsCancelInvite(invitation.id))}
-                        />
-                      ))}
-                    </AnimatePresence>
-                  </ul>
-                ) : (
-                  <p className="text-sm text-secondary">
-                    No computer. Invite one: it links with a code made here, and shows under Authorized clients too.
-                  </p>
-                )}
-              </div>
-            </div>
           )}
-        </Part>
-      )}
-
-      {view.enabled && (
+          {view.links.map((each) => linkRow(each))}
+          {view.inbound.map((inbound) => inboundRow(inbound))}
+          {view.invitations.map((invitation) => (
+            <InvitationRow
+              key={invitation.id}
+              invitation={invitation}
+              view={view}
+              busy={busy}
+              onCancel={() => void run(() => linkedHostsCancelInvite(invitation.id))}
+            />
+          ))}
+          {view.enabled && view.links.length + view.inbound.length > 0 && <PrSharingRow view={view} />}
+        </SettingsGroup>
+        {rows > 0 && (
+          <p className="settings-note">
+            {t(
+              "Each link ends after {days} days unused, on both computers. Links do not chain: a computer linked to one linked here gets nothing here.",
+              { days: view.link_days },
+            )}
+          </p>
+        )}
+      </SettingsSection>
+      {view.enabled && (view.balancing || view.links.some((each) => !ended(each))) && (
         <Balancing
           view={view}
           placement={placement.data ?? null}
@@ -529,7 +514,6 @@ export function LinkedHostsSettings() {
           onWeigh={(id, weight) => void run(() => linkedHostsWeigh(id, weight))}
         />
       )}
-      {view.enabled && <PrSharingPart view={view} />}
 
       {asked && (
         <Dialog open onOpenChange={(shown) => !shown && close()}>
@@ -537,8 +521,11 @@ export function LinkedHostsSettings() {
             {asked.kind === "link" && (
               <>
                 <DialogHeader
-                  title={asked.draft.name ? `Link ${asked.draft.name}` : "Link a computer"}
-                  description={`Agents on ${here} can then launch, message and wait on sessions there, within the access you pick.`}
+                  title={asked.draft.name ? t("Link {name}", { name: asked.draft.name }) : t("Link a computer")}
+                  description={t(
+                    "Agents on {here} can then launch, message and wait on threads there, within the access you pick.",
+                    { here },
+                  )}
                 />
                 <DialogBody>
                   <LinkForm
@@ -556,8 +543,11 @@ export function LinkedHostsSettings() {
             {asked.kind === "invite" && (
               <>
                 <DialogHeader
-                  title="Invite a computer"
-                  description={`A one-time code another computer links to ${here} with, for no more than the access you pick.`}
+                  title={t("Invite a computer")}
+                  description={t(
+                    "A one-time code another computer links to {here} with, for no more than the access you pick.",
+                    { here },
+                  )}
                 />
                 <DialogBody>
                   <InviteForm
@@ -574,28 +564,42 @@ export function LinkedHostsSettings() {
             )}
             {asked.kind === "code" && (
               <>
-                <DialogHeader title={asked.ticket.label ? `Pairing code for ${asked.ticket.label}` : "Pairing code"} />
+                <DialogHeader
+                  title={
+                    asked.ticket.label ? t("Pairing code for {name}", { name: asked.ticket.label }) : t("Pairing code")
+                  }
+                />
                 <DialogBody>
+                  {askedError && (
+                    <p role="alert" className="mb-2 text-sm text-danger">
+                      {askedError}
+                    </p>
+                  )}
                   <InvitationCode
                     ticket={asked.ticket}
                     view={view}
                     copied={copied}
-                    onCopy={(text) => void copyCode(text, setCopied, setAskedError)}
+                    onCopy={(text) =>
+                      void navigator.clipboard.writeText(text).then(
+                        () => {
+                          setCopied(text);
+                          setAskedError("");
+                        },
+                        () => setAskedError(t("Could not copy. Select the code and copy it yourself.")),
+                      )
+                    }
                     onDone={() => open(null)}
                   />
-                  {askedError && (
-                    <p role="alert" className="mt-2 text-sm text-danger">
-                      {askedError}
-                    </p>
-                  )}
                 </DialogBody>
               </>
             )}
             {asked.kind === "several" && (
               <>
                 <DialogHeader
-                  title="Link several computers"
-                  description="Make a pairing code on each computer first. Each line links one; a line that fails leaves the others linked."
+                  title={t("Link several computers")}
+                  description={t(
+                    "Make a pairing code on each computer first. Each line links one; a line that fails leaves the others linked.",
+                  )}
                 />
                 <DialogBody>
                   <LinkSeveralForm
@@ -619,7 +623,7 @@ export function LinkedHostsSettings() {
               <>
                 <DialogHeader
                   title={t("Rename {name}", { name: asked.link.label })}
-                  description="A name and an icon on this computer. That computer keeps its own name."
+                  description={t("A name and an icon on this computer. That computer keeps its own name.")}
                 />
                 <DialogBody>
                   <DescribeForm
@@ -638,59 +642,66 @@ export function LinkedHostsSettings() {
               </>
             )}
             {asked.kind === "forget" && (
-              <>
-                <DialogHeader title={`Forget ${asked.link.label}?`} />
-                <DialogBody>
-                  <Confirm
-                    note={forgetNote(asked.link)}
-                    action={busy ? "Forgetting…" : "Forget"}
-                    danger
-                    busy={busy}
-                    error={askedError}
-                    onConfirm={() => void forget(asked.link)}
-                    onCancel={close}
-                  />
-                </DialogBody>
-              </>
+              <Question
+                title={t("Forget {name}?", { name: asked.link.label })}
+                note={t(
+                  "Agents here stop working there, and the link ends on {name} too if it answers. If it does not, it ends there at its next call, or after it goes unused.",
+                  { name: asked.link.label },
+                )}
+                action={busy ? t("Forgetting…") : t("Forget")}
+                danger
+                busy={busy}
+                error={askedError}
+                onConfirm={() => void forget(asked.link)}
+                onCancel={close}
+              />
             )}
             {asked.kind === "revoke" && (
-              <>
-                <DialogHeader title={`Revoke ${asked.inbound.label}?`} />
-                <DialogBody>
-                  <Confirm
-                    note={revokeNote(asked.inbound)}
-                    action={busy ? "Revoking…" : "Revoke"}
-                    danger
-                    busy={busy}
-                    error={askedError}
-                    onConfirm={() => void revoke(asked.inbound)}
-                    onCancel={close}
-                  />
-                </DialogBody>
-              </>
+              <Question
+                title={t("Revoke {name}?", { name: asked.inbound.label })}
+                note={t(
+                  "Agents there stop working here at once, and its row under Clients goes too. Threads it started here stay, as yours.",
+                )}
+                action={busy ? t("Revoking…") : t("Revoke")}
+                danger
+                busy={busy}
+                error={askedError}
+                onConfirm={() => void revoke(asked.inbound)}
+                onCancel={close}
+              />
             )}
             {asked.kind === "off" && (
-              <>
-                <DialogHeader title="Turn off linked environments?" />
-                <DialogBody>
-                  <Confirm
-                    note={offNote(view)}
-                    action={busy ? "Turning off…" : "Turn off"}
-                    danger
-                    busy={busy}
-                    error={askedError}
-                    onConfirm={() => void turnOff()}
-                    onCancel={close}
-                  />
-                </DialogBody>
-              </>
+              <Question
+                title={t("Turn off linked environments?")}
+                note={offNote(view, t)}
+                action={t("Turn off")}
+                danger
+                busy={busy}
+                error={askedError}
+                onConfirm={() => void turn(false, null)}
+                onCancel={close}
+              />
+            )}
+            {asked.kind === "on" && (
+              <Question
+                title={t("Turn on linked environments?")}
+                note={t(
+                  "Linking needs them on. This computer then reaches the computers it links to, and answers those you linked to it.",
+                )}
+                action={t("Turn on")}
+                danger={false}
+                busy={busy}
+                error={askedError}
+                onConfirm={() => void turn(true, asked.next)}
+                onCancel={close}
+              />
             )}
             {asked.kind === "request" && (
               <RequestDialogBody
                 view={view}
                 request={asked.request}
                 onDone={(answered) => {
-                  if (answered) setNotice({ tone: "success", text: requestOutcome(answered) });
+                  if (answered) setNotice({ tone: "success", text: requestOutcome(answered, t) });
                   open(null);
                 }}
               />
@@ -698,8 +709,10 @@ export function LinkedHostsSettings() {
             {asked.kind === "sessions" && (
               <>
                 <DialogHeader
-                  title={`Sessions on ${asked.link.label}`}
-                  description="Read only, as that computer sends them. Agents here work there through their own tools, within the link's access."
+                  title={t("Threads on {name}", { name: asked.link.label })}
+                  description={t(
+                    "Read only, as that computer sends them. Agents here work there through their own tools, within the link's access.",
+                  )}
                 />
                 <DialogBody>
                   <LinkedSessions link={asked.link} />
@@ -709,18 +722,22 @@ export function LinkedHostsSettings() {
           </DialogPopup>
         </Dialog>
       )}
-    </section>
+    </>
   );
 }
 
-async function copyCode(text: string, copied: (text: string) => void, fail: (message: string) => void) {
-  try {
-    await navigator.clipboard.writeText(text);
-    copied(text);
-    fail("");
-  } catch {
-    fail("Could not copy. Select the code and copy it yourself.");
-  }
+function Question({
+  title,
+  ...confirm
+}: { title: string } & Omit<Parameters<typeof Confirm>[0], "children" | "ready">) {
+  return (
+    <>
+      <DialogHeader title={title} />
+      <DialogBody>
+        <Confirm {...confirm} />
+      </DialogBody>
+    </>
+  );
 }
 
 /** A linked computer's name and icon on this computer. */
@@ -758,7 +775,7 @@ function DescribeForm({
     >
       <Input
         label={t("Name")}
-        description="Empty, it shows the name that computer gives itself."
+        description={t("Empty, it shows the name that computer gives itself.")}
         placeholder={placeholder}
         autoFocus
         maxLength={64}
@@ -766,20 +783,35 @@ function DescribeForm({
         disabled={busy}
         onChange={(event) => onName(event.target.value)}
       />
-      <EnvironmentIconPicker value={icon} icons={icons} fallback="desktop" disabled={busy} onChange={onIcon} />
+      <div role="radiogroup" aria-label={t("Icon")} className="flex flex-wrap gap-1">
+        {icons.map((each) => (
+          <button
+            key={each || "default"}
+            type="button"
+            role="radio"
+            aria-checked={icon === each}
+            aria-label={each || t("Default icon")}
+            disabled={busy}
+            onClick={() => onIcon(each)}
+            className="rounded-md border border-transparent p-2 hover:bg-surface-muted aria-checked:border-accent aria-checked:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <EnvironmentIcon name={each} fallback="desktop" />
+          </button>
+        ))}
+      </div>
       {error && (
         <p role="alert" className="text-sm break-words text-danger">
           {error}
         </p>
       )}
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
+      <DialogFooter>
+        <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>
           {t("Cancel")}
         </Button>
         <Button type="submit" variant="primary" disabled={busy}>
           {busy ? t("Saving…") : t("Save")}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }
@@ -796,6 +828,7 @@ function RequestDialogBody({
   /** The request as answered, or nothing when the owner closed it. */
   onDone: (answered: RequestView | null) => void;
 }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const [existing, setExisting] = useState("");
   const [draft, setDraft] = useState(() =>
@@ -820,8 +853,10 @@ function RequestDialogBody({
   return (
     <>
       <DialogHeader
-        title={requestTitle(request)}
-        description="The agent gets the computer you link, within the access you pick and never more than its own mode. It never sees the code."
+        title={requestTitle(request, t)}
+        description={t(
+          "The agent gets the computer you link, within the access you pick and never more than its own mode. It never sees the code.",
+        )}
       />
       <DialogBody>
         <RequestForm
@@ -845,6 +880,7 @@ function RequestDialogBody({
 
 /** An agent's requests to link a computer, under its session: each card, answered here or in the settings. */
 export function LinkRequests({ session }: { session: string }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const requests = useLinkRequests(session);
   // Read once the card shows, then as the app says it changed: never on a timer, in every session's tab.
@@ -868,8 +904,7 @@ export function LinkRequests({ session }: { session: string }) {
     }
   };
   return (
-    // Above the composer, as wide as the thread's other banners.
-    <section aria-label="Requests to link a computer" className="mx-auto grid w-(--content-width) gap-2 pb-2">
+    <section aria-label={t("Requests to link a computer")} className="grid gap-2 pb-2">
       {requests.data.map((request) => (
         <RequestCard
           key={request.id}

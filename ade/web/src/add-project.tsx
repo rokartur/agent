@@ -7,8 +7,6 @@ import { hostCloneUrl, PROVIDERS, publishHosts } from "./forge-offers";
 // registers the project and hands its path to `added`; trust and sessions stay with the caller.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "@rokartur/ui/dialog";
-import { Kbd } from "@rokartur/ui/kbd";
-import { RowLight } from "@rokartur/ui/row-light";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { HotkeysProvider, useHotkey } from "@tanstack/react-hotkeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,7 +18,8 @@ import "./add-project.css";
 import { CLONES_KEY, notify } from "./add-project-toasts";
 import { Icon } from "./icon";
 import { environmentWslDistros } from "./environment-ipc";
-import { useTranslation } from "./internationalization";
+import { interpolate, msg, useTranslation, type Translate } from "./internationalization";
+import { pauseOffscreen } from "./motion";
 import * as ipc from "./project-sources-ipc";
 import {
   appendBrowsePathSegment,
@@ -69,6 +68,8 @@ export type AddProjectProps = {
   added: (path: string, info?: AddedInfo) => Promise<void>;
   /** The active project's folder, which `./` and `../` paths are under. */
   cwd?: string | null;
+  /** The page it opens on. */
+  start: Flow;
   /** Where "Setup Required" leads; without it the button only explains. */
   openSourceControlSettings?: () => void;
 };
@@ -107,8 +108,9 @@ const SOURCE_ICONS: Partial<Record<SourceId, IconName>> = {
   url: "globe",
   github: "github",
 };
-const PICKED_WHITESPACE =
-  "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.";
+const PICKED_WHITESPACE = msg(
+  "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
+);
 
 export function AddProject(props: AddProjectProps) {
   // Exclusive: the window's own shortcuts wait while the palette has the keyboard.
@@ -128,13 +130,13 @@ function browseQuery(directoryPath: string, cwd: string | null) {
   };
 }
 
-function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSettings }: AddProjectProps) {
+function AddProjectPalette({ close, back, added, cwd = null, start, openSourceControlSettings }: AddProjectProps) {
   const t = useTranslation();
   const queryClient = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const baseId = useId();
-  const [flow, setFlow] = useState<Flow>({ kind: "sources" });
+  const [flow, setFlow] = useState<Flow>(start);
   const [query, setQuery] = useState("");
   // The sources query a flow was opened from; going back brings it back.
   const [parentQuery, setParentQuery] = useState("");
@@ -183,7 +185,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
   const isBrowsePending = listingEnabled && listing.isPending;
   const browseResult = listingEnabled && listing.data && !listing.data.missing ? listing.data : null;
   const readFailed = listingEnabled && listing.isError;
-  const accessError = readFailed ? ipc.errorText(listing.error, "This folder could not be read.") : null;
+  const accessError = readFailed ? ipc.errorText(listing.error, t("This folder could not be read.")) : null;
   const sorted = useMemo(() => sortBrowseEntries(browseResult?.entries ?? []), [browseResult]);
   const caseSensitive = !isWindowsPlatform(platform);
   const pinnedName = flow.kind === "confirm" ? flow.directoryName : "";
@@ -248,12 +250,12 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
 
   const groupLabel =
     flow.kind === "sources"
-      ? "Sources"
+      ? t("Sources")
       : flow.kind === "confirm"
-        ? "Select where to clone"
+        ? t("Select where to clone")
         : flow.kind === "new"
           ? ""
-          : "Directories";
+          : t("Directories");
   const scrollMargin = LIST_PADDING + (groupLabel ? GROUP_LABEL_HEIGHT : 0);
   const list = useVirtualizer({
     count: rows.length,
@@ -346,11 +348,11 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
     focusInput();
   }
 
-  /** Back to the sources list from any flow; from the list, out of Add project. */
+  /** Back to the sources list from any flow; from the list or the flow it opened on, out of Add project. */
   function goBack() {
     cancelNavigation();
     cancelLookup();
-    if (flow.kind === "sources") {
+    if (flow.kind === start.kind) {
       back();
       return;
     }
@@ -367,7 +369,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
       await added(path, addedInfo);
       close();
     } catch (error) {
-      const title = addedInfo.source === "folder" ? "Failed to add project" : "Failed to open project";
+      const title = addedInfo.source === "folder" ? t("Failed to add project") : t("Failed to open project");
       notify({ type: "error", title, description: ipc.errorText(error, t("An error occurred.")) });
       if (addedInfo.source !== "folder") close();
     } finally {
@@ -386,12 +388,12 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
   function addPath(raw: string, picked: boolean) {
     const text = raw.trim();
     if (text.length === 0) return;
-    const failed = (description: string) => notify({ type: "error", title: "Failed to add project", description });
-    if (picked && isUnrepresentablePickedProjectPath(raw, platform)) return failed(PICKED_WHITESPACE);
+    const failed = (description: string) => notify({ type: "error", title: t("Failed to add project"), description });
+    if (picked && isUnrepresentablePickedProjectPath(raw, platform)) return failed(t(PICKED_WHITESPACE));
     if (isUnsupportedWindowsProjectPath(text, platform)) {
-      return failed("Windows-style paths are only supported on Windows.");
+      return failed(t("Windows-style paths are only supported on Windows."));
     }
-    if (isExplicitRelativePath(text) && !cwd) return failed("Relative paths require an active project.");
+    if (isExplicitRelativePath(text) && !cwd) return failed(t("Relative paths require an active project."));
     const path = resolveProjectPathForDispatch(text, cwd, platform);
     if (path.length === 0) return;
     guard(async () => {
@@ -416,18 +418,18 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
       } catch (error) {
         notify({
           type: "error",
-          title: "Could not create the project",
+          title: t("Could not create the project"),
           description: ipc.errorText(error, t("An error occurred.")),
         });
         return;
       }
       notify(
         project.commit_error === null
-          ? { type: "success", title: `Created ${project.name}`, description: project.path }
+          ? { type: "success", title: t("Created {name}", { name: project.name }), description: project.path }
           : {
               type: "warning",
-              title: `Created ${project.name} without a first commit`,
-              description: `${project.commit_error} The project is in ${project.path}.`,
+              title: t("Created {name} without a first commit", { name: project.name }),
+              description: `${project.commit_error} ${t("The project is in {path}.", { path: project.path })}`,
             },
       );
       if (!project.commit_error && publishTo && destinations.some(([id]) => id === publishTo)) {
@@ -455,20 +457,20 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
     if (raw.length === 0 || lookingUp) return;
     const incomplete = githubIncompleteOwnerRepositoryMessage(source, raw);
     if (incomplete) {
-      notify({ type: "error", title: "Repository name incomplete", description: incomplete });
+      notify({ type: "error", title: t("Repository name incomplete"), description: incomplete });
       return;
     }
     const initial = getAddProjectInitialQuery(info.data?.add_project_base_directory);
     if (source !== "github") {
-      const remoteUrl = source === "url" ? normalizePastedCloneUrl(raw) : hostCloneUrl(source, raw);
+      const remoteUrl = source === "url" ? normalizePastedCloneUrl(raw) : hostCloneUrl(source, raw, hosts.data);
       if (!remoteUrl) {
         notify({
           type: "error",
-          title: "Repository name incomplete",
+          title: t("Repository name incomplete"),
           description:
             source === "azure-devops"
-              ? "Enter organization/project/repository."
-              : "Enter the full owner/repository name.",
+              ? t("Enter organization/project/repository.")
+              : t("Enter the full owner/repository name."),
         });
         return;
       }
@@ -507,7 +509,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
       if (generation !== lookupGeneration.current) return;
       notify({
         type: "error",
-        title: "Repository lookup failed",
+        title: t("Repository lookup failed"),
         description: ipc.errorText(error, t("An error occurred.")),
       });
     } finally {
@@ -519,11 +521,11 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
     if (flow.kind !== "confirm") return;
     const text = rawDestination.trim();
     if (text.length === 0 || cloning) return;
-    const failed = (description: string) => notify({ type: "error", title: "Clone failed", description });
+    const failed = (description: string) => notify({ type: "error", title: t("Clone failed"), description });
     if (isUnsupportedWindowsProjectPath(text, platform)) {
-      return failed("Windows-style paths are only supported on Windows.");
+      return failed(t("Windows-style paths are only supported on Windows."));
     }
-    if (isExplicitRelativePath(text) && !cwd) return failed("Relative paths require an active project.");
+    if (isExplicitRelativePath(text) && !cwd) return failed(t("Relative paths require an active project."));
     const destination = resolveProjectPathForDispatch(text, cwd, platform);
     if (destination.length === 0) return;
     const { remoteUrl, repository } = flow;
@@ -621,8 +623,8 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
     } catch (error) {
       notify({
         type: "error",
-        title: "Failed to add project",
-        description: ipc.errorText(error, "The folder picker could not open."),
+        title: t("Failed to add project"),
+        description: ipc.errorText(error, t("The folder picker could not open.")),
       });
       return;
     }
@@ -742,42 +744,47 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
   }
 
   const shortcut = (highlighted: boolean) => (highlighted ? `${mac ? "⌘" : "Ctrl"} Enter` : "Enter");
-  const accessory = submitButtonFor({
-    flow,
-    creating: createProject.isPending,
-    working: lookingUp || cloning,
-    cloning,
-    isBrowsing,
-    willCreatePath,
-    canSubmit: trimmed.length > 0 && !pending,
-    relativeNeedsProject,
-    shortcut: shortcut(flow.kind === "new" ? hasHighlightedNewProjectItem : hasHighlightedBrowseItem),
-  });
+  const accessory = submitButtonFor(
+    {
+      flow,
+      creating: createProject.isPending,
+      working: lookingUp || cloning,
+      cloning,
+      isBrowsing,
+      willCreatePath,
+      canSubmit: trimmed.length > 0 && !pending,
+      relativeNeedsProject,
+      shortcut: shortcut(flow.kind === "new" ? hasHighlightedNewProjectItem : hasHighlightedBrowseItem),
+    },
+    t,
+  );
   const placeholder =
     flow.kind === "sources"
-      ? "Search..."
+      ? t("Search...")
       : flow.kind === "new"
         ? t("Project name")
         : flow.kind === "repository"
           ? flow.source === "url"
-            ? "Enter Git clone URL"
+            ? t("Enter Git clone URL")
             : flow.source === "azure-devops"
-              ? "Enter Azure DevOps repository (organization/project/repo)"
-              : `Enter ${PROVIDERS.find(([id]) => id === flow.source)?.[1]} repository (owner/repo)`
-          : "Enter path (e.g. ~/projects/my-app)";
+              ? t("Enter Azure DevOps repository (organization/project/repo)")
+              : t("Enter {host} repository (owner/repo)", {
+                  host: PROVIDERS.find(([id]) => id === flow.source)![1],
+                })
+          : t("Enter path (e.g. ~/projects/my-app)");
   const emptyMessage =
     flow.kind === "repository"
       ? flow.source === "url"
-        ? "Enter a Git clone URL and press Enter to continue."
+        ? t("Enter a Git clone URL and press Enter to continue.")
         : flow.source === "github"
-          ? "Enter a repository path and press Enter to look it up."
-          : "Enter a repository path and press Enter to continue."
+          ? t("Enter a repository path and press Enter to look it up.")
+          : t("Enter a repository path and press Enter to continue.")
       : flow.kind === "confirm"
-        ? "Choose a destination path and press Enter to clone."
+        ? t("Choose a destination path and press Enter to clone.")
         : relativeNeedsProject
-          ? "Relative paths require an active project."
+          ? t("Relative paths require an active project.")
           : willCreatePath
-            ? "Press Enter to create this folder and add it as a project."
+            ? t("Press Enter to create this folder and add it as a project.")
             : t("No matching commands, projects, or threads.");
   const inputPadding = inputEndPadding({
     flow,
@@ -800,10 +807,10 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
         }}
       >
         <DialogPopup>
-          <DialogTitle>Project created locally</DialogTitle>
+          <DialogTitle>{t("Project created locally")}</DialogTitle>
           <p className="my-3 text-sm break-all">{createdPath}</p>
           <ConfirmBar state={{ ...publishing, cancel: keepLocal }} />
-          {!publishing.ask && !publishing.busy && <Button onClick={keepLocal}>Open local project</Button>}
+          {!publishing.ask && !publishing.busy && <Button onClick={keepLocal}>{t("Open local project")}</Button>}
         </DialogPopup>
       </Dialog>
     );
@@ -830,16 +837,9 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
         <DialogTitle className="sr-only">{t("Add project")}</DialogTitle>
         <div className="ap-input-row">
           <span className="ap-input-start">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              className="ap-back"
-              aria-label={t("Back")}
-              onClick={goBack}
-            >
+            <button type="button" className="ap-back" aria-label={t("Back")} onClick={goBack}>
               <Icon name="arrow-left" />
-            </Button>
+            </button>
           </span>
           <input
             ref={inputRef}
@@ -877,8 +877,8 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
                 label={t("Publish repository")}
                 value={publishTo ?? ""}
                 options={[
-                  { value: "", label: "Local only" },
-                  ...destinations.map(([id, label]) => ({ value: id, label: `${label} · Private` })),
+                  { value: "", label: t("Local only") },
+                  ...destinations.map(([id, label]) => ({ value: id, label: `${label} · ${t("Private")}` })),
                 ]}
                 onChange={(id) => setPublishTo(id || null)}
               />
@@ -893,12 +893,17 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
             </div>
           ) : isBrowsePending && browseResult === null ? (
             <div role="status" className="ap-message">
-              Loading folders...
+              {t("Loading folders...")}
             </div>
           ) : null}
           {rows.length > 0 ? (
-            <div ref={listRef} className="ap-list" id={listId} role="listbox" aria-label={groupLabel || "New project"}>
-              <RowLight />
+            <div
+              ref={listRef}
+              className="ap-list"
+              id={listId}
+              role="listbox"
+              aria-label={groupLabel || t("New project")}
+            >
               {groupLabel ? (
                 <div className="ap-group-label" aria-hidden>
                   {groupLabel}
@@ -912,8 +917,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
                     <div
                       key={virtual.key}
                       className="ap-row-slot"
-                      // `top`, not a transform: the sliding highlight reads the row's offsetTop.
-                      style={{ top: virtual.start - scrollMargin }}
+                      style={{ transform: `translateY(${virtual.start - scrollMargin}px)` }}
                       data-index={virtual.index}
                       ref={list.measureElement}
                     >
@@ -941,34 +945,37 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
           )}
         </div>
         <PaletteFooter
-          actionLabel={footerActionLabel({
-            flow,
-            highlighted: highlightedRow !== null,
-            canSubmitBrowsePath,
-            hasHighlightedBrowseItem,
-          })}
+          actionLabel={footerActionLabel(
+            {
+              flow,
+              highlighted: highlightedRow !== null,
+              canSubmitBrowsePath,
+              hasHighlightedBrowseItem,
+            },
+            t,
+          )}
           trailing={
             isBrowsing ? (
               <>
                 {flow.kind === "folder" && wslRoot && (
                   <Button
                     variant="ghost"
-                    size="xs"
+                    size="sm"
                     className="ap-footer-action"
                     disabled={pick.isPending}
                     onClick={() => void openFileManager(wslRoot)}
                   >
-                    Open WSL folder
+                    {t("Open WSL folder")}
                   </Button>
                 )}
                 <Button
                   variant="ghost"
-                  size="xs"
+                  size="sm"
                   className="ap-footer-action"
                   disabled={pick.isPending}
                   onClick={() => void openFileManager()}
                 >
-                  {`Open in ${fileManagerName(platform || navigatorPlatform)}`}
+                  {t("Open in {place}", { place: t(fileManagerName(platform || navigatorPlatform)) })}
                 </Button>
               </>
             ) : null
@@ -982,32 +989,35 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
 type SubmitSpec = { label: string; tooltip: string; shortcut: string; disabled: boolean };
 
 /** The button at the input's end, as T3 Code labels it in each flow; none on the sources list or a typed non-path. */
-export function submitButtonFor(input: {
-  flow: Flow;
-  creating: boolean;
-  /** A GitHub lookup or a clone's start is running. */
-  working: boolean;
-  cloning: boolean;
-  isBrowsing: boolean;
-  willCreatePath: boolean;
-  /** Something is typed and nothing else runs. */
-  canSubmit: boolean;
-  relativeNeedsProject: boolean;
-  shortcut: string;
-}): SubmitSpec | null {
+export function submitButtonFor(
+  input: {
+    flow: Flow;
+    creating: boolean;
+    /** A GitHub lookup or a clone's start is running. */
+    working: boolean;
+    cloning: boolean;
+    isBrowsing: boolean;
+    willCreatePath: boolean;
+    /** Something is typed and nothing else runs. */
+    canSubmit: boolean;
+    relativeNeedsProject: boolean;
+    shortcut: string;
+  },
+  t: Translate = interpolate,
+): SubmitSpec | null {
   const { flow } = input;
   if (flow.kind === "new") {
     return {
-      label: input.creating ? "Creating" : "Create",
-      tooltip: `Create (${input.shortcut})`,
+      label: input.creating ? t("Creating") : t("Create"),
+      tooltip: `${t("Create")} (${input.shortcut})`,
       shortcut: input.shortcut,
       disabled: !input.canSubmit,
     };
   }
   if (flow.kind === "repository") {
-    const action = flow.source === "github" ? "Lookup" : "Continue";
+    const action = flow.source === "github" ? t("Lookup") : t("Continue");
     return {
-      label: input.working ? "Working" : action,
+      label: input.working ? t("Working") : action,
       tooltip: `${action} (Enter)`,
       shortcut: "Enter",
       disabled: !input.canSubmit,
@@ -1017,13 +1027,13 @@ export function submitButtonFor(input: {
   const confirm = flow.kind === "confirm";
   const action = confirm
     ? input.willCreatePath
-      ? "Create & Clone"
-      : "Clone"
+      ? t("Create & Clone")
+      : t("Clone")
     : input.willCreatePath
-      ? "Create & Add"
-      : "Add";
+      ? t("Create & Add")
+      : t("Add");
   return {
-    label: confirm && input.cloning ? "Cloning" : action,
+    label: confirm && input.cloning ? t("Cloning") : action,
     tooltip: `${action} (${input.shortcut})`,
     shortcut: input.shortcut,
     disabled: input.relativeNeedsProject || (confirm && input.cloning),
@@ -1046,24 +1056,20 @@ export function inputEndPadding(input: {
 }
 
 /** What Enter does, for the footer: none when it adds the typed path, as the submit button says that. */
-export function footerActionLabel(input: {
-  flow: Flow;
-  highlighted: boolean;
-  canSubmitBrowsePath: boolean;
-  hasHighlightedBrowseItem: boolean;
-}): string | undefined {
+export function footerActionLabel(
+  input: {
+    flow: Flow;
+    highlighted: boolean;
+    canSubmitBrowsePath: boolean;
+    hasHighlightedBrowseItem: boolean;
+  },
+  t: Translate = interpolate,
+): string | undefined {
   const { flow } = input;
-  if (flow.kind === "new") return input.highlighted ? "Select" : "Create";
-  if (flow.kind === "repository") return flow.source === "github" ? "Lookup" : "Continue";
-  return !input.canSubmitBrowsePath || input.hasHighlightedBrowseItem ? "Select" : undefined;
+  if (flow.kind === "new") return input.highlighted ? t("Select") : t("Create");
+  if (flow.kind === "repository") return flow.source === "github" ? t("Lookup") : t("Continue");
+  return !input.canSubmitBrowsePath || input.hasHighlightedBrowseItem ? t("Select") : undefined;
 }
-
-// A fragment, as the kit draws a plain "Enter" as its symbol.
-const Cap = ({ children }: { children: string }) => (
-  <Kbd className="ap-kbd">
-    <>{children}</>
-  </Kbd>
-);
 
 export function SubmitButton({
   id,
@@ -1076,11 +1082,9 @@ export function SubmitButton({
   return (
     <TooltipRoot>
       <TooltipTrigger>
-        <Button
+        <button
           id={id}
           type="button"
-          variant="secondary"
-          size="sm"
           className="ap-submit"
           aria-label={tooltip}
           disabled={disabled}
@@ -1088,8 +1092,8 @@ export function SubmitButton({
           onClick={onSubmit}
         >
           <span>{label}</span>
-          <Cap>{shortcut}</Cap>
-        </Button>
+          <kbd className="ap-kbd">{shortcut}</kbd>
+        </button>
       </TooltipTrigger>
       <TooltipContent side="top">{tooltip}</TooltipContent>
     </TooltipRoot>
@@ -1115,6 +1119,7 @@ export function PaletteRow({
   onActivate: () => void;
   onSetup?: () => void;
 }) {
+  const t = useTranslation();
   const common = {
     id,
     role: "option" as const,
@@ -1128,7 +1133,7 @@ export function PaletteRow({
     onMouseDown: (event: { preventDefault: () => void }) => event.preventDefault(),
     onClick: onActivate,
   };
-  const spinner = pending ? <Icon name="loader-circle" className="ap-row-icon ap-spin" /> : null;
+  const spinner = pending ? <Icon ref={pauseOffscreen} name="loader-circle" className="ap-row-icon ap-spin" /> : null;
   if (row.kind === "up" || row.kind === "folder") {
     return (
       <div {...common} className="ap-row">
@@ -1145,8 +1150,8 @@ export function PaletteRow({
       <div {...common} className="ap-row">
         <Icon name="folder-plus" className="ap-row-icon" />
         <span className="ap-row-text">
-          <span className="ap-row-title">Add existing project</span>
-          <span className="ap-row-description">Open a folder or clone a repository</span>
+          <span className="ap-row-title">{t("Add existing project")}</span>
+          <span className="ap-row-description">{t("Open a folder or clone a repository")}</span>
         </span>
         <Icon name="chevron-right" className="ap-row-icon ap-row-chevron" />
       </div>
@@ -1158,8 +1163,8 @@ export function PaletteRow({
     <div {...common} className={cn("ap-row", row.disabled && "ap-row-tall")}>
       <Icon name={SOURCE_ICONS[item.id] ?? "globe"} className="ap-row-icon" />
       <span className="ap-row-text">
-        <span className="ap-row-title">{item.title}</span>
-        <span className="ap-row-description">{item.description}</span>
+        <span className="ap-row-title">{t(item.title)}</span>
+        <span className="ap-row-description">{t(item.description)}</span>
       </span>
       {needsSetup ? <SetupRequired hint={item.hint} onSetup={onSetup} /> : null}
       {spinner}
@@ -1168,15 +1173,16 @@ export function PaletteRow({
 }
 
 function SetupRequired({ hint, onSetup }: { hint: string | null; onSetup?: () => void }) {
-  const text = hint ?? SETUP_FALLBACK_HINT;
+  const t = useTranslation();
+  const text = t(hint ?? SETUP_FALLBACK_HINT);
   return (
     <span className="ap-setup-slot">
       <TooltipRoot>
         <TooltipTrigger>
           <button
             type="button"
-            className="ap-setup press"
-            aria-label={`Setup Required: ${text}`}
+            className="ap-setup"
+            aria-label={`${t("Setup Required")}: ${text}`}
             onMouseDown={(event) => {
               event.preventDefault();
               event.stopPropagation();
@@ -1186,7 +1192,7 @@ function SetupRequired({ hint, onSetup }: { hint: string | null; onSetup?: () =>
               onSetup?.();
             }}
           >
-            Setup Required
+            {t("Setup Required")}
           </button>
         </TooltipTrigger>
         <TooltipContent side="left">{text}</TooltipContent>
@@ -1204,14 +1210,15 @@ export function NewProjectSummary({
   pathPreview: string;
   projectsRoot: string;
 }) {
+  const t = useTranslation();
   return (
     <div className="ap-summary">
       <div className="ap-row ap-summary-row">
         <Icon name={SOURCE_ICONS.new ?? "git-branch"} className="ap-row-icon" />
         <span className="ap-row-text">
-          <span className="ap-row-title">{name.length > 0 ? name : "New project"}</span>
+          <span className="ap-row-title">{name.length > 0 ? name : t("New project")}</span>
           <span className="ap-row-description">
-            {name.length > 0 ? `Creates ${pathPreview}` : `Goes in ${projectsRoot}`}
+            {name.length > 0 ? t("Creates {path}", { path: pathPreview }) : t("Goes in {path}", { path: projectsRoot })}
           </span>
         </span>
       </div>
@@ -1228,9 +1235,10 @@ export function RemoteRepositorySummary({
   title: string;
   description: string;
 }) {
+  const t = useTranslation();
   return (
     <div className="ap-summary">
-      <div className="ap-group-label">Repository</div>
+      <div className="ap-group-label">{t("Repository")}</div>
       <div className="ap-row ap-summary-row">
         <Icon name={SOURCE_ICONS[source] ?? "globe"} className="ap-row-icon" />
         <span className="ap-row-text">
@@ -1250,27 +1258,27 @@ export function PaletteFooter({ actionLabel, trailing }: { actionLabel: string |
       <div className="ap-hints">
         <span className="ap-hint">
           <span className="ap-kbd-group">
-            <Kbd className="ap-kbd" aria-label="Arrow Up">
+            <kbd className="ap-kbd" aria-label={t("Arrow Up")}>
               <Icon name="arrow-up" className="ap-kbd-icon" />
-            </Kbd>
-            <Kbd className="ap-kbd" aria-label="Arrow Down">
+            </kbd>
+            <kbd className="ap-kbd" aria-label={t("Arrow Down")}>
               <Icon name="arrow-down" className="ap-kbd-icon" />
-            </Kbd>
+            </kbd>
           </span>
-          Navigate
+          {t("Navigate")}
         </span>
         {actionLabel ? (
           <span className="ap-hint">
-            <Cap>Enter</Cap>
+            <kbd className="ap-kbd">Enter</kbd>
             {actionLabel}
           </span>
         ) : null}
         <span className="ap-hint">
-          <Cap>Backspace</Cap>
+          <kbd className="ap-kbd">Backspace</kbd>
           {t("Back")}
         </span>
         <span className="ap-hint">
-          <Cap>Esc</Cap>
+          <kbd className="ap-kbd">Esc</kbd>
           {t("Back")}
         </span>
       </div>

@@ -13,15 +13,18 @@ export interface SettingsLocation {
   readonly hash: string;
 }
 
-/** Paths T3 Code renamed. Each lands on the new name when a section has it: Maintenance is Diagnostics here. */
+/** Paths T3 Code renamed. Each lands on the new name when a section has it. */
 const RENAMED_SETTINGS_PATHS: ReadonlyMap<string, string> = new Map([
   ["integrations", "browser"],
   ["storage", "maintenance"],
-  ["beta", "labs"],
 ]);
 
-/** Anchors of rows that became sections of their own. */
-const MOVED_SECTION_ANCHORS: ReadonlyMap<string, string> = new Map([["about", "about"]]);
+/** Anchors of rows that became sections of their own, or that moved with their section. */
+const MOVED_SECTION_ANCHORS: ReadonlyMap<string, string> = new Map([
+  ["about", "about"],
+  ["install", "diagnostics-details"],
+  ["recent-log", "diagnostics-details"],
+]);
 
 const key = (text: string) => text.trim().toLowerCase();
 

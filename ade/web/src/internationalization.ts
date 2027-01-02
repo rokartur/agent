@@ -32,9 +32,12 @@ export function interpolate(message: string, values?: MessageValues): string {
   );
 }
 
+/** An English word that other languages split in two says which it is after a bar: "Archive|button" is the action and
+ * "Archive" the place. A catalog without the first uses the second, and English drops the bar. */
 export function translateWith(catalog: Catalog | null | undefined, source: string, values?: MessageValues): string {
-  const translated = catalog && Object.hasOwn(catalog, source) ? catalog[source] : undefined;
-  return interpolate(translated || source, values);
+  const find = (key: string) => (catalog && Object.hasOwn(catalog, key) ? catalog[key] : undefined);
+  const plain = source.replace(/\|[a-z]+$/, "");
+  return interpolate(find(source) || find(plain) || plain, values);
 }
 
 const loaders: Readonly<Record<Exclude<LocaleCode, "en">, () => Promise<{ default: Catalog }>>> = {
@@ -160,6 +163,9 @@ export function createLocaleStore(options: {
 
 /** This window's language. */
 export const localeStore = createLocaleStore({ preferences: devicePreferences });
+
+/** The active language outside a component, as in the text of an error. */
+export const translate: Translate = (source, values) => localeStore.get().translate(source, values);
 
 export function useLocale(): LocaleState {
   return useSyncExternalStore(localeStore.subscribe, localeStore.get, localeStore.get);

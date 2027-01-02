@@ -1,5 +1,6 @@
 // What a key in the composer sends, after T3 Code at 3f4e5a2: `settings.ts` (`sendShortcut`, `followUpBehavior`),
 // `composerSubmission.ts`, `composerShortcuts.ts` and the composer's rows of `packages/shared/src/keybindings.ts`.
+import { msg } from "./internationalization";
 
 export type SendShortcut = "enter" | "mod-enter-multiline" | "mod-enter";
 export type FollowUp = "steer" | "queue";
@@ -120,10 +121,15 @@ export function followUp(input: { setting: FollowUp; alternate: boolean; served:
     action: "queue",
     where: "window",
     notice: input.served
-      ? "Attachments cannot join a running turn. The message was queued."
-      : "This agent cannot be steered during a turn. The message was queued.",
+      ? msg("Attachments cannot join a running turn. The message was queued.")
+      : msg("This agent cannot be steered during a turn. The message was queued."),
   };
 }
+
+/** The server ran nothing because a turn holds the thread, in the words of `BUSY` in the CLI. Older servers say the same. */
+export const isBusyRefusal = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error)) ===
+  "The session is busy. Wait for the turn to finish, steer it or queue your message.";
 
 /**
  * Where a message goes that the session's server refused before anything read it: the server's queue behind a message
@@ -163,6 +169,15 @@ export async function sendFollowUp(
   to.taken();
 }
 
+/** The name of an agent that takes a message into its running turn without a server of its own; null for any other. */
+export function steeredAgent(command: readonly string[]) {
+  if (command[0] === "ade-grok") return "Grok";
+  if (command[0] === "opencode") return "OpenCode";
+  if (command[0] === "kiro-cli") return "Kiro";
+  if (command.includes("--headless")) return "Copilot";
+  return command.some((arg) => /(?:^|[\\/])claude-(?:agent|code)-acp(?:\.exe)?$/i.test(arg)) ? "Claude" : null;
+}
+
 export type PrimaryKind = "unavailable" | "retry" | "update" | "stop" | "resume" | "run" | "steer" | "queue" | "send";
 
 /**
@@ -190,21 +205,21 @@ export function primaryAction(state: {
   if (state.cloneReason) return { kind: "unavailable", label: state.cloneReason };
   const runs = state.served && state.command && state.files === 0;
   // A command of the window needs no agent.
-  if (state.missingAgent && !state.command) return { kind: "retry", label: "Retry connecting to Agent" };
-  if (state.editing) return { kind: "update", label: "Update queued message" };
+  if (state.missingAgent && !state.command) return { kind: "retry", label: msg("Retry connecting to Agent") };
+  if (state.editing) return { kind: "update", label: msg("Update queued message") };
   if (!state.content) {
-    if (state.working) return { kind: "stop", label: "Stop" };
-    if (state.paused && state.queued > 0) return { kind: "resume", label: "Resume thread" };
-    return { kind: "send", label: "Send message" };
+    if (state.working) return { kind: "stop", label: msg("Stop") };
+    if (state.paused && state.queued > 0) return { kind: "resume", label: msg("Resume thread") };
+    return { kind: "send", label: msg("Send message") };
   }
-  if (runs) return { kind: "run", label: "Run command" };
+  if (runs) return { kind: "run", label: msg("Run command") };
   if (state.working) {
     const plan = followUp({ setting: state.followUp, alternate: false, served: state.served, files: state.files });
     return plan.where === "server" && plan.action === "steer"
-      ? { kind: "steer", label: "Steer message" }
-      : { kind: "queue", label: "Queue message" };
+      ? { kind: "steer", label: msg("Steer message") }
+      : { kind: "queue", label: msg("Queue message") };
   }
-  return { kind: "send", label: "Send message" };
+  return { kind: "send", label: msg("Send message") };
 }
 
 /**

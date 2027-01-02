@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { modeOf, parseGitPatch, parseGitPatchWithHunks, sameScope, snapshotNotes } from "./review-model";
+import { chosenScope, modeOf, parseGitPatch, parseGitPatchWithHunks, sameScope, snapshotNotes } from "./review-model";
 
 const SQL_PATCH = [
   "diff --git a/query.sql b/query.sql",
@@ -19,6 +19,13 @@ const SQL_PATCH = [
   "\\ No newline at end of file",
   "",
 ].join("\n");
+
+test("a new diff opens on the scope chosen last, else on the changes of the branch", () => {
+  expect(chosenScope(null)).toEqual({ kind: "branch", against: null });
+  expect(chosenScope("commit")).toEqual({ kind: "branch", against: null });
+  expect(chosenScope("turn")).toEqual({ kind: "turn", turn_index: null });
+  expect(chosenScope("staged")).toEqual({ kind: "staged" });
+});
 
 describe("parseGitPatch and parseGitPatchWithHunks", () => {
   test("SQL comments resembling patch headers stay inside their file", () => {

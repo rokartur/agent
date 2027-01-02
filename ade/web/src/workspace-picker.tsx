@@ -19,6 +19,7 @@ import {
   type Options,
   type ScriptPlan,
 } from "./worktrees";
+import { folderName } from "./welcome-model";
 import { workspaceSession } from "./worktrees-ipc";
 import {
   PlanSummary,
@@ -48,11 +49,11 @@ export function WorkspacePicker(props: Props) {
         if (!shown && !busy) props.close();
       }}
     >
-      <DialogPopup size="lg">
-        <DialogHeader title="New session workspace" description={props.source.project} />
+      <DialogPopup className="w-[38rem] max-w-[94vw]">
+        <DialogHeader title={t("New thread workspace")} description={props.source.project} />
         <DialogBody>
           {options.isPending ? (
-            <p role="status">Reading the repository…</p>
+            <p role="status">{t("Reading the repository…")}</p>
           ) : options.isError ? (
             <div role="alert" className="text-sm text-danger">
               {String(options.error)}
@@ -163,10 +164,10 @@ function Choose({
           chooseBase={intent === "base"}
         />
         {intent === "previous" && !options.existing.some((w) => !w.prunable) && (
-          <p role="status">There is no previous worktree for this project.</p>
+          <p role="status">{t("There is no previous worktree for this project.")}</p>
         )}
         {ready.why && <p className="text-secondary">{ready.why}</p>}
-        {choice.mode !== "local" && plan.isFetching && <span role="status">Checking the checkout…</span>}
+        {choice.mode !== "local" && plan.isFetching && <span role="status">{t("Checking the checkout…")}</span>}
         {plan.isError && (
           <p role="alert" className="text-danger">
             {String(plan.error)}{" "}
@@ -177,13 +178,13 @@ function Choose({
         )}
         {plan.data && <PlanSummary plan={plan.data} />}
         <p className="text-xs text-secondary">
-          Your original conversation keeps its draft. The new session starts with a copy of the draft and attachments.
+          {t("Your original thread keeps its draft. The new thread starts with a copy of the draft and attachments.")}
         </p>
       </div>
-      {busy && <p role="status">Opening the session…</p>}
+      {busy && <p role="status">{t("Opening the thread…")}</p>}
       {error && (
         <p role="alert" className="text-danger">
-          {error} Your original conversation and draft are still available.
+          {error} {t("Your original thread and draft are still available.")}
         </p>
       )}
       <div className="flex justify-end gap-2">
@@ -192,15 +193,16 @@ function Choose({
         </Button>
         {result.current ? (
           <Button size="sm" onClick={() => void create(null)} disabled={busy}>
-            Retry opening
+            {t("Retry opening")}
           </Button>
         ) : (
           <Button size="sm" onClick={submit} disabled={blocked}>
-            Create session
+            {t("Create thread")}
           </Button>
         )}
       </div>
       <ScriptApprovalDialog
+        project={folderName(project)}
         script={script}
         onCancel={() => setScript(null)}
         onApprove={() => void create(script!.script)}

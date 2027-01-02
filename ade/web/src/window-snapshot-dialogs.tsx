@@ -9,7 +9,7 @@ import { snapshotPreferences, snapshotSound } from "./snapshot-feedback";
 import { snapshotWindow, snapshotWindows } from "./ipc";
 import { filesFromBase64, formatDuration } from "./media";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import {
   mediaCapture,
   mediaClip,
@@ -89,7 +89,7 @@ export function SourceNotes({
     <div className="flex flex-col gap-1 text-xs text-secondary">
       {hint && (
         <p className="flex items-center gap-2">
-          <span>{hint.text}</span>
+          <span>{t(hint.text)}</span>
           <Button variant="ghost" size="sm" onClick={() => onSettings(hint.pane)}>
             {t("Open settings")}
           </Button>
@@ -126,15 +126,15 @@ function useSources(modern: boolean, open: boolean) {
 const COPY = {
   window: {
     title: "Attach a window snapshot",
-    description: "Choose a window to attach its picture and accessible text.",
-    loading: "Loading windows…",
-    empty: "No other windows are available.",
+    description: msg("Choose a window to attach its picture and accessible text."),
+    loading: msg("Loading windows…"),
+    empty: msg("No other windows are available."),
   },
   device: {
     title: "Capture a device screen",
-    description: "Choose a running simulator or a connected Android device to attach its screen.",
-    loading: "Looking for devices…",
-    empty: "No simulator is running and no Android device is connected.",
+    description: msg("Choose a running simulator or a connected Android device to attach its screen."),
+    loading: msg("Looking for devices…"),
+    empty: msg("No simulator is running and no Android device is connected."),
   },
 } as const;
 
@@ -149,6 +149,7 @@ type CaptureProps = {
 };
 
 export function CaptureDialog({ mode, open, modern, onClose, onFiles }: CaptureProps) {
+  const t = useTranslation();
   const { sources, hint } = useSources(modern, open);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -161,7 +162,7 @@ export function CaptureDialog({ mode, open, modern, onClose, onFiles }: CaptureP
       const prefs = source.kind === "window" ? snapshotPreferences() : null;
       if (prefs) {
         if (!modern && !prefs.snapShotIncludeAccessibility)
-          throw new Error("This build cannot capture a window without accessibility text.");
+          throw new Error(t("This build cannot capture a window without accessibility text."));
         snapshotSound(prefs);
       }
       const files =
@@ -191,15 +192,15 @@ export function CaptureDialog({ mode, open, modern, onClose, onFiles }: CaptureP
       }}
     >
       <DialogPopup>
-        <DialogHeader title={copy.title} description={copy.description} />
+        <DialogHeader title={t(copy.title)} description={t(copy.description)} />
         <DialogBody>
           <div className="flex flex-col gap-2">
             {(error || sources.error) && <p role="alert">{error || message(sources.error)}</p>}
-            {sources.isLoading && <p role="status">{copy.loading}</p>}
+            {sources.isLoading && <p role="status">{t(copy.loading)}</p>}
             {sources.data && (
               <SourceList
                 options={sourceOptions(sources.data, mode === "window" ? "windows" : "devices")}
-                empty={copy.empty}
+                empty={t(copy.empty)}
                 busy={busy}
                 onPick={(option) => void capture(option)}
               />
@@ -236,10 +237,8 @@ export function RecordingFace({
   const t = useTranslation();
   return (
     <div className="flex flex-col gap-3">
-      <div role="group" aria-label="Screen recording" className="flex items-center gap-2 text-sm">
-        <span className="glow flex text-danger">
-          <Icon name="circle-dot" className="size-4 shrink-0" />
-        </span>
+      <div role="group" aria-label={t("Screen recording")} className="flex items-center gap-2 text-sm">
+        <Icon name="circle-dot" className="size-4 shrink-0 text-[#ef4444]" />
         <span role="status">{saving ? t("Saving the recording…") : t("Recording…")}</span>
         <span className="truncate text-secondary" title={name}>
           {name}
@@ -269,10 +268,11 @@ type RecordProps = {
   phones: boolean;
 };
 
-export const recordTitle = (phones: boolean) => (phones ? "Record a window or device" : "Record a window");
+export const recordTitle = (phones: boolean) => (phones ? msg("Record a window or device") : msg("Record a window"));
 
 /** Records a window or a device screen into a video for the draft. Closing the dialog discards the recording. */
 export function RecordDialog({ open, onClose, onFile, phones }: RecordProps) {
+  const t = useTranslation();
   const { sources, hint } = useSources(true, open);
   const [recording, setRecording] = useState<(RecordingInfo & { startedAt: number }) | null>(null);
   const [busy, setBusy] = useState("");
@@ -346,8 +346,8 @@ export function RecordDialog({ open, onClose, onFile, phones }: RecordProps) {
     >
       <DialogPopup>
         <DialogHeader
-          title={recordTitle(phones)}
-          description="Choose what to record. The recording is attached to this message when you stop it."
+          title={t(recordTitle(phones))}
+          description={t("Choose what to record. The recording is attached to this message when you stop it.")}
         />
         <DialogBody>
           <div className="flex flex-col gap-2">
@@ -364,15 +364,17 @@ export function RecordDialog({ open, onClose, onFile, phones }: RecordProps) {
             ) : (
               <>
                 {sources.isLoading && (
-                  <p role="status">{phones ? "Looking for windows and devices…" : "Loading windows…"}</p>
+                  <p role="status">{phones ? t("Looking for windows and devices…") : t("Loading windows…")}</p>
                 )}
                 {sources.data && (
                   <SourceList
                     options={sourceOptions(sources.data, "all")}
                     empty={
                       phones
-                        ? "There is nothing to record: no other window, running simulator or connected Android device."
-                        : "There is nothing to record: no other window is available."
+                        ? t(
+                            "There is nothing to record: no other window, running simulator or connected Android device.",
+                          )
+                        : t("There is nothing to record: no other window is available.")
                     }
                     busy={busy}
                     onPick={(option) => void start(option.source, option.key)}

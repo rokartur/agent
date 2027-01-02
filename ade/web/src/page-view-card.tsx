@@ -21,8 +21,8 @@ export function PageCard({
   const t = useTranslation();
   return (
     <section
-      aria-label={`Page: ${page.title}`}
-      className="my-2 flex flex-col gap-2 rounded-panel border border-border bg-surface px-3 py-2 text-sm"
+      aria-label={`${t("Page")}: ${page.title}`}
+      className="my-2 flex flex-col gap-2 rounded-control border border-border px-3 py-2 text-sm"
     >
       <div className="flex items-center gap-2">
         <Icon name="file-text" className="text-secondary" />
@@ -30,16 +30,16 @@ export function PageCard({
         {page.waiting && (
           <span role="status" className="flex items-center gap-1 text-xs text-secondary">
             <Icon name="loader-circle" className="size-3.5 animate-spin" />
-            Waiting for the page to answer
+            {t("Waiting for the page to answer")}
           </span>
         )}
       </div>
-      {page.mocks.length > 0 && <p className="text-xs text-secondary">{`Choices: ${page.mocks.join(", ")}`}</p>}
+      {page.mocks.length > 0 && <p className="text-xs text-secondary">{`${t("Choices")}: ${page.mocks.join(", ")}`}</p>}
       {(page.url || (onOpen && page.saved)) && (
         <div className="flex flex-wrap items-center gap-2">
           {page.url && onOpen && (
             <Button variant="secondary" size="sm" onClick={() => onOpen(page.url!)}>
-              Open in the browser tab
+              {t("Open in the browser tab")}
             </Button>
           )}
           {page.url && (
@@ -49,19 +49,19 @@ export function PageCard({
           )}
           {onOpen && page.saved && (
             <Button variant="ghost" size="sm" onClick={() => onOpen(page.saved!)}>
-              Open the saved copy
+              {t("Open the saved copy")}
             </Button>
           )}
         </div>
       )}
       {page.saved && (
         <p className="truncate text-xs text-secondary" title={page.saved}>
-          {`Saved as ${page.saved}`}
+          {t("Saved as {path}", { path: page.saved })}
         </p>
       )}
       {page.answer && (
         <div className="flex flex-col gap-1">
-          <h4 className="text-xs font-medium text-secondary">Answer</h4>
+          <h4 className="text-xs font-medium text-secondary">{t("Answer")}</h4>
           <pre className="max-h-60 overflow-auto rounded-control bg-surface-muted p-2 text-xs whitespace-pre-wrap">
             {page.answer}
           </pre>

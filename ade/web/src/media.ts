@@ -1,5 +1,6 @@
 // What an attachment is and what one message may carry: the rules shared by the composer, the thread and the capture
 // dialogs. No DOM and no IPC here, so the rules are tested as plain functions.
+import { interpolate, msg, type Translate } from "./internationalization";
 import type { MediaFile } from "./media-ipc";
 
 export const MIB = 1024 * 1024;
@@ -124,34 +125,46 @@ export function largeAttachmentsAllowed(location: Pick<Location, "hostname" | "p
 }
 
 /** Why `file` cannot join `others` in one message, or null when it can. */
-export function attachmentProblem(file: Sized, others: Sized[], large = false): string | null {
+export function attachmentProblem(
+  file: Sized,
+  others: Sized[],
+  large = false,
+  t: Translate = interpolate,
+): string | null {
+  const { name } = file;
   if (others.length >= ATTACHMENT_LIMITS.files) {
-    return `Only ${ATTACHMENT_LIMITS.files} files fit in one message. ${file.name} was left out.`;
+    return t("Only {max} files fit in one message. {name} was left out.", { max: ATTACHMENT_LIMITS.files, name });
   }
+  const size = formatSize(file.size);
   const image = mediaKind(file.name, file.type) === "image";
   if (!image) {
     return file.size > (large ? ATTACHMENT_LIMITS.otherLocal : ATTACHMENT_LIMITS.other)
-      ? `${file.name} is ${formatSize(file.size)}. Files can be up to ${large ? "2 GB" : "50 MB"}.`
+      ? t("{name} is {size}. Files can be up to {max}.", { name, size, max: large ? "2 GB" : "50 MB" })
       : null;
   }
   if (file.size > ATTACHMENT_LIMITS.image)
-    return `${file.name} is ${formatSize(file.size)}. Images can be up to 10 MB.`;
+    return t("{name} is {size}. Images can be up to {max}.", { name, size, max: "10 MB" });
   const images = others.reduce(
     (sum, other) => (mediaKind(other.name, other.type) === "image" ? sum + other.size : sum),
     0,
   );
   if (images + file.size > ATTACHMENT_LIMITS.images) {
-    return `${file.name} would take the images in this message over 80 MB.`;
+    return t("{name} would take the images in this message over {max}.", { name, max: "80 MB" });
   }
   return null;
 }
 
 /** Splits `incoming` into the files that fit beside `existing` and the ones left out, each with its reason. */
-export function checkAttachments<T extends Sized>(existing: Sized[], incoming: T[], large = false) {
+export function checkAttachments<T extends Sized>(
+  existing: Sized[],
+  incoming: T[],
+  large = false,
+  t: Translate = interpolate,
+) {
   const accepted: T[] = [];
   const rejected: { file: T; reason: string }[] = [];
   for (const file of incoming) {
-    const reason = attachmentProblem(file, [...existing, ...accepted], large);
+    const reason = attachmentProblem(file, [...existing, ...accepted], large, t);
     if (reason) rejected.push({ file, reason });
     else accepted.push(file);
   }
@@ -207,7 +220,13 @@ export function relativeMediaPath(path: string, cwd?: string) {
   if (!relative.split("/").some((part) => !part || part === "." || part === "..")) return relative;
 }
 
-export type AttachmentAction = "copy-image" | "copy-full-path" | "copy-relative-path" | "open-file" | "save";
+export type AttachmentAction =
+  | "copy-image"
+  | "copy-file"
+  | "copy-full-path"
+  | "copy-relative-path"
+  | "open-file"
+  | "save";
 
 /** What the context menu of an attachment offers: copying the picture needs a picture the webview can draw. */
 export function attachmentActions(
@@ -216,11 +235,12 @@ export function attachmentActions(
   relative?: string,
 ): { id: AttachmentAction; label: string }[] {
   const all: { id: AttachmentAction; label: string }[] = [
-    { id: "copy-image", label: "Copy image" },
-    { id: "copy-full-path", label: "Copy full path" },
-    ...(relative ? [{ id: "copy-relative-path" as const, label: "Copy relative path" }] : []),
+    { id: "copy-image", label: msg("Copy image") },
+    { id: "copy-file", label: msg("Copy file") },
+    { id: "copy-full-path", label: msg("Copy full path") },
+    ...(relative ? [{ id: "copy-relative-path" as const, label: msg("Copy relative path") }] : []),
     { id: "open-file", label: "Open" },
-    { id: "save", label: "Save to Downloads" },
+    { id: "save", label: msg("Save to Downloads") },
   ];
   return decodable(name, type) ? all : all.slice(1);
 }

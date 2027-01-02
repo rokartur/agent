@@ -77,7 +77,7 @@ export function SessionModels({
     setError("");
     try {
       const result = await sessionAction(session, "command", "/model --pin " + id);
-      if (!result.model_options) throw new Error("The agent did not return updated pins.");
+      if (!result.model_options) throw new Error(t("The agent did not return updated pins."));
       setPins(result.model_options);
     } catch (cause) {
       setError(String(cause));
@@ -112,9 +112,9 @@ export function SessionModels({
         aria-autocomplete="list"
         aria-activedescendant={choice ? list + "-" + index : undefined}
         type="text"
-        aria-label="Filter models"
-        placeholder="Filter models"
-        className="field h-control-md rounded-control border px-2.5"
+        aria-label={t("Filter models")}
+        placeholder={t("Filter models")}
+        className="rounded-md border p-2"
         value={query}
         onChange={(event) => {
           filter(event.target.value);
@@ -161,7 +161,7 @@ export function SessionModels({
       <div
         role="listbox"
         id={list}
-        aria-label="Models"
+        aria-label={t("Models")}
         ref={scroll}
         className="relative max-h-[36vh] min-h-10 shrink-0 overflow-auto"
       >
@@ -191,19 +191,20 @@ export function SessionModels({
         </div>
         {!rows.length &&
           (catalog.isFetching ? (
-            <p role="status">Loading models…</p>
+            <p role="status">{t("Loading models…")}</p>
           ) : catalog.error ? (
             <p role="alert">{String(catalog.error)}</p>
           ) : (
-            <p>No matching models.</p>
+            <p>{t("No matching models.")}</p>
           ))}
       </div>
       <p className="text-secondary" role="status">
         {saving
           ? t("Saving…")
-          : "Tab pins or unpins for " +
-            (isMac() ? "Option" : "Alt") +
-            "+Shift+P. Shift+Tab changes the provider. ← and → change effort. Enter selects. Esc cancels."}
+          : t(
+              "Tab pins or unpins for {modifier}+Shift+P. Shift+Tab changes the provider. ← and → change effort. Enter selects. Esc cancels.",
+              { modifier: isMac() ? "Option" : "Alt" },
+            )}
       </p>
       {error && <p role="alert">{error}</p>}
     </>

@@ -3,23 +3,19 @@ import { surface } from "virtual:icons";
 
 export type SettingsIconName =
   | "activity"
-  | "alarm-clock"
   | "app-window"
   | "archive"
-  | "arrow-left"
-  | "bell"
-  | "blocks"
   | "book-open"
   | "bot"
-  | "cable"
   | "calendar-clock"
   | "camera"
   | "check"
   | "chevron-down"
   | "chevron-right"
   | "circle-alert"
+  | "copy"
   | "external-link"
-  | "eye-off"
+  | "file-diff"
   | "flask-conical"
   | "folder-tree"
   | "git-branch"
@@ -28,11 +24,9 @@ export type SettingsIconName =
   | "key-round"
   | "keyboard"
   | "layers"
-  | "link-2"
   | "message-square-text"
   | "messages-square"
   | "mic"
-  | "monitor-smartphone"
   | "palette"
   | "panels-top-left"
   | "plug"
@@ -43,8 +37,7 @@ export type SettingsIconName =
   | "settings-2"
   | "shield-check"
   | "smartphone"
-  | "square-terminal"
-  | "stethoscope"
+  | "triangle-alert"
   | "undo-2"
   | "users"
   | "variable"
@@ -55,6 +48,7 @@ export function SettingsIcon({ name, className }: { name: SettingsIconName; clas
   return (
     <span
       aria-hidden
+      data-glyph=""
       data-settings-icon={name}
       className={cn("inline-block size-4 shrink-0 bg-current", className)}
       style={{ maskImage: `url("${surface[name]}")`, maskSize: "100% 100%" }}

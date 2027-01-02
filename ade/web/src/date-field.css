@@ -27,6 +27,22 @@
   .date-input {
     line-height: 20px;
   }
+  .date-box {
+    border-color: var(--border-control);
+    box-shadow: var(--bevel);
+    transition:
+      border-color var(--duration-fast),
+      box-shadow var(--duration-fast);
+  }
+  .date-box[aria-invalid] {
+    --field-focus: var(--danger);
+    border-color: var(--danger);
+  }
+  .date-box:has(> .date-parts > :focus, > .date-indicator:focus) {
+    --focus-outline-width: 0px;
+    border-color: var(--field-focus, var(--focus-outline));
+    box-shadow: inset 0 0 0 3px color-mix(in oklab, var(--field-focus, var(--focus-outline)) 24%, transparent);
+  }
 }
 .date-parts {
   display: flex;

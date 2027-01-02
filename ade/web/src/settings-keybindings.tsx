@@ -36,6 +36,7 @@ export const KEYBINDING_MESSAGES: readonly string[] = [
   msg("Composer"),
   msg("Terminal"),
   msg("Preview & diff"),
+  msg("Appearance"),
   msg("Window"),
   msg("Other"),
   msg("Use variables with !, &&, ||, and parentheses."),
@@ -63,9 +64,8 @@ export const keybindingsSection: SettingsSectionDefinition = {
   title: msg("Keybindings"),
   group: "preferences",
   icon: "keyboard",
-  scope: "device",
   // T3 Code has it right before Voice.
-  after: "notifications",
+  after: "diffs",
   aliases: ["shortcuts", "Shortcuts", "keyboard-shortcuts", "Keyboard shortcuts", "keys"],
   search: [
     {
@@ -73,11 +73,16 @@ export const keybindingsSection: SettingsSectionDefinition = {
       title: msg("Keybindings"),
       searchTerms: [msg("keyboard shortcuts hotkeys commands bindings json")],
     },
+    {
+      id: "ade-navigation-keys",
+      title: msg("Use ADE navigation shortcuts"),
+      searchTerms: [msg("compatibility search workspace branch picker keys")],
+    },
     ...commandSearchItems(),
   ],
   locate: (root, hash) => {
     const selector = keybindingRowSelector(hash);
     return selector ? root.querySelector<HTMLElement>(selector) : null;
   },
-  render: () => <KeybindingsSettings />,
+  render: ({ project }) => <KeybindingsSettings locked={!!project} />,
 };

@@ -4,10 +4,9 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@rokartur/ui/tabs";
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
-import { EnvironmentIconPicker } from "./environment-icons";
+import { useState } from "react";
+import { ENVIRONMENT_ICONS, EnvironmentIcon } from "./environment-icons";
 import {
   environmentAddRoute,
   environmentDescribe,
@@ -41,7 +40,6 @@ export function AddEnvironmentDialog({
     { kind: "ssh", label: "SSH" },
     ...(view.platform === "windows" ? [{ kind: "wsl" as const, label: "WSL" }] : []),
   ];
-  const field = useRef<HTMLInputElement>(null);
   const [kind, setKind] = useState<Kind>("tailscale");
   const [name, setName] = useState("");
   const [target, setTarget] = useState("");
@@ -85,26 +83,28 @@ export function AddEnvironmentDialog({
   const problem = kind === "tailscale" ? nameProblem(name) : kind === "ssh" ? targetProblem(target) : "";
   return (
     <Dialog open onOpenChange={(shown) => !shown && !saving && close()}>
-      <DialogPopup size="lg" initialFocus={() => field.current}>
-        <DialogHeader title="Add environment" />
+      <DialogPopup className="w-[34rem] max-w-[94vw]">
+        <DialogHeader title={t("Add environment")} />
         <DialogBody>
-          <Tabs
-            value={kind}
-            onValueChange={(next) => {
-              const picked = kinds.find((option) => option.kind === next);
-              if (!picked) return;
-              setKind(picked.kind);
-              setError("");
-            }}
-          >
-            <TabsList aria-label="How to reach it">
+          <div className="grid gap-3">
+            <div role="tablist" aria-label={t("How to reach it")} className="flex gap-1">
               {kinds.map((option) => (
-                <TabsTrigger key={option.kind} value={option.kind}>
+                <Button
+                  key={option.kind}
+                  role="tab"
+                  aria-selected={kind === option.kind}
+                  size="sm"
+                  variant={kind === option.kind ? "secondary" : "ghost"}
+                  onClick={() => {
+                    setKind(option.kind);
+                    setError("");
+                  }}
+                >
                   {option.label}
-                </TabsTrigger>
+                </Button>
               ))}
-            </TabsList>
-            <TabsContent value="tailscale" className="text-foreground">
+            </div>
+            {kind === "tailscale" && (
               <form
                 className="grid gap-3"
                 onSubmit={(event) => {
@@ -113,18 +113,19 @@ export function AddEnvironmentDialog({
                 }}
               >
                 <p className="text-xs text-secondary">
-                  A computer signed in to your tailnet as you, running agent's listener. Your online computers are
-                  listed by themselves; adding one keeps it in the list while it is offline.
+                  {t(
+                    "A computer signed in to your tailnet as you, running agent's listener. Your online computers are listed by themselves; adding one keeps it in the list while it is offline.",
+                  )}
                 </p>
                 {found.length > 0 && (
-                  <ul aria-label="Found on your tailnet" className="grid gap-0.5">
+                  <ul aria-label={t("Found on your tailnet")} className="grid gap-0.5">
                     {found.map((device) => (
                       <li key={device.name} className="flex items-center gap-2 text-sm">
                         <span className="min-w-0 flex-1 truncate">
                           {device.name}
                           <span className="ml-2 text-xs text-secondary">
                             {device.os}
-                            {device.online ? "" : " · offline"}
+                            {device.online ? "" : ` · ${t("offline")}`}
                           </span>
                         </span>
                         <Button
@@ -141,8 +142,7 @@ export function AddEnvironmentDialog({
                   </ul>
                 )}
                 <Input
-                  ref={field}
-                  label="Tailscale machine name"
+                  label={t("Tailscale machine name")}
                   placeholder="studio"
                   autoFocus
                   spellCheck={false}
@@ -159,8 +159,8 @@ export function AddEnvironmentDialog({
                   </Button>
                 </div>
               </form>
-            </TabsContent>
-            <TabsContent value="ssh" className="text-foreground">
+            )}
+            {kind === "ssh" && (
               <form
                 className="grid gap-3"
                 onSubmit={(event) => {
@@ -169,11 +169,12 @@ export function AddEnvironmentDialog({
                 }}
               >
                 <p className="text-xs text-secondary">
-                  ssh is used to check the host and to install agent and its listener there. It forwards no port, and an
-                  unknown host key is shown for you to confirm. Sessions then reach the host over your tailnet.
+                  {t(
+                    "ssh is used to check the host and to install agent and its listener there. It forwards no port, and an unknown host key is shown for you to confirm. Threads then reach the host over your tailnet.",
+                  )}
                 </p>
                 <Input
-                  label="Host or SSH alias"
+                  label={t("Host or SSH alias")}
                   placeholder="user@example.com"
                   autoFocus
                   spellCheck={false}
@@ -192,7 +193,10 @@ export function AddEnvironmentDialog({
                   ))}
                 </datalist>
                 {sshHosts.data && sshHosts.data.length > 0 && (
-                  <ul aria-label="Hosts in ~/.ssh/config" className="flex max-h-28 flex-wrap gap-1 overflow-y-auto">
+                  <ul
+                    aria-label={t("Hosts in ~/.ssh/config")}
+                    className="flex max-h-28 flex-wrap gap-1 overflow-y-auto"
+                  >
                     {sshHosts.data.map((host) => (
                       <li key={host.alias}>
                         <Button type="button" size="sm" variant="ghost" onClick={() => setTarget(host.alias)}>
@@ -202,47 +206,50 @@ export function AddEnvironmentDialog({
                     ))}
                   </ul>
                 )}
-                <Input label="Name (optional)" value={label} onChange={(event) => setLabel(event.target.value)} />
+                <Input label={t("Name (optional)")} value={label} onChange={(event) => setLabel(event.target.value)} />
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="ghost" onClick={close}>
                     {t("Cancel")}
                   </Button>
                   <Button type="submit" variant="primary" disabled={saving || !target.trim() || !!problem}>
-                    Add and check
+                    {t("Add and check")}
                   </Button>
                 </div>
               </form>
-            </TabsContent>
-            <TabsContent value="wsl" className="text-foreground">
+            )}
+            {kind === "wsl" && (
               <div className="grid gap-3">
                 <p className="text-xs text-secondary">
-                  A WSL distribution of this computer. agent and its listener are installed inside it; with Tailscale
-                  running in the distribution it becomes an environment like any other computer.
+                  {t(
+                    "A WSL distribution of this computer. agent and its listener are installed inside it; with Tailscale running in the distribution it becomes an environment like any other computer.",
+                  )}
                 </p>
                 {distros.isError && (
                   <p role="alert" className="text-sm text-danger">
                     {String(distros.error)}
                   </p>
                 )}
-                {distros.data?.length === 0 && <p className="text-sm text-secondary">No distribution is installed.</p>}
-                <ul aria-label="WSL distributions" className="grid gap-0.5">
+                {distros.data?.length === 0 && (
+                  <p className="text-sm text-secondary">{t("No distribution is installed.")}</p>
+                )}
+                <ul aria-label={t("WSL distributions")} className="grid gap-0.5">
                   {distros.data?.map((distro) => (
                     <li key={distro.name} className="flex items-center gap-2 text-sm">
                       <span className="min-w-0 flex-1 truncate">
                         {distro.name}{" "}
                         <span className="ml-1 text-xs text-secondary">
                           WSL {distro.version} · {distro.state}
-                          {distro.default ? " · default" : ""}
+                          {distro.default ? ` · ${t("default")}` : ""}
                         </span>
                       </span>
                       <Button
                         size="sm"
                         variant="ghost"
                         disabled={saving || distro.version !== "2"}
-                        title={distro.version === "2" ? undefined : "Tailscale and systemd need WSL 2."}
+                        title={distro.version === "2" ? undefined : t("Tailscale and systemd need WSL 2.")}
                         onClick={() => void addRoute({ kind: "wsl", distro: distro.name })}
                       >
-                        Add and check
+                        {t("Add and check")}
                       </Button>
                     </li>
                   ))}
@@ -253,13 +260,13 @@ export function AddEnvironmentDialog({
                   </Button>
                 </div>
               </div>
-            </TabsContent>
+            )}
             {error && (
-              <p role="alert" className="mt-3 text-sm break-words text-danger">
+              <p role="alert" className="text-sm break-words text-danger">
                 {error}
               </p>
             )}
-          </Tabs>
+          </div>
         </DialogBody>
       </DialogPopup>
     </Dialog>
@@ -291,10 +298,10 @@ export function DescribeDialog({
   };
   return (
     <Dialog open onOpenChange={(shown) => !shown && close()}>
-      <DialogPopup size="sm">
+      <DialogPopup className="w-[28rem] max-w-[94vw]">
         <DialogHeader
           title={t("Rename {name}", { name: host.label })}
-          description="A name and an icon on this device. The computer keeps its Tailscale name."
+          description={t("A name and an icon on this device. The computer keeps its Tailscale name.")}
         />
         <DialogBody>
           <form
@@ -312,11 +319,24 @@ export function DescribeDialog({
               value={label}
               onChange={(event) => setLabel(event.target.value)}
             />
-            <EnvironmentIconPicker
-              value={icon}
-              fallback={host.kind === "tailnet" ? "desktop" : host.kind === "wsl" ? "box" : "terminal"}
-              onChange={setIcon}
-            />
+            <div role="radiogroup" aria-label={t("Icon")} className="flex flex-wrap gap-1">
+              {["", ...ENVIRONMENT_ICONS].map((name) => (
+                <button
+                  key={name || "default"}
+                  type="button"
+                  role="radio"
+                  aria-checked={icon === name}
+                  aria-label={name || t("Default icon")}
+                  onClick={() => setIcon(name)}
+                  className="rounded-md border border-transparent p-2 hover:bg-surface-muted aria-checked:border-accent aria-checked:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  <EnvironmentIcon
+                    name={name}
+                    fallback={host.kind === "tailnet" ? "desktop" : host.kind === "wsl" ? "box" : "terminal"}
+                  />
+                </button>
+              ))}
+            </div>
             {error && (
               <p role="alert" className="text-sm break-words text-danger">
                 {error}

@@ -38,7 +38,7 @@ export function useFiling() {
     const archived = to.archived ?? row.archived;
     try {
       const filed = await fileSessions([row.id], to.section ?? null, archived);
-      if (!filed.length) throw new Error("This session is not on the computer any more.");
+      if (!filed.length) throw new Error("This thread is not on the computer any more.");
       show(row.id, to.section ?? null, archived);
       void refresh();
       const undo: Undo = {
@@ -61,14 +61,14 @@ export function useFiling() {
       const notice = toast({
         type: "success",
         title: done,
-        description: row.title || "New session",
+        description: row.title || "New thread",
         duration: UNDO_MS,
         action: { label: "Undo", onClick: undo.run },
       });
       return true;
     } catch (error) {
       void refresh();
-      toast({ type: "error", title: "The session was not moved", description: String(error) });
+      toast({ type: "error", title: "The thread was not moved", description: String(error) });
       return false;
     }
   };
@@ -97,9 +97,9 @@ export function useMove() {
   const move = async (row: Row, beside: Row, after: boolean) => {
     try {
       await moveBeside(row.id, beside.id, after, row.section);
-      toast({ type: "success", title: `Moved ${after ? "below" : "above"} ${beside.title || "New session"}` });
+      toast({ type: "success", title: `Moved ${after ? "below" : "above"} ${beside.title || "New thread"}` });
     } catch (error) {
-      toast({ type: "error", title: "The session was not moved", description: String(error) });
+      toast({ type: "error", title: "The thread was not moved", description: String(error) });
     }
     await client.invalidateQueries({ queryKey: ["sidebar"] });
   };

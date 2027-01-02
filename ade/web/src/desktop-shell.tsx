@@ -1,6 +1,6 @@
 // The window's side of the desktop shell (ade/host/src/desktop.rs), after T3 Code's `apps/desktop` and its page-side
 // coordinators at 3f4e5a2: what the application menu asks of the page, `agent://` links, folders from `agent app` and
-// from later launches, "Paste as Text", the Alt-tap menu, and the custom frontend.
+// from later launches, "Paste as Text", and the Alt-tap menu.
 //
 // `<Desktop>` is mounted once, in the main window. The commands are `keys.ts` commands like every other: the
 // workspace's `run` hands the `desktop::` ones to `runDesktopCommand`. No second router and no second shortcut
@@ -12,18 +12,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { openNotification } from "./session-notifications";
 import { CLONES_KEY, notify } from "./add-project-toasts";
-import { interpolate, useLocale, type Translate, useTranslation } from "./internationalization";
+import { interpolate, msg, translate, useLocale, type Translate, useTranslation } from "./internationalization";
 import { DEFAULT_ACCESS } from "./linked-hosts-model";
 import { linkedHostsEnable, linkedHostsLink, linkedHostsView } from "./linked-hosts-ipc";
 import { MENU_ORIGIN_Y, watchAltMenuTap } from "./desktop-alt-tap";
 import { copyPromptLink, copySessionReference, type CopyWorld } from "./desktop-copy";
-import { FrontendLayer, FrontendPicker } from "./desktop-frontend";
 import {
   CONTROL_EVENT,
   controlReply,
   errorText,
-  frontendRestore,
-  frontendState,
   LINKS_EVENT,
   MENU_EVENT,
   menuAction,
@@ -37,7 +34,6 @@ import {
   takeOpened,
   useDesktopEvent,
   useDesktopState,
-  useFrontendState,
   type Action,
   type ControlCode,
   type MenuRequest,
@@ -89,7 +85,6 @@ const ENVIRONMENTS_QUERY = ["environments"] as const;
 
 export const DESKTOP_COMMANDS = [
   ...(Object.keys(MENU_COMMANDS) as (keyof typeof MENU_COMMANDS)[]),
-  "desktop::RestoreFrontend",
   "desktop::CopyPromptLink",
   "desktop::CopyPromptLinkWithContext",
   "desktop::CopyReference",
@@ -107,7 +102,8 @@ const copyWorld: CopyWorld = {
   notify,
 };
 
-const failed = (title: string) => (error: unknown) => notify({ type: "error", title, description: errorText(error) });
+const failed = (title: string) => (error: unknown) =>
+  notify({ type: "error", title: translate(title), description: errorText(error) });
 
 /**
  * Carries out a `desktop::` command and returns true; false for any other id, which is the caller's. `session` is the
@@ -117,18 +113,7 @@ export function runDesktopCommand(id: string, context: { session: string | null 
   if (!isDesktopCommand(id)) return false;
   if (id in MENU_COMMANDS) {
     // The same path as a click on the menu's item: the app does it, and asks the page where the page takes part.
-    void menuAction(MENU_COMMANDS[id as keyof typeof MENU_COMMANDS]).catch(failed("The command did not finish"));
-    return true;
-  }
-  if (id === "desktop::RestoreFrontend") {
-    void (async () => {
-      const state = await frontendState();
-      if (state.saved === null) {
-        return notify({ type: "info", title: "The bundled frontend is already in use" });
-      }
-      // The `desktop-frontend` event carries the new state to the window.
-      await frontendRestore();
-    })().catch(failed("Could not restore the bundled frontend"));
+    void menuAction(MENU_COMMANDS[id as keyof typeof MENU_COMMANDS]).catch(failed(msg("The command did not finish")));
     return true;
   }
   if (id === "desktop::CopyReference") void copySessionReference(context.session, copyWorld);
@@ -152,13 +137,13 @@ function useDesktopWindow(onMenu: (action: Action) => void) {
   }, []);
   useDesktopEvent<MenuRequest>(MENU_EVENT, ({ action }) => {
     if (action !== "paste-as-text") return onMenu(action);
-    void requestPasteAsText(document.activeElement, arm, pasteText).catch(failed("Could not paste as text"));
+    void requestPasteAsText(document.activeElement, arm, pasteText).catch(failed(msg("Could not paste as text")));
   });
   const platform = state?.platform;
   useEffect(() => {
     if (platform === undefined || platform === "macos") return;
     const y = MENU_ORIGIN_Y[platform];
-    return watchAltMenuTap(window, () => void menuPopup(0, y).catch(failed("The menu did not open")));
+    return watchAltMenuTap(window, () => void menuPopup(0, y).catch(failed(msg("The menu did not open"))));
   }, [platform]);
   const primaryPaste = state?.primary_paste;
   useEffect(() => {
@@ -217,32 +202,40 @@ export function linkQuestion(
     case "missing-repository": {
       const name = repositoryName(asked.repository);
       return {
-        title: `You don't have ${name}`,
-        body: `Clone it to ${asked.destination} to work on it here, or start without a project.`,
+        title: t("You don't have {name}", { name }),
+        body: t("Clone it to {destination} to work on it here, or start without a project.", {
+          destination: asked.destination,
+        }),
         actions: [
-          { label: `Clone ${name}`, answer: "clone", primary: true },
-          { label: "Use without project", answer: "without", primary: false },
+          { label: t("Clone {name}", { name }), answer: "clone", primary: true },
+          { label: t("Use without project"), answer: "without", primary: false },
         ],
       };
     }
     case "pull-request":
       return {
-        title: `Work on ${pullRequestName(asked.pullRequest)}?`,
-        body: `This starts a new session in ${asked.project.name}, linked to the pull request, with the link's prompt and the pull request's address in its draft. Nothing is sent. Agent does not check out the pull request's branch: the session works in the project's folder as it is.`,
-        actions: [{ label: "Start session", answer: "start", primary: true }],
+        title: t("Work on {name}?", { name: pullRequestName(asked.pullRequest) }),
+        body: t(
+          "This starts a new thread in {project}, linked to the pull request, with the link's prompt and the pull request's address in its draft. Nothing is sent. Agent does not check out the pull request's branch: the thread works in the project's folder as it is.",
+          { project: asked.project.name },
+        ),
+        actions: [{ label: t("Start thread"), answer: "start", primary: true }],
       };
     case "pair":
       return {
-        title: `Add the computer at ${asked.origin}?`,
-        body: `Agent adds ${asked.machine} to your environments by its Tailscale machine name and reaches it over your tailnet. The rest of the link's address is not used.`,
-        actions: [{ label: "Add computer", answer: "add", primary: true }],
+        title: t("Add the computer at {origin}?", { origin: asked.origin }),
+        body: t(
+          "Agent adds {machine} to your environments by its Tailscale machine name and reaches it over your tailnet. The rest of the link's address is not used.",
+          { machine: asked.machine },
+        ),
+        actions: [{ label: t("Add computer"), answer: "add", primary: true }],
       };
     case "link":
       return {
         title: t("Link the computer at {origin}?", { origin: asked.origin }),
         body: [
           t(
-            "Agents here can then start sessions there, which ask before commands and file changes. The link's code works once: continue only if you trust whoever made it.",
+            "Agents here can then start threads there, which ask before commands and file changes. The link's code works once: continue only if you trust whoever made it.",
           ),
           asked.off ? t("Linked environments are off on this computer. Continuing turns them on.") : "",
         ]
@@ -304,28 +297,25 @@ const ARRIVALS = ["links", "opened", "control"] as const;
 type Arrival = (typeof ARRIVALS)[number];
 const ARRIVAL_FAILED: Record<Arrival, string> = {
   links: LINK_FAILED,
-  opened: "Could not open what was asked for",
-  control: "Could not answer `agent app`",
+  opened: msg("Could not open what was asked for"),
+  control: msg("Could not answer `agent app`"),
 };
 
 export function Desktop(props: DesktopProps) {
   const { catalogLocale, translate: t } = useLocale();
   useEffect(() => {
-    void menuLocale(catalogLocale).catch(failed("The application menu language did not change"));
+    void menuLocale(catalogLocale).catch(failed(msg("The application menu language did not change")));
   }, [catalogLocale]);
   const keys = useKeys();
   useEffect(() => void menuKeys(menuKeyTable(keys)), [keys]);
   const client = useQueryClient();
-  const [picker, setPicker] = useState(false);
   const [asked, setAsked] = useState<Asked | null>(null);
-  const frontend = useFrontendState().data;
 
   useDesktopWindow((action) => {
     if (action === "settings") return props.openSettings();
     if (action === "check-for-updates") return props.checkForUpdates();
-    if (action === "custom-frontend") return setPicker(true);
     if (action === "toggle-dev-tools")
-      return void invoke("toggle_dev_tools").catch(failed("The command did not finish"));
+      return void invoke("toggle_dev_tools").catch(failed(msg("The command did not finish")));
     if (action !== "reload" && action !== "force-reload") return;
     // The page has the reload from here: the app's own timer stops, so a slow or failed save loses nothing.
     void (async () => {
@@ -335,16 +325,19 @@ export function Desktop(props: DesktopProps) {
       } catch (error) {
         return notify({
           type: "error",
-          title: "Agent did not reload",
-          description: `Saving failed: ${errorText(error)} Nothing was lost: the window is as it was. Reload again once that is fixed.`,
+          title: t("Agent did not reload"),
+          description: t(
+            "Saving failed: {error} Nothing was lost: the window is as it was. Reload again once that is fixed.",
+            { error: errorText(error) },
+          ),
           duration: Infinity,
         });
       }
       await menuAction(action === "reload" ? "reload-now" : "force-reload-now");
-    })().catch(failed("Agent did not reload"));
+    })().catch(failed(msg("Agent did not reload")));
   });
   useDesktopEvent<Notice>(NOTICE_EVENT, ({ message }) =>
-    notify({ type: "error", title: "The menu's action did not finish", description: message, duration: Infinity }),
+    notify({ type: "error", title: t("The menu's action did not finish"), description: message, duration: Infinity }),
   );
 
   /** Shows the dialog for `question` and resolves to the action the person chose; null when they backed out. */
@@ -378,8 +371,10 @@ export function Desktop(props: DesktopProps) {
     } catch (error) {
       notify({
         type: "error",
-        title: LINK_FAILED,
-        description: `Agent could not open a new session: ${errorText(error)} Nothing else was changed.`,
+        title: t(LINK_FAILED),
+        description: t("Agent could not open a new thread: {error} Nothing else was changed.", {
+          error: errorText(error),
+        }),
       });
       return null;
     }
@@ -436,8 +431,8 @@ export function Desktop(props: DesktopProps) {
       await linkSession(id, "pull_requests", pullRequest.number).catch((error: unknown) =>
         notify({
           type: "warning",
-          title: "The session is not linked to the pull request",
-          description: `${errorText(error)} The session and its draft are there; link it from the session's pull requests.`,
+          title: t("The thread is not linked to the pull request"),
+          description: `${errorText(error)} ${t("The thread and its draft are there; link it from the thread's pull requests.")}`,
         }),
       );
       return;
@@ -453,8 +448,8 @@ export function Desktop(props: DesktopProps) {
     } catch (error) {
       return notify({
         type: "error",
-        title: "Clone failed",
-        description: `${errorText(error)} Nothing was added; the link opened nothing.`,
+        title: t("Clone failed"),
+        description: `${errorText(error)} ${t("Nothing was added; the link opened nothing.")}`,
       });
     }
     await Promise.all(
@@ -463,8 +458,8 @@ export function Desktop(props: DesktopProps) {
     if (link.kind === "pull-request") {
       return notify({
         type: "info",
-        title: `Cloning ${repositoryName(repository)}`,
-        description: "Open this link again when the clone finishes.",
+        title: t("Cloning {name}", { name: repositoryName(repository) }),
+        description: t("Open this link again when the clone finishes."),
       });
     }
     await startDraft(cloned, link, false);
@@ -497,12 +492,12 @@ export function Desktop(props: DesktopProps) {
     if (paired.has(url)) return;
     const pairing = readPairing(url, nameProblem);
     if (!pairing.ok)
-      return notify({ type: "error", title: "Could not add the computer", description: t(pairing.problem) });
+      return notify({ type: "error", title: t("Could not add the computer"), description: t(pairing.problem) });
     if (pairing.kind === "code") return pairByCode(url, pairing.origin, pairing.code);
     const listed = await client.fetchQuery({ queryKey: ENVIRONMENTS_QUERY, queryFn: environmentsView });
     if (listed.hosts.some((host) => host.id.toLowerCase() === pairing.machine.toLowerCase())) {
       paired.add(url);
-      return notify({ type: "info", title: `${pairing.machine} is already in your environments` });
+      return notify({ type: "info", title: t("{name} is already in your environments", { name: pairing.machine }) });
     }
     const { origin, machine } = pairing;
     if ((await ask({ kind: "pair", origin, machine })) === null) return;
@@ -511,36 +506,36 @@ export function Desktop(props: DesktopProps) {
     } catch (error) {
       return notify({
         type: "error",
-        title: "Could not add the computer",
-        description: `${errorText(error)} Nothing was added.`,
+        title: t("Could not add the computer"),
+        description: `${errorText(error)} ${t("Nothing was added.")}`,
       });
     }
     paired.add(url);
     notify({
       type: "success",
-      title: "Computer added",
-      description: `${machine} is saved and will reconnect when Agent starts.`,
+      title: t("Computer added"),
+      description: t("{name} is saved and will reconnect when Agent starts.", { name: machine }),
     });
   };
 
   const openLink = async (raw: string) => {
     try {
       const link = readLink(raw, props.sessions ?? []);
-      if (link.kind === "problem") return notify({ type: "error", title: link.title, description: link.message });
+      if (link.kind === "problem") return notify({ type: "error", title: t(link.title), description: t(link.message) });
       if (link.kind === "web") return await openWeb(link);
       if (link.kind === "pair") return await pair(link.url);
       if (link.kind === "new") return await openNew(link.link);
       props.openSession(link.session);
       if (link.promptProblem !== null) {
-        notify({ type: "error", title: PROMPT_FAILED, description: link.promptProblem });
+        notify({ type: "error", title: t(PROMPT_FAILED), description: link.promptProblem });
       } else if (link.prompt !== null) {
         pendingPrompts.put(link.session, { prompt: link.prompt, model: null, provider: null, notes: [] });
       }
     } catch (error) {
       notify({
         type: "error",
-        title: LINK_FAILED,
-        description: `${errorText(error)} Your draft and the open session are as they were.`,
+        title: t(LINK_FAILED),
+        description: `${errorText(error)} ${t("Your draft and the open thread are as they were.")}`,
       });
     }
   };
@@ -567,8 +562,8 @@ export function Desktop(props: DesktopProps) {
           await openFolder(item.dir).catch((error: unknown) =>
             notify({
               type: "error",
-              title: `Could not open ${item.dir}`,
-              description: `${errorText(error)} Nothing was changed.`,
+              title: t("Could not open {name}", { name: item.dir }),
+              description: `${errorText(error)} ${t("Nothing was changed.")}`,
             }),
           );
         } else {
@@ -590,10 +585,7 @@ export function Desktop(props: DesktopProps) {
         continue;
       }
       if (opened.session === null) {
-        await refuse(
-          "thread-open-failed",
-          "Agent opened the folder but no session shows it. Open it from the sidebar.",
-        );
+        await refuse("thread-open-failed", "Agent opened the folder but no thread shows it. Open it from the sidebar.");
         continue;
       }
       await controlReply({ request_id, project: opened.project, session: opened.session });
@@ -623,20 +615,15 @@ export function Desktop(props: DesktopProps) {
   useDesktopEvent(CONTROL_EVENT, () => take("control"));
 
   const shown = asked && linkQuestion(asked.question, t);
+  if (!asked || !shown) return null;
   return (
-    <>
-      <FrontendLayer />
-      {picker && <FrontendPicker saved={frontend?.saved ?? null} close={() => setPicker(false)} />}
-      {asked && shown && (
-        <Dialog open onOpenChange={(open) => !open && asked.answer(null)}>
-          <DialogPopup>
-            <DialogHeader title={shown.title} />
-            <DialogBody>
-              <LinkQuestionBody body={shown.body} actions={shown.actions} onAnswer={asked.answer} />
-            </DialogBody>
-          </DialogPopup>
-        </Dialog>
-      )}
-    </>
+    <Dialog open onOpenChange={(open) => !open && asked.answer(null)}>
+      <DialogPopup className="w-[30rem] max-w-[94vw]">
+        <DialogHeader title={shown.title} />
+        <DialogBody>
+          <LinkQuestionBody body={shown.body} actions={shown.actions} onAnswer={asked.answer} />
+        </DialogBody>
+      </DialogPopup>
+    </Dialog>
   );
 }

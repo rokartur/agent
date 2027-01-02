@@ -31,7 +31,7 @@ export function useDensity(card: RefObject<HTMLElement | null>, content: RefObje
       for (const list of element.querySelectorAll<HTMLElement>("[data-details-list]"))
         if (!list.parentElement?.closest("[data-details-list]")) lists += list.offsetHeight;
       const fitting = element.offsetHeight + 2 - lists;
-      const height = room.clientHeight - 20;
+      const height = room.clientHeight - 24;
       setMeasured((old) => {
         const base = old.key === key ? old : { key, height: 0, full: 0, compact: 0 };
         const next = { ...base, height, ...(density !== "essential" && { [density]: fitting }) };

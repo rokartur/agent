@@ -145,18 +145,18 @@ export function AcpLogin({
               if (valid) login.mutate(chosen);
             }}
           >
-            {!chosen.vars.length && <p>This method needs settings in the agent’s own application.</p>}
+            {!chosen.vars.length && <p>{t("This method needs settings in the agent’s own application.")}</p>}
             {chosen.vars.map((name) => (
               <div key={name}>
                 <Input
-                  label={name + " reference"}
+                  label={t("{name} reference", { name })}
                   disabled={locked}
                   autoComplete="off"
-                  placeholder="keychain:service or op://vault/item/field"
+                  placeholder={t("keychain:service or op://vault/item/field")}
                   description={
                     chosen.configured.includes(name)
-                      ? "Configured. Leave blank to remove the reference."
-                      : "Enter a reference only. Keep the key in Keychain or 1Password."
+                      ? t("Configured. Leave blank to remove the reference.")
+                      : t("Enter a reference only. Keep the key in Keychain or 1Password.")
                   }
                   value={credentials[name] ?? ""}
                   onChange={(event) => setCredentials({ ...credentials, [name]: event.target.value })}

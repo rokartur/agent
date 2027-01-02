@@ -2,6 +2,7 @@
 // of a new session, `agent://threads/<id>?prompt=…` the draft of that session. A link never sends, never picks a
 // permission mode and never switches a branch: any web page can open one, so a person reads the prompt first.
 // T3 Code routes its links through its hosted app; Agent has none, so a link is the `agent://` address itself.
+import { translate } from "./internationalization";
 
 export const PROMPT_LINK_MAX_PROMPT_LENGTH = 8_000;
 export const LINK_SCHEME = "agent:";
@@ -205,15 +206,17 @@ function readPullRequest(value: string, hosts: readonly string[]): PromptLinkPul
 export function describePromptLinkError(error: PromptLinkError): string {
   switch (error) {
     case "prompt-too-long":
-      return `This prompt is longer than ${PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US")} characters, so Agent did not open it.`;
+      return translate("This prompt is longer than {count} characters, so Agent did not open it.", {
+        count: PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US"),
+      });
     case "prompt-only-hidden":
-      return "This prompt had only hidden characters, so it may be malicious. Agent did not open it.";
+      return translate("This prompt had only hidden characters, so it may be malicious. Agent did not open it.");
     case "unreadable-pull-request":
-      return "This link names a pull request Agent cannot read.";
+      return translate("This link names a pull request Agent cannot read.");
     case "missing-prompt":
-      return "This link has no prompt.";
+      return translate("This link has no prompt.");
     case "unreadable-repository":
-      return "This link names a repository Agent cannot read.";
+      return translate("This link names a repository Agent cannot read.");
   }
 }
 

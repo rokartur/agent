@@ -2,6 +2,7 @@
 // T3 Code's units and the line `Agent doctor` prints, each finding's tone, which repairs the window runs and which
 // wait for Agent to close, and what a run of the Agent CLI's `agent doctor` came to.
 import type { AccountsReport, Finding, Repair, Report, Severity } from "./doctor-ipc";
+import { msg, translate } from "./internationalization";
 import type { Tone } from "./tool-settings-model";
 
 /**
@@ -31,9 +32,9 @@ export function storeLine(report: Report): string {
 }
 
 export const SEVERITY: Record<Severity, { label: string; tone: Tone }> = {
-  error: { label: "Error", tone: "danger" },
-  warning: { label: "Warning", tone: "warning" },
-  info: { label: "Note", tone: "info" },
+  error: { label: msg("Error"), tone: "danger" },
+  warning: { label: msg("Warning"), tone: "warning" },
+  info: { label: msg("Note"), tone: "info" },
 };
 
 const RANK: Record<Severity, number> = { error: 0, warning: 1, info: 2 };
@@ -48,12 +49,13 @@ export function sortedFindings(findings: readonly Finding[]): Finding[] {
 
 /** The store as a whole, in one badge. */
 export function storeState(report: Report): { label: string; tone: Tone } {
-  if (!report.exists) return { label: "No store yet", tone: "neutral" };
-  if (report.findings.some((finding) => finding.severity === "error")) return { label: "Needs repair", tone: "danger" };
-  if (report.repairs.some((repair) => repair.recommended)) return { label: "Repair recommended", tone: "warning" };
+  if (!report.exists) return { label: msg("No store yet"), tone: "neutral" };
+  if (report.findings.some((finding) => finding.severity === "error"))
+    return { label: msg("Needs repair"), tone: "danger" };
+  if (report.repairs.some((repair) => repair.recommended)) return { label: msg("Repair recommended"), tone: "warning" };
   if (report.findings.some((finding) => finding.severity === "warning"))
-    return { label: "Has warnings", tone: "warning" };
-  return { label: "Healthy", tone: "success" };
+    return { label: msg("Has warnings"), tone: "warning" };
+  return { label: msg("Healthy"), tone: "success" };
 }
 
 /** The repairs this window runs on its store, and the ones that wait for Agent to close and run from a terminal. */
@@ -78,7 +80,7 @@ export function destructive(repair: Repair): boolean {
 export const ALL_PROVIDERS = "all";
 
 export function providerChoices(providers: readonly string[]): { value: string; label: string }[] {
-  return [{ value: ALL_PROVIDERS, label: "All providers" }, ...providers.map((id) => ({ value: id, label: id }))];
+  return [{ value: ALL_PROVIDERS, label: msg("All providers") }, ...providers.map((id) => ({ value: id, label: id }))];
 }
 
 export function providerOf(choice: string): string | undefined {
@@ -86,12 +88,12 @@ export function providerOf(choice: string): string | undefined {
 }
 
 const ACCOUNTS: Record<AccountsReport["outcome"], { label: string; tone: Tone }> = {
-  passed: { label: "Passed", tone: "success" },
-  failed: { label: "Failed", tone: "danger" },
-  "no-account": { label: "No saved account", tone: "warning" },
-  missing: { label: "Agent CLI not found", tone: "warning" },
-  "timed-out": { label: "Timed out", tone: "danger" },
-  error: { label: "Did not finish", tone: "danger" },
+  passed: { label: msg("Passed"), tone: "success" },
+  failed: { label: msg("Failed"), tone: "danger" },
+  "no-account": { label: msg("No saved account"), tone: "warning" },
+  missing: { label: msg("Agent CLI not found"), tone: "warning" },
+  "timed-out": { label: msg("Timed out"), tone: "danger" },
+  error: { label: msg("Did not finish"), tone: "danger" },
 };
 
 export function accountsState(report: AccountsReport): { label: string; tone: Tone } {
@@ -102,7 +104,9 @@ export function accountsState(report: AccountsReport): { label: string; tone: To
 export function accountsDetail(report: AccountsReport): string {
   if (report.summary) return report.summary;
   const answered = report.lines.filter((line) => line.state === "ok").length;
-  return `${count(answered, "account answered", "accounts answered")}.`;
+  return answered === 1
+    ? translate("1 account answered.")
+    : translate("{count} accounts answered.", { count: answered });
 }
 
 /** The command as run, with its exit code when it ended by itself. */

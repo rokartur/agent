@@ -10,6 +10,9 @@ body,
 }
 
 body {
+  /* Muted text, such as an unselected segment, is small text on a tinted surface: on the phone it keeps 4.5:1. On body
+     so that dialogs and popovers in portals have it too. */
+  --text-muted: var(--text-secondary);
   margin: 0;
   background: var(--background);
   color: var(--foreground);
@@ -274,6 +277,44 @@ body {
   padding-bottom: 0;
   gap: 8px;
 }
+/* A session and what stands beside it. The list gives its room to them where the window is not wide enough for all. */
+.m-beside {
+  display: flex;
+  height: 100%;
+}
+.m-beside > .m-session {
+  flex: 1;
+  min-width: 0;
+}
+.m-panel {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+.m-panel > .m-screen {
+  max-width: none;
+}
+.m-beside > .m-session + .m-panel {
+  flex: 1.2;
+  border-left: 1px solid var(--color-border-subtle);
+}
+@media (max-width: 1439px) {
+  .m-split:has(.m-panel) > .m-split-list {
+    display: none;
+  }
+}
+.m-changes {
+  height: 100%;
+  padding-inline: 0;
+  padding-bottom: 0;
+}
+.m-changes > .m-screen-head {
+  padding-inline: 12px;
+}
+.m-changes-view {
+  flex: 1;
+  min-height: 0;
+}
 .m-thread {
   flex: 1;
   min-height: 0;
@@ -336,14 +377,15 @@ body {
   align-items: center;
   gap: 4px;
 }
-.m-home-tools {
-  display: flex;
+.m-split-list .m-home-tools {
   flex-direction: column;
+  align-items: stretch;
   gap: 8px;
 }
-.m-section-title {
-  margin: 0;
-  font-size: var(--text-sm);
+.m-section-title,
+.m-group-title {
+  margin: 0 0 8px;
+  font-size: 13px;
   font-weight: 600;
 }
 .m-group-title {
@@ -373,6 +415,37 @@ body {
 }
 .m-problem[hidden] {
   display: none;
+}
+
+.m-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+}
+.m-icon-button[aria-pressed="true"] {
+  background: var(--color-surface-muted);
+}
+.m-icon-button:active {
+  background: var(--color-surface-pressed);
+}
+
+.m-link-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--color-surface-muted);
+  color: var(--color-foreground);
+  text-decoration: none;
+  font-weight: 500;
 }
 
 /* Lists of rows. */
@@ -458,6 +531,7 @@ body {
 .m-row-main {
   flex: 1;
   min-width: 0;
+  text-align: left;
   display: flex;
   flex-direction: column;
   gap: 2px;

@@ -4,6 +4,7 @@ import { Textarea } from "@rokartur/ui/textarea";
 import { useQuery } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState, useEffect } from "react";
+import { attentionOf, movesChildren, type Child } from "./child-model";
 import { ChoiceSelect } from "./choice-select";
 import { sendPrompt, cancelTurn, type ConfigOption } from "./ipc";
 import { onEveryRecord } from "./live";
@@ -15,7 +16,6 @@ import { SubagentRow } from "./subagent-row";
 
 const reviewPrompt =
   'Review the changes in this folder: the branch\'s commits since it left its base branch, the staged and unstaged edits, and the untracked files. Do not edit any file. Reply with the findings only, most severe first, each as `path:line`, severity (bug, security, simplicity, style), what is wrong and the smallest fix. No findings: reply "No findings".';
-type Child = [id: string, title: string, working: boolean];
 
 type ChildSessions = ReturnType<typeof useChildSessions>;
 
@@ -33,7 +33,7 @@ export function useChildSessions(id: string) {
   useEffect(
     () =>
       onEveryRecord((batch) => {
-        if (batch.some((r) => r.event.type === "turn_start" || r.event.type === "turn_end")) void refetch();
+        if (movesChildren(batch)) void refetch();
       }),
     [refetch],
   );
@@ -103,21 +103,28 @@ export function StartChild({ sessions, variant }: { sessions: ChildSessions; var
 }
 
 export function ChildRow({
-  child: [id, title, working],
+  child,
   now,
   sessions,
   open,
+  openMain,
+  shown,
 }: {
   child: Child;
   now: number;
   sessions: ChildSessions;
   open: () => void;
+  openMain: () => void;
+  shown: boolean;
 }) {
+  const [id, title, working] = child;
   return (
     <SubagentRow
-      facts={{ title, status: working ? "running" : "completed" }}
+      facts={{ title, status: working ? "running" : "completed", attention: attentionOf(child) }}
       now={now}
       onClick={open}
+      openMain={openMain}
+      shown={shown}
       stop={working ? { disabled: false, onClick: () => sessions.stop(id) } : undefined}
     />
   );
@@ -141,8 +148,8 @@ export function ChildForm({ sessions, config }: { sessions: ChildSessions; confi
   });
   return (
     <section
-      aria-label={t("Child sessions")}
-      className="m-0.5 mb-1.5 flex flex-col gap-2 rounded-panel border border-border-subtle p-2"
+      aria-label={t("Child threads")}
+      className="m-0.5 mb-1.5 flex flex-col gap-2 rounded-control border border-border-subtle p-2"
     >
       <Pick
         label={t("Provider")}

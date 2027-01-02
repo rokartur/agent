@@ -1,11 +1,12 @@
 // Mentions drawn as chips: the row over the message field, the collapsed composer's preview, and a sent prompt in the
 // thread, after T3 Code's `ContextChip.tsx` and `CollapsedComposerPromptPreview.tsx` at 3f4e5a2.
-import { useMemo } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import type { IconName } from "../icons";
+import { useComing } from "./coming";
 import { chipOf, chipsOf, type Chip, type ChipKind, type KnownMentions } from "./composer-mentions";
 import { promptParts } from "./composer-tokens";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 
 const ICONS: Record<ChipKind, IconName> = {
   project: "folder",
@@ -15,16 +16,18 @@ const ICONS: Record<ChipKind, IconName> = {
   skill: "book-open",
   model: "bot",
   environment: "hard-drive",
+  secret: "key-round",
 };
 
 const NAMES: Record<ChipKind, string> = {
-  project: "project",
-  file: "file",
-  thread: "session",
-  "pull-request": "pull request",
-  skill: "skill",
-  model: "model",
-  environment: "machine",
+  project: msg("project"),
+  file: msg("file"),
+  thread: msg("thread"),
+  "pull-request": msg("pull request"),
+  skill: msg("skill"),
+  model: msg("model"),
+  environment: msg("machine"),
+  secret: msg("secret"),
 };
 
 /** A draft longer than this shows no chips, as it shows no styles. */
@@ -46,7 +49,7 @@ export function MentionChip({ chip, onOpen, onRemove }: ChipProps) {
       <span className="min-w-0 truncate">{chip.label}</span>
     </>
   );
-  const title = chip.unavailable ? t("This session is not in this window") : chip.title;
+  const title = chip.unavailable ? t("This thread is not in this window") : chip.title;
   return (
     <span
       data-chip={chip.kind}
@@ -57,7 +60,7 @@ export function MentionChip({ chip, onOpen, onRemove }: ChipProps) {
       {onOpen && !chip.unavailable ? (
         <button
           type="button"
-          aria-label={`Open ${NAMES[chip.kind]} ${chip.label}`}
+          aria-label={t("Open {kind} {label}", { kind: t(NAMES[chip.kind]), label: chip.label })}
           className="press inline-flex min-w-0 items-center gap-1 hover:text-foreground"
           onClick={() => onOpen(chip)}
         >
@@ -69,7 +72,7 @@ export function MentionChip({ chip, onOpen, onRemove }: ChipProps) {
       {onRemove && (
         <button
           type="button"
-          aria-label={`Remove ${NAMES[chip.kind]} ${chip.label}`}
+          aria-label={t("Remove {kind} {label}", { kind: t(NAMES[chip.kind]), label: chip.label })}
           className="press -me-1 inline-flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-hover hover:text-foreground"
           onClick={() => onRemove(chip)}
         >
@@ -80,16 +83,40 @@ export function MentionChip({ chip, onOpen, onRemove }: ChipProps) {
   );
 }
 
+/** Whether a row draws another number of chips than before. A path that is still typed is a new chip at each letter. */
+export function useOtherCount(count: number) {
+  const seen = useRef({ now: count, drawn: 0 });
+  seen.current.now = count;
+  useLayoutEffect(() => {
+    seen.current.drawn = count;
+  }, [count]);
+  return useCallback(() => seen.current.now !== seen.current.drawn, []);
+}
+
+/** A chip's place in its row. */
+export function ChipItem({ when, children }: { when: () => boolean; children: ReactNode }) {
+  const node = useRef<HTMLLIElement>(null);
+  useComing(node, { from: { scale: 0.9 }, to: { scale: 0.9 }, when, close: (chip) => chip.parentElement });
+  return (
+    <li ref={node} className="flex min-w-0">
+      {children}
+    </li>
+  );
+}
+
 /** The chips of the draft, over the field: each mention once, in the order it is written. */
 export function ChipsRow({
   text,
   known,
   onOpen,
+  onSecret,
   onRemove,
 }: {
   text: string;
   known: KnownMentions;
   onOpen?: (chip: Chip) => void;
+  /** Opens a secret of the draft to change it. */
+  onSecret?: (chip: Chip) => void;
   onRemove?: (chip: Chip) => void;
 }) {
   const t = useTranslation();
@@ -97,6 +124,7 @@ export function ChipsRow({
     () => (text.length > CHIPS_LIMIT ? [] : chipsOf(promptParts(text, known.projects), known)),
     [text, known],
   );
+  const when = useOtherCount(chips.length);
   if (chips.length === 0) return null;
   return (
     <ul
@@ -105,18 +133,20 @@ export function ChipsRow({
       className="order-first flex min-w-0 basis-full flex-wrap gap-1 px-1 pb-1"
     >
       {chips.map((chip) => (
-        <li key={`${chip.kind}:${chip.value}`} className="flex min-w-0">
+        <ChipItem key={`${chip.kind}:${chip.value}`} when={when}>
           <MentionChip
             chip={chip}
             onOpen={
               (chip.kind === "file" && !chip.value.startsWith("attachment:")) ||
               ["thread", "project", "model", "environment"].includes(chip.kind)
                 ? onOpen
-                : undefined
+                : chip.kind === "secret"
+                  ? onSecret
+                  : undefined
             }
             onRemove={onRemove}
           />
-        </li>
+        </ChipItem>
       ))}
     </ul>
   );

@@ -39,7 +39,6 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { appearanceSnapshot, installAppearance, subscribeAppearance } from "./appearance";
-import { setReducedMotion } from "./native";
 import { Icon } from "./icon";
 import type { IconName } from "../icons";
 import { searchSessions, sidebar, type Row } from "./ipc";
@@ -50,6 +49,7 @@ import { HomeScreen, NewSession, STATUS_LABELS, homeView, rowsOf, useHomeView } 
 import { installKeyCommands, installReturnKey, createKeyboardWatch, isApple, shortcutLabel } from "./mobile-keys";
 import { PairScreen } from "./mobile-pair";
 import { prefs } from "./mobile-prefs";
+import { setReducedMotion } from "./native";
 import { back, go, hashOf, useScreen, type Screen } from "./mobile-routes";
 import { SECURITY_NOTES, computerOrigin, securityOf } from "./mobile-pairing";
 import {
@@ -64,9 +64,10 @@ import {
 } from "./mobile-runtime";
 import { copyText } from "./mobile-ui";
 import { SessionScreen } from "./mobile-session";
+import type { DiffRequest } from "./diff-request";
 import { ShareInbox } from "./mobile-share";
 import { sendAllTaps, ThreadWidgetCard } from "./mobile-widget-view";
-import { canOperate, TransportError } from "./mobile-transport";
+import { canOperate, canReadChanges, TransportError } from "./mobile-transport";
 import { WidgetCardOnDevice } from "./widgets-card";
 
 const PrsScreen = lazy(async () => ({ default: (await import("./mobile-prs")).PrsScreen }));
@@ -74,6 +75,8 @@ const PrScreen = lazy(async () => ({ default: (await import("./mobile-prs")).PrS
 const UsageScreen = lazy(async () => ({ default: (await import("./mobile-usage")).UsageScreen }));
 const SettingsScreen = lazy(async () => ({ default: (await import("./mobile-settings")).SettingsScreen }));
 const TerminalScreen = lazy(async () => ({ default: (await import("./mobile-terminal")).TerminalScreen }));
+
+const ChangesScreen = lazy(async () => ({ default: (await import("./mobile-changes")).ChangesScreen }));
 
 /** Wide enough for the session list beside a session, as Material 3's expanded window class. */
 const WIDE = "(min-width: 840px)";
@@ -223,7 +226,12 @@ function useMedia(query: string) {
 }
 
 const NAV: { label: string; icon: IconName; screen: Screen; match: Screen["name"][] }[] = [
-  { label: "Sessions", icon: "message-circle", screen: { name: "home" }, match: ["home", "session", "terminal"] },
+  {
+    label: "Threads",
+    icon: "message-circle",
+    screen: { name: "home" },
+    match: ["home", "session", "changes", "terminal"],
+  },
   { label: "Pull requests", icon: "git-pull-request", screen: { name: "prs", project: null }, match: ["prs", "pr"] },
   { label: "Usage", icon: "chart-pie", screen: { name: "usage" }, match: ["usage"] },
   { label: "Settings", icon: "settings", screen: { name: "settings", page: null }, match: ["settings"] },
@@ -236,7 +244,7 @@ function Shell() {
   const [listShown, setListShown] = useState(true);
   const [palette, setPalette] = useState(false);
   const [creating, setCreating] = useState(false);
-  // The home screen's "New session" shortcut (mobile.webmanifest) opens the dialog once, then leaves the address.
+  // The home screen's "New thread" shortcut (mobile.webmanifest) opens the dialog once, then leaves the address.
   useEffect(() => {
     const take = () => {
       if (!/[?&]new=1\b/.test(location.hash)) return;
@@ -254,7 +262,7 @@ function Shell() {
   const rows = useMemo(() => rowsOf(listing.data), [listing.data]);
   const order = useRef<Row[]>(rows);
   order.current = rows;
-  const sessionId = screen.name === "session" || screen.name === "terminal" ? screen.id : null;
+  const sessionId = "id" in screen ? screen.id : null;
 
   useEffect(() => {
     const keyboard = createKeyboardWatch(window);
@@ -308,7 +316,7 @@ function Shell() {
             void copyText(`ade://session/${sessionId}`).then((copied) =>
               toast({
                 type: copied ? "success" : "warning",
-                title: copied ? "Session reference copied" : "Copying is not allowed here",
+                title: copied ? "Thread reference copied" : "Copying is not allowed here",
               }),
             );
             return true;
@@ -346,7 +354,7 @@ function Shell() {
       </ScreenBoundary>
     </Suspense>
   );
-  const split = wide && listShown && (screen.name === "session" || screen.name === "terminal");
+  const split = wide && listShown && sessionId !== null;
   return (
     <div className="m-app" data-wide={wide || undefined}>
       <a className="m-skip" href="#m-main">
@@ -357,7 +365,7 @@ function Shell() {
         {wide && <Rail screen={screen} openPalette={() => setPalette(true)} />}
         {split ? (
           <div className="m-split">
-            <aside className="m-split-list" aria-label="Sessions">
+            <aside className="m-split-list" aria-label="Threads">
               <HomeScreen compact create={() => setCreating(true)} />
             </aside>
             <main id="m-main" className="m-main">
@@ -429,9 +437,16 @@ function Main({ screen, wide, create }: { screen: Screen; wide: boolean; create:
     case "home":
       return <HomeScreen create={create} />;
     case "session":
-      return <SessionScreen key={screen.id} id={screen.id} wide={wide} />;
+    case "changes":
     case "terminal":
-      return <TerminalScreen key={screen.id} id={screen.id} />;
+      return (
+        <SessionPanes
+          key={screen.id}
+          id={screen.id}
+          panel={screen.name === "session" ? null : screen.name}
+          wide={wide}
+        />
+      );
     case "prs":
       return <PrsScreen project={screen.project} />;
     case "pr":
@@ -441,6 +456,38 @@ function Main({ screen, wide, create }: { screen: Screen; wide: boolean; create:
     case "settings":
       return <SettingsScreen page={screen.page} />;
   }
+}
+
+/** A session with its changes or its terminal beside it, or under it in the history where only one fits. */
+function SessionPanes({ id, panel, wide }: { id: string; panel: "changes" | "terminal" | null; wide: boolean }) {
+  const [request, setRequest] = useState<DiffRequest>();
+  const openDiff = (next: DiffRequest) => {
+    setRequest(next);
+    go({ name: "changes", id });
+  };
+  return (
+    <div className="m-beside">
+      {(wide || !panel) && <SessionScreen id={id} wide={wide} openDiff={openDiff} />}
+      {panel && (
+        <div className="m-panel">
+          {/* Its own, so that the session stays on screen while the code of the panel loads. */}
+          <Suspense
+            fallback={
+              <p role="status" className="m-loading">
+                Loading…
+              </p>
+            }
+          >
+            {panel === "terminal" ? (
+              <TerminalScreen id={id} />
+            ) : (
+              <ChangesScreen id={id} request={request} onTaken={() => setRequest(undefined)} />
+            )}
+          </Suspense>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function BottomNav({ screen }: { screen: Screen }) {
@@ -512,8 +559,8 @@ function ConnectionBar() {
       <div key="offline" className="m-banner" data-tone="warning" role="status">
         <Icon name="triangle-alert" />
         <span className="m-banner-text">
-          <strong>Offline</strong> since {ago(connection.since)}. Saved sessions stay readable; new messages wait on
-          this device{outbox.length ? ` (${outbox.length} waiting)` : ""}.
+          <strong>Offline</strong> since {ago(connection.since)}. Saved threads stay readable; new messages wait on this
+          device{outbox.length ? ` (${outbox.length} waiting)` : ""}.
         </span>
         <Button size="sm" variant="ghost" onClick={() => transport.wake()}>
           Retry
@@ -594,10 +641,11 @@ type PaletteProps = {
 /** T3's palette: actions and sessions, `>` for actions only; sessions whose messages hold the words come last. */
 function MobilePalette({ open, close, rows, apple, session, create }: PaletteProps) {
   const [found, setFound] = useState<CommandItem[]>([]);
-  const canCreate = canOperate(useKnown(), "start_session");
+  const known = useKnown();
+  const canCreate = canOperate(known, "start_session");
   const actions: (CommandItem & { run: () => void })[] = [
-    ...(canCreate ? [{ id: "new", label: "New session", shortcut: shortcutLabel("newTask", apple), run: create }] : []),
-    { id: "home", label: "Sessions", run: () => go({ name: "home" }) },
+    ...(canCreate ? [{ id: "new", label: "New thread", shortcut: shortcutLabel("newTask", apple), run: create }] : []),
+    { id: "home", label: "Threads", run: () => go({ name: "home" }) },
     {
       id: "prs",
       label: "Pull requests",
@@ -621,14 +669,17 @@ function MobilePalette({ open, close, rows, apple, session, create }: PalettePro
           },
         ]
       : []),
+    ...(session && canReadChanges(known)
+      ? [{ id: "changes", label: "Open changes", run: () => go({ name: "changes", id: session }) }]
+      : []),
   ];
   const items: CommandItem[] = [
     ...actions.map(({ run: _run, ...item }) => ({ ...item, group: "Actions", keywords: [`>${item.label}`, ">"] })),
     ...rows.map((row, index) => ({
       id: `session:${row.id}`,
-      label: row.title || "New session",
+      label: row.title || "New thread",
       description: `${STATUS_LABELS[row.status]} · ${row.project_label} · ${row.agent}`,
-      group: "Sessions",
+      group: "Threads",
       shortcut: index < 9 ? shortcutLabel("jump", apple, index) : undefined,
       keywords: [row.project_label, row.agent],
     })),
@@ -649,7 +700,7 @@ function MobilePalette({ open, close, rows, apple, session, create }: PalettePro
         <DialogTitle className="sr-only">Command palette</DialogTitle>
         {open && (
           <CommandPaletteRoot autoFocus items={items} onClose={close} onSelect={pick}>
-            <CommandPaletteHeader placeholder="Search sessions, or > for actions" />
+            <CommandPaletteHeader placeholder="Search threads, or > for actions" />
             <MessageSearch rows={rows} onFound={setFound} />
             <CommandPaletteList />
           </CommandPaletteRoot>
@@ -682,7 +733,7 @@ function MessageSearch({ rows, onFound }: { rows: Row[]; onFound: (items: Comman
           report.current(
             hits.map((hit) => ({
               id: `found:${hit.id}`,
-              label: byId.get(hit.id) || "Session",
+              label: byId.get(hit.id) || "Thread",
               description: hit.line,
               group: "In messages",
               keywords: [words],

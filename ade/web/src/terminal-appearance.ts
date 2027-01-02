@@ -79,24 +79,35 @@ export function terminalFont() {
   return `${size}px ${family}`;
 }
 
+/** T3 Code's sixteen colors in the order of `ANSI`, its cursor and its selection (ThreadTerminalDrawer.tsx). */
+const T3 = {
+  light: {
+    ansi: "000000 cd3131 107c10 949800 0451a5 bc05bc 0598bc 555555 666666 cd3131 14ce14 b5ba00 0451a5 bc05bc 0598bc a5a5a5",
+    cursor: "rgb(38, 56, 78)",
+    selectionBackground: "rgba(37, 63, 99, 0.2)",
+  },
+  dark: {
+    ansi: "000000 cd3131 0dbc79 e5e510 2472c8 bc3fbc 11a8cd e5e5e5 666666 f14c4c 23d18b f5f543 3b8eea d670d6 29b8db e5e5e5",
+    cursor: "rgb(180, 203, 255)",
+    selectionBackground: "rgba(180, 203, 255, 0.25)",
+  },
+};
+
 function colors() {
   const style = getComputedStyle(document.documentElement);
   const background = style.getPropertyValue("--background").trim();
   const foreground = style.getPropertyValue("--foreground").trim();
-  const app = {
-    background,
-    foreground,
-    cursor: foreground,
-    cursorAccent: background,
-    selectionBackground: style.getPropertyValue("--selection").trim(),
-  };
   const { mode, terminalChoices } = appearanceSnapshot();
+  const { ansi, cursor, selectionBackground } = T3[mode];
+  const app: ITheme = { background, foreground, cursor, cursorAccent: background, selectionBackground };
+  ansi.split(" ").forEach((color, index) => (app[ANSI[index]!] = "#" + color));
   return themeOver(app, terminalChoices.colors ? undefined : ghostty?.[mode]);
 }
 
 export function terminalAppearance() {
   const { family, size } = font();
-  return { fontFamily: family, fontSize: size, theme: colors() };
+  // T3 Code's rows are 1.35 of the font's size; SF Mono's own are 1.15 of it, which xterm multiplies.
+  return { fontFamily: family, fontSize: size, lineHeight: 1.2, theme: colors() };
 }
 
 /** Keep the same screen and PTY. A font loaded after a later choice or unmount must not resize either. */

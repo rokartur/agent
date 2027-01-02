@@ -3,6 +3,7 @@ import { useTranslation } from "./internationalization";
 import { invoke } from "@tauri-apps/api/core";
 import { createContext, useState } from "react";
 import type { ConfigOption } from "./ipc";
+import { sentSecrets } from "./unsent-secrets";
 
 type Picks = { id: string; current: string; values: string[] };
 export function toggleParallel(current: string, selected: readonly string[], value: string) {
@@ -46,6 +47,7 @@ export function useParallelModels(
       const errors = results.flatMap((result, index) =>
         result.status === "rejected" ? [values[index] + ": " + String(result.reason)] : [],
       );
+      if (errors.length !== values.length) sentSecrets(text);
       if (errors.length) {
         if (errors.length !== values.length) clear();
         throw new Error(t("Check the new threads before retrying.") + " " + errors.join(" · "));

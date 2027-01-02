@@ -63,7 +63,7 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
     if (locked || pending) return;
     setSaved(false);
     const autoCompactWindow = compactTokens(compact);
-    if (autoCompactWindow === undefined) return setError("Choose 100,000 to 1,000,000 tokens.");
+    if (autoCompactWindow === undefined) return setError(t("Choose 100,000 to 1,000,000 tokens."));
     setPending(true);
     setError("");
     try {
@@ -100,9 +100,11 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
       }}
     >
       <fieldset disabled={locked || pending} className="flex min-w-0 flex-col gap-3 border-t py-3">
-        <legend className="text-sm font-medium">Manual configuration · {account || t("Default")}</legend>
+        <legend className="text-sm font-medium">
+          {t("Manual configuration")} · {account || t("Default")}
+        </legend>
         <Input
-          label="Binary path"
+          label={t("Binary path")}
           disabled={launchLocked}
           placeholder={
             id === "muse"
@@ -123,8 +125,8 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
         />
         {id === "muse" && (
           <Textarea
-            label="Custom models"
-            description="One Muse model ID per line. Refresh after saving."
+            label={t("Custom models")}
+            description={t("One Muse model ID per line. Refresh after saving.")}
             value={(profile.customModels ?? []).join("\n")}
             onChange={(event) => edit({ customModels: event.target.value.split("\n") })}
           />
@@ -132,7 +134,9 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
         {!binaryOnly && (
           <>
             <Input
-              label={pi ? "PI_CODING_AGENT_DIR path" : codex ? "CODEX_HOME path" : "CLAUDE_CONFIG_DIR path"}
+              label={t("{name} path", {
+                name: pi ? "PI_CODING_AGENT_DIR" : codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR",
+              })}
               disabled={launchLocked}
               value={profile.homePath}
               autoComplete="off"
@@ -140,13 +144,16 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
             />
             {pi ? (
               <p className="text-xs text-muted">
-                Pair --provider with --model. Use --no-approve to keep project extensions disabled. The app manages Pi
-                session and RPC flags.
+                {t(
+                  "Pair --provider with --model. Use --no-approve to keep project extensions disabled. The app manages Pi session and RPC flags.",
+                )}
               </p>
             ) : codex ? (
               <Input
-                label="Shadow home path"
-                description="To share history, use the same CODEX_HOME path and a different shadow home for each account."
+                label={t("Shadow home path")}
+                description={t(
+                  "To share history, use the same CODEX_HOME path and a different shadow home for each account.",
+                )}
                 disabled={launchLocked}
                 value={profile.shadowHomePath}
                 autoComplete="off"
@@ -155,28 +162,29 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
             ) : (
               <>
                 <SelectRoot
-                  label="Router preset"
+                  label={t("Router preset")}
                   options={[
-                    { value: "default", label: "Claude default" },
+                    { value: "default", label: t("Claude default") },
                     { value: "openrouter", label: "OpenRouter" },
-                    { value: "local", label: "Local router (127.0.0.1:3456)" },
+                    { value: "local", label: `${t("Local router")} (127.0.0.1:3456)` },
                   ]}
                   value={profile.preset || "default"}
                   onValueChange={(value) => edit({ preset: value === "default" ? "" : value })}
                 >
                   <SelectControl disabled={launchLocked}>
-                    <SelectTrigger aria-label="Router preset" className="w-auto" />
+                    <SelectTrigger aria-label={t("Router preset")} className="w-auto gap-1 px-2" />
                     <SelectPopup />
                   </SelectControl>
                 </SelectRoot>
                 <p className="text-xs text-muted">
-                  Use a separate configuration directory for each router. Router presets clear inherited Claude
-                  credentials.
+                  {t(
+                    "Use a separate configuration directory for each router. Router presets clear inherited Claude credentials.",
+                  )}
                 </p>
                 <Input
                   inputMode="numeric"
-                  label="Auto-compact after"
-                  description="100,000 to 1,000,000 tokens. Leave empty for the provider default."
+                  label={t("Auto-compact after")}
+                  description={t("100,000 to 1,000,000 tokens. Leave empty for the provider default.")}
                   value={compact}
                   onChange={(event) => {
                     setCompact(event.target.value);
@@ -186,8 +194,8 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
                 <SelectRoot
                   label="Claude in Chrome"
                   options={[
-                    { value: "manual", label: "Use Claude settings" },
-                    { value: "detect", label: "Detect installed extension" },
+                    { value: "manual", label: t("Use Claude settings") },
+                    { value: "detect", label: t("Detect installed extension") },
                   ]}
                   value={profile.detectChrome ? "detect" : "manual"}
                   onValueChange={(value) => edit({ detectChrome: value === "detect" })}
@@ -198,37 +206,39 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
                   </SelectControl>
                 </SelectRoot>
                 <p className="text-xs text-muted">
-                  Detection lets Claude request access to your signed-in browser when its extension is installed. Use
-                  --chrome or --no-chrome below to override detection. Claude policies still apply.
+                  {t(
+                    "Detection lets Claude request access to your signed-in browser when its extension is installed. Use --chrome or --no-chrome below to override detection. Claude policies still apply.",
+                  )}
                 </p>
                 <p className="text-xs text-muted">
-                  To show task progress, set CLAUDE_CODE_ENABLE_TODO_TOOLS to 1 in Environment.
+                  {t("To show task progress, set CLAUDE_CODE_ENABLE_TODO_TOOLS to 1 in Environment.")}
                 </p>
                 <SelectRoot
-                  label="Compact idle threads"
+                  label={t("Compact idle threads")}
                   options={[
-                    { value: "onReturn", label: "When you return" },
-                    { value: "beforeCacheExpires", label: "Before the cache expires (beta)" },
+                    { value: "onReturn", label: t("When you return") },
+                    { value: "beforeCacheExpires", label: t("Before the cache expires (beta)") },
                     { value: "off", label: t("Never") },
                   ]}
                   value={profile.idleCompaction || "onReturn"}
                   onValueChange={(idleCompaction) => edit({ idleCompaction })}
                 >
                   <SelectControl>
-                    <SelectTrigger aria-label="Compact idle threads" className="w-auto" />
+                    <SelectTrigger aria-label={t("Compact idle threads")} className="w-auto gap-1 px-2" />
                     <SelectPopup />
                   </SelectControl>
                 </SelectRoot>
                 <p className="text-xs text-muted">
-                  For long threads over 200,000 tokens. Automatic compaction requires a running Claude ACP bridge with
-                  idle compaction support and a one-hour cache. Changes apply on the next launch.
+                  {t(
+                    "For long threads over 200,000 tokens. Automatic compaction requires a running Claude ACP bridge with idle compaction support and a one-hour cache. Changes apply on the next launch.",
+                  )}
                 </p>
               </>
             )}
             <Textarea
-              label="Launch arguments"
+              label={t("Launch arguments")}
               disabled={launchLocked}
-              description="One literal argument per line. Keep credentials in the provider."
+              description={t("One literal argument per line. Keep credentials in the provider.")}
               rows={2}
               value={args}
               spellCheck={false}
@@ -244,9 +254,9 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
             {error || view.problem}
           </p>
         )}
-        {saved && <p role="status">Saved. New launches use this profile.</p>}
-        <Button size="sm" type="submit" variant="secondary" className="self-start">
-          Save profile
+        {saved && <p role="status">{t("Saved. New launches use this profile.")}</p>}
+        <Button size="sm" type="submit" className="self-start">
+          {t("Save profile")}
         </Button>
       </fieldset>
     </form>

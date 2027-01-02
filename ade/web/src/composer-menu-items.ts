@@ -2,7 +2,7 @@
 // 3f4e5a2: what each trigger lists, in which order, and what a pick writes into the draft.
 import { GOAL_HINT } from "./provider-goals";
 import type { TriggerKind } from "./composer-triggers";
-import { interpolate, type Translate } from "./internationalization";
+import { interpolate, msg, translate, type Translate } from "./internationalization";
 
 export type MenuItemKind =
   | "command"
@@ -34,22 +34,42 @@ export type ComposerMenuItem = {
   disabled?: boolean;
 };
 
+/** The composer's own command: picking it opens the dialog of `add-secret-dialog.tsx` and writes nothing. */
+export const SECRET_COMMAND: ComposerMenuItem = {
+  id: "command:secret",
+  kind: "command",
+  label: "/secret",
+  description: msg("Add a key or password, kept out of chat"),
+  value: "secret",
+  insert: "",
+};
+
+/** Opens this computer's year, as T3 Code's `/wrapped` does. */
+export const WRAPPED_COMMAND: ComposerMenuItem = {
+  id: "command:wrapped",
+  kind: "command",
+  label: "/wrapped",
+  description: msg("Open your Agent Wrapped 2026"),
+  value: "wrapped",
+  insert: "",
+};
+
 type CommandLike = { name: string; description: string; hint: string };
 
 /** The listbox name of each menu: what a screen reader announces, and what the tests look for. */
 export const MENU_LABELS: Record<TriggerKind, string> = {
-  command: "Commands",
-  skill: "Skills",
-  expand: "Skills",
-  mention: "Files and folders",
-  "pull-request": "Pull requests",
+  command: msg("Commands"),
+  skill: msg("Skills"),
+  expand: msg("Skills"),
+  mention: msg("Files and folders"),
+  "pull-request": msg("Pull requests"),
 };
 
 export const MENU_LOADING: Partial<Record<TriggerKind, string>> = {
-  skill: "Searching workspace skills...",
-  expand: "Searching workspace skills...",
-  mention: "Searching workspace files...",
-  "pull-request": "Finding pull request...",
+  skill: msg("Searching workspace skills..."),
+  expand: msg("Searching workspace skills..."),
+  mention: msg("Searching workspace files..."),
+  "pull-request": msg("Finding pull request..."),
 };
 
 const BOUNDARIES = ["-", "_", "/", ".", ":", " "];
@@ -105,6 +125,8 @@ export function commandMenu({
   atLineStart = atStart,
   showSkills = true,
   hiddenSkills = [],
+  secrets = false,
+  wrapped = false,
 }: {
   commands: readonly CommandLike[];
   query: string;
@@ -112,9 +134,15 @@ export function commandMenu({
   atLineStart?: boolean;
   showSkills?: boolean;
   hiddenSkills?: readonly string[];
+  /** The composer can add a secret; `/secret` is offered anywhere in the prompt. */
+  secrets?: boolean;
+  /** The window can show Wrapped. */
+  wrapped?: boolean;
 }): ComposerMenuItem[] {
+  const own = [...(wrapped && atStart ? [WRAPPED_COMMAND] : []), ...(secrets ? [SECRET_COMMAND] : [])];
   const rows = commands.flatMap((command) => {
     const skill = skillOf(command);
+    if (own.some(({ value }) => value === command.name)) return [];
     if (command.hint === "fx-skill" || (skill !== null && (!showSkills || hiddenSkills.includes(skill)))) return [];
     if (skill === null && !atStart && !(atLineStart && command.name === "model")) return [];
     const item: ComposerMenuItem = {
@@ -137,6 +165,14 @@ export function commandMenu({
     );
     return [{ item, score: query ? score : 0, order: skill === null ? 0 : 1 }];
   });
+  for (const item of own) {
+    const score = best(scoreMatch(item.value, query), scoreMatch(item.description!, query, 20, false));
+    rows.push({
+      item: { ...item, description: translate(item.description!) },
+      score: query ? score : 0,
+      order: 0,
+    });
+  }
   return ranked(rows);
 }
 
@@ -284,7 +320,7 @@ export function mentionMenu({
           id: `thread:${session.id}`,
           kind: "thread",
           group: "Threads",
-          label: session.title || "Untitled session",
+          label: session.title || translate("Untitled thread"),
           description: session.project || undefined,
           value: session.id,
           insert: `@thread:${session.id} `,
@@ -300,7 +336,7 @@ export function mentionMenu({
         kind: "environment",
         group: "Machines",
         label: environment.label,
-        description: environment.online ? undefined : "Offline",
+        description: environment.online ? undefined : translate("Offline"),
         value: environment.id,
         insert: `@${environment.id} `,
         disabled: environment.online ? undefined : true,
@@ -387,7 +423,7 @@ export function pullRequestMenu({
         kind: "pull-request",
         label: `#${row.number}`,
         description: row.title,
-        hint: numbers.has(row.number) ? "Linked" : undefined,
+        hint: numbers.has(row.number) ? translate("Linked") : undefined,
         value: String(row.number),
         insert: `#${row.number} `,
       } satisfies ComposerMenuItem,

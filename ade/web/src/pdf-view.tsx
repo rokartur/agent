@@ -9,7 +9,7 @@ import { stepMatch } from "./file-preview-find";
 import { findKeyHandler, usePreviewFocus } from "./file-preview-text";
 import { useRowCopy, withPinned } from "./file-row-copy";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { titledKey } from "./key-title";
 import {
   changeZoom,
@@ -54,7 +54,7 @@ export default function PdfView({ session, path, bytes }: { session: string; pat
       const pdf = await source.ready;
       if (!active) return;
       if (pdf.numPages > PDF_MAX_PAGES) {
-        setStatus({ error: "This PDF exceeds the preview limit of 2,000 pages. Open it in another app." });
+        setStatus({ error: msg("This PDF exceeds the preview limit of 2,000 pages. Open it in another app.") });
         source.close();
         source = undefined;
         return;
@@ -68,7 +68,7 @@ export default function PdfView({ session, path, bytes }: { session: string; pat
       if (!active) return;
       source?.close();
       source = undefined;
-      setStatus({ error: "Could not read this PDF. Check the file or open it in another app." });
+      setStatus({ error: msg("Could not read this PDF. Check the file or open it in another app.") });
     });
     return () => {
       active = false;
@@ -84,7 +84,7 @@ export default function PdfView({ session, path, bytes }: { session: string; pat
   if ("error" in status)
     return (
       <p role="alert" className="p-4 text-sm text-danger">
-        {status.error}
+        {t(status.error)}
       </p>
     );
   if ("locked" in status)
@@ -270,7 +270,7 @@ function Reader({
         },
         () => {
           if (!live) return;
-          setStatus("Could not search this PDF. Search supports up to 4 MiB of text.");
+          setStatus(msg("Could not search this PDF. Search supports up to 4 MiB of text."));
         },
       );
     }, 250);
@@ -367,8 +367,8 @@ function Reader({
               {query && (
                 <>
                   {(!status || status === "Searching…") && (
-                    <span role="status" className="text-xs text-secondary tabular-nums">
-                      {status || (match ?? -1) + 1 + "/" + results.length}
+                    <span role="status" className="pr-1 text-xs tabular-nums text-secondary">
+                      {status ? t(status) : (match ?? -1) + 1 + "/" + results.length}
                     </span>
                   )}
                   <Button
@@ -399,7 +399,7 @@ function Reader({
             </div>
             {status && status !== "Searching…" && (
               <p role="status" className="panel mt-1 p-2 text-xs text-danger">
-                {status}
+                {t(status)}
               </p>
             )}
           </div>

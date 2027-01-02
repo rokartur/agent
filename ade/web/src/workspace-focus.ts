@@ -103,8 +103,8 @@ export function useWorkspaceFocus() {
   };
 }
 
-// A cancelled palette in a conversation restores typing. A selected command manages its own destination.
-export function restorePaletteFocus() {
+/** The conversation's message field, where typing goes on once the palette is gone. */
+export function composerField() {
   const field = document.querySelector<HTMLElement>(composer + " textarea");
-  if (field && visible(field) && !document.querySelector(modal)) field.focus({ preventScroll: true });
+  if (field && visible(field) && !document.querySelector(modal)) return field;
 }

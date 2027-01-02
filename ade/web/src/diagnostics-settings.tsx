@@ -1,7 +1,6 @@
-// Diagnostics in Settings: the section the navigation opens (what agents may report about Agent, the way to the
-// detail page, triage, this install's facts and the end of its log) and the detail page under it. `diagnosticsSections`
-// hands both to the settings page. The rows follow T3 Code's Maintenance panel,
-// apps/web/src/components/settings/SettingsPanels.tsx and settingsSearch.ts at
+// The Diagnostics rows of Settings, Maintenance (what agents may report about Agent, the way to the detail page and
+// triage) and what the detail page shows about this install: its facts and the end of its log. The rows follow T3
+// Code's Maintenance panel, apps/web/src/components/settings/SettingsPanels.tsx at
 // 3f4e5a218213c8885d9fe10f2c4478829385e5fc. Copyright (c) 2026 T3 Tools Inc. MIT license in
 // public/licenses/t3-code-MIT.txt.
 import { Button } from "@rokartur/ui/button";
@@ -25,105 +24,37 @@ import {
   type Read,
 } from "./diagnostics-ipc";
 import { FEEDBACK_MODES, feedbackModeDescription, feedbackModeLabel } from "./diagnostics-model";
-import { TELEMETRY_EXPORT_ID } from "./diagnostics-otlp";
-import { DiagnosticsPage } from "./diagnostics-page";
 import { RefreshButton } from "./diagnostics-parts";
 import { useStartTriage, type StartTriage } from "./diagnostics-triage";
-import { msg, useTranslation } from "./internationalization";
+import { useTranslation } from "./internationalization";
 import { settingsView } from "./ipc";
 import { SettingsGroup, SettingsInertControl, SettingsRow, SettingsSection } from "./settings-layout";
-import type { SettingsSectionDefinition } from "./settings-sections";
 
-/** The section the navigation shows. It takes the place of the built-in one of the same id. */
-export const DIAGNOSTICS_SECTION = "diagnostics";
-/** The detail page "View diagnostics" opens, under the section above. */
-export const DIAGNOSTICS_DETAILS_SECTION = "diagnostics-details";
-/** The ids of the rows, which the search and links land on. */
-export const AGENT_FEEDBACK_ROW = "agent-feedback";
-export const VIEW_DIAGNOSTICS_ROW = "view-diagnostics";
-export const TRIAGE_ROW = "triage";
-
-/**
- * The two sections for the settings page's `sections`. `triage` says which agent a triage session runs and how the
- * window shows a session.
- */
-export function diagnosticsSections(triage: StartTriage): SettingsSectionDefinition[] {
-  return [
-    {
-      id: DIAGNOSTICS_SECTION,
-      title: msg("Diagnostics"),
-      group: "more",
-      icon: "wrench",
-      scope: "device",
-      aliases: ["maintenance"],
-      search: [
-        {
-          id: AGENT_FEEDBACK_ROW,
-          title: msg("Agent feedback"),
-          searchTerms: [msg("report bug problem agent team send feedback agents tools automatic when i ask")],
-        },
-        {
-          id: VIEW_DIAGNOSTICS_ROW,
-          title: msg("Diagnostics"),
-          searchTerms: [
-            msg("logs traces processes resource history failures spans cpu memory"),
-            msg("Live Processes"),
-            msg("Latest Failures"),
-            msg("Most Common Failures"),
-            msg("Slowest Spans"),
-            msg("Top Span Names"),
-            msg("Resource monitor"),
-            msg("Host & collection"),
-            msg("Resource timeline"),
-            msg("Live process tree"),
-            msg("Instrumented application I/O"),
-          ],
-        },
-        {
-          id: TRIAGE_ROW,
-          title: msg("Triage"),
-          searchTerms: [msg("log version policy troubleshooting support")],
-        },
-      ],
-      render: (context) => (
-        <DiagnosticsSettings
-          triage={{
-            ...triage,
-            // The session shows in the window, so the page that started it steps aside first.
-            openSession: (id) => {
-              context.close();
-              triage.openSession(id);
-            },
-          }}
-          onOpenDetails={() => context.open(DIAGNOSTICS_DETAILS_SECTION)}
-        />
-      ),
-    },
-    {
-      id: DIAGNOSTICS_DETAILS_SECTION,
-      title: msg("Processes and traces"),
-      group: "more",
-      icon: "activity",
-      scope: "device",
-      parent: DIAGNOSTICS_SECTION,
-      layout: "fill",
-      search: [
-        {
-          id: TELEMETRY_EXPORT_ID,
-          title: msg("OpenTelemetry export"),
-          searchTerms: [msg("OTel OTLP telemetry export endpoints logs traces metrics Grafana")],
-        },
-      ],
-      render: () => <DiagnosticsPage />,
-    },
-  ];
-}
-
-/** What the Diagnostics section shows under the page's breadcrumb. */
+/** `triage` says which agent a triage session runs and how the window shows a session. */
 export function DiagnosticsSettings({ triage, onOpenDetails }: { triage: StartTriage; onOpenDetails: () => void }) {
   const t = useTranslation();
   const startTriage = useStartTriage(triage);
   const [starting, setStarting] = useState(false);
+  return (
+    <SettingsSection id="diagnostics-section" title={t("Diagnostics")}>
+      <SettingsGroup>
+        <AgentFeedbackRow />
+        <DiagnosticsRow onOpen={onOpenDetails} />
+        <TriageRow
+          pending={starting}
+          onStart={() => {
+            setStarting(true);
+            void startTriage().finally(() => setStarting(false));
+          }}
+        />
+      </SettingsGroup>
+    </SettingsSection>
+  );
+}
+
+/** This install's facts and the end of its log, under the processes and the traces of the detail page. */
+export function InstallDetails() {
+  const t = useTranslation();
   const about = useDiagnosticsAbout();
   const logs = useDiagnosticsLogs();
   // The mode cap the machine's policy sets, as the settings page already read it.
@@ -140,19 +71,6 @@ export function DiagnosticsSettings({ triage, onOpenDetails }: { triage: StartTr
   };
   return (
     <>
-      <SettingsSection id="diagnostics-section" title={t("Diagnostics")} hideTitle>
-        <SettingsGroup>
-          <AgentFeedbackRow />
-          <DiagnosticsRow onOpen={onOpenDetails} />
-          <TriageRow
-            pending={starting}
-            onStart={() => {
-              setStarting(true);
-              void startTriage().finally(() => setStarting(false));
-            }}
-          />
-        </SettingsGroup>
-      </SettingsSection>
       <InstallSection about={about} policy={view.data?.diagnostics.policy ?? null} />
       <RecentLogSection logs={logs} opening={openingLogs} openError={openLogsError} onOpenFolder={openLogs} />
     </>
@@ -195,7 +113,7 @@ export function AgentFeedbackRowView({
   if (settings === null) {
     return (
       <SettingsRow
-        id={AGENT_FEEDBACK_ROW}
+        id="agent-feedback"
         title={title}
         titleId={titleId}
         status={
@@ -223,7 +141,7 @@ export function AgentFeedbackRowView({
   );
   return (
     <SettingsRow
-      id={AGENT_FEEDBACK_ROW}
+      id="agent-feedback"
       title={title}
       titleId={titleId}
       description={feedbackModeDescription(settings.mode, t)}
@@ -264,9 +182,9 @@ export function DiagnosticsRow({ onOpen }: { onOpen: () => void }) {
   const t = useTranslation();
   return (
     <SettingsRow
-      id={VIEW_DIAGNOSTICS_ROW}
+      id="view-diagnostics"
       title={t("Diagnostics")}
-      description={t("Inspect processes, resource use, and logs on this machine.")}
+      description={t("Inspect processes, resource use, and logs on this environment.")}
       control={
         <Button type="button" size="sm" variant="secondary" onClick={onOpen}>
           {t("View diagnostics")}
@@ -280,13 +198,13 @@ export function TriageRow({ pending, onStart }: { pending: boolean; onStart: () 
   const t = useTranslation();
   return (
     <SettingsRow
-      id={TRIAGE_ROW}
+      id="triage"
       title={t("Triage Agent")}
       description={t(
-        "Starts a session that reads Agent's log and works out what went wrong. You describe the problem and pick the agent first: nothing is sent before you do.",
+        "Starts a thread that reads Agent's log and works out what went wrong. You describe the problem and pick the agent first: nothing is sent before you do.",
       )}
       control={
-        <Button type="button" size="sm" variant="primary" loading={pending} onClick={onStart}>
+        <Button type="button" size="sm" variant="secondary" loading={pending} onClick={onStart}>
           {t("Triage")}
         </Button>
       }

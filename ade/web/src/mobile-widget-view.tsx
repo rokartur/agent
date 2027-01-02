@@ -300,7 +300,7 @@ export function ThreadWidgetCard({ id }: { id: string }) {
             ))}
           </div>
           {secret ? (
-            <p className="m-widget-when">Private session: this widget stays off Home.</p>
+            <p className="m-widget-when">Private thread: this widget stays off Home.</p>
           ) : (
             <Button
               size="sm"
@@ -342,7 +342,7 @@ export function WidgetCard({ widget, host, stale }: { widget: Widget; host: stri
     if (!widget.threadId) return;
     try {
       await sendPrompt(widget.threadId, text);
-      toast({ type: "success", title: "Sent to the session" });
+      toast({ type: "success", title: "Sent to the thread" });
       go({ name: "session", id: widget.threadId });
     } catch (error) {
       toast({ type: "error", title: "Could not send", description: String(error) });
@@ -406,7 +406,7 @@ export function WidgetCard({ widget, host, stale }: { widget: Widget; host: stri
       {asking !== null && (
         <Dialog open onOpenChange={(open) => !open && setAsking(null)}>
           <DialogPopup className="m-sheet">
-            <DialogHeader title="Send to the session?" description={asking} />
+            <DialogHeader title="Send to the thread?" description={asking} />
             <DialogBody>
               <div className="m-form-actions">
                 <Button variant="ghost" onClick={() => setAsking(null)}>

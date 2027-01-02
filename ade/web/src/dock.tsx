@@ -10,6 +10,7 @@ import {
   browserView,
   closable,
   closeTargets,
+  pageName,
   selectedRange,
   tabRange,
   type BrowserViews,
@@ -19,13 +20,10 @@ import {
 import { DropdownMenuPanel, DropdownMenuRoot, DropdownMenuTrigger } from "@rokartur/ui/dropdown-menu";
 import { ContextMenuPanel, ContextMenuRoot } from "@rokartur/ui/context-menu";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { motionTokens } from "@rokartur/ui/motion";
-import { motion, useReducedMotion } from "motion/react";
 import {
   createContext,
   Fragment,
   useContext,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -37,12 +35,19 @@ import { flushSync } from "react-dom";
 import { ContextTarget } from "./context-target";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { bottomLimits } from "./navigation";
-import { commitPanelWidth, DEFAULT_PANEL_WIDTH, MIN_PANEL_WIDTH, panelLimit, type usePanelWidth } from "./panel-width";
+import {
+  commitPanelWidth,
+  DEFAULT_PANEL_WIDTH,
+  MIN_PANEL_WIDTH,
+  panelLimit,
+  softPanelLimit,
+  type usePanelWidth,
+} from "./panel-width";
 import { followPress, setDockDragging, useDockDragging } from "./dock-dragging";
 import { Icon } from "./icon";
 import { FileGlyph } from "./file-glyph";
 import { useTabItems } from "./forge-tab-item";
-import { useTranslation, type Translate } from "./internationalization";
+import { msg, useTranslation, type Translate } from "./internationalization";
 import type { SessionInfo, Tab } from "./ipc";
 import {
   activate,
@@ -52,6 +57,8 @@ import {
   moveTab,
   resize,
   setDock,
+  shownTerminals,
+  sortGroup,
   splitTab,
   updateTab,
   tabKey,
@@ -61,7 +68,15 @@ import {
   type Workspace,
   type Zone,
 } from "./layout";
-import { useTerminalDirectory, useTerminalTitle, useTerminalWorking } from "./terminal-view";
+import { still } from "./motion";
+import { holdReading } from "./reading-place";
+import { SlidingFill } from "./sliding-fill";
+import { DeviceMark, ItemMark } from "./tab-mark";
+import { useTabMotion } from "./tab-motion";
+import { liftTabs } from "./tab-sort";
+import { TerminalDrawer, TerminalToolbar } from "./terminal-drawer";
+import { onlyTerminals, panesFull, panesShown, terminalSets, type Owns, type TerminalTab } from "./terminal-groups";
+import { terminalLabel, useTerminalDirectory, useTerminalLabel, useTerminalWorking } from "./terminal-view";
 
 type PanelCommands = {
   selection: TabRange;
@@ -73,8 +88,13 @@ type PanelCommands = {
     action: "ade::NewSession" | "terminal::NewTerminal" | "ade::ShowFiles" | "ade::OpenBrowser",
     lane: string,
   ) => void;
+  /** A shell behind the terminal `beside`, or on one side of it; in the drawer without one. */
+  newTerminal: (beside?: TerminalTab, side?: "right" | "bottom") => void;
+  hideDrawer: () => void;
   keepFile: () => void;
   copyPath: (tab: Tab, path: string) => void;
+  /** Puts the file itself on the clipboard. Left out for a file that is not on this computer. */
+  copyFile: (tab: Tab, path: string) => (() => void) | undefined;
   browsers: BrowserViews;
   duplicate: (key: string) => void;
   mute: (key: string) => void;
@@ -96,7 +116,10 @@ type Props = {
   change: (workspace: Workspace) => void;
   /** The session a tab works in: the chat's for the chat and its panes, its own for a lane. */
   place: (tab: Tab) => SessionInfo | undefined;
-  popOut: (tab: Tab) => void;
+  /** Whether a terminal belongs with the thread in front. The drawer lists no other. */
+  owns: Owns;
+  /** Not there in a window that is popped out itself. */
+  popOut?: (tab: Tab) => void;
   commands: PanelCommands;
   onChatBounds?: (bounds: DOMRect | undefined) => void;
   /** `thread` is the session whose panel the tab is in, when that is not in front. */
@@ -117,11 +140,13 @@ export function DockView({
   workspace,
   change,
   place,
+  owns,
   popOut,
   commands,
   content,
 }: Props) {
   const [drop, setDrop] = useState<Drop | null>(null);
+  const [focused, setFocused] = useState("");
   const dragging = useDockDragging();
   const root = useRef<HTMLDivElement>(null);
   const t = useTranslation();
@@ -149,8 +174,24 @@ export function DockView({
   const open = SIDES.filter((side) => workspace[side]?.open);
   const [present, setPresent] = useState(open);
   if (open.some((side) => !present.includes(side))) setPresent([...new Set([...present, ...open])]);
-  const slots = useSlots(workspace, maximized, present);
-  const tabs = everyTab(workspace, maximized, present);
+  const drawer = workspace.bottom && onlyTerminals(workspace.bottom.node) ? workspace.bottom.node : undefined;
+  const drawerPanes = drawer ? panesShown(drawer, owns) : [];
+  const drawerSets = drawer ? terminalSets(drawer, owns) : [];
+  const drawerRows = drawerSets.flatMap((set) => set.rows);
+  const inDrawer = drawerRows.flatMap(({ tab, group, index }) =>
+    index === group.active && drawerPanes.includes(group) ? [tab] : [],
+  );
+  const drawerActive = inDrawer.find((tab) => tabKey(tab) === focused) ?? inDrawer[0];
+  const [turning, turned] = useTurning(
+    maximized,
+    `${workspace.right?.open} ${place({ kind: "chat" })?.id}`,
+    !!workspace.right?.open && !panelWidth?.sheet,
+  );
+  // What the panel covers in the end is there until it has been covered.
+  const covers = maximized && !turning;
+  const layout = [drawerPanes.map((group) => group.id), maximized, turning].join();
+  const slots = useSlots(workspace, present, layout);
+  const tabs = everyTab(workspace, covers, present);
   // A drag outlives the render it began in, and other tabs may come and go during it.
   const latest = useRef(workspace);
   latest.current = workspace;
@@ -161,24 +202,54 @@ export function DockView({
     onChatBounds?.(chatBounds);
   }, [onChatBounds, chatBounds]);
 
-  function startDrag(key: string, event: PointerEvent) {
+  /** In its strip a tab moves among the others, the selected ones with it; past the strip it looks for another pane. */
+  function startDrag(key: string, event: PointerEvent, keys: string[] = [key], pressed?: () => void) {
     const start = { x: event.clientX, y: event.clientY };
+    const strip = event.currentTarget.closest<HTMLElement>("[data-strip]");
+    const held = new Set(keys);
+    let lifted: ReturnType<typeof liftTabs> | undefined;
+    let index: number | undefined;
     let moved = false;
     let target: Drop | null = null;
     const move = (move: globalThis.PointerEvent) => {
       if (!moved && Math.hypot(move.clientX - start.x, move.clientY - start.y) < 6) return;
       moved = true;
-      setDockDragging(true);
-      target = dropAt(move.clientX, move.clientY);
+      if (strip) lifted ??= liftTabs(strip, held);
+      index = lifted?.move(move, move.clientX - start.x);
+      target = index === undefined ? dropAt(move.clientX, move.clientY) : null;
+      setDockDragging(index === undefined);
       setDrop(target);
     };
     followPress(move, (released) => {
       setDockDragging(false);
       setDrop(null);
-      const at = target;
-      if (released && at) edit((workspace) => moveTab(workspace, key, at.group, at.zone, at.index));
+      if (!moved) return pressed?.();
+      const settle = lifted?.drop();
+      const [at, place] = [target, index];
+      if (released && strip && place !== undefined)
+        flushSync(() => edit((workspace) => sortGroup(workspace, strip.dataset.strip!, held, place)));
+      else if (released && at) edit((workspace) => moveTab(workspace, key, at.group, at.zone, at.index));
+      settle?.();
     });
   }
+
+  const terminalActions = (tab: TerminalTab, node: Node, hide?: () => void) => ({
+    split: (side: "right" | "bottom") => commands.newTerminal(tab, side),
+    create: () => commands.newTerminal(tab),
+    close: () => commands.close([tab]),
+    hide,
+    full: panesFull(node, owns),
+  });
+  const terminalExtras = (tab: TerminalTab) => ({
+    branch: place(tab)?.branch ?? undefined,
+    popOut: popOut && (() => popOut(tab)),
+    copyId: () => commands.copyId("terminal", tab.terminal),
+  });
+  const toolbar = (tab: TerminalTab, node: Node) => {
+    if (node === drawer && drawerRows.length > 1) return null;
+    const hide = node === workspace.bottom?.node ? commands.hideDrawer : undefined;
+    return <TerminalToolbar actions={terminalActions(tab, node, hide)} extras={terminalExtras(tab)} />;
+  };
 
   const front = workspace.right && groups(workspace.right.node)[0]!;
   const frontTab = front?.tabs[front.active];
@@ -187,23 +258,64 @@ export function DockView({
   const region = (dock: Dock | null, side: Side) =>
     dock &&
     present.includes(side) &&
-    (!maximized || side === "right") && (
+    (!covers || side === "right") && (
       <DockRegion
         panelWidth={panelWidth}
         maximized={maximized}
+        turned={side === "right" && turning ? turned : undefined}
         side={side}
         dock={dock}
         name={side === "right" ? panelName : undefined}
         resized={(size) => edit((workspace) => setDock(workspace, side, { size }))}
         gone={() => setPresent((sides) => sides.filter((other) => other !== side))}
       >
-        <NodeView
-          panelControls={side === "right" ? panelControls : undefined}
-          panelMenu={side === "right" ? panelMenu : undefined}
-          emptyPanel={side === "right" ? emptyPanel : undefined}
-          node={dock.node}
-          {...{ workspace, change, edit, place, popOut, commands, startDrag }}
-        />
+        {dock.node === drawer ? (
+          <TerminalDrawer
+            sets={drawerSets}
+            active={drawerActive}
+            actions={drawerActive && terminalActions(drawerActive, drawer, commands.hideDrawer)}
+            hide={commands.hideDrawer}
+            create={() => commands.newTerminal()}
+            show={({ tab, group, index }) => {
+              change(activate(workspace, group.id, index));
+              setFocused(tabKey(tab));
+              requestAnimationFrame(() => focusTab(tabKey(tab)));
+            }}
+            close={(tab) => commands.close([tab])}
+            drag={startDrag}
+            extras={terminalExtras}
+            panes={
+              <NodeView
+                node={drawer}
+                edit={edit}
+                shown={(group) => drawerPanes.includes(group)}
+                leaf={(group) => (
+                  <section
+                    data-group={group.id}
+                    aria-label={title(group.tabs[group.active]!, t)}
+                    className="flex min-h-0 min-w-0 flex-1"
+                  >
+                    <div data-slot={group.id} className="min-w-0 flex-1" />
+                  </section>
+                )}
+              />
+            }
+          />
+        ) : (
+          <NodeView
+            node={dock.node}
+            edit={edit}
+            leaf={(group) => (
+              <GroupView
+                group={group}
+                panelControls={side === "right" ? panelControls : undefined}
+                panelMenu={side === "right" ? panelMenu : undefined}
+                emptyPanel={side === "right" ? emptyPanel : undefined}
+                {...{ workspace, change, place, popOut, commands, startDrag }}
+              />
+            )}
+          />
+        )}
       </DockRegion>
     );
 
@@ -213,34 +325,50 @@ export function DockView({
     <div
       ref={root}
       data-panels
+      data-turning={turning ? (maximized ? "wider" : "narrower") : undefined}
       data-modal-backdrop={sheet || undefined}
       className="relative flex min-h-0 min-w-0 flex-1"
       role={sheet ? "dialog" : undefined}
       aria-label={sheet ? panelName : undefined}
       aria-modal={sheet || undefined}
     >
-      {sheet && <div className="panel-backdrop" aria-hidden onPointerDown={closeSheet} />}
-      {region(workspace.left, "left")}
-      <div className="flex min-w-0 flex-1 flex-col" hidden={maximized} inert={sheet}>
-        {threadNotice && workspace.center.kind === "group" && !workspace.center.tabs.length ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center">{threadNotice}</div>
-        ) : (
-          <>
-            {threadNotice}
-            <div className="flex min-h-0 flex-1">
-              <NodeView node={workspace.center} {...{ workspace, change, edit, place, popOut, commands, startDrag }} />
-            </div>
-          </>
-        )}
-        {region(workspace.bottom, "bottom")}
+      {/* WebKit styles the siblings of what comes or goes anew, with all that is in them: 110 ms for a long thread. So
+          docks and previews have parents of their own here, and in each tab the last child stays. */}
+      <div className="dock-place contents">
+        {sheet && <div className="panel-backdrop" aria-hidden onPointerDown={closeSheet} />}
+        {region(workspace.left, "left")}
+        <div className="flex min-w-0 flex-1 flex-col" hidden={covers} inert={sheet || maximized}>
+          {threadNotice &&
+          workspace.center.kind === "group" &&
+          workspace.center.tabs.every((tab) => tab.kind === "chat") ? (
+            <div className="flex min-h-0 flex-1 items-center justify-center">{threadNotice}</div>
+          ) : (
+            <>
+              {threadNotice}
+              <div className="flex min-h-0 flex-1">
+                <NodeView
+                  node={workspace.center}
+                  edit={edit}
+                  leaf={(group) => (
+                    <GroupView group={group} {...{ workspace, change, place, popOut, commands, startDrag }} />
+                  )}
+                />
+              </div>
+            </>
+          )}
+          {region(workspace.bottom, "bottom")}
+        </div>
+        {region(workspace.right, "right")}
       </div>
-      {region(workspace.right, "right")}
-      {tabs.map(({ tab, group, shown, closing, right }) => (
+      {tabs.map(({ tab, node, group, shown, closing, right }) => (
         <div
           key={tabKey(tab)}
           data-tab-content={tabKey(tab)}
           data-pane={group}
-          onFocusCapture={() => commands.visit(tabKey(tab))}
+          onFocusCapture={() => {
+            commands.visit(tabKey(tab));
+            setFocused(tabKey(tab));
+          }}
           data-panel-content={right || undefined}
           inert={closing || (sheet && !right)}
           hidden={!shown || !slots[group]}
@@ -255,6 +383,8 @@ export function DockView({
           }
         >
           {content(tab, shown && !!slots[group])}
+          {tab.kind === "terminal" && toolbar(tab, node)}
+          <span hidden />
         </div>
       ))}
       {awayTabs(workspace).map(({ thread, tab }) => (
@@ -262,56 +392,72 @@ export function DockView({
           {content(tab, false, thread)}
         </div>
       ))}
-      {drop && (
-        <div
-          aria-hidden
-          className="pointer-events-none fixed rounded-md border-2 border-accent bg-accent/15"
-          style={previewRect(drop)}
-        />
-      )}
-      {dragging && <div className="fixed inset-0 cursor-grabbing" />}
+      <div className="contents">
+        {drop && (
+          <div
+            aria-hidden
+            className="pointer-events-none fixed rounded-md border-2 border-accent bg-accent/15"
+            style={previewRect(drop)}
+          />
+        )}
+        {dragging && <div className="fixed inset-0 cursor-grabbing" />}
+      </div>
     </div>
   );
 }
 
-type NodeProps = Omit<Props, "content"> & {
+type NodeProps = {
   node: Node;
   edit: (next: (workspace: Workspace) => Workspace) => void;
-  startDrag: (key: string, event: PointerEvent) => void;
+  leaf: (group: Group) => ReactNode;
+  /** A pane it leaves out gives its room to the others. */
+  shown?: (group: Group) => boolean;
 };
 
 function NodeView(props: NodeProps) {
-  const { node, edit } = props;
-  if (node.kind === "group") return <GroupView {...props} group={node} />;
+  const { node, edit, leaf, shown } = props;
+  if (node.kind === "group") return leaf(node);
   const row = node.axis === "row";
-  const total = node.sizes.reduce((sum, size) => sum + size, 0);
+  const places = node.children.flatMap((child, index) =>
+    node.sizes[index] && (!shown || groups(child).some(shown)) ? [index] : [],
+  );
+  const total = places.reduce((sum, index) => sum + node.sizes[index]!, 0);
   return (
     <div data-split={node.id} className={cn("flex min-h-0 min-w-0 flex-1", row ? "flex-row" : "flex-col")}>
-      {node.children.map((child, index) => (
-        <Fragment key={child.id}>
-          {index > 0 && (
+      {places.map((index, at) => (
+        <Fragment key={node.children[index]!.id}>
+          {at > 0 && (
             <Handle
               axis={node.axis}
               resized={(delta, extent) => {
+                const previous = places[at - 1]!;
                 const sizes = [...node.sizes];
                 const shares = Math.round((delta / extent) * total);
                 const limit = (share: number) => Math.max(total * 0.05, share);
-                const before = limit(sizes[index - 1]! + shares);
-                const after = limit(sizes[index]! - (before - sizes[index - 1]!));
-                sizes[index - 1] = Math.round(before);
+                const before = limit(sizes[previous]! + shares);
+                const after = limit(sizes[index]! - (before - sizes[previous]!));
+                sizes[previous] = Math.round(before);
                 sizes[index] = Math.round(after);
                 edit((workspace) => resize(workspace, node.id, sizes));
               }}
             />
           )}
           <div className="flex min-h-0 min-w-0" style={{ flex: `${node.sizes[index]} 1 0` }}>
-            <NodeView {...props} node={child} />
+            <NodeView {...props} node={node.children[index]!} />
           </div>
         </Fragment>
       ))}
     </div>
   );
 }
+
+type GroupProps = Pick<
+  Props,
+  "workspace" | "change" | "place" | "popOut" | "commands" | "panelMenu" | "emptyPanel" | "panelControls"
+> & {
+  group: Group;
+  startDrag: (key: string, event: PointerEvent, keys?: string[], pressed?: () => void) => void;
+};
 
 // The tree in Files can display a different document over its lifetime.
 export const OpenFilePath = createContext<string | undefined>(undefined);
@@ -343,7 +489,7 @@ function GroupView({
   panelMenu,
   emptyPanel,
   panelControls,
-}: NodeProps & { group: Group }) {
+}: GroupProps) {
   const t = useTranslation();
   const threadWindows = useDevicePreferences().threadPopoutWindowsEnabled && platformContext().isDesktop;
   const shown = group.tabs[group.active];
@@ -351,8 +497,6 @@ function GroupView({
   const forgeItems = useTabItems();
   const preview = useContext(OpenFilePath);
   const [renaming, setRenaming] = useState(false);
-  const reduced = useReducedMotion();
-  const light = useId();
   const selected = new Set(selectedRange(group, commands.selection));
   const activeKey = shown && tabKey(shown);
   useLayoutEffect(() => {
@@ -362,12 +506,9 @@ function GroupView({
     // A native browser reports its title after activation. Keep the whole tab in view as its label grows.
     const reveal = () => {
       if (list.querySelector('[aria-expanded="true"]')) return;
-      const item = active.getBoundingClientRect();
-      const viewport = list.getBoundingClientRect();
-      // The strip fades over 24px at an edge it can scroll past (panel.css). Too narrow for both, it centers the tab.
-      const fade = Math.min(24, (viewport.width - item.width) / 2);
-      const left = item.left - viewport.left - fade;
-      const right = item.right - viewport.right + fade;
+      // Offsets, not rects: a tab on its way to its place would scroll the strip after it.
+      const left = active.offsetLeft - list.scrollLeft;
+      const right = left + active.offsetWidth - list.clientWidth;
       if (left < 0) list.scrollLeft += left;
       else if (right > 0) list.scrollLeft += right;
     };
@@ -377,6 +518,7 @@ function GroupView({
     observer.observe(list);
     return () => observer.disconnect();
   }, [activeKey, group.tabs.length]);
+  useTabMotion(strip, group.tabs.map(tabKey));
   const right = !!workspace.right && groups(workspace.right.node).includes(group);
   const rightHeader = right && groups(workspace.right!.node)[0] === group;
   const inline =
@@ -389,7 +531,7 @@ function GroupView({
       className="flex min-h-0 min-w-0 flex-1 flex-col border-border-subtle"
     >
       <div
-        className={cn("flex items-center", right && !rightHeader && "h-10 px-2")}
+        className={cn("relative flex items-center", right && !rightHeader && "h-10 px-2")}
         data-panel-header={rightHeader || undefined}
         data-tauri-drag-region={rightHeader ? "deep" : undefined}
       >
@@ -400,69 +542,48 @@ function GroupView({
           count={group.tabs.length}
           after={rightHeader && panelMenu}
         >
-          <motion.div
+          <div
             ref={strip}
-            layoutScroll
             aria-multiselectable="true"
             data-strip={group.id}
             data-inline={inline}
             role="tablist"
-            className="flex h-10 min-w-0 flex-1 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-background px-2"
+            className="relative isolate flex h-10 min-w-0 flex-1 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-surface-raised px-2"
           >
+            <SlidingFill
+              of={selected.size ? undefined : activeKey}
+              className={right ? "rounded-md bg-selected" : "rounded-md bg-foreground/7"}
+            />
             {!inline &&
               group.tabs.map((tab, index) => {
                 const key = tabKey(tab);
                 const path = tab.kind === "file" ? tab.path : tab.kind === "files" ? preview : undefined;
                 const browser = tab.kind === "browser" ? browserView(commands.browsers, key) : undefined;
+                const page = browser && pageName(browser);
                 const items: { id: string; label: string; disabled?: boolean; onSelect: () => void }[] = [];
                 if (tab.kind === "lane" && place(tab))
-                  items.push(
-                    {
-                      id: "copy-session-id",
-                      label: "Copy session ID",
-                      onSelect: () => commands.copyId("session", tab.session),
-                    },
-                    {
-                      id: "open-in-main-view",
-                      label: "Open in main view",
-                      onSelect: () => commands.openMain(tab.session),
-                    },
-                  );
-                if (tab.kind === "terminal")
                   items.push({
-                    id: "copy-terminal-id",
-                    label: "Copy terminal ID",
-                    onSelect: () => commands.copyId("terminal", tab.terminal),
+                    id: "open-in-main-view",
+                    label: t("Open in main view"),
+                    onSelect: () => commands.openMain(tab.session),
                   });
                 if (tab.kind === "files" && preview)
                   items.push({ id: "keep-open", label: t("Keep open"), onSelect: commands.keepFile });
                 if (tab.kind === "device")
                   items.push({ id: "rename", label: t("Rename"), onSelect: () => setRenaming(true) });
+                const copyFile = path && commands.copyFile(tab, path);
+                if (copyFile) items.push({ id: "copy-file", label: t("Copy file"), onSelect: copyFile });
                 if (path)
                   items.push({ id: "copy-path", label: t("Copy path"), onSelect: () => commands.copyPath(tab, path) });
                 if (tab.kind === "browser")
                   items.push(
-                    { id: "duplicate", label: "Duplicate", onSelect: () => commands.duplicate(key) },
+                    { id: "duplicate", label: t("Duplicate"), onSelect: () => commands.duplicate(key) },
                     {
                       id: "toggle-mute",
-                      label: browser?.muted ? "Unmute tab" : "Mute tab",
+                      label: browser?.muted ? t("Unmute tab") : t("Mute tab"),
                       onSelect: () => commands.mute(key),
                     },
                   );
-                for (const [side, label] of [
-                  ["right", "Split right"],
-                  ["bottom", "Split down"],
-                ] as const) {
-                  items.push({
-                    id: "split-" + side,
-                    label,
-                    disabled: group.tabs.length < 2,
-                    onSelect: () => change(splitTab(workspace, key, side)),
-                  });
-                }
-                if ((tab.kind !== "chat" && tab.kind !== "lane") || (threadWindows && place(tab))) {
-                  items.push({ id: "pop-out", label: "Pop out", onSelect: () => popOut(tab) });
-                }
                 const addClose = (action: CloseAction, label: string) => {
                   const targets = closeTargets(group, tab, commands.selection, action);
                   if (action === "close" && !targets.length) return;
@@ -473,10 +594,35 @@ function GroupView({
                     onSelect: () => commands.close(targets),
                   });
                 };
-                addClose("close", selected.has(tab) ? "Close selected tabs" : t("Close"));
-                addClose("others", "Close others");
-                addClose("right", "Close to the right");
-                addClose("all", "Close all");
+                addClose("close", selected.has(tab) ? t("Close selected tabs") : t("Close"));
+                addClose("others", t("Close others"));
+                addClose("right", t("Close to the right"));
+                addClose("all", t("Close all"));
+                for (const [side, label] of [
+                  ["right", t("Split right")],
+                  ["bottom", t("Split down")],
+                ] as const) {
+                  items.push({
+                    id: "split-" + side,
+                    label,
+                    disabled: group.tabs.length < 2,
+                    onSelect: () => change(splitTab(workspace, key, side)),
+                  });
+                }
+                if (popOut && ((tab.kind !== "chat" && tab.kind !== "lane") || (threadWindows && place(tab))))
+                  items.push({ id: "pop-out", label: t("Pop out"), onSelect: () => popOut(tab) });
+                if (tab.kind === "lane" && place(tab))
+                  items.push({
+                    id: "copy-session-id",
+                    label: t("Copy thread ID"),
+                    onSelect: () => commands.copyId("session", tab.session),
+                  });
+                if (tab.kind === "terminal")
+                  items.push({
+                    id: "copy-terminal-id",
+                    label: t("Copy terminal ID"),
+                    onSelect: () => commands.copyId("terminal", tab.terminal),
+                  });
                 const activateTab = (shift: boolean) => {
                   commands.select(shift ? tabRange(group, index) : undefined);
                   if (shift) return;
@@ -505,7 +651,11 @@ function GroupView({
                       "press relative shrink-0 rounded-sm hover:bg-hover",
                       right && "grid size-4 place-items-center",
                     )}
-                    aria-label={(browser.muted ? "Unmute " : "Mute ") + (browser.title || t("Browser"))}
+                    aria-label={
+                      browser.muted
+                        ? t("Unmute {name}", { name: page || t("Browser") })
+                        : t("Mute {name}", { name: page || t("Browser") })
+                    }
                     onPointerDown={(event) => event.stopPropagation()}
                     onKeyDown={(event) => event.stopPropagation()}
                     onClick={() => commands.mute(key)}
@@ -517,7 +667,7 @@ function GroupView({
                   </button>
                 );
                 return (
-                  <ContextMenuRoot key={key} label={`${title(tab, t)} tab`} items={items}>
+                  <ContextMenuRoot key={key} label={t("{name} tab", { name: title(tab, t) })} items={items}>
                     <ContextTarget>
                       {(target) => (
                         <div
@@ -525,13 +675,12 @@ function GroupView({
                           tabIndex={0}
                           role="tab"
                           data-tab={key}
+                          data-key={key}
                           aria-selected={chosen}
                           data-active-tab={index === group.active}
                           data-in-range={(right && selected.has(tab)) || undefined}
                           title={
-                            right && tab.kind !== "terminal"
-                              ? browser?.title || nameOf(tab, place, forgeItems, t)
-                              : undefined
+                            right && tab.kind !== "terminal" ? page || nameOf(tab, place, forgeItems, t) : undefined
                           }
                           onPointerDown={(event) => {
                             // Focusing a partially visible tab scrolls the strip and dismisses its context menu.
@@ -539,6 +688,9 @@ function GroupView({
                               event.preventDefault();
                               return;
                             }
+                            // A selected tab may be the start of a drag of the whole range.
+                            if (!event.shiftKey && selected.has(tab))
+                              return startDrag(key, event, [...selected].map(tabKey), () => activateTab(false));
                             activateTab(event.shiftKey);
                             if (!event.shiftKey) startDrag(key, event);
                           }}
@@ -557,28 +709,21 @@ function GroupView({
                             activateTab(event.shiftKey);
                           }}
                           className={cn(
-                            "relative isolate flex items-center rounded-md select-none",
-                            !right && "h-7 max-w-48 gap-1.5 px-2.5 text-xs font-medium",
-                            !right && (chosen ? "text-foreground" : "text-muted hover:bg-hover hover:text-foreground"),
-                            !right && selected.has(tab) && "bg-selected",
+                            "flex items-center select-none",
+                            !right && "h-7 max-w-48 gap-1.5 rounded-md px-2.5 text-[13px]",
+                            !right &&
+                              (chosen
+                                ? "font-medium text-foreground"
+                                : "text-muted hover:bg-hover hover:text-foreground"),
+                            !right && selected.has(tab) && "bg-foreground/7",
                           )}
                         >
-                          {group.active === index && !selected.has(tab) && (
-                            <motion.span
-                              aria-hidden
-                              layoutId={light}
-                              layoutDependency={activeKey}
-                              transition={reduced ? { duration: 0 } : motionTokens.spring.snappy}
-                              // Inline, so Motion keeps the corners round while the fill changes width.
-                              style={{ borderRadius: 6 }}
-                              className="absolute inset-0 -z-1 bg-selected"
-                            />
-                          )}
                           {right ? (
                             <TabMark
                               tab={tab}
+                              thread={place(tab)?.id}
                               path={path}
-                              name={browser?.title || nameOf(tab, place, forgeItems, t)}
+                              name={page || nameOf(tab, place, forgeItems, t)}
                               turn={commands.turn(tab)}
                               close={() => commands.close([tab])}
                             />
@@ -595,7 +740,7 @@ function GroupView({
                                   "italic",
                               )}
                             >
-                              {browser?.title || <TabLabel tab={tab} place={place} dot={!right} />}
+                              {page || <TabLabel tab={tab} place={place} dot={!right} />}
                             </span>
                           </SessionHover>
                           {!right && sound}
@@ -611,25 +756,25 @@ function GroupView({
                 {session.branch ?? session.folder}
               </span>
             )}
-          </motion.div>
+          </div>
         </TabStrip>
         {shown?.kind === "lane" && !right && (
           <DropdownMenuRoot>
             <DropdownMenuTrigger
               aria-label={t("New tab")}
               label={t("New tab")}
-              className="me-1 size-7 min-h-0! justify-center border-0 bg-transparent p-0 text-secondary shadow-none hover:bg-hover hover:text-foreground"
+              className="me-1 w-8 justify-center border-0 bg-transparent p-0"
             >
               <Icon name="plus" className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuPanel
               items={[
                 {
-                  label: t("New session"),
+                  label: t("New thread"),
                   onSelect: () => commands.newTab("ade::NewSession", shown.session),
                 },
                 {
-                  label: "New terminal",
+                  label: t("New terminal"),
                   onSelect: () => commands.newTab("terminal::NewTerminal", shown.session),
                 },
                 {
@@ -646,7 +791,13 @@ function GroupView({
         )}
         {rightHeader && panelControls}
       </div>
-      <div data-slot={group.id} className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto bg-background">
+      <div
+        data-slot={group.id}
+        className={cn(
+          "flex min-h-0 flex-1 flex-col justify-center overflow-y-auto bg-background",
+          right ? "bg-background" : "bg-surface-raised",
+        )}
+      >
         {!shown && (emptyPanel ?? <p className="p-4 text-sm text-secondary">{t("Drop a tab here.")}</p>)}
       </div>
     </section>
@@ -675,7 +826,7 @@ function RenameDevice({ name, finish }: { name: string; finish: (name?: string) 
       ref={input}
       label={t("Device tab name")}
       hideLabel
-      className="min-h-control-sm! w-40 px-2 text-xs"
+      className="h-7 w-40 text-[13px]"
       defaultValue={name}
       maxLength={120}
       onBlur={(event) => commit(event.currentTarget.value)}
@@ -690,26 +841,40 @@ function RenameDevice({ name, finish }: { name: string; finish: (name?: string) 
 }
 
 /** Keep the shell alive until confirmation. */
-export function CloseTerminalDialog({ finish, count = 1 }: { finish: (confirmed: boolean) => void; count?: number }) {
+export function CloseTerminalDialog({
+  finish,
+  terminals,
+}: {
+  finish: (confirmed: boolean) => void;
+  terminals: string[];
+}) {
   const t = useTranslation();
   const keep = useRef<HTMLButtonElement>(null);
+  const count = terminals.length;
+  const labels = terminals.map((terminal) => terminalLabel(terminal, t));
   return (
     <Dialog open onOpenChange={(visible) => !visible && finish(false)}>
-      <DialogPopup size="sm" initialFocus={() => keep.current}>
+      <DialogPopup className="w-96 max-w-[94vw]" initialFocus={() => keep.current}>
         <DialogHeader
-          title={count > 1 ? t("Close {count} tabs?", { count }) : t("Close this terminal?")}
+          title={
+            count > 1
+              ? t("Close {count} terminals?", { count })
+              : t('Close terminal "{label}"?', { label: labels[0] ?? "" })
+          }
           description={
             count > 1
-              ? "Closing these tabs stops their running terminal programs."
-              : "Closing the terminal stops its running program."
+              ? t("This stops their running processes and clears their histories: {labels}.", {
+                  labels: labels.map((label) => `"${label}"`).join(", "),
+                })
+              : t("This stops the running process and clears its history.")
           }
         />
         <DialogBody className="flex justify-end gap-2">
           <Button ref={keep} variant="secondary" onClick={() => finish(false)}>
-            {t("Keep open")}
+            {t("Cancel")}
           </Button>
-          <Button variant="danger-solid" onClick={() => finish(true)}>
-            {count > 1 ? t("Close tabs") : t("Close terminal")}
+          <Button variant="danger" onClick={() => finish(true)}>
+            {t("Confirm")}
           </Button>
         </DialogBody>
       </DialogPopup>
@@ -755,6 +920,7 @@ type Side = (typeof SIDES)[number];
 function DockRegion({
   panelWidth,
   maximized,
+  turned,
   side,
   dock,
   name,
@@ -764,6 +930,8 @@ function DockRegion({
 }: {
   panelWidth?: ReturnType<typeof usePanelWidth>;
   maximized: boolean;
+  /** There while the panel goes to or from the whole width: called once it is there. */
+  turned?: () => void;
   side: Side;
   dock: Dock;
   name?: string;
@@ -774,11 +942,17 @@ function DockRegion({
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (dock.open) return;
-    const slide = slideOf(ref.current!);
+    const slide = slideOf(ref.current!, "--shown");
     if (!slide) return gone();
     // Rejects when the dock opens again on its way out.
     slide.finished.then(gone, () => {});
   }, [dock.open]);
+  useLayoutEffect(() => {
+    if (!turned) return;
+    const slide = slideOf(ref.current!, "--wide");
+    if (!slide) return turned();
+    slide.finished.then(turned, () => {});
+  }, [!turned, maximized]);
   const axis = side === "bottom" ? "column" : "row";
   // The handle sits on the inner edge, so a drag toward the center grows the dock.
   const sign = side === "left" ? 1 : -1;
@@ -790,6 +964,7 @@ function DockRegion({
     ) : (
       <Handle
         axis={axis}
+        edge={side === "bottom"}
         resized={(delta) => {
           if (side !== "bottom") return resized(Math.max(160, Math.round(dock.size + sign * delta)));
           const [least, most] = bottomLimits(innerHeight, ref.current!.parentElement!.clientHeight);
@@ -805,6 +980,7 @@ function DockRegion({
       data-dock={side}
       inert={!dock.open}
       data-closed={!dock.open || undefined}
+      data-wide={maximized || undefined}
       role={right && !panelWidth?.sheet ? "region" : undefined}
       aria-label={panelWidth?.sheet ? undefined : name}
       className={cn("flex min-h-0 min-w-0 flex-none", axis === "row" ? "flex-row" : "flex-col")}
@@ -864,7 +1040,8 @@ function PanelDivider({ storageKey, commit }: { storageKey: string; commit: (px:
     };
   }, []);
   const resize = (width: number) => {
-    commitPanelWidth(storageKey, width);
+    const row = divider.current!.closest<HTMLElement>("[data-panels]")!;
+    commitPanelWidth(storageKey, width, softPanelLimit(innerWidth, row.clientWidth));
     commit(width);
   };
   const clamp = (target: HTMLElement, width: number) => {
@@ -928,7 +1105,16 @@ function PanelDivider({ storageKey, commit }: { storageKey: string; commit: (px:
 }
 
 /** A divider that reports how far it was dragged since the press, in pixels, and the parent's extent along `axis`. */
-function Handle({ axis, resized }: { axis: "row" | "column"; resized: (delta: number, extent: number) => void }) {
+function Handle({
+  axis,
+  edge,
+  resized,
+}: {
+  axis: "row" | "column";
+  /** The top of the bottom dock, a plain line. */
+  edge?: boolean;
+  resized: (delta: number, extent: number) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const row = axis === "row";
   return (
@@ -936,9 +1122,14 @@ function Handle({ axis, resized }: { axis: "row" | "column"; resized: (delta: nu
       ref={ref}
       role="separator"
       aria-orientation={row ? "vertical" : "horizontal"}
+      // The tabs' contents lie over the panes, so its wider grip must lie over them.
       className={cn(
-        "flex-none bg-border-subtle hover:bg-accent",
-        row ? "w-px cursor-col-resize px-px" : "h-px cursor-row-resize py-px",
+        "relative z-10 flex-none after:absolute",
+        row
+          ? "w-px cursor-col-resize after:inset-y-0 after:-inset-x-[3px]"
+          : "h-px cursor-row-resize after:inset-x-0 after:h-1.5",
+        edge ? "bg-foreground/17" : "bg-border/70 transition-colors duration-150 hover:bg-border active:bg-accent/60",
+        !row && !edge && "after:-top-[3px]",
       )}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
@@ -956,17 +1147,23 @@ function Handle({ axis, resized }: { axis: "row" | "column"; resized: (delta: nu
 }
 
 type Turn = "working" | "approval" | "input";
-const DOTS = { working: "Agent working", approval: "Needs approval", input: "Needs your input" } as const;
+const DOTS = {
+  working: msg("Agent working"),
+  approval: msg("Needs approval"),
+  input: msg("Needs your input"),
+} as const;
 
 /** The icon of a tab in the right panel, which turns into the button that closes it under the pointer. */
 function TabMark({
   tab,
+  thread,
   path,
   name,
   turn,
   close,
 }: {
   tab: Tab;
+  thread?: string;
   path?: string;
   name: string;
   turn?: Turn;
@@ -976,10 +1173,15 @@ function TabMark({
   const working = useTerminalWorking(tab.kind === "terminal" ? tab.terminal : "");
   const dot = working ? "working" : turn;
   const item = useTabItems()[tabKey(tab)];
-  const icon = item ? (item.kind === "issues" ? "circle-dot" : "git-pull-request") : tabIcons[tab.kind];
+  const icon = () => {
+    if (path) return <FileGlyph name={path} />;
+    if (item && "session" in tab) return <ItemMark session={tab.session} item={item} />;
+    if (tab.kind === "device") return <DeviceMark thread={thread} />;
+    return <Icon className="size-3" name={tabIcons[tab.kind]} />;
+  };
   const mark = (
     <span className="inline-flex">
-      {path ? <FileGlyph name={path} /> : <Icon className="size-3" name={icon} />}
+      {icon()}
       {dot && (
         <span role="img" aria-label={t(DOTS[dot])} className={cn("panel-tab-dot", dot !== "working" && "bg-info!")} />
       )}
@@ -1025,7 +1227,9 @@ function TabStrip({
     if (!panel || !strip) return;
     const measure = () => {
       const before = strip.scrollLeft > 1;
-      const after = strip.scrollLeft < strip.scrollWidth - strip.clientWidth - 1;
+      // Not scrollWidth: it counts tabs and the fill while they slide in from the right.
+      const last = strip.lastElementChild as HTMLElement;
+      const after = strip.scrollLeft + strip.clientWidth < last.offsetLeft + last.offsetWidth - 1;
       strip.style.setProperty("--before", before ? "1" : "0");
       strip.style.setProperty("--after", after ? "1" : "0");
       setHidden((old) => (old.before === before && old.after === after ? old : { before, after }));
@@ -1033,16 +1237,21 @@ function TabStrip({
     measure();
     const observer = new ResizeObserver(measure);
     for (const box of [strip, ...strip.children]) observer.observe(box);
+    const wheel = (event: WheelEvent) => {
+      if (!event.deltaX) strip.scrollLeft += event.deltaY;
+    };
     strip.addEventListener("scroll", measure);
+    strip.addEventListener("wheel", wheel, { passive: true });
     return () => {
       observer.disconnect();
       strip.removeEventListener("scroll", measure);
+      strip.removeEventListener("wheel", wheel);
     };
   }, [list, panel, count]);
   if (!panel) return children;
   const step = (way: 1 | -1) => {
     const strip = list.current!;
-    strip.scrollLeft += way * Math.max(120, strip.clientWidth * 0.75);
+    strip.scrollBy({ left: way * Math.max(120, strip.clientWidth * 0.75), behavior: still() ? "auto" : "smooth" });
   };
   const ends = [
     { name: t("Scroll tabs left"), icon: "chevron-left", way: -1, on: hidden.before },
@@ -1055,18 +1264,17 @@ function TabStrip({
       {(hidden.before || hidden.after) && (
         <div role="group" aria-label={t("Scroll panel tabs")} className="flex flex-none items-center gap-0.5">
           {ends.map(({ name, icon, way, on }) => (
-            <Button
+            <button
               key={name}
-              variant="ghost"
-              size="icon-xs"
+              type="button"
               className="panel-button"
               aria-label={t(name)}
               title={t(name)}
               disabled={!on}
               onClick={() => step(way)}
             >
-              <Icon name={icon} />
-            </Button>
+              <Icon name={icon} className="size-3.5" />
+            </button>
           ))}
         </div>
       )}
@@ -1077,7 +1285,7 @@ function TabStrip({
 function nameOf(tab: Tab, place: Props["place"], items: ReturnType<typeof useTabItems>, t: Translate) {
   const item = items[tabKey(tab)];
   if (item) return `#${item.number}`;
-  return tab.kind === "lane" ? (place(tab)?.title ?? t("Session")) : title(tab, t);
+  return tab.kind === "lane" ? (place(tab)?.title ?? t("Thread")) : title(tab, t);
 }
 
 function TabLabel({ tab, place, dot }: { tab: Tab; place: Props["place"]; dot: boolean }) {
@@ -1085,7 +1293,7 @@ function TabLabel({ tab, place, dot }: { tab: Tab; place: Props["place"]; dot: b
   const file = useContext(OpenFilePath);
   const item = useTabItems()[tabKey(tab)];
   if (tab.kind === "files" && file) return <span title={file}>{file.split("/").at(-1)}</span>;
-  if (tab.kind === "lane") return place(tab)?.title ?? t("Session");
+  if (tab.kind === "lane") return place(tab)?.title ?? t("Thread");
   if (item) return `#${item.number}`;
   if (tab.kind === "terminal") return <TerminalTitle terminal={tab.terminal} initial={place(tab)?.cwd} dot={dot} />;
   return title(tab, t);
@@ -1094,16 +1302,12 @@ function TabLabel({ tab, place, dot }: { tab: Tab; place: Props["place"]; dot: b
 function TerminalTitle({ terminal, initial, dot }: { terminal: string; initial?: string; dot: boolean }) {
   const t = useTranslation();
   const directory = useTerminalDirectory(terminal) ?? initial;
-  const title = useTerminalTitle(terminal) || t("Terminal");
+  const title = useTerminalLabel(terminal);
   const working = useTerminalWorking(terminal);
   return (
     <>
       {dot && working && (
-        <span
-          role="img"
-          aria-label={t("Agent working")}
-          className="me-1 inline-block size-2 rounded-full bg-current text-accent glow"
-        />
+        <span role="img" aria-label={t("Agent working")} className="me-1 inline-block size-2 rounded-full bg-accent" />
       )}
       <span title={directory}>{title}</span>
     </>
@@ -1130,10 +1334,15 @@ function everyTab(workspace: Workspace, maximized: boolean, present: Side[]) {
       ? groups(node).flatMap((group) =>
           group.tabs.map((tab, index) => ({
             tab,
+            node,
             group: group.id,
             right: node === workspace.right?.node,
             closing: closing.has(node),
-            shown: (!maximized || node === workspace.right?.node) && shownDocks.has(node) && index === group.active,
+            shown:
+              (!maximized || node === workspace.right?.node) &&
+              shownDocks.has(node) &&
+              groups(shownTerminals(node)).includes(group) &&
+              index === group.active,
           })),
         )
       : [],
@@ -1174,22 +1383,111 @@ function previewRect({ zone, rect }: Drop) {
   return box;
 }
 
-/** The transition that slides a panel in or out, as window.css has it. */
-function slideOf(panel: Element) {
-  return panel
-    .getAnimations()
-    .find((animation) => animation instanceof CSSTransition && animation.transitionProperty === "--shown");
+/** Whether the right panel is on its way to or from the whole width, and what ends that. It is there at once when
+ * `scope` changed too, as with another thread. */
+function useTurning(maximized: boolean, scope: string, moves: boolean) {
+  const [before, setBefore] = useState({ maximized, scope });
+  const [turning, setTurning] = useState(false);
+  if (before.maximized !== maximized || before.scope !== scope) {
+    setBefore({ maximized, scope });
+    setTurning(before.scope === scope && moves);
+  }
+  return [turning, () => setTurning(false)] as const;
 }
 
-/** Each group's content box on screen, measured after each layout, on each resize and in each frame a panel slides. */
-function useSlots(workspace: Workspace, maximized: boolean, present: Side[]) {
+/** The transitions that slide a panel in or out, and to the whole width, as window.css has them. */
+type Slide = "--shown" | "--wide";
+
+function slideOf(panel: Element, slide: Slide) {
+  return panel
+    .getAnimations()
+    .find((animation) => animation instanceof CSSTransition && animation.transitionProperty === slide);
+}
+
+const isSliding = () =>
+  [...document.querySelectorAll(".session-list, [data-dock]")].some(
+    (panel) => slideOf(panel, "--shown") ?? slideOf(panel, "--wide"),
+  );
+
+// Only the pane placeholders. UI controls elsewhere also have data-slot attributes.
+const panesOf = (root: ParentNode) => root.querySelectorAll<HTMLElement>("[data-group] > [data-slot]");
+
+/** How wide a pane was when the slide began, and where the text of the thread in it started. */
+type Start = { width: number; text?: number };
+
+// The picture behind an empty thread goes with the edge of the panel, so that one has no column here.
+const columnIn = (tab: ParentNode) => tab.querySelector('.chat-body[data-empty="false"] [data-row] > div');
+
+function startOf(pane: HTMLElement): Start {
+  const tab = document.querySelector(`[data-pane="${pane.dataset.slot}"]:not([hidden])`);
+  return {
+    width: pane.getBoundingClientRect().width,
+    text: tab ? columnIn(tab)?.getBoundingClientRect().left : undefined,
+  };
+}
+
+/** Puts the tabs over their panes while a panel slides, past React: rendering every tab took 10 ms of a frame that has
+ * 8 at 120 Hz. A thread has the width it ends with from the first frame on, so its text wraps once, and glides from
+ * where it was while the panel covers or uncovers it. */
+function placeTabs(ends: Record<string, DOMRect>, starts: Record<string, Start>) {
+  const cover = document.querySelector("[data-turning] [data-dock=right]");
+  const edge = cover?.getBoundingClientRect().left ?? Infinity;
+  for (const pane of panesOf(document)) {
+    const { left, top, width, height } = pane.getBoundingClientRect();
+    const id = pane.dataset.slot!;
+    const [start, end] = [starts[id], ends[id]];
+    // The tabs lie over the head of the panel that comes over them.
+    const covered = cover?.contains(pane) ? 0 : Math.max(0, left + width - edge);
+    for (const tab of document.querySelectorAll<HTMLElement>(`[data-pane="${id}"]`)) {
+      Object.assign(tab.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
+      tab.style.clipPath = covered ? `inset(0 ${covered}px 0 0)` : "";
+      const thread = tab.querySelector<HTMLElement>(":scope > [data-thread]");
+      if (!thread) continue;
+      const column = columnIn(thread);
+      if (!column || !start || !end || Math.abs(width - end.width) < 1) {
+        thread.style.width = "";
+        thread.style.marginLeft = "";
+        continue;
+      }
+      thread.style.width = end.width + "px";
+      const inset = column.getBoundingClientRect().left - thread.getBoundingClientRect().left;
+      const text = end.left + inset;
+      const togo = Math.min(1, Math.abs(width - end.width) / (Math.abs(start.width - end.width) || 1));
+      thread.style.marginLeft = text + ((start.text ?? text) - text) * togo - inset - left + "px";
+    }
+  }
+}
+
+/** Where each group's content box is on screen, or where the panel that slides will leave it, measured after each layout
+ * and on each resize. `layout` names what changes the panes besides the workspace, as the thread in front does with
+ * those of the terminal drawer. */
+function useSlots(workspace: Workspace, present: Side[], layout: string) {
   const [slots, setSlots] = useState<Record<string, DOMRect>>({});
+  const starts = useRef<Record<string, Start>>({});
+  const ends = useRef<Record<string, DOMRect>>({});
+  // Before the next picture, and before a native page hears where its tab is.
   useLayoutEffect(() => {
-    // Measure only the pane placeholders. UI controls elsewhere also have data-slot attributes.
-    const panes = document.querySelectorAll<HTMLElement>("[data-group] > [data-slot]");
+    if (isSliding()) placeTabs(slots, starts.current);
+  }, [slots]);
+  useLayoutEffect(() => {
+    const panes = panesOf(document);
     const measure = () => {
       const next: Record<string, DOMRect> = {};
+      const sliding = isSliding();
+      if (sliding) {
+        // The details card may have come or gone since the last placing, and moved the text.
+        placeTabs(ends.current, starts.current);
+        starts.current = Object.fromEntries([...panes].map((pane) => [pane.dataset.slot!, startOf(pane)]));
+      }
+      document.documentElement.toggleAttribute("data-slide-ends", sliding);
       for (const pane of panes) next[pane.dataset.slot!] = pane.getBoundingClientRect();
+      document.documentElement.removeAttribute("data-slide-ends");
+      ends.current = next;
+      for (const thread of document.querySelectorAll<HTMLElement>("[data-pane]:not([hidden]) [data-thread-scroll]")) {
+        const width = next[thread.closest<HTMLElement>("[data-pane]")!.dataset.pane!]?.width;
+        const box = thread.closest<HTMLElement>("[data-thread]")!;
+        if (width && Math.abs(box.offsetWidth - width) >= 1) holdReading(thread);
+      }
       setSlots((old) => (same(old, next) ? old : next));
     };
     measure();
@@ -1199,20 +1497,18 @@ function useSlots(workspace: Workspace, maximized: boolean, present: Side[]) {
     });
     for (const pane of panes) observer.observe(pane);
     addEventListener("resize", measure);
-    // While a panel slides, past React: rendering every tab took 10 ms of a frame that has 8 at 120 Hz.
     const follow = () => {
       cancelAnimationFrame(frame);
       frame = 0;
-      const panels = document.querySelectorAll(".session-list, [data-dock]");
-      if (![...panels].some(slideOf)) return flushSync(measure);
-      for (const pane of panes) {
-        const { left, top, width, height } = pane.getBoundingClientRect();
-        for (const tab of document.querySelectorAll<HTMLElement>(`[data-pane="${pane.dataset.slot}"]`))
-          Object.assign(tab.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
-      }
+      placeTabs(ends.current, starts.current);
+      if (!isSliding()) return flushSync(measure);
       frame = requestAnimationFrame(follow);
     };
-    const slid = (event: TransitionEvent) => event.propertyName === "--shown" && follow();
+    const slid = (event: TransitionEvent) => {
+      if (event.propertyName !== "--shown" && event.propertyName !== "--wide") return;
+      flushSync(measure);
+      follow();
+    };
     frame = requestAnimationFrame(follow);
     addEventListener("transitionrun", slid);
     return () => {
@@ -1221,7 +1517,7 @@ function useSlots(workspace: Workspace, maximized: boolean, present: Side[]) {
       removeEventListener("resize", measure);
       removeEventListener("transitionrun", slid);
     };
-  }, [workspace, maximized, present]);
+  }, [workspace, present, layout]);
   return slots;
 }
 

@@ -68,6 +68,12 @@ export type BrowserViews = Record<string, BrowserView>;
 export const browserView = (views: BrowserViews, key: string): BrowserView =>
   views[key] ?? { ...initialBrowser, muted: key.startsWith("browser:agent-") };
 
+/** A page's title, before it has one its host; empty while no page is open. */
+export function pageName({ title, location }: BrowserView) {
+  if (title.trim() || !location || !URL.canParse(location)) return title.trim();
+  return new URL(location).host;
+}
+
 export type ClosedView = { tab: Tab; origin: Detached; browser?: BrowserSnapshot };
 
 /** Keep only window-local state. Neither a browser address nor a private path belongs in persisted history. */

@@ -1,7 +1,9 @@
 // What a linked pull request's rows say and offer in the thread details card. Rules and prompts are ported from T3 Code
 // (pullRequestDetail.logic.ts and pullRequestPresentation.tsx at 146d4b69). Copyright (c) 2026 T3 Tools Inc. MIT
 // license in public/licenses/t3-code-MIT.txt.
+import type { IconName } from "../icons";
 import type { ForgeCheck, ForgeLink } from "./forge-ipc";
+import { translate } from "./internationalization";
 
 export type ChecksState = "none" | "passing" | "pending" | "failing";
 export function checksState(checks: readonly ForgeCheck[]): ChecksState {
@@ -16,16 +18,20 @@ const count = (checks: readonly ForgeCheck[], outcome: string) =>
 /** The words beside the checks' icon; passing checks need none. */
 export function checksCount(checks: readonly ForgeCheck[]) {
   const failed = count(checks, "failed");
-  if (failed) return `${failed} failed`;
+  if (failed) return translate("{count} failed", { count: failed });
   const running = checks.length - count(checks, "passed");
-  return running ? `${running} running` : "";
+  return running ? translate("{count} running", { count: running }) : "";
 }
 
 export function checksText(checks: readonly ForgeCheck[]) {
   const failed = count(checks, "failed");
   const running = checks.length - count(checks, "passed") - failed;
-  if (running) return `${running} of ${checks.length} running${failed ? ` · ${failed} failed` : ""}`;
-  return failed ? `${failed} of ${checks.length} failing` : "All checks passed";
+  const total = checks.length;
+  if (running) {
+    const text = translate("{count} of {total} running", { count: running, total });
+    return failed ? `${text} · ${translate("{count} failed", { count: failed })}` : text;
+  }
+  return failed ? translate("{count} of {total} failing", { count: failed, total }) : translate("All checks passed");
 }
 
 export type LinkAction = "resolve" | "ready" | "fix" | "merge";
@@ -45,8 +51,18 @@ export function linkState({ state, pull }: { state: string; pull?: { draft: bool
     return { label: "Merged", icon: "git-merge", tone: "text-[#8250df] dark:text-[#a371f7]" } as const;
   if (state === "CLOSED") return { label: "Closed", icon: "git-pull-request", tone: "text-danger" } as const;
   if (pull?.draft) return { label: "Draft", icon: "git-pull-request-draft", tone: "text-muted" } as const;
-  if (state === "OPEN") return { label: "Open", icon: "git-pull-request", tone: "text-success" } as const;
+  if (state === "OPEN") return { label: "Open|state", icon: "git-pull-request", tone: "text-success" } as const;
   return { label: "", icon: "git-pull-request", tone: "text-muted" } as const;
+}
+
+/** The icon of a linked pull request or issue and its color. */
+export function linkMark(link: Pick<ForgeLink, "kind" | "state" | "pull">): [IconName, string] {
+  if (link.kind === "pr") {
+    const { icon, tone } = linkState(link);
+    return [icon, tone];
+  }
+  if (link.state === "CLOSED") return ["check", linkState({ state: "MERGED" }).tone];
+  return ["circle-dot", link.state === "OPEN" ? "text-success" : "text-muted"];
 }
 
 /**
@@ -81,6 +97,27 @@ export function stacks<Link extends Pick<ForgeLink, "kind" | "number" | "state" 
   const open = (stack: Link[]) => stack.some(({ state }) => state !== "MERGED" && state !== "CLOSED");
   return [...sorted.filter(open), ...sorted.filter((stack) => !open(stack))];
 }
+
+export type LinkOrder = "added" | "ready" | "blocked" | "number";
+export const LINK_ORDERS: [LinkOrder, string][] = [
+  ["added", "Added"],
+  ["ready", "Ready"],
+  ["blocked", "Blocked"],
+  ["number", "Number"],
+];
+
+/** The stacks in the order asked for; each stays whole, and equals keep the order they were linked in. */
+export function sortStacks(all: ForgeLink[][], order: LinkOrder) {
+  const has = (stack: ForgeLink[], steps: (LinkAction | null)[]) =>
+    stack.some((link) => link.state === "OPEN" && steps.includes(linkAction(link)));
+  const first = (steps: LinkAction[]) =>
+    all.toSorted((one, other) => Number(has(other, steps)) - Number(has(one, steps)));
+  if (order === "ready") return first(["merge"]);
+  if (order === "blocked") return first(["resolve", "fix"]);
+  if (order === "number") return all.toSorted((one, other) => newest(other) - newest(one));
+  return all;
+}
+const newest = (stack: ForgeLink[]) => Math.max(...stack.map(({ number }) => number));
 
 // Titles, branch names and check names are written by others: one line each, without the mark that ends the quote.
 export const field = (value: string) =>

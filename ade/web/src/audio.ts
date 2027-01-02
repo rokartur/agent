@@ -1,5 +1,6 @@
 // Sound without a URL: WAV bytes, their waveform, and a player that decodes bytes with WebAudio, so an attachment
 // plays under the app's content security policy. One sound plays per window: a second pauses the first.
+import { msg } from "./internationalization";
 
 export type WavInfo = {
   sampleRate: number;
@@ -173,7 +174,7 @@ export function createAudioPlayer(engine: AudioEngine, bytes: () => Promise<Arra
         if (disposed) return;
         play(0, { duration: loaded.duration, peaks: peaks(loaded.samples, bars) });
       } catch {
-        if (!disposed) set({ status: "error", error: "This audio could not be played." });
+        if (!disposed) set({ status: "error", error: msg("This audio could not be played.") });
       }
     },
     seek: (seconds) => {

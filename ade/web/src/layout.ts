@@ -79,7 +79,14 @@ export function fromSaved(layout: Layout): Workspace {
   const node = (saved: SavedNode): Node =>
     saved.kind === "tabs"
       ? { kind: "group", id: nextId(), tabs: saved.tabs.map(named), active: saved.active }
-      : { kind: "split", id: nextId(), axis: saved.axis, sizes: saved.sizes, children: saved.children.map(node) };
+      : {
+          kind: "split",
+          id: nextId(),
+          axis: saved.axis,
+          // The terminals of the group on screen may not have survived the restart.
+          sizes: saved.sizes.some(Boolean) ? saved.sizes : only(saved.sizes, 0),
+          children: saved.children.map(node),
+        };
   const dock = (saved: Layout["right"]): Dock | null =>
     saved && { node: node(saved.node), size: saved.size, open: saved.open };
   const panels: Workspace["panels"] = {};
@@ -114,6 +121,16 @@ export function frontPanel(workspace: Workspace, thread: string | undefined): Wo
   if (workspace.thread !== undefined)
     panels[workspace.thread] = { dock: workspace.right, maximized: !!workspace.maximized, live: true };
   return { ...withRight(workspace, next?.dock ?? null), thread, maximized: next?.maximized, panels };
+}
+
+/** `tab` in front of the panel of `thread`. The thread the user looks at stays. */
+export function showTabOf(workspace: Workspace, thread: string | undefined, tab: Tab): Workspace {
+  if (thread === undefined || thread === workspace.thread) return showTab(workspace, tab);
+  if (workspace.thread !== undefined) return frontPanel(showTab(frontPanel(workspace, thread), tab), workspace.thread);
+  // The panel on screen is of no thread: `frontPanel` would hand it to this one, or drop it.
+  const { right, maximized } = workspace;
+  const bare = frontPanel({ ...workspace, right: null, maximized: undefined }, thread);
+  return { ...frontPanel(showTab(bare, tab), undefined), right, maximized };
 }
 
 /** The tabs of threads that are not in front whose view holds what a new one would not have: a page, a screen, a place. */
@@ -225,6 +242,33 @@ function roots(workspace: Workspace): { region: Region; node: Node }[] {
   return [{ region: "center" as const, node: workspace.center }, ...docks];
 }
 
+/** T3 Code's terminal groups: a split that gives one child all its room keeps the others, whole, for later. */
+const holdsSets = (node: Node): node is Split => node.kind === "split" && node.sizes.includes(0);
+export const terminalGroups = (node: Node) => (holdsSets(node) ? node.children : [node]);
+export const shownTerminals = (node: Node) => (holdsSets(node) ? node.children[node.sizes.findIndex(Boolean)]! : node);
+const only = (sizes: unknown[], shown: number) => sizes.map((_, index) => (index === shown ? SHARE : 0));
+
+/** Shows the terminals the group `id` is in, if the drawer had them put away. */
+function raise(workspace: Workspace, id: string): Workspace {
+  const node = workspace.bottom?.node;
+  if (!node || !holdsSets(node)) return workspace;
+  const at = node.children.findIndex((child) => groups(child).some((group) => group.id === id));
+  if (at < 0 || node.sizes[at]) return workspace;
+  return setDock(workspace, "bottom", { node: { ...node, sizes: only(node.sizes, at) } });
+}
+
+/** Shows a new terminal alone in the drawer and puts away the panes that were there. */
+export function addTerminalGroup(workspace: Workspace, terminal: string): Workspace {
+  const { node } = workspace.bottom!;
+  const fresh: Group = { kind: "group", id: nextId(), tabs: [{ kind: "terminal", terminal }], active: 0 };
+  const children = [...terminalGroups(node), fresh];
+  const sizes = only(children, children.length - 1);
+  return setDock(workspace, "bottom", {
+    open: true,
+    node: { kind: "split", id: holdsSets(node) ? node.id : nextId(), axis: "row", sizes, children },
+  });
+}
+
 /** The group holding the tab `key`, and the region it is in. */
 export function groupOf(workspace: Workspace, key: string) {
   for (const { region, node } of roots(workspace)) {
@@ -240,8 +284,11 @@ export function contains(workspace: Workspace, key: string) {
 
 /** Shows the tab at `index` of group `id`. */
 export function activate(workspace: Workspace, id: string, index: number): Workspace {
-  return edit(workspace, (group) => (group.id === id ? { ...group, active: index } : group));
+  return raise(select(workspace, id, index), id);
 }
+
+const select = (workspace: Workspace, id: string, index: number) =>
+  edit(workspace, (group) => (group.id === id ? { ...group, active: index } : group));
 
 /** The workspace without the tab `key`; a group it empties goes, except the one group a dock always has. The right panel
  * closes with its last tab. */
@@ -283,6 +330,16 @@ export function moveTab(workspace: Workspace, key: string, id: string, zone: Zon
   return prune(splitBeside(moved, id, zone, fresh));
 }
 
+/** Puts the tabs `keys` of group `id` at `index` among its others. The same tab stays in front. */
+export function sortGroup(workspace: Workspace, id: string, keys: ReadonlySet<string>, index: number): Workspace {
+  return edit(workspace, (group) => {
+    if (group.id !== id) return group;
+    const others = group.tabs.filter((tab) => !keys.has(tabKey(tab)));
+    const tabs = others.toSpliced(index, 0, ...group.tabs.filter((tab) => keys.has(tabKey(tab))));
+    return { ...group, tabs, active: Math.max(0, tabs.indexOf(group.tabs[group.active]!)) };
+  });
+}
+
 /** A new group with the tab `key` on `side` of its own group; a tab alone in its group stays. */
 export function splitTab(workspace: Workspace, key: string, side: "right" | "bottom"): Workspace {
   const from = groupOf(workspace, key);
@@ -315,18 +372,41 @@ export function openLane(workspace: Workspace, session: string): Workspace {
   return splitBeside(workspace, chat.group.id, "right", lane);
 }
 
-/** Cycle only the terminal tabs of the active group, even in a mixed right panel. */
-export function stepTerminal(workspace: Workspace, group: Group, by: -1 | 1): Workspace {
-  for (let distance = 1; distance < group.tabs.length; distance++) {
-    const index = (group.active + distance * by + group.tabs.length) % group.tabs.length;
-    if (group.tabs[index]?.kind === "terminal") return activate(workspace, group.id, index);
-  }
-  return workspace;
+/** The terminal `by` places from the one `group` shows: of all in the drawer, or of the group's own in a mixed panel. */
+export function stepTerminal(workspace: Workspace, group: Group, by: -1 | 1, owns: (tab: Tab) => boolean) {
+  const drawer = workspace.bottom ? groups(workspace.bottom.node) : [];
+  const among = drawer.some((other) => other.id === group.id) ? drawer : [group];
+  const tabs = among.flatMap((other) => other.tabs).filter((tab) => tab.kind === "terminal" && owns(tab));
+  const at = tabs.indexOf(group.tabs[group.active]!);
+  return at < 0 ? undefined : tabs[(at + by + tabs.length) % tabs.length];
 }
 
 /** Session ids may contain hyphens. Only the last component is a shell timestamp or script UUID. */
 export function terminalOwner(terminal: string) {
   return /^(.+)-[a-z0-9]+$/.exec(terminal)?.[1];
+}
+
+/** The number a terminal was given in its thread: `terminalId` writes it as n<number>k<uuid>. */
+export function terminalNumber(terminal: string) {
+  const number = /-n(\d+)k[0-9a-f]{32}$/.exec(terminal)?.[1];
+  return number === undefined ? undefined : Number(number);
+}
+
+/** Names a new terminal of `owner`, with the lowest number none of its open ones has, nor one of `away`. */
+export function terminalId(workspace: Workspace, owner: string, away: readonly string[] = []) {
+  const open = [...terminals(workspace), ...away];
+  const taken = new Set(open.flatMap((id) => (terminalOwner(id) === owner ? [terminalNumber(id)] : [])));
+  let number = 1;
+  while (taken.has(number)) number++;
+  return `${owner}-n${number}k${crypto.randomUUID().replaceAll("-", "")}`;
+}
+
+/** Closes the bottom dock once it holds no terminal of the thread in front, unless it has another tab. */
+export function closeSpentDrawer(workspace: Workspace, owns: (tab: Tab) => boolean): Workspace {
+  if (!workspace.bottom?.open) return workspace;
+  const tabs = groups(workspace.bottom.node).flatMap((group) => group.tabs);
+  if (tabs.some((tab) => tab.kind !== "terminal" || owns(tab))) return workspace;
+  return setDock(workspace, "bottom", { open: false });
 }
 
 /** Follow a worktree in the bottom dock where it shows a terminal already. Keep every other tab and its process alive. */
@@ -346,9 +426,17 @@ export function followTerminals(
     const candidates = group.tabs.filter(matches);
     const target =
       recent.map((key) => candidates.find((tab) => tabKey(tab) === key)).find(Boolean) ?? candidates.at(-1);
-    if (target) next = activate(next, group.id, group.tabs.indexOf(target));
+    if (target) next = select(next, group.id, group.tabs.indexOf(target));
   }
-  return next;
+  const node = next.bottom!.node;
+  const showing = (group: Group) => {
+    const tab = group.tabs[group.active];
+    return tab?.kind === "terminal" && owners.has(terminalOwner(tab.terminal) ?? "") ? [tabKey(tab)] : [];
+  };
+  if (groups(shownTerminals(node)).some((group) => showing(group).length)) return next;
+  const away = groups(node).flatMap(showing);
+  const last = recent.find((key) => away.includes(key)) ?? away.at(-1);
+  return last ? raise(next, groupOf(next, last)!.group.id) : next;
 }
 
 /** Shows a new terminal in the drawer or the right panel, opening the chosen dock. */
@@ -358,7 +446,7 @@ export function addTerminal(workspace: Workspace, terminal: string, region: "bot
     size: region === "right" ? 540 : 280,
     open: true,
   };
-  const first = groups(dock.node)[0]!;
+  const first = groups(shownTerminals(dock.node))[0]!;
   const placed = { ...workspace, [region]: { ...dock, open: true } };
   return edit(placed, (group) =>
     group.id === first.id
@@ -382,13 +470,14 @@ export function restoreTab(workspace: Workspace, tab: Tab, origin?: Detached): W
       const target = available.find((group) => group.id === from.group.id) ?? available[0]!;
       const at = from.group.tabs.findIndex((previous) => tabKey(previous) === tabKey(tab));
       const front = from.region === "center" ? workspace : setDock(workspace, from.region, { open: true });
-      return edit(front, (group) => {
+      const restored = edit(front, (group) => {
         if (group.id !== target.id) return group;
         const tabs = group.tabs.slice();
         const active = Math.min(at, tabs.length);
         tabs.splice(active, 0, tab);
         return { ...group, tabs, active };
       });
+      return raise(restored, target.id);
     }
   }
   if (tab.kind === "terminal") return addTerminal(workspace, tab.terminal);
@@ -422,7 +511,7 @@ function appendToPanel(workspace: Workspace, tab: Tab): Workspace {
 
 /** The groups on screen in F6's order: the left dock, the center, the bottom dock, the right dock. */
 export function shownGroups(workspace: Workspace) {
-  const docked = (dock: Dock | null) => (dock?.open ? groups(dock.node) : []);
+  const docked = (dock: Dock | null) => (dock?.open ? groups(shownTerminals(dock.node)) : []);
   return [
     ...docked(workspace.left),
     ...groups(workspace.center),
@@ -497,7 +586,7 @@ function splitBeside(workspace: Workspace, id: string, zone: Exclude<Zone, "cent
       };
     }
     const at = node.children.findIndex((child) => child.kind === "group" && child.id === id);
-    if (at >= 0 && node.axis === axis) {
+    if (at >= 0 && node.axis === axis && !node.sizes.includes(0)) {
       const children = [...node.children];
       const sizes = [...node.sizes];
       const half = Math.round(sizes[at]! / 2);
@@ -523,7 +612,13 @@ function prune(workspace: Workspace): Workspace {
     });
     if (kept.length === 0) return null;
     if (kept.length === 1) return kept[0]!.child;
-    return { ...node, children: kept.map((entry) => entry.child), sizes: kept.map((entry) => entry.size) };
+    const sizes = kept.map((entry) => entry.size);
+    const shown = Math.min(node.sizes.findIndex(Boolean), kept.length - 1);
+    return {
+      ...node,
+      children: kept.map((entry) => entry.child),
+      sizes: sizes.some(Boolean) ? sizes : only(sizes, shown),
+    };
   };
   const kept = (node: Node) => walk(node) ?? empty(groups(node)[0]!.id);
   const dock = (dock: Dock | null) => dock && { ...dock, node: kept(dock.node) };

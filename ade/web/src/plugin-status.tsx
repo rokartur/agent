@@ -1,6 +1,7 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useSyncExternalStore } from "react";
 import type { PluginStatus_Serialize as Plugin } from "./bindings";
+import { useTranslation } from "./internationalization";
 import { sessionPluginStatus } from "./ipc";
 
 const none: readonly Plugin[] = [];
@@ -85,10 +86,11 @@ export function ThreadPluginStatus({ session }: { session: string }) {
 }
 
 export function PluginIndicator({ plugins }: { plugins: readonly Plugin[] }) {
+  const t = useTranslation();
   const shown = plugins.filter((plugin) => plugin.parts.length);
   if (!shown.length) return null;
   return (
-    <div role="status" aria-label="Plugin status" className="flex min-w-0 max-w-[25vw] items-center gap-2 text-xs">
+    <div role="status" aria-label={t("Plugin status")} className="flex min-w-0 max-w-[25vw] items-center gap-2 text-xs">
       {shown.map((plugin) => (
         <span
           key={plugin.plugin}

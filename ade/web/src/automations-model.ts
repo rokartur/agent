@@ -15,6 +15,12 @@ import type {
   Trigger,
   WebhookAddress,
 } from "./automations-ipc";
+import type { IconName } from "../icons";
+import { since, until } from "./client-access-model";
+import { LOCAL } from "./environment-ipc";
+import { interpolate, localeStore, msg, type Translate } from "./internationalization";
+import { DEFAULT_LOCALE } from "./locale";
+import type { Mode, Pick as Workspace } from "./worktrees";
 
 export const MIN_INTERVAL_MS = 60_000;
 export const MAX_FILTERS = 16;
@@ -28,37 +34,105 @@ export type Unit = "minutes" | "hours" | "days";
 export type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 
 const UNIT_MS: Record<Unit, number> = { minutes: 60_000, hours: 3_600_000, days: 86_400_000 };
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const DAYS = [msg("Sun"), msg("Mon"), msg("Tue"), msg("Wed"), msg("Thu"), msg("Fri"), msg("Sat")];
+const SHORT_DAYS = [msg("Su"), msg("Mo"), msg("Tu"), msg("We"), msg("Th"), msg("Fr"), msg("Sa")];
 /** Weekdays in the order the form shows them, Monday first; the numbers are cron's, 0 for Sunday. */
-export const WEEK = [1, 2, 3, 4, 5, 6, 0].map((day) => ({ day, label: DAYS[day]! }));
+export const WEEK = [1, 2, 3, 4, 5, 6, 0].map((day) => ({ day, label: DAYS[day]!, short: SHORT_DAYS[day]! }));
 
 export const TRIGGER_LABEL: Record<TriggerKind, string> = {
-  interval: "Every",
-  fixed_time: "At a time",
+  interval: msg("Every interval"),
+  fixed_time: msg("At a time"),
   cron: "Cron",
-  once: "Once",
-  webhook: "Webhook",
-  opened: "New issue or pull request",
+  once: msg("Once"),
+  webhook: msg("On webhook"),
+  opened: msg("New issue or pull request"),
 };
 
 export const THREAD_MODE_LABEL: Record<ThreadMode, string> = {
-  new_thread: "A new session each run",
-  continue: "Continue one session",
-  fresh_session: "One session, fresh context each run",
+  new_thread: msg("New thread each run"),
+  continue: msg("One thread, continuing the conversation"),
+  fresh_session: msg("One thread, fresh session each run"),
 };
 
-export const SEND_MODE_LABEL: Record<SendMode, string> = {
-  queue: "Wait for the turn to end",
-  auto: "Steer the running turn",
+export const WORKSPACE_LABEL: Record<Mode, string> = {
+  new: msg("Create a new worktree"),
+  local: msg("Use the project checkout"),
+  existing: msg("Use a specific checkout"),
+};
+
+/** A workspace of `mode` before anything else is chosen: the engine takes the project's own branch and repositories. */
+export function workspaceOf(mode: Mode): Workspace {
+  if (mode === "local") return { mode };
+  if (mode === "existing") return { mode, path: "" };
+  return { mode, start_from: "", prefix: null, repositories: [] };
+}
+
+export const SEND_MODES: Record<SendMode, { label: string; description: string }> = {
+  queue: {
+    label: msg("Queue"),
+    description: msg("Waits for the current turn to finish, then starts a new turn."),
+  },
+  auto: {
+    label: msg("Steer or start"),
+    description: msg(
+      "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.",
+    ),
+  },
 };
 
 export const FILTER_OP_LABEL: Record<FilterOp, string> = {
-  equals: "equals",
-  not_equals: "does not equal",
-  starts_with: "starts with",
-  is_one_of: "is one of",
-  exists: "exists",
+  equals: msg("equals"),
+  not_equals: msg("does not equal"),
+  is_one_of: msg("is one of"),
+  starts_with: msg("starts with"),
+  exists: msg("exists"),
 };
+
+export type TaskTemplate = {
+  icon: IconName;
+  badge: string;
+  title: string;
+  /** Shown translated; the prompt keeps the English. */
+  description: string;
+  form: Pick<TaskForm, "kind"> & Partial<TaskForm>;
+};
+
+/** Starting points while there is no task, T3 Code's. Each opens the form filled in. */
+export const TASK_TEMPLATES: TaskTemplate[] = [
+  {
+    icon: "package",
+    badge: msg("Daily at 02:00"),
+    title: msg("Nightly dependency check"),
+    description: msg("Update outdated dependencies and open a PR if tests pass."),
+    form: { kind: "fixed_time", time: "02:00", weekdays: [] },
+  },
+  {
+    icon: "inbox",
+    badge: msg("Weekdays at 09:30"),
+    title: msg("Triage new issues"),
+    description: msg("Label and summarize issues opened since yesterday."),
+    form: { kind: "fixed_time", time: "09:30", weekdays: [1, 2, 3, 4, 5] },
+  },
+  {
+    icon: "flask-conical",
+    badge: msg("Every 6 hours"),
+    title: msg("Watch flaky tests"),
+    description: msg("Rerun the flaky suite and report tests that failed twice."),
+    form: { kind: "interval", every: "6", unit: "hours" },
+  },
+];
+
+const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
+
+/** The days the buttons show as on: a form without days runs on all of them. */
+export const shownDays = (weekdays: number[]): number[] => (weekdays.length ? weekdays : EVERY_DAY);
+
+/** `weekdays` with `day` switched. The last day stays on: a task without a day would never run. */
+export function toggleDay(weekdays: number[], day: number): number[] {
+  const days = shownDays(weekdays);
+  if (!days.includes(day)) return [...days, day];
+  return days.length === 1 ? days : days.filter((other) => other !== day);
+}
 
 export type FilterForm = { id: number; path: string; op: FilterOp; value: string };
 
@@ -76,7 +150,12 @@ export type TaskForm = {
   /** A `datetime-local` value, in this computer's time. */
   runAt: string;
   project: string;
+  /** Null follows the project's own setting at each run. */
+  workspace: Workspace | null;
   command: string[];
+  /** Empty for the agent's default. */
+  model: string;
+  effort: string;
   thread: string | null;
   threadMode: ThreadMode;
   sendMode: SendMode;
@@ -98,6 +177,7 @@ export type TaskForm = {
   bot: string;
   source: string;
   skipMissed: boolean;
+  enabled: boolean;
 };
 
 export type FormProblem = { field: keyof TaskForm | "filters"; message: string };
@@ -124,7 +204,10 @@ export function emptyForm(project: string | undefined, command: string[] = []): 
     cron: "0 9 * * 1-5",
     runAt: "",
     project: project ?? "",
+    workspace: null,
     command,
+    model: "",
+    effort: "",
     thread: null,
     threadMode: "new_thread",
     sendMode: "queue",
@@ -144,6 +227,7 @@ export function emptyForm(project: string | undefined, command: string[] = []): 
     bot: "",
     source: "",
     skipMissed: false,
+    enabled: true,
   };
 }
 
@@ -166,6 +250,9 @@ export function localInput(at: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** The next full hour, which a one-time task starts from. */
+export const nextHour = (now: number) => new Date(now).setMinutes(60, 0, 0);
+
 export function formOf(task: Task, hasSecret: boolean): TaskForm {
   const form = {
     ...emptyForm(task.project, task.command),
@@ -173,6 +260,9 @@ export function formOf(task: Task, hasSecret: boolean): TaskForm {
     title: task.title,
     prompt: task.prompt,
     kind: task.trigger.type,
+    workspace: task.workspace,
+    model: task.model,
+    effort: task.effort,
     thread: task.thread ?? null,
     threadMode: task.thread_mode,
     sendMode: task.send_mode,
@@ -183,11 +273,12 @@ export function formOf(task: Task, hasSecret: boolean): TaskForm {
     bot: task.bot,
     source: task.source,
     skipMissed: task.skip_missed,
+    enabled: task.enabled,
   };
   const trigger = task.trigger;
   switch (trigger.type) {
     case "opened":
-      throw new Error("Edit tracker triggers in Workflows → Definitions.");
+      throw new Error(localeStore.get().translate("Edit tracker triggers in Workflows → Definitions."));
     case "interval": {
       const { every, unit } = splitInterval(trigger.every_ms);
       return { ...form, every: String(every), unit };
@@ -235,73 +326,99 @@ function filterValues(filter: FilterForm): string[] {
 }
 
 /** The first thing wrong with the form, in the order the user reads it; null when it can be sent. */
-export function formProblem(form: TaskForm, now: number): FormProblem | null {
-  if (!form.title.trim()) return { field: "title", message: "Give the task a name." };
-  if (!form.prompt.trim() && !form.workflow) return { field: "prompt", message: "Write the prompt the task sends." };
+export function formProblem(form: TaskForm, now: number, t: Translate = interpolate): FormProblem | null {
+  if (!form.title.trim()) return { field: "title", message: t("Give the task a name.") };
+  if (!form.prompt.trim() && !form.workflow) return { field: "prompt", message: t("Write the prompt the task sends.") };
   switch (form.kind) {
     case "interval": {
       const every = whole(form.every);
-      if (!every) return { field: "every", message: "Type a whole number, 1 or more." };
+      if (!every) return { field: "every", message: t("Type a whole number, 1 or more.") };
       break;
     }
     case "fixed_time":
-      if (!TIME.test(form.time.trim())) return { field: "time", message: "Use HH:MM, such as 09:30." };
+      if (!TIME.test(form.time.trim())) return { field: "time", message: t("Use HH:MM, such as 09:30.") };
       break;
     case "cron":
       if (form.cron.trim().split(/\s+/).length !== 5)
-        return { field: "cron", message: "Cron takes five fields: minute, hour, day, month, weekday." };
+        return { field: "cron", message: t("Cron takes five fields: minute, hour, day, month, weekday.") };
       break;
     case "once": {
       const at = Date.parse(form.runAt);
-      if (Number.isNaN(at)) return { field: "runAt", message: "Pick the day and time." };
-      if (at <= now) return { field: "runAt", message: "Pick a time in the future." };
+      if (Number.isNaN(at)) return { field: "runAt", message: t("Pick the day and time.") };
+      if (at <= now) return { field: "runAt", message: t("Pick a time in the future.") };
       break;
     }
     case "webhook": {
       if (form.signed && !form.signatureHeader.trim())
-        return { field: "signatureHeader", message: "Name the header that carries the signature." };
+        return { field: "signatureHeader", message: t("Name the header that carries the signature.") };
       if (form.signed && !form.secret.trim() && !form.hasSecret)
-        return { field: "secret", message: "Type the secret the sender signs with." };
+        return { field: "secret", message: t("Type the secret the sender signs with.") };
       for (const [field, value] of [
         ["replayKey", form.replayKey],
         ["coalesceKey", form.coalesceKey],
       ] as const) {
         if (value.trim() && !PLACEHOLDER.test(value))
-          return { field, message: "Use a request placeholder, such as {{body.id}} or {{headers.x-github-delivery}}." };
+          return {
+            field,
+            message: t("Use a request placeholder, such as {{body.id}} or {{headers.x-github-delivery}}."),
+          };
       }
       if (form.coalesceKey.trim()) {
         const seconds = whole(form.coalesceWindow);
         if (seconds === null || seconds < MIN_COALESCE_SECONDS || seconds > MAX_COALESCE_SECONDS)
           return {
             field: "coalesceWindow",
-            message: `The window is ${MIN_COALESCE_SECONDS} to ${MAX_COALESCE_SECONDS} seconds.`,
+            message: t("The window is {least} to {most} seconds.", {
+              least: MIN_COALESCE_SECONDS,
+              most: MAX_COALESCE_SECONDS,
+            }),
           };
       }
       if (form.filters.length > MAX_FILTERS)
-        return { field: "filters", message: `A task takes ${MAX_FILTERS} filters at most.` };
+        return { field: "filters", message: t("A task takes {count} filters at most.", { count: MAX_FILTERS }) };
       for (const [index, filter] of form.filters.entries()) {
-        const where = `Filter ${index + 1}: `;
+        const number = index + 1;
         if (!/^(body|headers|query)(\.|$)/.test(filter.path.trim()) || filter.path !== filter.path.trim())
-          return { field: "filters", message: `${where}the path starts with body, headers or query.` };
+          return {
+            field: "filters",
+            message: t("Filter {number}: the path starts with body, headers or query.", { number }),
+          };
         if (filter.op !== "exists" && filterValues(filter).every((value) => !value))
-          return { field: "filters", message: `${where}type the value to compare with.` };
+          return { field: "filters", message: t("Filter {number}: type the value to compare with.", { number }) };
       }
       break;
     }
   }
   if (form.threadMode !== "new_thread" && !form.thread)
-    return { field: "thread", message: "Open the session the task should use, then make the task from it." };
+    return { field: "thread", message: t("Open the thread the task should use, then make the task from it.") };
+  if (workspaceSent(form)?.mode === "existing" && !existingPath(form))
+    return { field: "workspace", message: t("Enter the path of the checkout to run in.") };
   if (form.concurrency.trim()) {
     const limit = whole(form.concurrency);
-    if (!limit || limit > 64) return { field: "concurrency", message: "The limit of runs at once is 1 to 64." };
+    if (!limit || limit > 64) return { field: "concurrency", message: t("The limit of runs at once is 1 to 64.") };
   }
   return null;
+}
+
+const existingPath = ({ workspace }: TaskForm) => (workspace?.mode === "existing" ? workspace.path.trim() : "");
+
+/** The computer an agent command runs on. */
+export function hostOf(command: string[]): string {
+  const at = command.indexOf("--on");
+  return at < 0 ? LOCAL : (command[at + 1] ?? LOCAL);
+}
+
+/** Only a new thread in a project has a workspace to choose, and only here; a bot works in its own. */
+function workspaceSent(form: TaskForm): Workspace | null {
+  if (form.threadMode !== "new_thread" || form.bot || !form.project.trim() || hostOf(form.command) !== LOCAL)
+    return null;
+  return form.workspace?.mode === "existing" ? { mode: "existing", path: existingPath(form) } : form.workspace;
 }
 
 function triggerOf(form: TaskForm): Trigger {
   switch (form.kind) {
     case "opened":
-      throw new Error("Edit tracker triggers in Workflows → Definitions.");
+      throw new Error(localeStore.get().translate("Edit tracker triggers in Workflows → Definitions."));
     case "interval":
       return { type: "interval", every_ms: (whole(form.every) ?? 1) * UNIT_MS[form.unit] };
     case "fixed_time": {
@@ -337,13 +454,17 @@ function triggerOf(form: TaskForm): Trigger {
 /** What Rust is asked to save. Call it only for a form without a problem. */
 export function draftOf(form: TaskForm): TaskDraft {
   const one = form.threadMode !== "new_thread";
+  const ownDefault = one || !!form.bot || hostOf(form.command) !== LOCAL;
   return {
     id: form.id,
     title: form.title.trim(),
     prompt: form.prompt.trim(),
     trigger: triggerOf(form),
     project: form.project.trim(),
+    workspace: workspaceSent(form),
     command: form.command,
+    model: ownDefault ? "" : form.model,
+    effort: ownDefault ? "" : form.effort,
     thread: one ? form.thread : null,
     thread_mode: form.threadMode,
     // Only a conversation that goes on has a running turn to join.
@@ -354,71 +475,74 @@ export function draftOf(form: TaskForm): TaskDraft {
     bot: form.bot,
     source: form.source,
     skip_missed: form.skipMissed,
-    enabled: null,
+    // Read for a new task only; a saved one is switched with `enableTask`.
+    enabled: form.enabled,
     secret: form.kind === "webhook" && form.signed && form.secret.trim() ? form.secret.trim() : null,
   };
 }
 
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
-
 /** A schedule in a few words: "Every 2 hours", "Weekdays at 09:00", "Once, 20 Dec 2026, 14:30". */
-export function describeTrigger(trigger: Trigger): string {
+export function describeTrigger(
+  trigger: Trigger,
+  t: Translate = interpolate,
+  when: (at: number) => string = formatWhen,
+  clock: (time: string) => string = (time) => time,
+): string {
   switch (trigger.type) {
     case "opened":
-      return [trigger.pull_requests ? "New pull requests" : "New issues", ...trigger.labels, trigger.query]
+      return [trigger.pull_requests ? t("New pull requests") : t("New issues"), ...trigger.labels, trigger.query]
         .filter(Boolean)
         .join(" · ");
     case "interval": {
       const { every, unit } = splitInterval(trigger.every_ms);
-      return every === 1 ? `Every ${unit.slice(0, -1)}` : `Every ${every} ${unit}`;
+      if (unit === "minutes") return every === 1 ? t("Every minute") : t("Every {minutes} min", { minutes: every });
+      if (unit === "hours") return every === 1 ? t("Every hour") : t("Every {hours} hours", { hours: every });
+      return every === 1 ? t("Every day") : t("Every {days} days", { days: every });
     }
     case "fixed_time": {
+      const time = clock(trigger.time_of_day);
       const days = [...(trigger.weekdays ?? [])].sort((a, b) => a - b);
       const key = days.join("");
-      const when =
-        days.length === 0 || days.length === 7
-          ? "Daily"
-          : key === "12345"
-            ? "Weekdays"
-            : key === "06"
-              ? "Weekends"
-              : WEEK.filter(({ day }) => days.includes(day))
-                  .map(({ label }) => label)
-                  .join(", ");
-      return `${when} at ${trigger.time_of_day}`;
+      if (days.length === 0 || days.length === 7) return t("Daily at {time}", { time });
+      if (key === "12345") return t("Weekdays at {time}", { time });
+      if (key === "06") return t("Weekends at {time}", { time });
+      const names = WEEK.filter(({ day }) => days.includes(day)).map(({ label }) => t(label));
+      return t("{days} at {time}", { days: names.join(", "), time });
     }
     case "cron":
       return `Cron ${trigger.cron}`;
     case "once":
-      return `Once, ${formatWhen(trigger.run_at)}`;
+      return t("Once, {time}", { time: when(trigger.run_at) });
     case "webhook": {
-      const parts = ["Webhook"];
-      if (trigger.signature) parts.push("signed");
       const filters = trigger.filters?.length ?? 0;
-      if (filters) parts.push(plural(filters, "filter"));
-      return parts.join(", ");
+      return [
+        t("On webhook"),
+        trigger.signature && t("signed"),
+        filters > 0 && t("filters: {count}", { count: filters }),
+      ]
+        .filter(Boolean)
+        .join(", ");
     }
   }
 }
 
-const WHEN = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
-
 /** A day and time in this computer's time zone. */
 export function formatWhen(at: number): string {
-  return WHEN.format(new Date(at));
+  const { catalogLocale, formattingLocale } = localeStore.get();
+  return new Intl.DateTimeFormat(catalogLocale === DEFAULT_LOCALE ? "en-GB" : formattingLocale, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date(at));
 }
 
 /** How far `at` is from `now`: "in 5 min", "2 h ago", "now". Past a week it is the date. */
-export function relativeTime(at: number, now: number): string {
+export function relativeTime(at: number, now: number, t: Translate = interpolate): string {
   const distance = Math.abs(at - now);
-  if (distance < 45_000) return at > now ? "in a moment" : "just now";
+  if (distance < 45_000) return at > now ? t("in a moment") : t("just now");
   const [count, unit] =
     distance < 3_600_000
       ? [Math.round(distance / 60_000), "min"]
@@ -426,43 +550,37 @@ export function relativeTime(at: number, now: number): string {
         ? [Math.round(distance / 3_600_000), "h"]
         : [Math.round(distance / 86_400_000), "d"];
   if (distance >= 7 * 86_400_000) return formatWhen(at);
-  return at > now ? `in ${count} ${unit}` : `${count} ${unit} ago`;
-}
-
-/** UTC+2, UTC-3:30, UTC: the zone fixed times are read in. */
-export function describeOffset(minutes: number): string {
-  if (!minutes) return "UTC";
-  const [hours, rest] = [Math.floor(Math.abs(minutes) / 60), Math.abs(minutes) % 60];
-  return `UTC${minutes < 0 ? "-" : "+"}${hours}${rest ? `:${pad(rest)}` : ""}`;
+  const time = `${count} ${unit}`;
+  return at > now ? t("in {time}", { time }) : t("{time} ago", { time });
 }
 
 export const RUN_STATUS: Record<RunStatus, { label: string; tone: Tone }> = {
-  queued: { label: "Queued", tone: "neutral" },
-  held: { label: "Held", tone: "warning" },
-  running: { label: "Running", tone: "info" },
-  waiting: { label: "Needs you", tone: "warning" },
-  paused: { label: "Paused", tone: "warning" },
-  succeeded: { label: "Done", tone: "success" },
-  quiet: { label: "Done, nothing to report", tone: "neutral" },
-  failed: { label: "Failed", tone: "danger" },
-  cancelled: { label: "Cancelled", tone: "neutral" },
-  skipped: { label: "Skipped", tone: "neutral" },
+  queued: { label: msg("Queued"), tone: "neutral" },
+  held: { label: msg("Held"), tone: "warning" },
+  running: { label: msg("Running"), tone: "info" },
+  waiting: { label: msg("Needs you"), tone: "warning" },
+  paused: { label: msg("Paused"), tone: "warning" },
+  succeeded: { label: msg("Done"), tone: "success" },
+  quiet: { label: msg("Done, nothing to report"), tone: "neutral" },
+  failed: { label: msg("Failed"), tone: "danger" },
+  cancelled: { label: msg("Cancelled"), tone: "neutral" },
+  skipped: { label: msg("Skipped"), tone: "neutral" },
 };
 
 export function workflowStatus(run: Run): { label: string; tone: Tone } {
   return run.status === "waiting" && run.checkpoint?.wait
-    ? { label: "Waiting for a signal", tone: "info" }
+    ? { label: msg("Waiting for a signal"), tone: "info" }
     : RUN_STATUS[run.status];
 }
 
 export const DELIVERY_OUTCOME: Record<Delivery["outcome"], { label: string; tone: Tone }> = {
-  accepted: { label: "Accepted", tone: "success" },
-  coalesced: { label: "Joined a pending run", tone: "neutral" },
-  filtered: { label: "Filtered out", tone: "neutral" },
-  duplicate: { label: "Duplicate", tone: "neutral" },
-  bad_signature: { label: "Bad signature", tone: "danger" },
-  rate_limited: { label: "Rate limited", tone: "warning" },
-  blocked: { label: "Not run", tone: "warning" },
+  accepted: { label: msg("Accepted"), tone: "success" },
+  coalesced: { label: msg("Joined a pending run"), tone: "neutral" },
+  filtered: { label: msg("Filtered out"), tone: "neutral" },
+  duplicate: { label: msg("Duplicate"), tone: "neutral" },
+  bad_signature: { label: msg("Bad signature"), tone: "danger" },
+  rate_limited: { label: msg("Rate limited"), tone: "warning" },
+  blocked: { label: msg("Not run"), tone: "warning" },
 };
 
 const ENDED: RunStatus[] = ["succeeded", "quiet", "failed", "cancelled", "skipped"];
@@ -481,32 +599,35 @@ export function needsYou(runs: Run[]): Run[] {
 }
 
 /** One line under a run's title: why it waits, what went wrong, or when it ended. */
-export function runDetail(run: Run, now: number): string {
+export function runDetail(run: Run, now: number, t: Translate = interpolate): string {
   const question = openQuestion(run);
   if (question) return question.title;
   if (run.status === "waiting" && run.checkpoint?.wait) {
     const channel = run.checkpoint.wait.channel;
-    if (typeof channel === "string") return `Waiting for channel ${channel}`;
+    if (typeof channel === "string") return t("Waiting for channel {channel}", { channel });
     return typeof run.checkpoint.name === "string"
-      ? `Waiting for signal ${run.checkpoint.name}`
-      : "Waiting for a signal";
+      ? t("Waiting for signal {name}", { name: run.checkpoint.name })
+      : t("Waiting for a signal");
   }
-  if (run.status === "queued" && run.retry_at)
+  if (run.status === "queued" && run.retry_at) {
     // A step's own retries are counted in its checkpoint, the engine's in the run.
-    return `Attempt ${run.attempts + (Object.values(run.checkpoint?.retry?.tries ?? {})[0] ?? 0) + 1} ${relativeTime(run.retry_at, now)}${run.error ? `. ${run.error}` : ""}`;
+    const count = run.attempts + (Object.values(run.checkpoint?.retry?.tries ?? {})[0] ?? 0) + 1;
+    const next = t("Attempt {count} {when}", { count, when: until(run.retry_at, now, t) });
+    return run.error ? `${next}. ${run.error}` : next;
+  }
   if (run.error) return run.error;
   if (run.reason) return run.reason;
-  if (run.status === "queued") return run.started_at ? "Waits behind the session's turn" : "Waits to start";
-  if (run.ended_at) return `Ended ${relativeTime(run.ended_at, now)}`;
-  if (run.started_at) return `Started ${relativeTime(run.started_at, now)}`;
-  return `Made ${relativeTime(run.created_at, now)}`;
+  if (run.status === "queued") return run.started_at ? t("Waits behind the thread's turn") : t("Waits to start");
+  if (run.ended_at) return t("Ended {when}", { when: since(run.ended_at, now, t) });
+  if (run.started_at) return t("Started {when}", { when: since(run.started_at, now, t) });
+  return t("Made {when}", { when: since(run.created_at, now, t) });
 }
 
 export const CAUSE_LABEL: Record<Run["cause"], string> = {
-  schedule: "Schedule",
-  manual: "Run now",
+  schedule: msg("Schedule"),
+  manual: msg("Run now"),
   webhook: "Webhook",
-  opened: "New issue or pull request",
+  opened: msg("New issue or pull request"),
 };
 
 /** Where J, K and the arrows move the selection in a list of `count` rows; it stops at the ends. */
@@ -576,7 +697,7 @@ return result
 export function errorText(error: unknown): string {
   if (typeof error === "string" && error.trim()) return error;
   if (error instanceof Error && error.message.trim()) return error.message;
-  return "It failed without saying why.";
+  return localeStore.get().translate("It failed without saying why.");
 }
 
 export function folderName(path: string): string {

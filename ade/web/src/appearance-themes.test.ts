@@ -1,6 +1,6 @@
 // T3-145: themes as data: built-ins, import (Agent, T3 Code, VS Code, Ghostty), export, validation. Expectations §1.3.
 import { describe, expect, test } from "vitest";
-import { isThemeColor, parseThemeImport, type Theme } from "./appearance-themes";
+import { BUILTIN_THEMES, isThemeColor, parseThemeImport, type Theme } from "./appearance-themes";
 
 const ok = (text: string, existing: Theme[] = []) => {
   const result = parseThemeImport(text, existing);
@@ -44,6 +44,17 @@ describe("M-03 colors", () => {
       expect(isThemeColor(color), color).toBe(false);
     }
   });
+});
+
+test("every built-in theme has both modes, in colors an imported theme could use too", () => {
+  for (const theme of BUILTIN_THEMES) {
+    expect(theme.light, theme.id).toBeDefined();
+    expect(theme.dark, theme.id).toBeDefined();
+    const refused = [theme.light, theme.dark].flatMap((palette) =>
+      Object.entries(palette ?? {}).filter(([, color]) => !isThemeColor(color)),
+    );
+    expect(refused, theme.id).toEqual([]);
+  }
 });
 
 describe("M-02 import: T3 Code theme files", () => {

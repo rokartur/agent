@@ -23,10 +23,10 @@ import {
 
 /** What each scope lets this device do: T3 Code's names, as the computer's pairing dialog shows them. */
 export const SCOPE_TEXT: Record<string, { title: string; detail: string }> = {
-  [READ]: { title: SCOPE_TITLES[READ]!, detail: "Sessions and their conversations, projects and pull requests." },
+  [READ]: { title: SCOPE_TITLES[READ]!, detail: "Threads and their conversations, projects and pull requests." },
   [OPERATE]: {
     title: SCOPE_TITLES[OPERATE]!,
-    detail: "Send messages, answer questions, and start, rename or archive sessions.",
+    detail: "Send messages, answer questions, and start, rename or archive threads.",
   },
   [SOURCE_CONTROL]: {
     title: SCOPE_TITLES[SOURCE_CONTROL]!,
@@ -35,7 +35,7 @@ export const SCOPE_TEXT: Record<string, { title: string; detail: string }> = {
   [DIAGNOSTICS]: { title: SCOPE_TITLES[DIAGNOSTICS]!, detail: "Usage totals and limits, for Subscription usage." },
   [FILES]: {
     title: SCOPE_TITLES[FILES]!,
-    detail: "The names of a session's files for the @ menu, never their contents.",
+    detail: "A thread's changes, and the names of its files for the @ menu.",
   },
   [TERMINAL]: { title: SCOPE_TITLES[TERMINAL]!, detail: "Open a terminal on the computer and type in it." },
 };

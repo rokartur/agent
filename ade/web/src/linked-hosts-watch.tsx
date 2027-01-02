@@ -11,14 +11,17 @@ import { readSessions, sessionTitle } from "./linked-hosts-model";
 import { LinkedSessionPane, linkedSessionsQuery } from "./linked-hosts-session";
 
 export function WatchLinkedSession({ started, onClose }: { started: LinkedCall; onClose: () => void }) {
+  const t = useTranslation();
   const hosts = useLinkedHosts({ poll: false });
   const link = hosts.data ? linkNamed(hosts.data.links, started.environment) : null;
   return (
     <Dialog open onOpenChange={(shown) => !shown && onClose()}>
       <DialogPopup size="xl">
         <DialogHeader
-          title={`Session on ${link?.label ?? started.environment}`}
-          description="Read only, as that computer sends it. The agent here works in it through its own tools, within the link's access."
+          title={t("Thread on {environment}", { environment: link?.label ?? started.environment })}
+          description={t(
+            "Read only, as that computer sends it. The agent here works in it through its own tools, within the link's access.",
+          )}
         />
         <DialogBody>
           <WatchedSession started={started} hosts={hosts} />
@@ -48,21 +51,27 @@ export function WatchedSession({
   if (!view) {
     return (
       <p role={hosts.isError ? "alert" : "status"} className="text-sm text-secondary">
-        {hosts.isError ? String(hosts.error) : "Reading linked environments…"}
+        {hosts.isError ? String(hosts.error) : t("Reading linked environments…")}
       </p>
     );
   }
   if (!view.enabled) {
     return (
       <p className="text-sm text-secondary">
-        Linked environments are off here. Turn them on in Settings → Environments → Linked environments to watch this
-        session.
+        {t(
+          "Linked environments are off here. Turn them on in Settings → Environments → Linked environments to watch this thread.",
+        )}
       </p>
     );
   }
-  if (!link) return <p className="text-sm text-secondary">{started.environment} is no longer linked here.</p>;
+  if (!link)
+    return (
+      <p className="text-sm text-secondary">
+        {t("{environment} is no longer linked here.", { environment: started.environment })}
+      </p>
+    );
   const listed = sessions.data?.find((session) => session.id === started.session);
   return (
-    <LinkedSessionPane link={link} session={started.session} title={listed ? sessionTitle(listed) : t("Session")} />
+    <LinkedSessionPane link={link} session={started.session} title={listed ? sessionTitle(listed) : t("Thread")} />
   );
 }

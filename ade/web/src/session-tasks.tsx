@@ -3,16 +3,16 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@rokartur/ui/tabs";
 import { SearchField } from "@rokartur/ui/search-field";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { composing } from "./keys";
 import type { SessionReply } from "./ipc";
 
 type Props = { initialScope?: string; reply: SessionReply; run: (command: string) => void; pending: boolean };
 const labels = new Map([
-  ["job", "Schedule"],
-  ["agent", "Agent"],
-  ["shell", "Terminal"],
-  ["session", "Session"],
+  ["job", msg("Schedule")],
+  ["agent", msg("Agent")],
+  ["shell", msg("Terminal")],
+  ["session", msg("Thread")],
 ]);
 
 /** Match actions by their protocol target, never by a title or a line of output. */
@@ -26,13 +26,13 @@ export function SessionTasks({ initialScope, reply, run, pending }: Props) {
     const match = query.trim().toLocaleLowerCase();
     return (reply.tasks ?? []).flatMap((task) => {
       const { id, kind, summary } = task;
-      const label = labels.get(kind);
+      const label = t(labels.get(kind) ?? "");
       if (!label || ![id, label, summary].some((value) => value.toLocaleLowerCase().includes(match))) return [];
       const view = commands.get(kind === "session" ? "/attach " + id : "/tasks show " + kind + " " + id);
       const stop = commands.get("/tasks stop " + kind + " " + id);
       return [{ id, kind, label, summary, view, stop }];
     });
-  }, [reply, query]);
+  }, [reply, query, t]);
   const groups = ["shell", "agent", "session", "job"].filter((kind) => matches.some((c) => c.kind === kind));
   const active = groups.length > 1 && groups.includes(scope) ? scope : "all";
   const cards = active === "all" ? matches : matches.filter((c) => c.kind === active);
@@ -88,9 +88,9 @@ export function SessionTasks({ initialScope, reply, run, pending }: Props) {
     <Tabs value={active} onValueChange={setScope}>
       {(reply.tasks?.length ?? 0) > 5 && (
         <SearchField
-          label="Filter tasks"
+          label={t("Filter tasks")}
           hideLabel
-          placeholder="Filter tasks"
+          placeholder={t("Filter tasks")}
           value={query}
           onValueChange={(text) => {
             filter(text);
@@ -99,7 +99,7 @@ export function SessionTasks({ initialScope, reply, run, pending }: Props) {
         />
       )}
       {groups.length > 1 && (
-        <TabsList aria-label="Task groups">
+        <TabsList aria-label={t("Task groups")}>
           <TabsTrigger value="all" disabled={pending}>
             {t("All")}
           </TabsTrigger>
@@ -157,7 +157,7 @@ export function SessionTasks({ initialScope, reply, run, pending }: Props) {
               );
             })}
           </div>
-          {cards.length === 0 && <p role="status">No matching tasks.</p>}
+          {cards.length === 0 && <p role="status">{t("No matching tasks.")}</p>}
         </div>
       </TabsContent>
     </Tabs>

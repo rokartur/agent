@@ -23,13 +23,14 @@ import { SettingsIcon } from "./settings-icons";
 import { escapeStep, searchKeyAction, searchShortcut, sectionFocusTarget } from "./settings-nav-model";
 import { searchSettings, type SettingsSearchItem } from "./settings-search";
 import { sectionLabel, type SettingsNavGroup, type SettingsSectionMeta } from "./settings-sections";
+import { SlidingFill } from "./sliding-fill";
 
 /** Under this width of the page the navigation is an icon rail. A 1024 px window leaves it 767 px beside the threads. */
 const NARROW_REM = 47;
 
-/** A dialog, a menu or a list that keeps its own keys while it is open; the Labs warning is part of the page. */
+/** A dialog, a menu or a list that keeps its own keys while it is open. */
 export const SETTINGS_POPUPS =
-  '[role="dialog"]:not(.page-modal, [data-settings-labs-warning]), [role="alertdialog"], [role="menu"], [role="listbox"]:not(#settings-search-results)';
+  '[role="dialog"]:not(.page-modal),[role="alertdialog"], [role="menu"], [role="listbox"]:not(#settings-search-results)';
 
 /**
  * Where `/` and the find shortcut are not the search's, as in T3 Code: inside such a popup, and on the control that
@@ -148,6 +149,10 @@ function Navigation({ mcpErrors = 0, groups, sections, items, current, open }: S
     { preventDefault: false, conflictBehavior: "allow" },
   );
 
+  const mcpAlert =
+    mcpErrors === 1
+      ? t("{count} MCP server needs attention", { count: mcpErrors })
+      : t("{count} MCP servers need attention", { count: mcpErrors });
   const choose = (section: string, hash?: string) => {
     leave();
     open(section, hash);
@@ -265,9 +270,7 @@ function Navigation({ mcpErrors = 0, groups, sections, items, current, open }: S
                 <SettingsIcon name="x" className="size-3" />
               </Button>
             ) : (
-              <Kbd size="sm" aria-hidden>
-                /
-              </Kbd>
+              <Kbd aria-hidden>/</Kbd>
             )}
           </div>
           {searching ? (
@@ -315,7 +318,7 @@ function Navigation({ mcpErrors = 0, groups, sections, items, current, open }: S
             )
           ) : (
             <div className="settings-nav-groups">
-              <RowLight className="bg-selected" />
+              <SlidingFill of={current} className="settings-nav-fill" />
               <button
                 type="button"
                 aria-label={t("Search settings")}
@@ -327,13 +330,12 @@ function Navigation({ mcpErrors = 0, groups, sections, items, current, open }: S
               {mcpErrors > 0 && groups.some((group) => group.sections.some((section) => section.id === "tools")) && (
                 <button
                   type="button"
-                  className="settings-nav-item bg-danger/10 text-danger!"
-                  aria-label="Review MCP errors"
-                  title="Review MCP errors"
-                  onClick={() => open("tools", "tools-mcp")}
+                  title={expanded || !narrow ? undefined : mcpAlert}
+                  className="settings-nav-item settings-nav-alert"
+                  onClick={() => choose("tools", "mcp-failures")}
                 >
-                  <span aria-hidden="true">!</span>
-                  {!narrow && <span>MCP errors ({mcpErrors})</span>}
+                  <SettingsIcon name="circle-alert" />
+                  <span className="settings-nav-label">{mcpAlert}</span>
                 </button>
               )}
               {groups.map((group, index) => (
@@ -350,6 +352,7 @@ function Navigation({ mcpErrors = 0, groups, sections, items, current, open }: S
                         <li key={section.id}>
                           <button
                             type="button"
+                            data-key={section.id}
                             data-settings-section={`/settings/${section.id}`}
                             aria-current={section.id === current ? "page" : undefined}
                             data-active={section.id === current ? "" : undefined}

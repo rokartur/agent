@@ -2,6 +2,7 @@
 // note. Both go to the session's composer as attachments the user sends, or removes, like any other file.
 
 import type { BrowserCapture, BrowserPick } from "./browser-ipc";
+import { translate } from "./internationalization";
 
 /** The bytes of a base64 string. */
 function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
@@ -23,13 +24,15 @@ export function pickFile(pick: Extract<BrowserPick, { note: string }>): File {
 
 /** What the tab says it attached: the element's tag, or the page's host. */
 export function attachedNotice(what: { tag: string } | { url: string }): string {
-  if ("tag" in what) return `Attached <${what.tag}> to the message.`;
+  if ("tag" in what) return translate("Attached {name} to the message.", { name: `<${what.tag}>` });
   try {
     const url = new URL(what.url);
     const place = url.protocol === "file:" ? (decodeURIComponent(url.pathname).split("/").at(-1) ?? "") : url.host;
-    return place ? `Attached a screenshot of ${place} to the message.` : "Attached a screenshot to the message.";
+    return place
+      ? translate("Attached a screenshot of {place} to the message.", { place })
+      : translate("Attached a screenshot to the message.");
   } catch {
-    return "Attached a screenshot to the message.";
+    return translate("Attached a screenshot to the message.");
   }
 }
 

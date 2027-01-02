@@ -11,6 +11,23 @@
 
 :root {
   --transcript-message-surface: color-mix(in srgb, var(--foreground) 7%, var(--background));
+  --transcript-code-surface: var(--surface);
+  --transcript-code-header: var(--surface-raised);
+  --transcript-code-border: var(--border);
+  /* T3 Code's info-foreground, and its chip accents as it solves them for this background. */
+  --transcript-link: #1d4ed8;
+  --transcript-file: #006d80;
+  --transcript-skill: oklch(0.5 0.16 322);
+  --transcript-session: oklch(0.49 0.12 190);
+  /* T3 Code's --workspace-titlebar-scroll-fade-height. */
+  --transcript-fade: 24px;
+}
+
+:root[data-theme="dark"] {
+  --transcript-link: #60a5fa;
+  --transcript-file: #0d9ab4;
+  --transcript-skill: oklch(0.66 0.16 322);
+  --transcript-session: oklch(0.63 0.12 190);
 }
 
 .transcript-markdown {
@@ -126,12 +143,233 @@
   margin-top: 0.25rem;
 }
 
+.transcript-markdown ul.contains-task-list {
+  padding-inline-start: 0;
+  list-style-type: none;
+}
+
+.transcript-markdown li.task-list-item {
+  padding-inline-start: 1.4rem;
+}
+
 .transcript-markdown li > :is(ul, ol, p) {
   margin-top: 0.65rem;
 }
 
 .transcript-markdown strong {
   font-weight: 600;
+}
+
+.transcript-markdown a {
+  color: var(--transcript-link);
+  text-decoration: none;
+}
+
+.transcript-markdown a:not(.transcript-chip, [data-slot="markdown-image"] a):is(:hover, :focus-visible) {
+  background: radial-gradient(circle, currentcolor 0.75px, transparent 1px) left bottom / 4px 2px repeat-x;
+}
+
+/* T3 Code's file and context chips: an icon and a name, inline in the line they stand in. */
+.transcript-markdown .transcript-chip {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: clip;
+  color: var(--transcript-file);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transcript-markdown .transcript-chip[data-chip="skill"] {
+  color: var(--transcript-skill);
+}
+
+.transcript-markdown .transcript-chip[data-chip="session"] {
+  color: var(--transcript-session);
+}
+
+.transcript-markdown .transcript-chip[data-unavailable] {
+  color: inherit;
+}
+
+.transcript-chip > :first-child {
+  display: inline-grid;
+  /* Without it the badge hangs by the baseline of its letters, not by its lower edge. */
+  contain: layout;
+  /* 0.2 and 0.125 of the 14 px text: the badge has a font size of its own. */
+  margin-inline-end: 0.175rem;
+  vertical-align: -0.109rem;
+}
+
+.transcript-chip > :last-child {
+  text-decoration: underline 1px transparent;
+  text-underline-offset: 0.2em;
+}
+
+a.transcript-chip:hover > :last-child {
+  text-decoration-color: currentcolor;
+}
+
+.transcript-markdown blockquote {
+  gap: 0.65rem;
+  border-inline-start-color: color-mix(in srgb, currentcolor 35%, transparent);
+  padding-inline-start: 0.8rem;
+  color: inherit;
+}
+
+/* T3 Code's tables: lines under the rows and nothing else, flush with the text, the copy button under them. */
+.transcript-markdown [data-slot="markdown-table"] > [role="region"] {
+  --fade-start: 0px;
+  --fade-end: 0px;
+  border: 0;
+  border-radius: 0;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade-start),
+    black calc(100% - var(--fade-end)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade-start),
+    black calc(100% - var(--fade-end)),
+    transparent
+  );
+}
+
+.transcript-markdown [data-slot="markdown-table"] > [role="region"][data-fade-start] {
+  --fade-start: 1.5rem;
+}
+
+.transcript-markdown [data-slot="markdown-table"] > [role="region"][data-fade-end] {
+  --fade-end: 1.5rem;
+}
+
+.transcript-markdown table {
+  /* WebKit draws a collapsed border of a see-through color twice over. */
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.875rem;
+  line-height: inherit;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.transcript-markdown :is(th, td) {
+  max-width: 24rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  background: none;
+  padding: 0.45rem 0.75rem;
+  color: inherit;
+  overflow-wrap: break-word;
+  text-align: start;
+  text-wrap: pretty;
+  vertical-align: top;
+  white-space: normal;
+}
+
+.transcript-markdown th {
+  padding-block: 0.55rem;
+  font-weight: 600;
+}
+
+.transcript-markdown :is(th, td):first-child {
+  padding-inline-start: 0;
+}
+
+.transcript-markdown :is(th, td):last-child {
+  padding-inline-end: 0.4em;
+}
+
+.transcript-markdown [data-slot="markdown-table"] > [role="region"] + div {
+  position: static;
+  display: flex;
+  justify-content: flex-end;
+  margin: 0.125rem -0.25rem 0;
+  opacity: 1;
+}
+
+.transcript-markdown [data-slot="markdown-table"] > [role="region"] + div button {
+  width: 1.5rem;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  min-height: 1.5rem;
+  border-radius: 0.375rem;
+  color: var(--text-muted);
+}
+
+.transcript-markdown [data-slot="markdown-table"] > [role="region"] + div svg {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+/* What the user wrote: every list numbered as typed, and code in the color of the code surface. */
+.transcript-prompt ol {
+  list-style-type: decimal;
+}
+
+.transcript-prompt {
+  --transcript-code-backdrop: var(--transcript-message-surface);
+  color: var(--foreground);
+}
+
+.transcript-folded {
+  max-height: 11rem;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 1.75rem), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 1.75rem), transparent);
+}
+
+/* T3 Code's ghost button of the xs size. */
+.transcript-small-button {
+  display: inline-flex;
+  height: 1.5rem;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 0.375rem;
+  padding-inline: 0.5rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.transcript-small-button:is(:hover, :focus-visible) {
+  background: var(--surface-muted);
+  color: var(--foreground);
+}
+
+/* A hairline over a picture or a video, so one of the page's own color still has an edge. */
+.transcript-media-edge {
+  position: relative;
+}
+
+.transcript-media-edge::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 9%);
+  content: "";
+  pointer-events: none;
+}
+
+:root[data-theme="dark"] .transcript-media-edge::after {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
+}
+
+/* A paragraph or a code block that comes while a reply streams fades in once, as in T3 Code. */
+@media (prefers-reduced-motion: no-preference) {
+  .transcript-markdown[data-streaming] > * {
+    transition: opacity 600ms ease-out;
+  }
+
+  @starting-style {
+    .transcript-markdown[data-streaming] > * {
+      opacity: 0;
+    }
+  }
 }
 
 .transcript-markdown :not(pre, [data-slot="code-line-content"]) > code:not([data-tex]) {
@@ -146,39 +384,172 @@
 
 /* T3 Code's MarkdownCodeBlock: one surface, the language and two 24px buttons on its first line, 13px code. */
 .transcript-code {
-  border-radius: var(--radius-panel);
-  border-color: var(--border);
-  background: var(--surface);
+  /* A hidden overflow would make the block the header sticks to; a clipped one leaves that to the thread. */
+  overflow: clip;
+  border-radius: 0.5rem;
+  border-color: var(--transcript-code-border);
+  background: var(--transcript-code-surface);
   line-height: 1.375;
 }
 
 .transcript-code-header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
   display: flex;
   min-height: 0;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
   border-bottom: 0;
-  background: transparent;
+  background: var(--transcript-code-header);
   padding: 0.375rem 0.375rem 0 0.75rem;
   color: color-mix(in srgb, var(--foreground) 72%, transparent);
   user-select: none;
 }
 
-/* T3 Code's icon-xs buttons: 24px square. The kit's copy button keeps a 28px min-height, which would win over the
-   height alone. */
-.transcript-code-header button {
-  width: 1.5rem;
-  min-width: 1.5rem;
-  height: 1.5rem;
-  min-height: 1.5rem;
-  padding: 0;
-  border-radius: var(--radius-md);
+/* The top of a thread fades while it is scrolled, and a code block's header sticks under the fade. */
+.transcript-faded {
+  -webkit-mask-image:
+    linear-gradient(
+      transparent,
+      rgb(0 0 0 / 10%) 10%,
+      rgb(0 0 0 / 30%) 24%,
+      rgb(0 0 0 / 58%) 42%,
+      rgb(0 0 0 / 82%) 62%,
+      rgb(0 0 0 / 96%) 82%,
+      black
+    ),
+    linear-gradient(black, black), linear-gradient(black, black);
+  -webkit-mask-position: top, bottom, right;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-size:
+    100% calc(var(--transcript-fade) + 1px),
+    100% calc(100% - var(--transcript-fade)),
+    12px 100%;
+  mask-image:
+    linear-gradient(
+      transparent,
+      rgb(0 0 0 / 10%) 10%,
+      rgb(0 0 0 / 30%) 24%,
+      rgb(0 0 0 / 58%) 42%,
+      rgb(0 0 0 / 82%) 62%,
+      rgb(0 0 0 / 96%) 82%,
+      black
+    ),
+    linear-gradient(black, black), linear-gradient(black, black);
+  mask-position: top, bottom, right;
+  mask-repeat: no-repeat;
+  mask-size:
+    100% calc(var(--transcript-fade) + 1px),
+    100% calc(100% - var(--transcript-fade)),
+    12px 100%;
 }
 
-.transcript-code-header button svg {
-  width: 0.75rem;
-  height: 0.75rem;
+.transcript-faded .transcript-code-header {
+  top: var(--transcript-fade);
+}
+
+/* Hides the code that scrolls between the top of the thread and the header, then draws the block's edge again. */
+.transcript-faded .transcript-code-header::before {
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--transcript-fade)) -1px 0;
+  background: var(--transcript-code-backdrop, var(--background));
+  content: "";
+}
+
+.transcript-faded .transcript-code-header::after {
+  position: absolute;
+  z-index: -1;
+  inset: -1px -1px 0;
+  border: 1px solid var(--transcript-code-border);
+  border-bottom: 0;
+  border-radius: 0.5rem 0.5rem 0 0;
+  background: var(--transcript-code-header);
+  content: "";
+}
+
+/* The details card gives its place in the corner to the find bar. */
+div:has(.thread-find) ~ .thread-details {
+  top: calc(1.5rem + 36px);
+  max-height: calc(100% - 2.25rem - 36px);
+}
+
+/* What floats over the thread, as T3 Code's glass: solid where nothing can be blurred or the setting is off. */
+.transcript-glass {
+  background: var(--surface-raised);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  :root[data-glass="true"] .transcript-glass {
+    background: color-mix(in srgb, var(--surface-raised) var(--appearance-glass, 80%), transparent);
+    -webkit-backdrop-filter: var(--composer-backdrop, blur(12px) saturate(1.14));
+    backdrop-filter: var(--composer-backdrop, blur(12px) saturate(1.14));
+  }
+}
+
+.transcript-pill {
+  visibility: hidden;
+  opacity: 0;
+  translate: -50% 8px;
+  scale: 0.96;
+  transition:
+    visibility 0s var(--duration-instant),
+    opacity var(--duration-instant) var(--ease-exit),
+    translate var(--duration-instant) var(--ease-exit),
+    scale var(--duration-instant) var(--ease-exit),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.transcript-pill[data-shown] {
+  visibility: visible;
+  opacity: 1;
+  translate: -50% 0;
+  scale: 1;
+  transition:
+    opacity var(--duration-standard) var(--ease-enter),
+    translate var(--duration-standard) var(--ease-enter),
+    scale var(--duration-standard) var(--ease-enter),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.transcript-pill[data-shown]:active {
+  scale: 0.97;
+}
+
+/* The row a jump leads to. Without motion it is marked for a while instead (thread-view.tsx). */
+.transcript-flash {
+  animation: transcript-flash 650ms;
+}
+
+@keyframes transcript-flash {
+  25%,
+  75% {
+    background: var(--surface-muted);
+  }
+  50% {
+    background: transparent;
+  }
+}
+
+.message-glyph-gone {
+  opacity: 0;
+  animation: message-glyph var(--duration-exit) var(--ease-exit) reverse;
+}
+
+.message-glyph-back {
+  animation: message-glyph var(--duration-standard) var(--ease-enter);
+}
+
+@keyframes message-glyph {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .transcript-code pre {

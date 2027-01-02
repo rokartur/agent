@@ -1,3 +1,5 @@
+import { msg } from "./internationalization";
+
 /** The card Agent's `request_secret` tool asks for, read from the question it comes as. */
 export type SecretField = { name: string; label: string; placeholder: string; secret: boolean; optional: boolean };
 export type SecretRequest = {
@@ -31,11 +33,14 @@ export function secretRequest(schema: unknown): SecretRequest | null {
   };
 }
 
-/** How an answered card reads in the transcript. */
+/** How a card that is closed reads in the transcript. */
 export function secretOutcome(answer: string | null) {
-  if (answer === null) return "not answered";
-  return answer === "declined" ? "Declined" : answer === "cancelled" ? "Closed without an answer" : "Saved securely";
+  if (answer?.startsWith("answered")) return msg("Saved securely");
+  return answer === "declined" ? msg("Declined") : msg("Request ended");
 }
+
+/** A label that names an environment variable, which the field repeats before the value; empty for any other. */
+export const variableName = (label: string) => (/^[A-Z_][A-Z0-9_]{0,47}$/.test(label) ? label : "");
 
 type Fill = (value: string) => boolean;
 const open = new Map<string, Fill>();

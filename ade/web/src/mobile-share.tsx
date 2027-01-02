@@ -106,7 +106,7 @@ function SharePicker({ shared, close }: { shared: Shared; close: () => void }) {
       close();
       go({ name: "session", id });
     } catch (error) {
-      toast({ type: "error", title: "Could not add it to the session", description: String(error) });
+      toast({ type: "error", title: "Could not add it to the thread", description: String(error) });
     } finally {
       setBusy(false);
     }
@@ -115,7 +115,7 @@ function SharePicker({ shared, close }: { shared: Shared; close: () => void }) {
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogPopup className="m-sheet">
         <DialogHeader
-          title="Add to a session"
+          title="Add to a thread"
           description={[
             shared.files.length ? `${shared.files.length} file${shared.files.length === 1 ? "" : "s"}` : "",
             text ? "text" : "",
@@ -135,17 +135,17 @@ function SharePicker({ shared, close }: { shared: Shared; close: () => void }) {
             </ul>
           )}
           {text && <p className="m-pre m-share-text">{text}</p>}
-          <ul className="m-share-sessions" aria-label="Sessions">
+          <ul className="m-share-sessions" aria-label="Threads">
             {rows.map((row) => (
               <li key={row.id}>
                 <button type="button" disabled={busy} onClick={() => void send(row.id)}>
-                  <span className="m-row-title">{row.title || "New session"}</span>
+                  <span className="m-row-title">{row.title || "New thread"}</span>
                   <span className="m-row-meta">{row.project_label}</span>
                 </button>
               </li>
             ))}
           </ul>
-          {listing.isSuccess && !rows.length && <p className="m-hint">No session to add it to. Start one first.</p>}
+          {listing.isSuccess && !rows.length && <p className="m-hint">No thread to add it to. Start one first.</p>}
           <div className="m-form-actions">
             <Button variant="ghost" onClick={close}>
               Cancel

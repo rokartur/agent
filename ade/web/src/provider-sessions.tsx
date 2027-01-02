@@ -16,25 +16,25 @@ export function ProviderSessions({ provider, account, project, openSession }: Pr
   const [picked, select] = useState(project);
   const cwd = list.data?.find((row) => row.path === picked)?.path ?? list.data?.[0]?.path;
   return (
-    <section aria-label="Native sessions" className="space-y-2">
-      <h4 className="text-sm font-medium">Native sessions</h4>
+    <section aria-label={t("Native sessions")} className="space-y-2">
+      <h4 className="text-sm font-semibold">{t("Native sessions")}</h4>
       <p className="text-xs text-secondary">
-        List sessions starts this agent in the selected project. Import a conversation to continue it here.
+        {t("List sessions starts this agent in the selected project. Import a conversation to continue it here.")}
       </p>
       {list.error ? (
         <p role="alert">{String(list.error)}</p>
       ) : !cwd ? (
-        <p className="text-sm">{list.isPending ? t("Reading projects…") : "Add a project to see its sessions."}</p>
+        <p className="text-sm">{list.isPending ? t("Reading projects…") : t("Add a project to see its sessions.")}</p>
       ) : (
         <>
           <SelectRoot
-            label="Session project"
+            label={t("Session project")}
             value={cwd}
             options={list.data?.map((row) => ({ value: row.path, label: row.name + " · " + row.path })) ?? []}
             onValueChange={select}
           >
             <SelectControl>
-              <SelectTrigger aria-label="Session project" className="max-w-full truncate" />
+              <SelectTrigger aria-label={t("Session project")} className="max-w-full truncate" />
               <SelectPopup />
             </SelectControl>
           </SelectRoot>
@@ -93,7 +93,7 @@ function SessionList({ provider, account, cwd, openSession }: Props & { cwd: str
         return;
       }
       const thread = result.find((item) => item.id === row.id)?.thread;
-      if (!thread) throw new Error("The agent did not return this session.");
+      if (!thread) throw new Error(t("The agent did not return this session."));
       await client.invalidateQueries({ queryKey: ["sessions"] });
       if (active.current) openSession(thread);
     } catch (cause) {
@@ -105,15 +105,15 @@ function SessionList({ provider, account, cwd, openSession }: Props & { cwd: str
   return (
     <>
       <Button size="sm" variant="secondary" disabled={busy} onClick={() => void request()}>
-        List sessions
+        {t("List sessions")}
       </Button>
-      {busy && <p role="status">Reading sessions…</p>}
+      {busy && <p role="status">{t("Reading sessions…")}</p>}
       {error && (
         <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}
-      {rows?.length === 0 && !busy && <p role="status">No sessions in this project.</p>}
+      {rows?.length === 0 && !busy && <p role="status">{t("No sessions in this project.")}</p>}
       <div ref={scroll} className="max-h-64 overflow-auto">
         <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
           {virtual.getVirtualItems().map(({ index, start }) => {
@@ -136,24 +136,30 @@ function SessionList({ provider, account, cwd, openSession }: Props & { cwd: str
                       <Button size="sm" variant="secondary" disabled={busy} onClick={() => setConfirm(undefined)}>
                         {t("Cancel")}
                       </Button>
-                      <Button size="sm" variant="danger" disabled={busy} onClick={() => void request(row, true)}>
-                        Permanently delete
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="text-danger"
+                        disabled={busy}
+                        onClick={() => void request(row, true)}
+                      >
+                        {t("Permanently delete")}
                       </Button>
                     </>
                   ) : (
                     <>
                       <Button size="sm" variant="secondary" disabled={busy} onClick={() => void request(row)}>
-                        {row.thread ? t("Resume") : "Import and resume"}
+                        {row.thread ? t("Resume") : t("Import and resume")}
                       </Button>
                       {row.can_delete && !row.thread && (
                         <Button
                           size="sm"
                           variant="secondary"
                           disabled={busy}
-                          aria-label={"Delete " + (row.title || row.id)}
+                          aria-label={t("Delete {name}", { name: row.title || row.id })}
                           onClick={() => setConfirm(row.id)}
                         >
-                          Delete
+                          {t("Delete")}
                         </Button>
                       )}
                     </>

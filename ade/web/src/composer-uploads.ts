@@ -5,6 +5,7 @@
 //
 // `PromptInput` starts the uploads of a batch before it draws the batch, so the files of the message cannot be read
 // from what is drawn: the ones let in are counted here, and what is drawn puts the count right after each render.
+import type { Translate } from "./internationalization";
 import { attachmentProblem, type Sized } from "./media";
 
 /** A file of the message as the form draws it. */
@@ -20,12 +21,13 @@ export function createAdmissions<F extends object>(large = false) {
      * Why `file` cannot join the files of the message, or null, and then it counts from now on. A file that was
      * refused or let in before is weighed again: that is a retry.
      */
-    admit(file: F, sized: Sized): string | null {
+    admit(file: F, sized: Sized, t?: Translate): string | null {
       admitted.delete(file);
       const problem = attachmentProblem(
         { name: sized.name, size: sized.size, type: sized.type },
         [...admitted.values()],
         large,
+        t,
       );
       if (problem) {
         refused.add(file);

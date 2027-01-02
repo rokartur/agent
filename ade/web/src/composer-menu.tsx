@@ -12,6 +12,8 @@ import { applyEdit } from "./composer-editor";
 import {
   MENU_LABELS,
   MENU_LOADING,
+  SECRET_COMMAND,
+  WRAPPED_COMMAND,
   argumentMenu,
   commandMenu,
   emptyMenuText,
@@ -49,6 +51,10 @@ type Props = {
   suspended: boolean;
   /** A pull request was picked: its text is attached to the message. */
   onPullRequest: (number: number) => void;
+  /** Opens the dialog of `/secret`; left out where a secret saved here would not reach the agent. */
+  onSecret?: () => void;
+  /** Opens `/wrapped`; left out where no window can. */
+  onWrapped?: () => void;
   report: (error: unknown) => void;
 };
 
@@ -96,6 +102,8 @@ export function ComposerMenu({
   sources,
   suspended,
   onPullRequest,
+  onSecret,
+  onWrapped,
   report,
 }: Props) {
   const { text, caret, focused, disabled, textareaRef, setMenu, announce, t: kit } = usePromptInput("ComposerMenu");
@@ -207,6 +215,8 @@ export function ComposerMenu({
     retry: false,
   });
 
+  const secrets = !!onSecret;
+  const wrapped = !!onWrapped;
   const atLineStart = kind === "command" && text.slice(text.lastIndexOf("\n", start) + 1, start).trim() === "";
   const items = useMemo((): ComposerMenuItem[] => {
     switch (kind) {
@@ -221,6 +231,8 @@ export function ComposerMenu({
           atLineStart,
           showSkills,
           hiddenSkills,
+          secrets,
+          wrapped,
         });
       case "skill":
         return skillMenu({ commands, query, hiddenSkills });
@@ -270,6 +282,8 @@ export function ComposerMenu({
     links.isPending,
     pulls.isPending,
     session,
+    secrets,
+    wrapped,
   ]);
 
   const wanted = trigger !== null && dismissed !== trigger.start;
@@ -331,6 +345,8 @@ export function ComposerMenu({
     }
     if (!replace(item.insert)) return;
     if (item.kind === "pull-request") onPullRequest(Number(item.value));
+    if (item.id === SECRET_COMMAND.id && !item.insert) onSecret?.();
+    if (item.id === WRAPPED_COMMAND.id && !item.insert) onWrapped?.();
   };
 
   // Use PromptInput's menu contract so the focused textarea owns its ARIA relationships. Only a menu with rows takes
@@ -352,6 +368,7 @@ export function ComposerMenu({
         event.key === "Enter" &&
         trigger.kind === "command" &&
         trigger.atStart &&
+        item.insert &&
         (text === item.label || (argumentsForCommand.length && text.endsWith(" ")))
       )
         return false;
@@ -497,11 +514,11 @@ export function ComposerMenu({
                     <Icon name={ICONS[item.kind]} className="size-4 shrink-0 text-secondary" />
                     <span className="max-w-[45%] min-w-0 shrink-0 truncate font-medium">{item.label}</span>
                     {item.description ? (
-                      <span className="min-w-0 flex-1 truncate text-secondary">{item.description}</span>
+                      <span className="min-w-0 flex-1 truncate text-secondary">{t(item.description)}</span>
                     ) : (
                       <span className="flex-1" />
                     )}
-                    {item.hint ? <span className="min-w-0 shrink truncate ps-2 text-muted">{item.hint}</span> : null}
+                    {item.hint ? <span className="min-w-0 shrink truncate ps-2 text-muted">{t(item.hint)}</span> : null}
                   </div>
                 );
               })}

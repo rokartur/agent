@@ -12,6 +12,7 @@ import { searchTemplate, type SearchEngine } from "./browser-address";
 import type { BrowserAppearance } from "./browser-ipc";
 import { ZOOM_LEVELS } from "./browser-keys";
 import { FILL_VIEWPORT, parseViewport, viewportKey, type ViewportSetting } from "./browser-viewport";
+import { msg } from "./internationalization";
 
 /** The engines in the order Settings lists them. */
 export const SEARCH_ENGINE_IDS: readonly SearchEngine[] = [
@@ -40,8 +41,8 @@ export const PROFILE_MAX_COUNT = 24;
 
 /** The two every device has. Incognito keeps nothing: each of its tabs forgets what it stored when it closes. */
 export const BUILT_IN_PROFILES: readonly BrowserProfile[] = [
-  { id: DEFAULT_PROFILE_ID, name: "Default" },
-  { id: INCOGNITO_PROFILE_ID, name: "Incognito" },
+  { id: DEFAULT_PROFILE_ID, name: msg("Default") },
+  { id: INCOGNITO_PROFILE_ID, name: msg("Incognito") },
 ];
 
 export const isBuiltInProfile = (id: string) => BUILT_IN_PROFILES.some((profile) => profile.id === id);
@@ -360,24 +361,27 @@ export function changedBrowserPreferences(preferences: BrowserPreferences): stri
   const changed: [boolean, string][] = [
     [
       preferences.searchEngine !== defaults.searchEngine || preferences.customSearchUrl !== defaults.customSearchUrl,
-      "Search engine",
+      msg("Search engine"),
     ],
     [
       preferences.browserAutoShowFloatingPreview !== defaults.browserAutoShowFloatingPreview,
-      "Floating browser preview",
+      msg("Auto-show floating preview"),
     ],
     [
       preferences.browserRecordingFrameRate !== defaults.browserRecordingFrameRate ||
         preferences.browserRecordingShowCursor !== defaults.browserRecordingShowCursor ||
         preferences.browserRecordingShowMousePresses !== defaults.browserRecordingShowMousePresses ||
         preferences.browserRecordingShowKeyPresses !== defaults.browserRecordingShowKeyPresses,
-      "Tab recording",
+      msg("Recordings"),
     ],
-    [preferences.openLinksIn !== defaults.openLinksIn, "Open links in"],
-    [preferences.defaultProfileId !== defaults.defaultProfileId, "Default browser profile"],
-    [viewportKey(preferences.defaultViewport) !== viewportKey(defaults.defaultViewport), "Default browser viewport"],
-    [preferences.defaultZoom !== defaults.defaultZoom, "Default browser zoom"],
-    [preferences.defaultAppearance !== defaults.defaultAppearance, "Default browser appearance"],
+    [preferences.openLinksIn !== defaults.openLinksIn, msg("Open links in")],
+    [preferences.defaultProfileId !== defaults.defaultProfileId, msg("Default browser profile")],
+    [
+      viewportKey(preferences.defaultViewport) !== viewportKey(defaults.defaultViewport),
+      msg("Default browser viewport"),
+    ],
+    [preferences.defaultZoom !== defaults.defaultZoom, msg("Default browser zoom")],
+    [preferences.defaultAppearance !== defaults.defaultAppearance, msg("Default browser appearance")],
   ];
   return changed.flatMap(([differs, name]) => (differs ? [name] : []));
 }

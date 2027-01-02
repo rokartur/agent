@@ -1,13 +1,17 @@
 // The stash on the composer: its badge, and the drawer the badge opens, after T3 Code's `ComposerStashBadge.tsx` and
 // `ComposerStashMenu.tsx` at 3f4e5a2. The drawer leaves the focus in the message field and takes the keys that steer
 // it: the arrows, Enter to take a draft out, mod+Backspace to delete one, Escape to close.
+import { RowLight } from "@rokartur/ui/row-light";
 import { Popover, PopoverContent } from "@rokartur/ui/popover";
 import { Button, KbdGroup } from "@rokartur/ui/prompt-input";
-import { RowLight } from "@rokartur/ui/row-light";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isWatched, useComing } from "./coming";
 import { stashAge, stashBadgeLabel, stashPreview, type StashEntry } from "./composer-stash";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { useTranslation, type Translate } from "./internationalization";
+import { play } from "./motion";
+import { Rolled } from "./rolled";
+import { Sentence } from "./sentence";
 
 const BADGE = "[data-prompt-stash-badge]";
 const DRAWER = "[data-composer-stash-drawer]";
@@ -21,10 +25,25 @@ const ROW_ACTIONS = "flex items-center justify-end gap-1";
 /** The tab on the composer's top edge that says how many drafts are set aside, and opens them. */
 export function StashBadge({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
   const t = useTranslation();
-  if (count === 0) return null;
+  const tab = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLButtonElement>(null);
+  const number = useRef<HTMLSpanElement>(null);
+  const was = useRef(0);
+  useComing(tab, { from: { y: 8 }, to: { y: 8 } });
+  // T3's `stash-pulse`: the tab is lit for a while after each draft that is set aside.
+  useLayoutEffect(() => {
+    const added = count > was.current;
+    was.current = count;
+    if (!added || !isWatched(tab.current!)) return;
+    const light = (part: HTMLElement, color: string) =>
+      play(part, [{ color }, { color, offset: 0.857 }, {}], { duration: 1400, ease: "linear" });
+    light(row.current!, "var(--foreground)");
+    light(number.current!, "var(--accent-ink)");
+  }, [count]);
   return (
-    <div className="composer-stash-badge">
+    <div ref={tab} className="composer-stash-badge">
       <button
+        ref={row}
         type="button"
         data-prompt-stash-badge=""
         aria-label={stashBadgeLabel(count, t)}
@@ -39,7 +58,9 @@ export function StashBadge({ count, open, onToggle }: { count: number; open: boo
         </span>
         <span className="min-w-0">{t("Stash")}</span>
         <span className={ROW_ACTIONS}>
-          <span className="inline-flex min-w-6 justify-center font-medium text-muted tabular-nums">{count}</span>
+          <span ref={number} className="inline-flex min-w-6 justify-center font-medium text-muted tabular-nums">
+            <Rolled value={count} />
+          </span>
         </span>
       </button>
     </div>
@@ -63,7 +84,7 @@ type ListProps = {
   onClose: () => void;
 };
 
-const files = (count: number) => `${count} ${count === 1 ? "attachment" : "attachments"}`;
+const files = (count: number, t: Translate) => (count === 1 ? t("1 attachment") : t("{count} attachments", { count }));
 
 /** What the drawer shows; apart from the popover so it can be drawn without a page. */
 export function StashList({
@@ -117,7 +138,9 @@ export function StashList({
               {shortcut ? (
                 <>
                   {" "}
-                  Press <KbdGroup keys={shortcut} /> with a prompt in the composer to stash it.
+                  <Sentence text={t("Press {value} with a prompt in the composer to stash it.")}>
+                    <KbdGroup keys={shortcut} />
+                  </Sentence>
                 </>
               ) : null}
             </span>
@@ -157,19 +180,19 @@ export function StashList({
                   {entry.files.length > 0 &&
                     (lost(entry) ? (
                       <span className="relative shrink-0 text-warning">
-                        {t("{files} unavailable", { files: files(entry.files.length) })}
+                        {t("{files} unavailable", { files: files(entry.files.length, t) })}
                       </span>
                     ) : (
                       <span
                         className="relative flex shrink-0 items-center gap-1 text-muted"
-                        title={files(entry.files.length)}
+                        title={files(entry.files.length, t)}
                       >
                         <Icon name="paperclip" className="size-3" />
                         {entry.files.length}
                       </span>
                     ))}
                   {entry.session !== session && (
-                    <span className="relative shrink-0 text-muted">{t("Another session")}</span>
+                    <span className="relative shrink-0 text-muted">{t("Another thread")}</span>
                   )}
                   <time
                     dateTime={new Date(entry.at).toISOString()}

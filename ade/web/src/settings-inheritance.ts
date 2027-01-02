@@ -2,8 +2,9 @@
 // settings, this device's settings.json, the repository's agent.json and the built-in default. Rust resolves the
 // layers and says which one wins in the field's marker (ade/host/src/settings.rs); this reads the marker back, and
 // the same key at device scope fills in the layers under the project's.
-import { interpolate, msg } from "./internationalization";
+import { interpolate, msg, translate } from "./internationalization";
 import type { SettingField } from "./ipc";
+import { flipped } from "./settings-keys";
 
 export type Marker =
   | { readonly kind: "overrides"; readonly layer: string }
@@ -55,7 +56,7 @@ export interface FieldInheritance {
 export function displayValue(field: SettingField): string {
   if (field.path[0] === "env") return field.own;
   const { value } = field;
-  if (field.kind === "switch") return value === true ? "On" : "Off";
+  if (field.kind === "switch") return flipped(field.path, value === true) ? translate("On") : translate("Off");
   if (Array.isArray(value))
     return value.map((entry) => (typeof entry === "object" ? JSON.stringify(entry) : String(entry))).join(", ");
   if (value === null || value === undefined) return "";
@@ -71,7 +72,7 @@ const LAYER_LABELS: Readonly<Record<Exclude<InheritanceLayerKey, "project">, str
 
 /**
  * The chain behind `field`, read at `scope`. `device` is the same key read at device scope, which gives a project's
- * chain the value under its own; `override` is the key read for `project` while the page shows this device.
+ * chain the value under its own; `projects` are the projects that set the key themselves.
  */
 export function fieldInheritance(input: {
   scope: "device" | "project";
@@ -79,8 +80,7 @@ export function fieldInheritance(input: {
   project?: string;
   field: SettingField;
   device?: SettingField;
-  override?: SettingField;
-  projects?: FieldInheritance["overriddenBy"];
+  projects: FieldInheritance["overriddenBy"];
 }): FieldInheritance {
   const { scope, field } = input;
   const marker = parseMarker(field.marker);
@@ -118,11 +118,7 @@ export function fieldInheritance(input: {
 
   const shown = displayValue(field);
   if (scope === "device") {
-    const overriddenBy =
-      input.projects ??
-      (input.override?.set_here && input.project
-        ? [{ project: input.project, value: displayValue(input.override) }]
-        : []);
+    const overriddenBy = input.projects;
     if (field.set_here)
       return {
         state: "device",

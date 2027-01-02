@@ -24,5 +24,6 @@ test("arrows go around the surfaces", () => {
   expect(["ArrowDown", "ArrowUp"].map((key) => nextChoice(key, -1, 3))).toEqual([0, 2]);
   expect(nextChoice("ArrowDown", 2, 3)).toBe(0);
   expect(nextChoice("ArrowLeft", 0, 3)).toBe(2);
+  expect(["Home", "End"].map((key) => nextChoice(key, 1, 3))).toEqual([0, 2]);
   expect(nextChoice("Tab", 0, 3)).toBeUndefined();
 });

@@ -1,23 +1,14 @@
 // One model's details, and the prices the user sets for models no source priced. A price set here lives in this
 // window's local storage and counts only for requests that had none: it never rewrites what a provider billed.
-import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
-import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { Dialog, DialogBody, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
 import { SelectControl, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
-import {
-  SplitBarHeader,
-  SplitBarLabels,
-  SplitBarLegend,
-  SplitBarRoot,
-  SplitBarTrack,
-  useSplitBar,
-  type SplitSegment,
-} from "@rokartur/ui/split-bar";
 import { useState } from "react";
-import type { UsageTokens } from "./bindings";
-import { useTranslation } from "./internationalization";
+import { DialogFooter } from "./dialog-footer";
+import { msg, useLocale, useTranslation } from "./internationalization";
 import { UsageChart } from "./usage-chart";
+import { ProviderMark } from "./usage-mark";
 import {
   formatCount,
   formatPercent,
@@ -33,173 +24,96 @@ import {
   type PriceRates,
   type UsageWindow,
 } from "./usage-model";
-
-const ink = (percent: number) => `color-mix(in oklab, var(--foreground) ${percent}%, var(--background))`;
-
-export function tokenSegments(tokens: UsageTokens): SplitSegment[] {
-  return [
-    { id: "input", label: "Input", value: tokens.uncached_input, color: ink(60) },
-    { id: "cache-read", label: "Cache read", value: tokens.cached_input, color: ink(30) },
-    { id: "cache-write", label: "Cache write", value: tokens.cache_creation, color: ink(72) },
-    { id: "output", label: "Output", value: tokens.output, color: ink(100) },
-  ];
-}
-
-export function ShareBar({
-  title,
-  segments,
-  money,
-  locale,
-}: {
-  title: string;
-  segments: readonly SplitSegment[];
-  money?: boolean;
-  locale?: string;
-}) {
-  return (
-    <SplitBarRoot
-      title={title}
-      segments={segments}
-      locale={locale}
-      format={
-        money
-          ? { style: "currency", currency: "USD", maximumFractionDigits: 2 }
-          : { notation: "compact", maximumFractionDigits: 1 }
-      }
-    >
-      <SplitBarHeader />
-      <SplitBarTrack />
-      <SplitBarLabels />
-      <SplitBarLegend renderItem={(segment) => <ShareToggle segment={segment} />} />
-    </SplitBarRoot>
-  );
-}
-
-// Render the same percentage visually and in the name, including during
-// changes. Animated number reels contain intermediate digits for every column.
-function ShareToggle({ segment }: { segment: SplitSegment }) {
-  const t = useTranslation();
-  const { state, actions } = useSplitBar();
-  const on = !state.hiddenIds.includes(segment.id);
-  return (
-    <Button
-      size="sm"
-      variant="ghost"
-      aria-pressed={on}
-      onClick={() => actions.toggleSegment(segment)}
-      onPointerEnter={(event) => {
-        if (on && event.pointerType === "mouse") actions.setActiveId(segment.id);
-      }}
-      onPointerLeave={() => actions.setActiveId(null)}
-      className="gap-2 aria-pressed:bg-transparent hover:aria-pressed:bg-hover"
-    >
-      <span
-        className="inline-flex items-center gap-2 text-secondary"
-        ref={(node) => {
-          if (!node) return;
-          state.legendLabels.current.set(segment.id, node);
-          return () => {
-            state.legendLabels.current.delete(segment.id);
-          };
-        }}
-      >
-        <span
-          aria-hidden
-          className="size-3 rounded-sm border border-border-strong"
-          style={{ background: on ? segment.color : undefined }}
-        />
-        <span className={on ? "" : "line-through"}>{segment.label}</span>
-      </span>
-      <span className="tabular-nums">{on ? state.percent.format(actions.shareOf(segment)) : t("Off")}</span>
-    </Button>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-xs text-secondary">{label}</dt>
-      <dd className="truncate text-sm font-medium text-foreground tabular-nums">{value}</dd>
-    </div>
-  );
-}
+import { ShareBar, tokenSegments } from "./usage-share-bar";
 
 export function ModelDialog({
   model,
   periods,
-  providers,
+  colors,
   metric,
   window,
-  locale,
   onSetPrice,
   onClose,
 }: {
   model: ModelTotals;
   periods: readonly Period[];
-  providers: readonly string[];
+  colors: ReadonlyMap<string, string>;
   metric: "cost" | "tokens";
   window: UsageWindow;
-  locale?: string;
   onSetPrice: () => void;
   onClose: () => void;
 }) {
-  const t = useTranslation();
+  const { translate: t, formattingLocale } = useLocale();
+  const usd = (value: number) => formatUsd(value, formattingLocale);
+  const percent = (share: number) => formatPercent(share, formattingLocale);
+  const stats = [
+    {
+      label: t("Cost"),
+      value: model.costUnknown ? t("Unpriced") : `${model.costPartial ? "≥ " : ""}${usd(model.costUsd)}`,
+    },
+    { label: t("Tokens"), value: formatTokens(model.totalTokens, formattingLocale) },
+    model.costPerMillion !== null && { label: t("Per 1M tokens"), value: usd(model.costPerMillion) },
+    model.cacheHitRate !== null && { label: t("Cache hit"), value: percent(model.cacheHitRate) },
+  ].filter((stat) => stat !== false);
+  const about = [
+    providerLabel(model.provider),
+    model.costShare !== null && t("{share} of cost", { share: percent(model.costShare) }),
+    t("{share} of tokens", { share: percent(model.tokenShare) }),
+    t("Requests: {count}", { count: formatCount(model.records, formattingLocale) }),
+    model.savingsUsd !== null && t("Cache savings: {cost}", { cost: usd(model.savingsUsd) }),
+  ].filter(Boolean);
+  // An unpriced cost is unknown, not zero, so its trend shows tokens.
+  const shown = model.costUnknown ? "tokens" : metric;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup size="xl">
-        <DialogHeader
-          title={model.model}
-          description={`${providerLabel(model.provider)} · ${formatCount(model.records, locale)} requests`}
-        />
+      <DialogPopup className="w-[min(96vw,48rem)]">
+        <DialogHeader>
+          <div className="flex items-center gap-2">
+            <ProviderMark provider={model.provider} className="size-5" />
+            <DialogTitle>{model.model}</DialogTitle>
+          </div>
+          <DialogDescription>{about.join(" · ")}</DialogDescription>
+        </DialogHeader>
         <DialogBody>
-          <div className="flex flex-col gap-5">
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3">
-              <Stat
-                label={t("Cost")}
-                value={
-                  model.costUnknown ? "Unpriced" : `${model.costPartial ? "≥ " : ""}${formatUsd(model.costUsd, locale)}`
-                }
-              />
-              <Stat label="Tokens" value={formatTokens(model.totalTokens, locale)} />
-              <Stat label="Share of tokens" value={formatPercent(model.tokenShare, locale)} />
-              <Stat
-                label="Cache hit rate"
-                value={model.cacheHitRate === null ? "None" : formatPercent(model.cacheHitRate, locale)}
-              />
-              <Stat
-                label="Per million tokens"
-                value={model.costPerMillion === null ? "Unknown" : formatUsd(model.costPerMillion, locale)}
-              />
-              <Stat
-                label="Cache savings"
-                value={model.savingsUsd === null ? "Unavailable" : formatUsd(model.savingsUsd, locale)}
-              />
+          <div className="flex flex-col gap-8">
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+              {stats.map(({ label, value }) => (
+                <div key={label} className="flex min-w-0 flex-col gap-0.5">
+                  <dt className="text-xs text-muted">{label}</dt>
+                  <dd className="text-2xl font-semibold tabular-nums">{value}</dd>
+                </div>
+              ))}
             </dl>
-            {model.unpricedRecords > 0 ? (
-              <p className="text-sm text-secondary" role="note">
-                {`${formatCount(model.unpricedRecords, locale)} requests have no billed cost and no catalog price, so their cost is unknown, not zero.`}
-              </p>
-            ) : null}
-            {model.customRecords > 0 ? (
-              <Badge tone="info">{`Custom price on ${formatCount(model.customRecords, locale)} requests`}</Badge>
-            ) : null}
-            <ShareBar title="Tokens by type" segments={tokenSegments(model.tokens)} locale={locale} />
             <UsageChart
               periods={periods}
-              providers={providers}
-              metric={metric}
+              providers={[model.provider]}
+              colors={colors}
+              metric={shown}
               window={window}
-              title={`${model.model} by ${window.resolution}`}
-              locale={locale}
+              title={`${model.model}, ${shown === "cost" ? t("Cost") : t("Tokens")}`}
             />
-            {model.unpricedRecords > 0 || model.customRecords > 0 ? (
-              <div>
-                <Button size="sm" variant="secondary" onClick={onSetPrice}>
-                  {model.customRecords > 0 ? "Change custom price" : "Set a price"}
-                </Button>
-              </div>
-            ) : null}
+            <ShareBar
+              title={t("Tokens by type")}
+              segments={tokenSegments(model.tokens, t)}
+              format={(value) => formatTokens(value, formattingLocale)}
+            />
           </div>
+          {(model.unpricedRecords > 0 || model.customRecords > 0) && (
+            <DialogFooter className="justify-between">
+              <span className="min-w-0 flex-1 text-xs text-muted">
+                {model.unpricedRecords > 0
+                  ? t("{tokens} tokens have no known price", {
+                      tokens: formatTokens(model.unpricedTokens, formattingLocale),
+                    })
+                  : t("Requests at a price you set: {count}", {
+                      count: formatCount(model.customRecords, formattingLocale),
+                    })}
+              </span>
+              <Button size="sm" onClick={onSetPrice}>
+                {model.customRecords > 0 ? t("Change price") : t("Set price")}
+              </Button>
+            </DialogFooter>
+          )}
         </DialogBody>
       </DialogPopup>
     </Dialog>
@@ -207,10 +121,10 @@ export function ModelDialog({
 }
 
 const FIELDS = [
-  { key: "input", label: "Input" },
-  { key: "output", label: "Output" },
-  { key: "cacheRead", label: "Cache read" },
-  { key: "cacheWrite", label: "Cache write" },
+  { key: "input", label: msg("Input") },
+  { key: "output", label: msg("Output") },
+  { key: "cacheRead", label: msg("Cache read") },
+  { key: "cacheWrite", label: msg("Cache write") },
 ] as const;
 
 type Draft = Record<(typeof FIELDS)[number]["key"], string>;
@@ -268,7 +182,7 @@ export function PricesDialog({
     if (destination) {
       const next = { ...others, [model]: destination };
       if (!Object.hasOwn(resolveAliases(next), model)) {
-        setError("Choose a different model. A mapping cannot lead back to itself.");
+        setError(t("Choose a different model. A mapping cannot lead back to itself."));
         return;
       }
       const { [model]: _price, ...rest } = prices;
@@ -279,7 +193,9 @@ export function PricesDialog({
     const at = rates.findIndex((rate) => rate === null);
     if (at !== -1) {
       setError(
-        `${FIELDS[at].label} needs a price in dollars per million tokens, such as 3 or 0.25. Nothing was saved.`,
+        t("{field} needs a price in dollars per million tokens, such as 3 or 0.25. Nothing was saved.", {
+          field: t(FIELDS[at].label),
+        }),
       );
       return;
     }
@@ -297,13 +213,15 @@ export function PricesDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogPopup size="lg">
         <DialogHeader
-          title="Model prices"
-          description="Dollars per million tokens, for requests no provider billed and no catalog priced. Kept on this device."
+          title={t("Model prices")}
+          description={t(
+            "Dollars per million tokens, for requests no provider billed and no catalog priced. Kept on this device.",
+          )}
         />
         <DialogBody>
           {names.length === 0 ? (
             <p className="text-sm text-secondary">
-              Every model in this period has a cost, so there is nothing to price.
+              {t("Every model in this period has a cost, so there is nothing to price.")}
             </p>
           ) : (
             <form
@@ -317,7 +235,11 @@ export function PricesDialog({
                 label={t("Model")}
                 options={names.map((name) => ({
                   value: name,
-                  label: alias(name) ? `${name} → ${alias(name)}` : ratesFor(name) ? `${name} (custom)` : name,
+                  label: alias(name)
+                    ? `${name} → ${alias(name)}`
+                    : ratesFor(name)
+                      ? t("{name} (custom)", { name })
+                      : name,
                 }))}
                 value={model}
                 onValueChange={pick}
@@ -328,8 +250,8 @@ export function PricesDialog({
                 </SelectControl>
               </SelectRoot>
               <Input
-                label="Map to"
-                placeholder="Target model ID"
+                label={t("Map to")}
+                placeholder={t("Target model ID")}
                 autoComplete="off"
                 value={target}
                 onChange={(event) => {
@@ -338,14 +260,15 @@ export function PricesDialog({
                 }}
               />
               <p className="text-xs text-secondary">
-                Map this ID to another model to combine usage and use its price. Leave blank to set rates for unpriced
-                requests.
+                {t(
+                  "Map this ID to another model to combine usage and use its price. Leave blank to set rates for unpriced requests.",
+                )}
               </p>
               <div className="grid grid-cols-2 gap-3">
                 {FIELDS.map(({ key, label }) => (
                   <Input
                     key={key}
-                    label={label}
+                    label={t(label)}
                     disabled={!!target.trim()}
                     inputMode="decimal"
                     autoComplete="off"
@@ -358,14 +281,14 @@ export function PricesDialog({
               <p role="alert" className="min-h-5 text-sm text-danger">
                 {error}
               </p>
-              <div className="flex justify-end gap-2">
+              <DialogFooter>
                 {ratesFor(model) || alias(model) ? (
                   <Button type="button" variant="ghost" onClick={remove}>
-                    {alias(model) ? "Remove mapping" : "Remove price"}
+                    {alias(model) ? t("Remove mapping") : t("Remove price")}
                   </Button>
                 ) : null}
-                <Button type="submit">{target.trim() ? "Save mapping" : "Save price"}</Button>
-              </div>
+                <Button type="submit">{target.trim() ? t("Save mapping") : t("Save price")}</Button>
+              </DialogFooter>
             </form>
           )}
         </DialogBody>

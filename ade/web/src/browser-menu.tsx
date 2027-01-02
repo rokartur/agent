@@ -17,8 +17,6 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "@rokartur/ui/menu";
-import { Button, buttonClass } from "@rokartur/ui/button";
-import { cn } from "cn";
 import type { BrowserAppearance } from "./browser-ipc";
 import { zoomLabel } from "./browser-keys";
 import { Icon } from "./icon";
@@ -71,8 +69,7 @@ export function browserMenuEntries(tab: {
   return [
     { ...item("find", "Find on page"), shortcut: tab.mac ? "⌘F" : "Ctrl+F" } as BrowserMenuEntry,
     item("hardReload", "Hard reload"),
-    item("record", "Record tab…"),
-    ...(tab.devTools ? [item("devTools", "Open DevTools")] : []),
+    ...(tab.devTools ? [item("devTools", "Toggle DevTools")] : []),
     item("deviceToolbar", tab.deviceToolbar ? "Hide device toolbar" : "Show device toolbar"),
     { kind: "appearance", label: "Appearance", disabled },
     { kind: "separator" },
@@ -82,10 +79,14 @@ export function browserMenuEntries(tab: {
     item("clearCookies", "Clear cookies"),
     item("clearCache", "Clear cache"),
     { kind: "separator" },
+    item("record", "Record tab…"),
     item("clearHistory", "Clear history", false),
     ...(tab.agent ? [] : [item("startPage", "Start page")]),
   ];
 }
+
+const ZOOM_BUTTON =
+  "flex size-6 items-center justify-center rounded-md border border-border-subtle text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-40";
 
 export function BrowserMenu({
   entries,
@@ -109,10 +110,7 @@ export function BrowserMenu({
       <MenuTrigger
         aria-label={t("More browser actions")}
         title={t("More")}
-        className={cn(
-          buttonClass({ variant: "ghost", size: "icon-xs" }),
-          "flex-none aria-expanded:bg-selected aria-expanded:text-foreground",
-        )}
+        className="flex size-6 flex-none items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground aria-expanded:bg-surface-muted"
       >
         <Icon name="ellipsis-vertical" className="size-3.5" />
       </MenuTrigger>
@@ -162,34 +160,34 @@ export function BrowserMenu({
                 >
                   <span>{t(entry.label)}</span>
                   <span className="flex items-center gap-1">
-                    <Button
-                      variant="secondary"
-                      size="icon-xs"
-                      aria-label="Zoom out"
+                    <button
+                      type="button"
+                      aria-label={t("Zoom out")}
                       disabled={entry.disabled}
                       onClick={() => onZoom(-1)}
+                      className={ZOOM_BUTTON}
                     >
                       <Icon name="minus" className="size-3.5" />
-                    </Button>
+                    </button>
                     <span className="min-w-12 text-center text-xs text-muted tabular-nums">{zoomLabel(zoom)}</span>
-                    <Button
-                      variant="secondary"
-                      size="icon-xs"
-                      aria-label="Zoom in"
+                    <button
+                      type="button"
+                      aria-label={t("Zoom in")}
                       disabled={entry.disabled}
                       onClick={() => onZoom(1)}
+                      className={ZOOM_BUTTON}
                     >
                       <Icon name="plus" className="size-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
+                    </button>
+                    <button
+                      type="button"
                       aria-label={t("Reset zoom")}
                       disabled={entry.disabled}
                       onClick={() => onZoom(0)}
+                      className={ZOOM_BUTTON.replace("border border-border-subtle ", "")}
                     >
                       <Icon name="rotate-cw" className="size-3.5 -scale-x-100" />
-                    </Button>
+                    </button>
                   </span>
                 </MenuItem>
               );

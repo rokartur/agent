@@ -1,20 +1,11 @@
 import { useLayoutEffect, useRef } from "react";
+import { permissionAct, type PermissionPress } from "./approval-options";
 import { panelCancel } from "./panel-keys";
 
-type Option = { kind: string; id: string };
-const order = ["allow_once", "allow_always", "reject_once"];
-/** The CLI's keys for its first three options. */
-const letters: Record<string, string> = { y: "1", a: "2", n: "3" };
+type Option = { kind: string; id: string; name: string };
 
-/** The option `agent` adds for a window: its answer says what to do instead. While it is offered, the agent also reads
- * a note with any other option. */
-export const REJECT_WITH_NOTE = "reject_with_note";
-
-/** The options for a place with no field for a note. */
-export const withoutNote = <T extends Option>(options: T[]) => options.filter((o) => o.id !== REJECT_WITH_NOTE);
-
-/** Only the pending request for the active composer owns these keys. A typed
- * digit in another field must never authorize the request. `openNote` opens the note for an option. */
+/** Only the pending request of the thread with the focus owns these keys. A typed digit in another field must never
+ * authorize the request. `openNote` opens the note for an option. */
 export function usePermissionKeys(
   options: Option[],
   busy: boolean,
@@ -27,19 +18,16 @@ export function usePermissionKeys(
     const root = panel.current;
     if (!root) return;
     opened.current = performance.now();
-    const active = document.activeElement;
-    if (
-      active === document.body
-        ? document.querySelectorAll(".composer-wrap").length === 1
-        : active?.closest(".composer-wrap") === root.closest(".composer-wrap")
-    ) {
-      if (!root.closest("[inert]") && !document.querySelector('[aria-modal="true"],[role="menu"]'))
-        root.focus({ preventScroll: true });
-    }
+    if (!takesFocus(root)) return;
+    root.focus({ preventScroll: true });
+    // The list places a new row a frame after it mounts.
+    const frame = requestAnimationFrame(() => root.scrollIntoView({ block: "nearest" }));
+    return () => cancelAnimationFrame(frame);
   }, []);
   useLayoutEffect(() => {
     const root = panel.current;
     if (!root || busy) return;
+    const thread = root.closest<HTMLElement>("[data-thread-scroll]");
     const down = (event: KeyboardEvent) => {
       if (
         event.isComposing ||
@@ -47,54 +35,85 @@ export function usePermissionKeys(
         event.keyCode === 229 ||
         event.altKey ||
         event.metaKey ||
-        event.shiftKey
+        event.shiftKey ||
+        !(event.target instanceof HTMLElement)
       )
         return;
-      // With the note open the options are gone, and so are their keys.
-      const rows = Array.from(root.querySelectorAll<HTMLElement>("[data-permission-option]"));
-      if (!rows.length) return;
+      const on = placeOf(root, thread, event.target);
+      if (!on) return;
       const cancel = panelCancel(event);
       if (event.ctrlKey && !cancel) return;
-      const pressed = cancel ? "Escape" : event.key;
-      const key = letters[pressed.toLowerCase()] ?? pressed;
+      const key = cancel ? "Escape" : event.key;
       const settling = performance.now() - opened.current < 400;
       // Words typed for the message as the request opened are not an answer, so each letter starts the pause again.
-      if (settling && !cancel && pressed.length === 1) opened.current = performance.now();
-      if (key === "PageUp" || key === "PageDown") {
+      if (settling && !cancel && key.length === 1) opened.current = performance.now();
+      const act = permissionAct(options, { key, repeat: event.repeat, settling, on });
+      if (!act) return;
+      if (typeof act === "object" && "scroll" in act) {
         const text = root.querySelector("[data-permission-text]");
         if (!text || text.scrollHeight <= text.clientHeight) return;
         event.preventDefault();
         event.stopPropagation();
-        text.scrollBy({ top: (key === "PageDown" ? 1 : -1) * text.clientHeight * 0.875 });
+        text.scrollBy({ top: act.scroll * text.clientHeight * 0.875 });
         return;
       }
-      const noted = options.some((option) => option.id === REJECT_WITH_NOTE);
-      const focused = rows.indexOf(document.activeElement as HTMLElement);
-      if (noted && (key === "4" || key === "Tab")) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!event.repeat) openNote(key === "4" ? REJECT_WITH_NOTE : options[Math.max(0, focused)].id);
-        return;
-      }
-      if (!["Escape", "1", "2", "3", "ArrowDown", "ArrowUp", "Enter"].includes(key)) return;
       event.preventDefault();
       event.stopPropagation();
-      const at = Math.max(0, focused);
-      if (key === "ArrowDown" || key === "ArrowUp") {
-        rows[Math.min(rows.length - 1, Math.max(0, at + (key === "ArrowDown" ? 1 : -1)))]?.focus();
+      if (act === "nothing") return;
+      if ("step" in act) return stepFocus(root, act.step);
+      // Nobody answers a request they do not see: the key shows it, and the next one counts.
+      if (thread && isCut(root, thread)) {
+        root.scrollIntoView({ block: "nearest" });
+        opened.current = performance.now();
         return;
       }
-      if (event.repeat || (settling && key !== "3" && key !== "Escape")) return;
-      const option =
-        key === "Enter"
-          ? focused < 0
-            ? options.find((o) => o.kind === "allow_once")
-            : options[focused]
-          : options.find((o) => o.kind === order[key === "Escape" ? 2 : Number(key) - 1]);
-      if (option) choose(option.id);
+      if ("note" in act) openNote(act.note);
+      else choose(act.choose);
     };
-    root.addEventListener("keydown", down, true);
-    return () => root.removeEventListener("keydown", down, true);
+    const target = thread ?? root;
+    target.addEventListener("keydown", down, true);
+    return () => target.removeEventListener("keydown", down, true);
   }, [options, busy, choose, openNote]);
   return panel;
+}
+
+/** The focus goes to the request from its own thread's list or empty composer, and from nowhere when only one is shown. */
+function takesFocus(root: HTMLElement) {
+  if (root.closest("[inert]") || document.querySelector('[aria-modal="true"],[role="menu"]')) return false;
+  const active = document.activeElement;
+  const chat = root.closest(".chat-body");
+  if (active === document.body) return document.querySelectorAll(".composer-wrap").length === 1;
+  if (!active || active.closest(".chat-body") !== chat) return false;
+  if (active instanceof HTMLTextAreaElement && active.value) return false;
+  return active.matches("[data-thread-scroll]") || active.closest(".composer-wrap") !== null;
+}
+
+/** Where a key landed; undefined where it is not the request's: in a note, in the menu, elsewhere in the thread. */
+function placeOf(
+  root: HTMLElement,
+  thread: HTMLElement | null,
+  target: HTMLElement,
+): PermissionPress["on"] | undefined {
+  // With the note open the options are gone, and so are their keys.
+  if (!root.querySelector("[data-permission-option]")) return;
+  if (target === thread) return "thread";
+  if (!root.contains(target) || target.closest('[role="menu"]')) return;
+  // The ellipsis carries the attribute with no option in it.
+  const option = target.dataset.permissionOption;
+  if (option !== undefined) return option ? { option } : "more";
+  // Enter on a link or a button of the request's own text is for that one.
+  if (target.closest("a, button, summary")) return;
+  return "card";
+}
+
+function stepFocus(root: HTMLElement, by: 1 | -1) {
+  const stops = [...root.querySelectorAll<HTMLElement>("[data-permission-option]")];
+  const at = Math.max(0, stops.indexOf(document.activeElement as HTMLElement));
+  stops[Math.min(stops.length - 1, Math.max(0, at + by))]?.focus();
+}
+
+function isCut(root: HTMLElement, thread: HTMLElement) {
+  const [card, view] = [root.getBoundingClientRect(), thread.getBoundingClientRect()];
+  if (card.height > view.height) return card.bottom < view.top || card.top > view.bottom;
+  return card.top < view.top - 1 || card.bottom > view.bottom + 1;
 }

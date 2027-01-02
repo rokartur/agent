@@ -40,7 +40,7 @@ export function PreviewImage({ name, bytes, fallback }: { name: string; bytes: U
     return (
       <>
         <p role="alert" className="p-4 text-sm text-danger">
-          This image cannot be displayed. Check the file or open it in another app.
+          {t("This image cannot be displayed. Check the file or open it in another app.")}
         </p>
         {fallback}
       </>

@@ -4,6 +4,8 @@ import { Input } from "@rokartur/ui/input";
 import { invoke } from "@tauri-apps/api/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { ComposerBanner } from "./composer-banner";
+import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 
 type Status = { shareable: boolean; shared: boolean; clientId: string | null; hasSecret: boolean; dismissed: boolean };
@@ -47,7 +49,7 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
       if (active.current === id) close();
     } catch {
       if (active.current === id)
-        setError("Sign-in failed. Check the client settings and the Agent version, then start again.");
+        setError(t("Sign-in failed. Check the client settings and the Agent version, then start again."));
     } finally {
       if (active.current === id) {
         active.current = null;
@@ -67,7 +69,7 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
       await client.invalidateQueries({ queryKey: ["mcp-sign-in-requests"] });
       if (action === "dismiss") close();
     } catch (failure) {
-      setError(action === "finish" ? "Check the redirect URL and try again." : String(failure));
+      setError(action === "finish" ? t("Check the redirect URL and try again.") : String(failure));
     } finally {
       setSaving(false);
     }
@@ -83,7 +85,7 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
           setDialog(true);
         }}
       >
-        {status.data?.dismissed ? "OAuth settings" : "Sign in"}
+        {status.data?.dismissed ? t("OAuth settings") : t("Sign in")}
       </Button>
       {dialog && (
         <Dialog
@@ -92,12 +94,12 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
             if (!open) close();
           }}
         >
-          <DialogPopup size="lg" data-no-default={!waiting || undefined}>
-            <DialogHeader title={"Sign in to " + name} description={url} />
+          <DialogPopup className="w-[min(96vw,34rem)]">
+            <DialogHeader title={t("Sign in to {name}", { name })} description={url} />
             <DialogBody>
               <div className="flex flex-col gap-3 text-sm">
                 {error && (
-                  <p role="alert" className="break-words text-danger">
+                  <p role="alert" className="text-danger">
                     {error}
                   </p>
                 )}
@@ -114,54 +116,58 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
                     }}
                   >
                     <p>
-                      Finish sign-in in your browser. If the browser cannot return to this device, paste its full
-                      loopback redirect URL here.
+                      {t(
+                        "Finish sign-in in your browser. If the browser cannot return to this device, paste its full loopback redirect URL here.",
+                      )}
                     </p>
                     <Input
                       ref={redirect}
                       type="password"
                       autoComplete="off"
-                      label="Redirect URL"
+                      label={t("Redirect URL")}
                       placeholder="http://127.0.0.1:…/callback?…"
                       required
                     />
                     <Button type="submit" disabled={saving}>
-                      Finish sign-in
+                      {t("Finish sign-in")}
                     </Button>
                   </form>
                 ) : (
                   <>
                     <p>
-                      Agent opens the authorization page and keeps this login on this device. Sign in only if you trust
-                      this server.
+                      {t(
+                        "Agent opens the authorization page and keeps this login on this device. Sign in only if you trust this server.",
+                      )}
                     </p>
                     <details>
-                      <summary>OAuth client</summary>
+                      <summary>{t("OAuth client")}</summary>
                       <div className="mt-2 flex flex-col gap-2">
                         <Input
-                          label="Client ID"
+                          label={t("Client ID")}
                           value={clientId}
                           onChange={(event) => setClientId(event.target.value)}
                           autoComplete="off"
                         />
 
                         <Input
-                          label="Client secret environment variable"
+                          label={t("Client secret environment variable")}
                           placeholder="MCP_CLIENT_SECRET"
                           value={variable}
                           onChange={(event) => setVariable(event.target.value)}
                           autoComplete="off"
                         />
 
-                        <p>
-                          Enter the variable name only. Agent reads it when you sign in. Clear both fields to use
-                          automatic registration.
+                        <p className="text-xs text-muted">
+                          {t(
+                            "Enter the variable name only. Agent reads it when you sign in. Clear both fields to use automatic registration.",
+                          )}
                         </p>
                         {status.data?.shareable && (
                           <>
-                            <p>
-                              Share this public client ID and server URL with new local Claude Code and Codex sessions
-                              in trusted projects. Each agent handles its own sign-in.
+                            <p className="text-xs text-muted">
+                              {t(
+                                "Share this public client ID and server URL with new local Claude Code and Codex threads in trusted projects. Each agent handles its own sign-in.",
+                              )}
                             </p>
                             <Button
                               variant="secondary"
@@ -171,33 +177,35 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
                               }
                             >
                               {status.data.shared
-                                ? "Stop sharing with Claude and Codex"
-                                : "Share with Claude and Codex"}
+                                ? t("Stop sharing with Claude and Codex")
+                                : t("Share with Claude and Codex")}
                             </Button>
                           </>
                         )}
                         {status.data?.hasSecret && (
-                          <p>Saving replaces the configured secret. Leaving the variable blank removes it.</p>
+                          <p className="text-xs text-muted">
+                            {t("Saving replaces the configured secret. Leaving the variable blank removes it.")}
+                          </p>
                         )}
                         <Button
                           variant="secondary"
                           disabled={saving}
                           onClick={() => void update("configure", { clientId, variable })}
                         >
-                          Save OAuth client
+                          {t("Save OAuth client")}
                         </Button>
                       </div>
                     </details>
                     <div className="flex flex-wrap gap-2">
                       <Button disabled={saving || !status.data} onClick={() => void start()}>
-                        Sign in
+                        {t("Sign in")}
                       </Button>
                       <Button
                         variant="ghost"
                         disabled={saving || !status.data}
                         onClick={() => void update("dismiss", { dismissed: !status.data?.dismissed })}
                       >
-                        {status.data?.dismissed ? "Show sign-in" : "Dismiss sign-in"}
+                        {status.data?.dismissed ? t("Show sign-in") : t("Dismiss sign-in")}
                       </Button>
                     </div>
                   </>
@@ -215,6 +223,7 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
 }
 
 export function McpSignInCard({ session }: { session: string }) {
+  const t = useTranslation();
   const requests = useQuery({
     queryKey: ["mcp-sign-in-requests", session],
     queryFn: () => invoke<{ name: string; url: string }[]>("mcp_oauth", { input: { action: "requests", id: session } }),
@@ -224,18 +233,11 @@ export function McpSignInCard({ session }: { session: string }) {
   const server = requests.data?.[0];
   if (!server) return null;
   return (
-    <section
-      aria-label="MCP sign-in"
-      className="mx-auto flex w-(--content-width) items-center gap-3 rounded-panel border border-border bg-surface p-3 text-sm"
-    >
-      <div className="min-w-0 flex-1">
-        <strong className="font-medium">{server.name} needs a login</strong>
-        <p className="truncate text-xs text-muted" title={server.url}>
-          {server.url}
-        </p>
-        <p className="text-xs">Sign in to use these tools, then reconnect the agent.</p>
-      </div>
-      <McpSignIn key={JSON.stringify(server)} {...server} />
-    </section>
+    <ComposerBanner
+      icon={<Icon name="plug" className="size-3" />}
+      title={t("{name} needs a login", { name: server.name })}
+      description={`${server.url} · ${t("Sign in to use these tools, then reconnect the agent.")}`}
+      actions={<McpSignIn key={JSON.stringify(server)} {...server} />}
+    />
   );
 }

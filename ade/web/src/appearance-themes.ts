@@ -3,6 +3,8 @@
 // the same tokens 0.1.138 and older wrote for an imported VS Code or Ghostty theme, so an older imported theme
 // is still one this reads.
 import { sanitizeCss } from "./appearance-css";
+import { T3_PALETTES } from "./appearance-t3-palettes";
+import { msg, translate } from "./internationalization";
 
 export type Mode = "light" | "dark";
 /** Kit token (`background`, `sidebar.background`, ...) to a literal CSS color or `ACCENT[aa]`. */
@@ -24,23 +26,23 @@ export type Theme = {
 
 /** The kit tokens a palette may set, and the @rokartur/ui variable each becomes. Kept equal to `VARIABLES` in theme.ts. */
 export const KIT_TOKENS: ReadonlyArray<readonly [token: string, variable: string, label: string]> = [
-  ["background", "--background", "Background"],
-  ["foreground", "--foreground", "Text"],
-  ["sidebar.background", "--sidebar", "Sidebar"],
-  ["popover.background", "--surface-raised", "Menus and panels"],
-  ["muted.background", "--surface-muted", "Muted surface"],
-  ["secondary.foreground", "--text-secondary", "Secondary text"],
-  ["muted.foreground", "--text-muted", "Muted text"],
-  ["border", "--border", "Border"],
-  ["input.border", "--border-strong", "Input border"],
-  ["primary.background", "--accent", "Accent"],
-  ["primary.foreground", "--accent-foreground", "Text on accent"],
-  ["ring", "--focus-outline", "Focus ring"],
-  ["selection.background", "--selection", "Selection"],
-  ["danger.background", "--danger", "Danger"],
-  ["success.background", "--success", "Success"],
-  ["warning.background", "--warning", "Warning"],
-  ["info.background", "--info", "Info"],
+  ["background", "--background", msg("Background")],
+  ["foreground", "--foreground", msg("Text")],
+  ["sidebar.background", "--surface", msg("Sidebar")],
+  ["popover.background", "--surface-raised", msg("Menus and panels")],
+  ["muted.background", "--surface-muted", msg("Muted surface")],
+  ["secondary.foreground", "--text-secondary", msg("Secondary text")],
+  ["muted.foreground", "--text-muted", msg("Muted text")],
+  ["border", "--border", msg("Border")],
+  ["input.border", "--border-strong", msg("Input border")],
+  ["primary.background", "--accent", msg("Accent")],
+  ["primary.foreground", "--accent-foreground", msg("Text on accent")],
+  ["ring", "--focus-outline", msg("Focus ring")],
+  ["selection.background", "--selection", msg("Selection")],
+  ["danger.background", "--danger", msg("Danger")],
+  ["success.background", "--success", msg("Success")],
+  ["warning.background", "--warning", msg("Warning")],
+  ["info.background", "--info", msg("Info")],
 ];
 const TOKEN_SET: ReadonlySet<string> = new Set(KIT_TOKENS.map(([token]) => token));
 
@@ -116,65 +118,21 @@ export function resolveAccent(color: string, accent: string): string {
 
 // ---- built-ins ------------------------------------------------------------------------------------------------
 
-function tinted(mode: Mode, hue: number): Palette {
-  const light = mode === "light";
-  const c = (l: number, chroma: number) => `oklch(${l} ${chroma} ${hue})`;
-  return light
-    ? {
-        background: c(0.985, 0.008),
-        foreground: c(0.24, 0.03),
-        "sidebar.background": c(0.965, 0.014),
-        "popover.background": c(0.995, 0.004),
-        "muted.background": c(0.94, 0.018),
-        "secondary.foreground": c(0.4, 0.03),
-        "muted.foreground": c(0.5, 0.03),
-        border: c(0.9, 0.016),
-        "input.border": c(0.82, 0.024),
-        "primary.background": c(0.5, 0.16),
-        "primary.foreground": "#ffffff",
-        ring: c(0.58, 0.16),
-        "selection.background": `oklch(0.8 0.1 ${hue} / 40%)`,
-        "danger.background": "oklch(0.55 0.2 27)",
-        "success.background": "oklch(0.55 0.14 150)",
-        "warning.background": "oklch(0.7 0.15 75)",
-        "info.background": "oklch(0.55 0.13 240)",
-      }
-    : {
-        background: c(0.17, 0.02),
-        foreground: c(0.96, 0.01),
-        "sidebar.background": c(0.2, 0.024),
-        "popover.background": c(0.24, 0.026),
-        "muted.background": c(0.29, 0.03),
-        "secondary.foreground": c(0.86, 0.016),
-        "muted.foreground": c(0.74, 0.02),
-        border: c(0.32, 0.03),
-        "input.border": c(0.4, 0.04),
-        "primary.background": c(0.72, 0.15),
-        "primary.foreground": c(0.15, 0.03),
-        ring: c(0.7, 0.15),
-        "selection.background": `oklch(0.6 0.12 ${hue} / 45%)`,
-        "danger.background": "oklch(0.68 0.19 25)",
-        "success.background": "oklch(0.75 0.15 150)",
-        "warning.background": "oklch(0.82 0.15 85)",
-        "info.background": "oklch(0.72 0.12 240)",
-      };
-}
-
-const builtin = (id: string, name: string, hue: number): Theme => ({
+const builtin = (id: keyof typeof T3_PALETTES, name: string): Theme => ({
   id,
   name,
   builtin: true,
-  light: tinted("light", hue),
-  dark: tinted("dark", hue),
+  ...T3_PALETTES[id],
 });
 
 /** `agent` is the colors the app ships with (window.css): its palettes are empty, so nothing is overridden. */
 export const BUILTIN_THEMES: readonly Theme[] = [
   { id: "agent", name: "Agent", builtin: true, light: {}, dark: {} },
-  builtin("grove", "Grove", 150),
-  builtin("ocean", "Ocean", 235),
-  builtin("ember", "Ember", 45),
-  builtin("iris", "Iris", 290),
+  builtin("t3-chat", "T3 Chat"),
+  builtin("grove", "Grove"),
+  builtin("ocean", "Ocean"),
+  builtin("ember", "Ember"),
+  builtin("iris", "Iris"),
 ];
 
 export const RESERVED_THEME_IDS: ReadonlySet<string> = new Set([
@@ -188,6 +146,16 @@ export const DEFAULT_THEME_ID = "agent";
 
 export const supportsMode = (theme: Theme, mode: Mode) => theme[mode] !== undefined;
 export const paletteFor = (theme: Theme, mode: Mode): Palette => theme[mode] ?? {};
+
+/** What the shipped theme looks like, for its preview: the same colors window.css gives it. */
+export const SHIPPED_PALETTES: Record<Mode, Palette> = {
+  light: {
+    background: "oklch(0.992 0 0)",
+    foreground: "oklch(0.21 0.006 285.885)",
+    "primary.background": "oklch(0.488 0.217 264)",
+  },
+  dark: { background: "black", foreground: "oklch(0.97 0 0)", "primary.background": "oklch(0.571 0.21 264)" },
+};
 
 // ---- names and ids --------------------------------------------------------------------------------------------
 
@@ -419,7 +387,7 @@ function vscodeSyntax(tokenColors: unknown, notes: string[]): Syntax | undefined
     }
   }
   if (Array.isArray(tokenColors) && tokenColors.length && !Object.keys(syntax).length)
-    notes.push("No syntax colors matched the classes Agent knows.");
+    notes.push(translate("No syntax colors matched the classes Agent knows."));
   return Object.keys(syntax).length ? syntax : undefined;
 }
 
@@ -427,17 +395,28 @@ type Draft = { name: unknown; id?: unknown; light?: Palette; dark?: Palette; css
 
 function fromKit(file: Record<string, unknown>, notes: string[]): Draft | string {
   const mode = file.mode;
-  if (mode !== "light" && mode !== "dark") return 'A theme needs a mode of "light" or "dark".';
-  if (!isRecord(file.colors)) return "A theme needs a colors object.";
+  if (mode !== "light" && mode !== "dark") return translate('A theme needs a mode of "light" or "dark".');
+  if (!isRecord(file.colors)) return translate("A theme needs a colors object.");
   const dropped: string[] = [];
   const palette = cleanPalette(file.colors, dropped);
-  if (dropped.length) notes.push(`Left out colors that are not literal or have no token here: ${dropped.join(", ")}.`);
+  if (dropped.length)
+    notes.push(
+      translate("Left out colors that are not literal or have no token here: {colors}.", {
+        colors: dropped.join(", "),
+      }),
+    );
   const draft: Draft = { name: file.name, id: file.id, [mode]: palette, css: file.css };
   const other = mode === "dark" ? "light" : "dark";
   if (isRecord(file.variants) && isRecord(file.variants[other])) {
     const lost: string[] = [];
     draft[other] = cleanPalette(file.variants[other], lost);
-    if (lost.length) notes.push(`Left out ${other} colors: ${lost.join(", ")}.`);
+    const colors = lost.join(", ");
+    if (lost.length)
+      notes.push(
+        other === "light"
+          ? translate("Left out light colors: {colors}.", { colors })
+          : translate("Left out dark colors: {colors}.", { colors }),
+      );
   }
   if (isRecord(file.syntax)) {
     const syntax = file.syntax as { light?: unknown; dark?: unknown };
@@ -450,11 +429,14 @@ function fromKit(file: Record<string, unknown>, notes: string[]): Draft | string
 
 function fromT3(file: Record<string, unknown>, notes: string[]): Draft | string {
   if (file.version !== undefined && file.version !== 1)
-    return `This theme file uses version ${String(file.version)}; only version 1 is understood.`;
+    return translate("This theme file uses version {version}; only version 1 is understood.", {
+      version: String(file.version),
+    });
   const appearance = file.appearance;
-  if (appearance !== "light" && appearance !== "dark") return 'A theme needs an appearance of "light" or "dark".';
+  if (appearance !== "light" && appearance !== "dark")
+    return translate('A theme needs an appearance of "light" or "dark".');
   const base = seeded(appearance, file.canvas, file.accent);
-  if (!base && !isRecord(file.colors)) return "A theme needs a colors object, or a canvas and an accent.";
+  if (!base && !isRecord(file.colors)) return translate("A theme needs a colors object, or a canvas and an accent.");
   const roles = (colors: unknown, lost: string[]): Palette => {
     const palette: Palette = {};
     if (!isRecord(colors)) return palette;
@@ -478,7 +460,8 @@ function fromT3(file: Record<string, unknown>, notes: string[]): Draft | string 
       if (mode !== appearance && file.variants[mode] !== undefined) draft[mode] = roles(file.variants[mode], lost);
     }
   }
-  if (lost.length) notes.push(`Left out colors that are not literal: ${lost.join(", ")}.`);
+  if (lost.length)
+    notes.push(translate("Left out colors that are not literal: {colors}.", { colors: lost.join(", ") }));
   if (isRecord(file.syntax)) {
     const syntax = file.syntax as { light?: unknown; dark?: unknown };
     const light = cleanSyntax(syntax.light);
@@ -491,10 +474,12 @@ function fromT3(file: Record<string, unknown>, notes: string[]): Draft | string 
 function fromVsCode(file: Record<string, unknown>, notes: string[], stem?: string): Draft | string {
   const type = typeof file.type === "string" ? file.type.toLowerCase() : "dark";
   const mode: Mode = type === "light" || type === "hclight" ? "light" : "dark";
-  if (!isRecord(file.colors)) return "A theme needs a colors object.";
+  if (!isRecord(file.colors)) return translate("A theme needs a colors object.");
   if (file.include !== undefined)
     notes.push(
-      `This theme includes another file (include), which a pasted text cannot follow; only its own colors are imported.`,
+      translate(
+        "This theme includes another file (include), which a pasted text cannot follow; only its own colors are imported.",
+      ),
     );
   const palette: Palette = {};
   for (const [token, keys] of VSCODE_COLORS) {
@@ -505,10 +490,10 @@ function fromVsCode(file: Record<string, unknown>, notes: string[], stem?: strin
         palette[token] = (color as string).trim();
         break;
       }
-      notes.push(`Left out ${key}: not a literal color.`);
+      notes.push(translate("Left out {name}: not a literal color.", { name: key }));
     }
   }
-  const draft: Draft = { name: file.name ?? stem ?? "Imported theme", [mode]: palette };
+  const draft: Draft = { name: file.name ?? stem ?? translate("Imported theme"), [mode]: palette };
   const syntax = vscodeSyntax(file.tokenColors ?? file.settings, notes);
   if (syntax) draft.syntax = { [mode]: syntax };
   return draft;
@@ -619,8 +604,10 @@ function fromGhostty(text: string, notes: string[], stem?: string): Draft | stri
   const foreground = color("foreground", colors.get("foreground"));
   if (!background || !foreground)
     return lost.length
-      ? `A Ghostty theme's colors are read as hex, such as #1d1f21, and its ${lost.join(" and ")} ${lost.length === 1 ? "is" : "are"} not.`
-      : "A Ghostty theme needs a background and a foreground.";
+      ? translate("A Ghostty theme's colors are read as hex, such as #1d1f21. Not written as hex: {colors}.", {
+          colors: lost.join(", "),
+        })
+      : translate("A Ghostty theme needs a background and a foreground.");
   const dark = luminance(background) < 0.5;
   const palette = greys(background, foreground, dark);
   // A terminal draws its selection with a text color of its own; here the text stays as it is, so the color is a wash.
@@ -630,14 +617,18 @@ function fromGhostty(text: string, notes: string[], stem?: string): Draft | stri
     const named = color(`palette ${index}`, numbered.get(index));
     if (named) palette[token] = hexOf(named);
   }
-  if (lost.length) notes.push(`Left out colors that are not written as hex: ${lost.join(", ")}.`);
+  if (lost.length)
+    notes.push(translate("Left out colors that are not written as hex: {colors}.", { colors: lost.join(", ") }));
   const [lighter, deeper] = [luminance(background), luminance(foreground)].sort((a, b) => b - a) as [number, number];
   const contrast = (lighter + 0.05) / (deeper + 0.05);
   if (contrast < AA)
     notes.push(
-      `Its text has a contrast of ${contrast.toFixed(1)}:1 on its background, under the ${AA}:1 of WCAG AA. Agent paints the text darker or lighter until it can be read.`,
+      translate(
+        "Its text has a contrast of {contrast}:1 on its background, under the {least}:1 of WCAG AA. Agent paints the text darker or lighter until it can be read.",
+        { contrast: contrast.toFixed(1), least: AA },
+      ),
     );
-  return { name: stem ?? "Ghostty theme", [dark ? "dark" : "light"]: palette };
+  return { name: stem ?? translate("Ghostty theme"), [dark ? "dark" : "light"]: palette };
 }
 
 /** The name of a file without its folder and its last extension, as the name of a theme that brings none. */
@@ -651,8 +642,8 @@ function stemOf(fileName: string | undefined) {
  * what was left out. `fileName` names a theme whose file does not: a Ghostty theme never does.
  */
 export function parseThemeImport(text: string, existing: readonly Theme[], fileName?: string): ImportResult {
-  if (text.length > THEME_LIMITS.file) return { ok: false, error: "The file is larger than 512 KiB." };
-  if (!text.trim()) return { ok: false, error: "There is nothing to import: the text is empty." };
+  if (text.length > THEME_LIMITS.file) return { ok: false, error: translate("The file is larger than 512 KiB.") };
+  if (!text.trim()) return { ok: false, error: translate("There is nothing to import: the text is empty.") };
   const stem = stemOf(fileName);
   const notes: string[] = [];
   let draft: Draft | string;
@@ -664,18 +655,18 @@ export function parseThemeImport(text: string, existing: readonly Theme[], fileN
     file = parseJsonc(text);
   } catch {
     // What opens as JSON was meant as JSON; anything else is read as the lines of a Ghostty theme.
-    if (/^[\s\uFEFF]*[[{]/.test(text)) return { ok: false, error: "This is not valid JSON." };
+    if (/^[\s\uFEFF]*[[{]/.test(text)) return { ok: false, error: translate("This is not valid JSON.") };
     lines = fromGhostty(text, notes, stem);
     if (lines === null)
       return {
         ok: false,
-        error: "This is neither a theme as JSON nor a Ghostty theme with a background and a foreground.",
+        error: translate("This is neither a theme as JSON nor a Ghostty theme with a background and a foreground."),
       };
   }
   if (lines !== null) {
     source = "ghostty";
     draft = lines;
-  } else if (!isRecord(file)) return { ok: false, error: "A theme file holds one JSON object." };
+  } else if (!isRecord(file)) return { ok: false, error: translate("A theme file holds one JSON object.") };
   else if (typeof file.mode === "string") draft = fromKit(file, notes);
   else if (file.appearance !== undefined) draft = fromT3(file, notes);
   else if (
@@ -685,33 +676,39 @@ export function parseThemeImport(text: string, existing: readonly Theme[], fileN
   ) {
     source = "vscode";
     draft = fromVsCode(file, notes, stem);
-  } else return { ok: false, error: 'This is not a theme file: it has no "mode", "appearance" or "type".' };
+  } else return { ok: false, error: translate('This is not a theme file: it has no "mode", "appearance" or "type".') };
   if (typeof draft === "string") return { ok: false, error: draft };
 
   let name = typeof draft.name === "string" ? draft.name.trim() : "";
   if (source && name.length > THEME_LIMITS.name) {
     name = name.slice(0, THEME_LIMITS.name).trim();
-    notes.push("The name was shortened to 48 characters.");
+    notes.push(translate("The name was shortened to 48 characters."));
   }
   if (!isThemeName(name))
-    return { ok: false, error: name ? "The theme name is longer than 48 characters." : "The theme needs a name." };
+    return {
+      ok: false,
+      error: name ? translate("The theme name is longer than 48 characters.") : translate("The theme needs a name."),
+    };
 
   if (!hasColors(draft))
     return {
       ok: false,
-      error: "No usable colors: every color must be a literal such as #1a2b3c or oklch(0.6 0.2 280).",
+      error: translate("No usable colors: every color must be a literal such as #1a2b3c or oklch(0.6 0.2 280)."),
     };
 
   let idHint: string | undefined;
   if (draft.id !== undefined) {
     if (typeof draft.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(draft.id))
-      return { ok: false, error: "A theme id has lowercase letters, numbers and hyphens, up to 48." };
+      return { ok: false, error: translate("A theme id has lowercase letters, numbers and hyphens, up to 48.") };
     idHint = draft.id;
   }
   let id = idHint ?? themeIdFromName(name);
   if (RESERVED_THEME_IDS.has(id)) {
     if (!source || idHint)
-      return { ok: false, error: `The theme id "${id}" is reserved for a built-in theme or a setting.` };
+      return {
+        ok: false,
+        error: translate('The theme id "{id}" is reserved for a built-in theme or a setting.', { id }),
+      };
     id = `${id}-${source}`.slice(0, THEME_LIMITS.name);
   }
   const identity = freshIdentity(name, existing, id);
@@ -729,9 +726,7 @@ function themeFrom(draft: Draft, identity: Pick<Theme, "id" | "name">, notes: st
     const cleaned = sanitizeCss(draft.css);
     if (cleaned.css) theme.css = cleaned.css;
     if (cleaned.removed.length)
-      notes.push(
-        `CSS: ${cleaned.removed.length} item${cleaned.removed.length === 1 ? "" : "s"} left out as unsafe or unsupported.`,
-      );
+      notes.push(translate("CSS: left out as unsafe or unsupported: {count}.", { count: cleaned.removed.length }));
   }
   return theme;
 }

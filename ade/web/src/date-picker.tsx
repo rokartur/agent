@@ -29,7 +29,7 @@ import {
   type DateKind,
   type Picker,
 } from "./date-value";
-import { useLocale } from "./internationalization";
+import { msg, useLocale } from "./internationalization";
 
 // Chromium's drawings, BSD license in public/licenses/chromium.txt.
 const GLYPHS = {
@@ -157,8 +157,8 @@ function Calendar(props: Shown & { commits: boolean; onClear: () => void }) {
           {monthName(picker.month)}
           <DateGlyph name="months" />
         </button>
-        {turns("previous", "Show previous month", -1)}
-        {turns("next", "Show next month", 1)}
+        {turns("previous", msg("Show previous month"), -1)}
+        {turns("next", msg("Show next month"), 1)}
       </div>
       {picker.years ? (
         <MonthList

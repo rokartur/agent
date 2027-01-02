@@ -2,11 +2,8 @@ import { ContextMenuPanel, ContextMenuRoot, useContextMenu, type ContextMenuItem
 import { completeMarkdown } from "@rokartur/ui/markdown";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@rokartur/ui/menu";
 import { useSmoothText } from "@rokartur/ui/streaming";
-import { TextShimmer } from "@rokartur/ui/text-shimmer";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
-import { appearanceSnapshot, subscribeAppearance } from "./appearance";
-import { DiffPreview } from "./recorded-diff";
 import type { RecordedDiff as Diff } from "./diff-request";
 import {
   lazy,
@@ -14,7 +11,6 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useSyncExternalStore,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -23,46 +19,35 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import type { IconName } from "../icons";
+import { backgroundUpdates } from "./background-updates";
+import { useBrowserPreferences } from "./browser-prefs";
+import { useQueue } from "./composer-queue-store";
 import { promptLinkFor } from "./desktop-prompt-link";
 import { FeedbackRequestCard } from "./diagnostics-feedback";
 import { useFeedbackRequests, type FeedbackRequest } from "./diagnostics-ipc";
 import { FEEDBACK_TRACKER_URL } from "./diagnostics-model";
 import { FindBar } from "./find-bar";
 import { Icon } from "./icon";
-import { useLocale, type LocaleState, useTranslation } from "./internationalization";
-import { PanelText } from "./panel-text";
-import { pushHooks } from "./push-hooks";
-import { secretOutcome, secretRequest } from "./secret-request";
-import { sessions, type Tokens } from "./ipc";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, buttonClass } from "@rokartur/ui/button";
-import { answerForgeLink } from "./forge-ipc";
-import { mediaKind } from "./media";
-import { MediaAttachment, MediaImage } from "./media-view";
-import { linkedSessionOfCall } from "./linked-hosts-call";
-import { pageOfCall } from "./page-view";
-import { LinkedSessionCard } from "./linked-hosts-call-card";
-import { PageCard } from "./page-view-card";
+import { useLocale, useTranslation } from "./internationalization";
+import { Button } from "@rokartur/ui/button";
+import { LinkRequestCard } from "./link-request-card";
+import { MediaImage } from "./media-view";
+import { Clock, RowActions } from "./message-actions";
+import { CopyButton, MessageButton, messageButton } from "./message-button";
+import { still } from "./motion";
+import { createThreadScroll } from "./page-scroll";
+import { hasCard, PendingRequest, type Answering } from "./pending-request";
 import { useReadingPosition } from "./read-aloud-tracking";
 import { readAloud } from "./read-aloud";
 import { ReadAloudButton } from "./read-aloud-bar";
-import {
-  findMatches,
-  mentions,
-  openRequest,
-  promptComments,
-  type Call,
-  type Mention,
-  type Row,
-  type Thread,
-  type TurnEnd,
-  diffLines,
-  outputDiff,
-} from "./thread";
-import { clickTarget, linkMenu, webUrl } from "./transcript-links";
+import { metaPlaces, wasInterrupted } from "./reply-meta";
+import { Rolled } from "./rolled";
+import { findMatches, openRequest, type Row, type Thread } from "./thread";
+import { upcoming } from "./thread-usage-model";
+import { clickTarget, linkKind, linkMenu, webUrl } from "./transcript-links";
 import { TranscriptMarkdown, type MarkdownOptions } from "./transcript-markdown";
 import {
+  activeAgents,
   bareHead,
   CITATION_MAX,
   citationOf,
@@ -70,9 +55,8 @@ import {
   finalReplies,
   FOLD_FINISHED_TURNS,
   forkTurns,
+  isCompacting,
   isCurrent,
-  isRunning,
-  shellResult,
   openingRow,
   pinMode,
   promptsBefore,
@@ -83,15 +67,14 @@ import {
   splitBlocks,
   stepTurn,
   TRANSCRIPT_DEFAULTS,
-  truncation,
   turnStarts,
   visibleText,
   type Citation,
   type ForkRequest,
-  type Shown,
   type StreamingMode,
   type TranscriptSettings,
 } from "./transcript-model";
+import { useRowMotion } from "./transcript-motion";
 import {
   expandFormulaEdges,
   pickSelection,
@@ -99,19 +82,28 @@ import {
   selectionText,
   type Picked,
 } from "./transcript-selection";
+import { SentAttachments } from "./sent-attachments";
 import { transcriptPreferences, useDevicePreferences } from "./settings-store";
-import { duration, workingFor } from "./transcript-status";
-import { Code, isDiff, kindIcon, ToolPreview } from "./tool-preview";
-import { widgetOfCall } from "./widgets-call";
-import { WidgetCallCard } from "./widgets-card";
+import { TurnRail } from "./turn-rail";
+import { UserMessage } from "./user-message";
+import { ThinkingRow, WorkGroup } from "./work-log";
+import {
+  DividerRow,
+  FoldedMessage,
+  foldedMessage,
+  followUpSender,
+  GateRow,
+  NoteRow,
+  PermissionRow,
+  QuestionRow,
+  TasksRow,
+  TriggerRow,
+  TurnHead,
+} from "./work-log-rows";
+import { SubagentRows } from "./work-log-subagents";
 
 export type { Citation, ForkRequest, TranscriptSettings } from "./transcript-model";
 
-const FOLD_AFTER = 12;
-const FOLDED_LINES = 8;
-const OUTPUT_TAIL = 40;
-/** The lines the terminal shows of an edit's diff under its closed call. */
-const INLINE_DIFF_LINES = 14;
 /** From the end, within which the list keeps following new output. */
 const FOLLOW_SLACK = 32;
 /** T3 Code's CHAT_TIMELINE_ANCHOR_OFFSET: a prompt just sent stays this far below the top while its turn runs. */
@@ -131,7 +123,8 @@ const McpAppFrame = lazy(async () => ({ default: (await import("./mcp-app-frame"
 /** What the window's commands call on the thread shown: `chat.find`, `thread.previousTurn`, `thread.nextTurn`,
  * `chat.citeSelection`, and a citation chip's way back to its source. */
 export type ThreadViewHandle = {
-  find(): void;
+  /** Opens the find bar, on the first match of `query` when it is given. */
+  find(query?: string): void;
   toggleDetails(): void;
   scrollThread(
     action: "thread::ScrollUp" | "thread::ScrollDown" | "thread::ScrollToTop" | "thread::ScrollToBottom",
@@ -178,6 +171,8 @@ type Props = {
   onRetry?: (prompt: string, nth: number, attachments: string[]) => void;
   /** "Open diff" on a file a call changed. */
   openSubagent?: (session: string, call: string) => void;
+  /** Who serves the current model, whose mark a subagent's row has. */
+  provider?: string;
   onOpenDiff?: (path: string, change: Diff) => void;
   /** The session's stored records are read. Rows empty then are a new thread's, whose first prompt is held at the top
    * as any later one; rows empty before are only not read yet, and the history that comes holds nothing. */
@@ -186,6 +181,12 @@ type Props = {
   partial?: boolean;
   /** `Thread.replayedTo`: a prompt under it is one of the history, not one just sent. */
   replayedTo?: number;
+  /** Answers the open request at its row. Without it the row only says that the agent waits. */
+  answering?: Answering;
+  /** Under the last row, in the chat column: what goes on now and the messages that wait. */
+  footer?: ReactNode;
+  /** "Run in terminal" on a command in a code block. */
+  onRunCommand?: (command: string) => void;
 };
 
 /** A session's transcript: a virtualized list that follows new output while it is scrolled to the end. */
@@ -204,18 +205,26 @@ export function ThreadView(props: Props) {
     partial = false,
     replayedTo = 0,
   } = props;
-  const settings = { ...transcriptPreferences(useDevicePreferences()), ...props.settings };
+  const device = useDevicePreferences();
+  const settings = { ...transcriptPreferences(device), ...props.settings };
   const { onFork, canSummarizeFork = false, onCite, onAskInSideChat, onReply, onRetry, onOpenDiff } = props;
   const toolCalls = settings.toolCalls ?? TRANSCRIPT_DEFAULTS.toolCalls;
   const wordWrap = settings.wordWrap ?? TRANSCRIPT_DEFAULTS.wordWrap;
   const math = settings.math ?? TRANSCRIPT_DEFAULTS.math;
-  const markdown = useMemo<MarkdownOptions>(() => ({ wordWrap, math }), [wordWrap, math]);
+  const runCommand = useRef(props.onRunCommand);
+  runCommand.current = props.onRunCommand;
+  const canRun = props.onRunCommand !== undefined;
+  const markdown = useMemo<MarkdownOptions>(
+    () => ({ wordWrap, math, onRunCommand: canRun ? (command) => runCommand.current?.(command) : undefined }),
+    [wordWrap, math, canRun],
+  );
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const scrolledTo = useRef(0);
   // The user's last wheel or key turned up. A slow scroll up stands still between its steps, still near the end.
   const turnedUp = useRef(false);
   const [behind, setBehind] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [override, setOverride] = useState<boolean>();
   const expanded = override ?? props.hostPreferences?.expand_tools ?? false;
@@ -257,7 +266,19 @@ export function ThreadView(props: Props) {
   anchored.current = anchor;
   /** The view's top while a prompt is held: set by each render, and cleared at once when the prompt is let go. */
   const heldTop = useRef<number | null>(null);
+  const [scroll] = useState(() => createThreadScroll(() => scroller.current));
+  useEffect(() => {
+    window.addEventListener("keyup", scroll.release);
+    window.addEventListener("blur", scroll.release);
+    return () => {
+      window.removeEventListener("keyup", scroll.release);
+      window.removeEventListener("blur", scroll.release);
+      scroll.stop();
+    };
+  }, [scroll]);
   const letGo = () => {
+    // A way to the end that is stopped ends there: the follow would jump the rest of it.
+    if (scroll.stop()) following.current = false;
     const current = anchored.current;
     if (!current?.held) return;
     // Before the next render: the scroll of the gesture that lets go is read first, and it alone shows the pill; a
@@ -296,10 +317,19 @@ export function ThreadView(props: Props) {
     if (toolCalls === "zen") return new Set<number>();
     if (!FOLD_FINISHED_TURNS || expanded) return flipped;
     const ids = new Set<number>();
-    for (const row of rows) if (row.kind === "footer" && row.ended !== null && !flipped.has(row.id)) ids.add(row.id);
+    const prompt = rows.findLastIndex((row) => row.kind === "user");
+    for (const [ix, row] of rows.entries()) {
+      if (row.kind !== "footer" || row.ended === null) continue;
+      // A stopped turn stays open until the next one starts.
+      const stopped = row.ended.reason === "cancelled" && ix > prompt;
+      if (flipped.has(row.id) === stopped) ids.add(row.id);
+    }
     return ids;
   }, [rows, flipped, toolCalls, expanded]);
+  /** Before a press changes the heights of the rows: they glide to their new places. */
+  const holdRows = useRef(() => {});
   const fold = useCallback((id: number) => {
+    holdRows.current();
     following.current = false;
     setFlipped((flipped) => {
       const next = new Set(flipped);
@@ -309,14 +339,22 @@ export function ThreadView(props: Props) {
   }, []);
 
   const finding = find !== null;
+  const asked = openRequest(rows);
+  const running = useMemo(() => runningFrom(rows), [rows]);
+  const foldUpdates = device.foldBackgroundUpdates && toolCalls !== "zen";
+  const updates = useMemo(
+    () => (foldUpdates ? backgroundUpdates(rows, running) : undefined),
+    [rows, running, foldUpdates],
+  );
   const shown = useMemo(
-    () => shownRows(rows, { toolCalls, streaming: streamingMode, finding, folded }),
-    [rows, toolCalls, streamingMode, finding, folded],
+    () =>
+      shownRows(rows, { toolCalls, streaming: streamingMode, finding, folded, asking: asked !== undefined, updates }),
+    [rows, toolCalls, streamingMode, finding, folded, asked, updates],
   );
   const list = shown.rows;
-  const running = useMemo(() => runningFrom(rows), [rows]);
-  const asked = openRequest(rows);
-  const final = useMemo(() => finalReplies(rows, running), [rows, running]);
+  const compacting = useMemo(() => rows.slice(running).some(isCompacting), [rows, running]);
+  const final = useMemo(() => updates?.final ?? finalReplies(rows, running), [rows, running, updates]);
+  const replies = useMemo(() => metaPlaces(shown, final), [shown, final]);
   const matches = useMemo(() => (find ? findMatches(list, find.query) : []), [list, find?.query]);
   const current = find ? matches[find.at] : undefined;
   // Keep the text between both ends of a native drag in the DOM, even after it leaves the overscan.
@@ -325,17 +363,21 @@ export function ThreadView(props: Props) {
   useEffect(() => {
     wasPartial.current = partial;
   }, [partial]);
+  // The open request keeps its card, and what is typed in it, while the thread is scrolled away from it.
+  const askedAt = asked ? list.indexOf(asked) : -1;
+  const [footerHeight, setFooterHeight] = useState(0);
   const virtual = useVirtualizer({
     rangeExtractor: useCallback(
       (range: Parameters<typeof defaultRangeExtractor>[0]) => {
         const visible = defaultRangeExtractor(range);
-        if (!selectedRows) return visible;
-        const [first, last] = selectedRows;
+        if (!selectedRows && askedAt < 0) return visible;
         const pinned = new Set(visible);
+        if (askedAt >= 0 && askedAt < range.count) pinned.add(askedAt);
+        const [first, last] = selectedRows ?? [0, -1];
         for (let i = first; i <= last && i < range.count; i++) pinned.add(i);
         return Array.from(pinned).sort((a, b) => a - b);
       },
-      [selectedRows],
+      [selectedRows, askedAt],
     ),
     // The earlier turns come in above the rows on the screen, which stay where they are.
     anchorTo: wasPartial.current && !partial ? "end" : "start",
@@ -345,10 +387,22 @@ export function ThreadView(props: Props) {
     getItemKey: (ix) => list[ix].id,
     overscan: 6,
     paddingStart: LIST_START,
-    paddingEnd: LIST_END,
+    paddingEnd: LIST_END + footerHeight,
   });
+  const footer = useRef<HTMLDivElement>(null);
+  const hasFooter = props.footer !== undefined;
+  useLayoutEffect(() => {
+    const element = footer.current;
+    if (!element) return setFooterHeight(0);
+    const measure = () => setFooterHeight(element.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasFooter]);
   // Mechanic 10: a row opened or closed keeps its trigger where it was, so the follow stops; it resumes at the end.
   const toggle = useCallback((key: string) => {
+    holdRows.current();
     following.current = false;
     setOpen((open) => {
       const next = new Set(open);
@@ -356,7 +410,8 @@ export function ThreadView(props: Props) {
       return next;
     });
   }, []);
-  const streamed = live ? findLastText(list, shown, running) : -1;
+  holdRows.current = useRowMotion({ session, list, virtual, footer, loaded, replayedTo, asked: asked?.id }).hold;
+  const streamed = live ? streamedReply(rows, list, running) : -1;
 
   // CHAT-55: with `openAtLastPrompt` the thread opens with its last prompt at the top, and stays there.
   const opened = useRef(false);
@@ -418,12 +473,19 @@ export function ThreadView(props: Props) {
     pinning.current = requestAnimationFrame(() => {
       pinning.current = 0;
       const element = scroller.current;
-      if (!element) return;
+      if (!element || scroll.goesToEnd()) return;
       if (heldTop.current !== null) element.scrollTop = heldTop.current;
       else if (following.current) element.scrollTop = element.scrollHeight;
     });
   });
-  useEffect(() => () => cancelAnimationFrame(pinning.current), []);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(pinning.current);
+      // StrictMode mounts twice: a stale id would stop every later pin.
+      pinning.current = 0;
+    },
+    [],
+  );
 
   // The match shown: its row opens, so the match is drawn, and comes into view.
   useEffect(() => {
@@ -455,18 +517,20 @@ export function ThreadView(props: Props) {
     };
   }, [finding]);
 
-  const openFind = () => {
-    setFind((find) => find ?? { query: "", at: 0 });
+  const openFind = (query?: string) => {
+    setFind((find) => (query ? { query, at: 0 } : (find ?? { query: "", at: 0 })));
     requestAnimationFrame(() => findInput.current?.select());
   };
   const closeFind = () => {
     setFind(null);
     scroller.current!.focus();
   };
-  const stepFind = (by: number) =>
-    setFind((find) =>
-      find && matches.length > 0 ? { ...find, at: (find.at + by + matches.length) % matches.length } : find,
-    );
+  const stepFind = (by: number) => {
+    if (!find || matches.length === 0) return;
+    const at = (find.at + by + matches.length) % matches.length;
+    setFind({ ...find, at });
+    if (matches[at].row !== current?.row) mark(list[matches[at].row].id);
+  };
   const releaseEnd = () => {
     following.current = false;
     letGo();
@@ -475,13 +539,19 @@ export function ThreadView(props: Props) {
     releaseEnd();
     virtual.scrollToIndex(ix, { align: "start" });
   };
+  const jumpTo = (ix: number) => {
+    showRow(ix);
+    mark(list[ix].id);
+  };
   useReadingPosition(session, scroller, list, showRow, releaseEnd);
-  const toEnd = () => {
+  const toEnd = (seen = false) => {
+    scroll.stop();
     following.current = true;
     setBehind(false);
-    // Without the room under a held prompt the end is where the next frame pins it.
     if (anchored.current) setAnchor(null);
-    else scroller.current!.scrollTop = scroller.current!.scrollHeight;
+    if (seen) scroll.end();
+    // Without the room under a held prompt the end is where the next frame pins it.
+    else if (!anchored.current) scroller.current!.scrollTop = scroller.current!.scrollHeight;
   };
 
   const follow = () => {
@@ -493,19 +563,17 @@ export function ThreadView(props: Props) {
   const starts = useMemo(() => turnStarts(list), [list]);
   const top = virtual.range?.startIndex ?? 0;
   const bottom = virtual.range?.endIndex ?? top;
-  const [closedVisual, setClosedVisual] = useState<number | null>(null);
-  const lastVisual = useMemo(() => list.findLastIndex((row) => row.kind === "html" && !row.app), [list]);
-  const mini = lastVisual >= 0 && lastVisual < top ? list[lastVisual] : undefined;
   const stepTo = (by: 1 | -1) => {
     const target = stepTurn(starts, top, by);
-    if (target !== null) showRow(target);
+    if (target !== null) jumpTo(target);
   };
 
-  // A citation's source, marked for a moment when the composer's chip leads back to it.
-  const [flash, setFlash] = useState<number | null>(null);
+  // The row a jump leads to, marked for a moment: a citation's source, a turn of the rail, a match.
+  const [flash, setFlash] = useState<{ id: number } | null>(null);
+  const mark = (id: number) => setFlash({ id });
   useEffect(() => {
     if (flash === null) return;
-    const timer = setTimeout(() => setFlash(null), 1600);
+    const timer = setTimeout(() => setFlash(null), still() ? 1600 : 700);
     return () => clearTimeout(timer);
   }, [flash]);
 
@@ -597,20 +665,33 @@ export function ThreadView(props: Props) {
     return true;
   };
 
+  const revealing = useRef<number | null>(null);
   const reveal = (id: number) => {
     const ix = list.findIndex((row) => row.id === id);
+    const head = ix < 0 ? updates?.folded.get(rows.findIndex((row) => row.id === id)) : undefined;
+    if (head !== undefined && folded.has(head)) {
+      revealing.current = id;
+      fold(head);
+      return true;
+    }
     if (ix < 0) return false;
     following.current = false;
     letGo();
     virtual.scrollToIndex(ix, { align: "center" });
-    setFlash(id);
+    mark(id);
     return true;
   };
+  useLayoutEffect(() => {
+    const id = revealing.current;
+    revealing.current = null;
+    if (id !== null) reveal(id);
+  }, [list]);
 
   const api = useRef<ThreadViewHandle>(null!);
   api.current = {
     find: openFind,
     toggleDetails() {
+      holdRows.current();
       setOverride(!expanded);
       setFlipped(new Set());
       const ids = new Set(
@@ -637,10 +718,12 @@ export function ThreadView(props: Props) {
     scrollPage(direction) {
       const element = scroller.current;
       if (!element) return;
-      letGo();
+      if (anchored.current?.held || scroll.goesToEnd()) letGo();
+      // At the end already no scroll comes that would follow it again.
+      if (direction > 0 && element.scrollTop + element.clientHeight >= element.scrollHeight - 1) return toEnd();
+      turnedUp.current = direction < 0;
       following.current = false;
-      element.scrollTop += direction * element.clientHeight;
-      if (direction > 0 && element.scrollTop + element.clientHeight >= element.scrollHeight - 1) toEnd();
+      scroll.page(direction);
     },
     previousTurn: () => stepTo(-1),
     nextTurn: () => stepTo(1),
@@ -650,7 +733,7 @@ export function ThreadView(props: Props) {
   useImperativeHandle(
     ref,
     () => ({
-      find: () => api.current.find(),
+      find: (query) => api.current.find(query),
       toggleDetails: () => api.current.toggleDetails(),
       toEnd: () => api.current.toEnd(),
       scrollThread: (action) => api.current.scrollThread(action),
@@ -671,6 +754,7 @@ export function ThreadView(props: Props) {
     [Boolean(onOpenDiff)],
   );
 
+  const { openLinksIn } = useBrowserPreferences();
   // Links stay in the app's window: the page hands each one to `onLink`, never a script or data link.
   const click = (event: React.MouseEvent) => {
     // The right button is an aux click too; it opens the link's menu.
@@ -679,7 +763,10 @@ export function ThreadView(props: Props) {
     if (!link) return;
     event.preventDefault();
     const target = clickTarget(link.getAttribute("href")!);
-    if (target !== null) onLink(target, event.metaKey || event.ctrlKey);
+    if (target === null) return;
+    const modified = event.metaKey || event.ctrlKey;
+    if (openLinksIn === "builtin" && !modified && openBrowser && linkKind(target) === "web") return openBrowser(target);
+    onLink(target, modified);
   };
   // CHAT-50: the menu of the web link last right-clicked.
   const [menuLink, setMenuLink] = useState<{ href: string; image: boolean } | null>(null);
@@ -702,12 +789,25 @@ export function ThreadView(props: Props) {
   const feedback = useFeedbackRequests(session);
   const cards = useMemo(() => feedbackPlaces(rows, shown, feedback.data ?? []), [rows, shown, feedback.data]);
   const openTracker = () => onLink(FEEDBACK_TRACKER_URL);
+  const [queue] = useQueue(session);
+  const queued = queue.entries.length;
+  const [beforeCount, afterCount] = t("{count} queued", { count: queued }).split(String(queued));
+  const waitingBelow =
+    asked?.kind === "permission" && asked.subagent
+      ? t("Subagent waiting")
+      : queued > 0 && (
+          <>
+            {beforeCount}
+            <Rolled value={queued} />
+            {afterCount}
+          </>
+        );
   // T3 Code's minimap shows in the margin left of the chat column, always once it is 48px wide.
   const pad = typeof window !== "undefined" && window.innerWidth >= 640 ? 48 : 12;
   const gutter = Math.max(0, (viewport.width - Math.min(LANE, viewport.width - 2 * pad)) / 2);
 
   return (
-    <ContextMenuRoot label="Link actions" items={linkItems}>
+    <ContextMenuRoot label={t("Link actions")} items={linkItems}>
       <LinkMenuHost
         onLinkMenu={setMenuLink}
         onKeyDown={(event) => {
@@ -720,13 +820,15 @@ export function ThreadView(props: Props) {
           ref={scroller}
           role="log"
           data-thread-scroll=""
-          aria-label="Thread"
+          aria-label={t("Thread")}
           // A log is live by itself: Orca read "Working for" every second and VoiceOver the whole thread each turn.
           aria-live="off"
           aria-busy={live}
+          data-held={anchor?.held || undefined}
+          data-finding={finding ? "" : undefined}
           // Focusable, so a click in the thread gives it the keys: the arrows scroll it and mod+f finds in it.
           tabIndex={0}
-          className="h-full overflow-y-auto"
+          className={cn("h-full overflow-y-auto", scrolled && "transcript-faded")}
           // Only the user stops the follow: the list moves its own scrollTop when a row above the view measures other
           // than its estimate, which on a slow machine left the follow off before the thread reached its end.
           onWheel={(event) => {
@@ -740,6 +842,12 @@ export function ThreadView(props: Props) {
             following.current = false;
           }}
           onKeyDown={(event) => {
+            const page = event.target === event.currentTarget ? pageOf(event.nativeEvent) : 0;
+            if (page) {
+              event.preventDefault();
+              api.current.scrollPage(page);
+              return;
+            }
             if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) {
               letGo();
               turnedUp.current =
@@ -774,8 +882,9 @@ export function ThreadView(props: Props) {
             // The first steps up are still within the slack. To follow again there would take the user back down.
             const up = turnedUp.current || element.scrollTop < scrolledTo.current;
             scrolledTo.current = element.scrollTop;
+            setScrolled(element.scrollTop > 0);
             if (atEnd && !held && !up) follow();
-            setBehind(!atEnd && !held);
+            setBehind(!atEnd && !held && !scroll.goesToEnd());
             if (picked) reselect.current();
           }}
 
@@ -795,7 +904,7 @@ export function ThreadView(props: Props) {
             {virtual.getVirtualItems().map((item) => {
               const row = list[item.index];
               const at = sourceOf(shown, item.index);
-              const actions = rowActions(row, at);
+              const actions = rowActions(row, at, replies.get(item.index));
               const filed = [
                 ...(cards.after.get(item.index) ?? []),
                 ...(item.index === list.length - 1 ? cards.end : []),
@@ -807,15 +916,16 @@ export function ThreadView(props: Props) {
                   data-row={row.kind}
                   data-reading-id={session + "-" + row.id}
                   ref={virtual.measureElement}
-                  className="absolute top-0 left-0 w-full px-3 sm:px-12"
-                  style={{ transform: `translateY(${item.start}px)` }}
+                  className="absolute left-0 w-full px-3 sm:px-12"
+                  // Not a transform: the header of a code block would stick by where the row lies without it.
+                  style={{ top: item.start }}
                 >
                   <div
                     className={cn(
-                      "group relative mx-auto w-full rounded-control transition-[background-color] duration-(--duration-considered) ease-standard",
+                      "group relative mx-auto w-full rounded-control",
                       (row.kind !== "html" || row.app) && "max-w-[46rem]",
-                      rowPad(row, actions !== null),
-                      flash === row.id && "bg-selected",
+                      rowPad(row, list[item.index + 1], actions !== null),
+                      flash?.id === row.id && (still() ? "bg-surface-muted" : "transcript-flash"),
                     )}
                   >
                     <RowView
@@ -825,15 +935,23 @@ export function ThreadView(props: Props) {
                       openBrowser={openBrowser}
                       row={row}
                       pending={(row.kind === "question" && row.answer === null && at >= running) || row === asked}
+                      answering={row === asked ? props.answering : undefined}
+                      now={row === shown.live}
                       streaming={item.index === streamed}
                       streamingMode={streamingMode}
                       markdown={markdown}
                       openKeys={keysOf(open, row.id)}
                       expanded={expandedByDefault(row)}
+                      thoughts={showThinking}
+                      current={at >= running}
+                      asking={row.kind === "subagent" && asked?.kind === "permission" ? asked.subagent : undefined}
+                      agents={row.kind === "footer" ? activeAgents(rows, at, running) : 0}
+                      compacting={at >= running && compacting}
+                      provider={props.provider}
                       inlineDiffs={props.hostPreferences?.inline_diffs ?? false}
                       toggle={toggle}
                       folded={folded.has(row.id)}
-                      onFold={toolCalls === "zen" || bareHead(rows, at, final) ? undefined : fold}
+                      onFold={toolCalls === "zen" || bareHead(rows, at, final, updates) ? undefined : fold}
                       openSubagent={props.openSubagent}
                       onOpenDiff={openDiff}
                       onRetry={retryFor(row, at)}
@@ -844,25 +962,29 @@ export function ThreadView(props: Props) {
                 </div>
               );
             })}
+            {hasFooter && (
+              <div
+                ref={footer}
+                data-thread-footer=""
+                data-find-ignore=""
+                className="absolute left-0 w-full px-3 sm:px-12"
+                style={{ top: total - LIST_END - footerHeight }}
+              >
+                <div className="mx-auto w-full max-w-[46rem]">{props.footer}</div>
+              </div>
+            )}
           </div>
           {props.commandText && (
             <details key={props.commandText.command} className="mx-auto max-w-[46rem] px-3 py-2 text-sm text-secondary">
-              <summary className="cursor-pointer">* {props.commandText.command} · Only in this tab</summary>
+              <summary className="cursor-pointer">
+                * {props.commandText.command} · {t("Only in this tab")}
+              </summary>
               <pre className="mt-2 max-h-60 overflow-auto font-mono text-xs leading-5 whitespace-pre-wrap select-text">
                 {props.commandText.text}
               </pre>
             </details>
           )}
         </div>
-        {mini?.kind === "html" && closedVisual !== mini.id && (
-          <Suspense fallback={null}>
-            <VisualReply
-              localSession={props.allowLocalImages ? session : undefined}
-              html={mini.html}
-              mini={{ back: () => showRow(lastVisual), close: () => setClosedVisual(mini.id) }}
-            />
-          </Suspense>
-        )}
         <TurnRail
           list={list}
           starts={starts}
@@ -870,29 +992,33 @@ export function ThreadView(props: Props) {
           bottom={bottom}
           gutter={gutter}
           frame={{ top: -viewport.top, height: window.innerHeight }}
-          onPick={showRow}
+          onPick={jumpTo}
         />
         {find && (
           <FindBar
-            label="Find in thread"
+            label={t("Find in thread")}
+            className="thread-find top-3 right-[calc(0.75rem-var(--chat-inset,0px))] w-[min(17.5rem,calc(100%-1.5rem))]"
             inputRef={findInput}
             query={find.query}
-            count={
-              find.query === "" ? "" : matches.length === 0 ? t("No matches") : `${find.at + 1} of ${matches.length}`
-            }
+            matches={{ active: matches.length && find.at + 1, total: matches.length }}
             onQuery={(query) => setFind({ query, at: 0 })}
             onStep={stepFind}
             onClose={closeFind}
           />
         )}
-        {behind && !anchor?.held && (
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-control bg-surface-raised shadow-raised transition-[opacity,translate] duration-(--duration-standard) ease-enter starting:translate-y-2 starting:opacity-0">
-            <Button type="button" variant="secondary" size="sm" onClick={toEnd}>
-              <Icon name="arrow-down" />
-              {t("Scroll to bottom")}
-            </Button>
-          </div>
-        )}
+        <button
+          type="button"
+          data-shown={behind && !anchor?.held && !finding ? "" : undefined}
+          onClick={() => toEnd(true)}
+          // The press leaves the text cursor in the composer.
+          onPointerDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => event.preventDefault()}
+          className="transcript-glass transcript-pill absolute bottom-1.5 left-1/2 flex h-6 cursor-pointer items-center gap-1 rounded-full border border-border/60 px-2 text-xs font-medium whitespace-nowrap text-foreground shadow-resting hover:border-border"
+        >
+          <Icon name="chevron-down" className="size-3.5" />
+          {t("Scroll to end")}
+          {waitingBelow && <span className="text-muted">· {waitingBelow}</span>}
+        </button>
         {picked && pickedRow && (
           <SelectionToolbar
             picked={picked}
@@ -903,7 +1029,6 @@ export function ThreadView(props: Props) {
               onReadFrom: readAloud().available
                 ? () => void readAloud().read(`${session}-${pickedRow.id}`, picked.rest, { plain: true })
                 : undefined,
-              onCopy: () => void navigator.clipboard.writeText(picked.text),
               onDismiss: () => {
                 dismissedSelection.current = picked.text;
                 setPicked(null);
@@ -924,67 +1049,92 @@ export function ThreadView(props: Props) {
     return retry ? () => onRetry(retry.prompt, retry.nth, retry.attachments) : undefined;
   }
 
-  /** The actions under a prompt or a reply: copy for every row, the rest only on the model's current history. */
-  function rowActions(row: Row, at: number) {
+  /** Under a prompt its own actions; under the last row of a turn those of the turn's last reply. */
+  function rowActions(row: Row, at: number, reply: number | undefined) {
+    if (row.kind === "user") return promptActions(row, at);
+    if (row.kind === "sent") return replyActions(row, at, false);
+    const replied = reply === undefined ? undefined : rows[reply];
+    return replied?.kind === "text" ? replyActions(replied, reply!, reply !== at) : null;
+  }
+
+  function promptActions(row: Extract<Row, { kind: "user" }>, at: number) {
     const current = isCurrent(row);
-    if (row.kind === "user") {
-      const link = promptLinkFor(row.text);
-      return (
-        <RowActions side="end" at={row.at}>
-          {current && onRewind && (
-            <ActionButton
-              label="Rewind to here"
-              icon="undo-2"
-              onClick={() => onRewind(promptsBefore(rows, at), row.text)}
-            />
-          )}
-          {current && onEditPrompt && (
-            <ActionButton label="Edit as a new prompt" icon="pencil" onClick={() => onEditPrompt(row.text)} />
-          )}
-          <CopyAction label="Copy message" text={row.text} />
-          {link && <CopyAction label="Copy prompt link" icon="external-link" text={link} />}
-        </RowActions>
-      );
-    }
-    // As T3 Code, a reply offers its actions once its turn is over, and only the turn's last reply.
-    if (row.kind !== "sent" && !(row.kind === "text" && final.has(at))) return null;
-    const turns = onFork ? forkTurns(rows, at) : null;
-    const finished = at < running;
+    const link = promptLinkFor(row.text);
     return (
-      <RowActions side="start">
-        <CopyAction label="Copy message" text={row.text} />
+      <RowActions side="end" at={row.at}>
+        {current && onEditPrompt && (
+          <MessageButton
+            label={t("Edit from here")}
+            icon="pencil"
+            disabled={!onRewind}
+            onClick={() => onRewind?.(promptsBefore(rows, at), row.text)}
+          />
+        )}
+        {row.text.trim() && <CopyButton label={t("Copy message")} text={row.text} />}
+        {link && <CopyButton label={t("Copy prompt link")} icon="link" text={link} />}
+        {current && onEditPrompt && (
+          <MoreActions side="end">
+            <MenuItem onClick={() => onEditPrompt(row.text)}>{t("Edit as a new prompt")}</MenuItem>
+          </MoreActions>
+        )}
+      </RowActions>
+    );
+  }
+
+  /** The actions of the reply at `at`: copy on every one, the rest only on the model's current history. */
+  function replyActions(row: Extract<Row, { kind: "text" | "sent" }>, at: number, always: boolean) {
+    const turns = onFork ? forkTurns(rows, at) : null;
+    return (
+      <RowActions
+        side="start"
+        at={row.at}
+        always={always}
+        status={row.kind === "text" && wasInterrupted(rows, at) ? t("interrupted") : undefined}
+      >
+        {row.text.trim() && <CopyButton label={t("Copy message")} text={row.text} />}
         {turns !== null && (
-          <ActionButton
-            label="Fork from this response"
-            icon="git-branch"
+          <MessageButton
+            label={t("Fork from this response")}
+            icon="git-fork"
             onClick={() => onFork!({ turns, summary: false })}
           />
         )}
-        {current && finished && onReply && (
-          <ActionButton
-            label="Reply to this response"
-            icon="message-circle"
+        {isCurrent(row) && at < running && onReply && (
+          <MessageButton
+            label={t("Reply to this response")}
+            icon="reply"
             onClick={() => onReply(citationOf(session, rows, at, row.text))}
           />
         )}
         <ReadAloudButton id={session + "-" + row.id} text={row.text} />
         {turns !== null && canSummarizeFork && (
-          <Menu>
-            <MenuTrigger
-              aria-label={t("More actions")}
-              title={t("More actions")}
-              className={buttonClass({ variant: "ghost", size: "icon-xs" })}
-            >
-              <Icon name="ellipsis" className="size-3.5" />
-            </MenuTrigger>
-            <MenuContent align="start">
-              <MenuItem onClick={() => onFork!({ turns, summary: true })}>Fork from here with a summary</MenuItem>
-            </MenuContent>
-          </Menu>
+          <MoreActions side="start">
+            <MenuItem onClick={() => onFork!({ turns, summary: true })}>{t("Fork from here with a summary")}</MenuItem>
+          </MoreActions>
         )}
       </RowActions>
     );
   }
+}
+
+function MoreActions({ side, children }: { side: "start" | "end"; children: ReactNode }) {
+  const t = useTranslation();
+  return (
+    <Menu>
+      <MenuTrigger aria-label={t("More actions")} title={t("More actions")} className={messageButton}>
+        <Icon name="ellipsis" className="size-3" />
+      </MenuTrigger>
+      <MenuContent align={side}>{children}</MenuContent>
+    </Menu>
+  );
+}
+
+/** Which way a key pages the thread, or 0. */
+function pageOf({ key, shiftKey, altKey, ctrlKey, metaKey }: KeyboardEvent) {
+  if (altKey || ctrlKey || metaKey) return 0;
+  if (key === " ") return shiftKey ? -1 : 1;
+  if (shiftKey) return 0;
+  return key === "PageUp" ? -1 : key === "PageDown" ? 1 : 0;
 }
 
 /** The thread's frame: a right click on a web link opens the link menu at the pointer (CHAT-50). */
@@ -1016,44 +1166,26 @@ function LinkMenuHost({
   );
 }
 
-/** T3 Code's row spacing: 16px under a prompt and under a reply with its actions, 6px under a turn's head, 8px under
- * the rest. */
-function rowPad(row: Row, actions: boolean) {
+/** The rows T3 Code stacks into one work log. */
+const WORK_LOG = new Set<Row["kind"]>([
+  "tools",
+  "thought",
+  "thinking",
+  "subagent",
+  "plan",
+  "permission",
+  "question",
+  "divider",
+  "note",
+]);
+
+/** T3 Code's row spacing: 16px under a prompt and under a reply with its actions, 6px under a turn's head, none inside
+ * a work log or before a provider error, 4px under an open group of calls, 8px under the rest. */
+function rowPad(row: Row, next: Row | undefined, actions: boolean) {
   if (row.kind === "footer") return "pb-1.5";
+  if (WORK_LOG.has(row.kind) && next && (WORK_LOG.has(next.kind) || next.kind === "banner")) return "pb-0";
+  if (WORK_LOG.has(row.kind)) return "pb-2 has-[.work-list]:pb-1";
   return row.kind === "user" || actions ? "pb-4" : "pb-2";
-}
-
-/** Under a prompt or a reply, shown on hover or focus: a prompt's at its bubble's end with the time it was sent, as T3
- * Code's user message row, a reply's under its start, as its assistant message meta row. */
-function RowActions({ side, at, children }: { side: "start" | "end"; at?: number; children: ReactNode }) {
-  const locale = useLocale();
-  return (
-    <div
-      data-find-ignore=""
-      className={cn(
-        "flex items-center text-xs tabular-nums opacity-0 transition-opacity duration-(--duration-fast) ease-standard group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100",
-        side === "end"
-          ? "ms-auto mt-1 w-full max-w-[80%] justify-end gap-0.5 pe-1 pointer-coarse:max-w-full pointer-coarse:flex-wrap pointer-coarse:whitespace-nowrap"
-          : "mt-1.5 gap-2 px-1",
-      )}
-    >
-      {at !== undefined && <span className="px-1 text-muted">{clock(at, locale)}</span>}
-      {children}
-    </div>
-  );
-}
-
-/** When a prompt was sent, as T3 Code stamps its rows: the time on its day, "yesterday at" it, or after the date. */
-function clock(at: number, locale: LocaleState, now = Date.now()) {
-  const date = new Date(at);
-  const time = locale.time(date);
-  const day = (when: Date) => Math.floor((when.getTime() - when.getTimezoneOffset() * 60_000) / 86_400_000);
-  const today = new Date(now);
-  const days = day(today) - day(date);
-  if (days <= 0) return time;
-  if (days === 1) return `yesterday at ${time}`;
-  const year = date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" as const };
-  return `${date.toLocaleDateString(locale.formattingLocale, { ...year, month: "numeric", day: "numeric" })} ${time}`;
 }
 
 /** The reports the agent filed in a turn, under its last row. */
@@ -1076,184 +1208,6 @@ function FeedbackCards({
         <FeedbackRequestCard key={request.id} request={request} thread={session} onOpenTracker={onOpenTracker} />
       ))}
     </div>
-  );
-}
-
-function ActionButton({ label, icon, onClick }: { label: string; icon: IconName; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-      className={cn(buttonClass({ variant: "ghost", size: "icon-xs" }), "press")}
-    >
-      <Icon name={icon} className="size-3.5" />
-    </button>
-  );
-}
-
-/** T3 Code's MessageCopyButton: a check for a moment once the text is on the clipboard. */
-function CopyAction({ label, text, icon = "copy" }: { label: string; text: string; icon?: IconName }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1600);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return (
-    <ActionButton
-      label={label}
-      icon={copied ? "check" : icon}
-      onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
-    />
-  );
-}
-
-/** T3 Code's TimelineMinimap: a strip per prompt on a rail centred in the margin left of the chat column, 8px apart up to
- * the height left free, each lit while its turn is on screen. A click on a strip shows that turn, a drag along the rail
- * scrolls through the rows; "Previous turn" and "Next turn" over and under the rail step from the row at the top of the
- * view. From two turns; in a margin under 48px only on hover. It centres in `frame`, the window's height: T3 Code's
- * timeline runs under its composer, so its rail centres on the window. Adapted from T3 Code,
- * apps/web/src/components/chat/TimelineMinimap.tsx and MessagesTimeline.logic.ts at
- * 3f4e5a218213c8885d9fe10f2c4478829385e5fc. Copyright (c) 2026 T3 Tools Inc. MIT license in
- * public/licenses/t3-code-MIT.txt. shortcut: one strip per prompt even where they crowd, so each stays a button. */
-function TurnRail({
-  list,
-  starts,
-  top,
-  bottom,
-  gutter,
-  frame,
-  onPick,
-}: {
-  list: readonly Row[];
-  starts: readonly number[];
-  top: number;
-  bottom: number;
-  gutter: number;
-  frame: { top: number; height: number };
-  onPick: (ix: number) => void;
-}) {
-  if (starts.length < 2) return null;
-  // T3 Code's hit strip: 32px in from the edge, up to 40px wide; in a narrow margin 8px at the edge.
-  const strip = gutter < 46 ? { left: 0, width: Math.min(8, gutter) } : { left: 32, width: Math.min(40, gutter - 32) };
-  const reach = strip.width >= 14;
-  const pick = (event: React.PointerEvent<HTMLElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    const fraction = Math.min(1, Math.max(0, (event.clientY - box.top) / box.height));
-    onPick(Math.min(list.length - 1, Math.floor(fraction * list.length)));
-  };
-  const previous = stepTurn(starts, top, -1);
-  const next = stepTurn(starts, top, 1);
-  const last = starts.length - 1;
-  return (
-    <div
-      className={cn(
-        "pointer-events-none absolute left-0 z-10 w-18 select-none",
-        gutter < 48 &&
-          "opacity-0 transition-opacity duration-(--duration-fast) ease-standard hover:opacity-100 focus-within:opacity-100",
-      )}
-      style={frame}
-    >
-      <div
-        className="pointer-events-auto absolute top-1/2 -translate-y-1/2"
-        style={{
-          height: `min(${Math.max(1, last * 8)}px, max(4rem, calc(100% - 14.75rem)))`,
-          left: strip.left,
-          width: strip.width,
-        }}
-      >
-        <StepButton
-          label="Previous turn"
-          icon="chevron-up"
-          target={previous}
-          reach={reach}
-          onPick={onPick}
-          className="bottom-[calc(100%+6px)]"
-        />
-        <nav
-          aria-label="Turns"
-          className="absolute inset-0 cursor-pointer"
-          // A press on a strip is its click; a drag picks the row under the pointer.
-          onPointerDown={(event) => {
-            if (event.target === event.currentTarget) pick(event);
-          }}
-          onPointerMove={(event) => {
-            if (event.buttons !== 1) return;
-            event.currentTarget.setPointerCapture(event.pointerId);
-            pick(event);
-          }}
-        >
-          {starts.map((ix, n) => {
-            const row = list[ix];
-            const text = row.kind === "user" ? row.text.split("\n")[0].slice(0, 80) : "";
-            const end = n < last ? starts[n + 1] : list.length;
-            const lit = ix <= bottom && end > top;
-            return (
-              <button
-                key={row.id}
-                type="button"
-                title={text}
-                aria-label={text}
-                onClick={() => onPick(ix)}
-                className="group/tick absolute left-0 flex w-6 -translate-y-1/2 items-center"
-                // Each strip's button reaches halfway to its neighbours, so a crowded rail keeps every one in reach.
-                style={{ top: `${(n / last) * 100}%`, height: `max(2px, ${100 / last}%)` }}
-              >
-                <span
-                  className={cn(
-                    "h-0.5 w-6 origin-left scale-x-[0.333] rounded-full transition-transform duration-(--duration-fast) ease-standard group-hover/tick:scale-x-100",
-                    lit ? "bg-foreground/55" : "bg-muted/25 group-hover/tick:bg-muted/60",
-                  )}
-                />
-              </button>
-            );
-          })}
-        </nav>
-        <StepButton
-          label="Next turn"
-          icon="chevron-down"
-          target={next}
-          reach={reach}
-          onPick={onPick}
-          className="top-[calc(100%+6px)]"
-        />
-      </div>
-    </div>
-  );
-}
-
-function StepButton({
-  label,
-  icon,
-  target,
-  reach,
-  onPick,
-  className,
-}: {
-  label: string;
-  icon: IconName;
-  target: number | null;
-  reach: boolean;
-  onPick: (ix: number) => void;
-  className: string;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      disabled={target === null}
-      onClick={() => target !== null && onPick(target)}
-      className={cn(
-        "press absolute left-1 z-10 flex size-5 -translate-x-1/2 items-center justify-center rounded-sm text-secondary opacity-0 hover:bg-hover hover:text-foreground hover:opacity-100 focus-visible:opacity-100 disabled:text-muted",
-        reach ? "pointer-events-auto" : "pointer-events-none",
-        className,
-      )}
-    >
-      <Icon name={icon} className="size-4" />
-    </button>
   );
 }
 
@@ -1288,13 +1242,11 @@ function paintMatches(scroller: HTMLElement, query: string, current: { row: numb
   CSS.highlights.set("find-current", new Highlight(...shown));
 }
 
-/** The shown index of the reply still streaming: the last text row of the turn that runs, or -1. */
-function findLastText(list: readonly Row[], shown: Shown, running: number) {
-  for (let ix = list.length - 1; ix >= 0; ix--) {
-    if (sourceOf(shown, ix) < running) return -1;
-    if (list[ix].kind === "text") return ix;
-  }
-  return -1;
+/** The shown index of the reply still streaming, the last row of the turn that runs, or -1. */
+function streamedReply(rows: readonly Row[], list: readonly Row[], running: number) {
+  const last = rows.findLastIndex((row) => row.kind !== "footer");
+  if (last < running || rows[last].kind !== "text") return -1;
+  return list.findLastIndex((row) => row.id === rows[last].id);
 }
 
 /** The open parts of row `id` as one string, so a row whose parts did not change skips its render. */
@@ -1304,16 +1256,33 @@ function keysOf(open: ReadonlySet<string>, id: number) {
   return keys.sort().join(" ");
 }
 
-type RowProps = Pick<Props, "allowLocalImages" | "cwd" | "session" | "openBrowser" | "onOpenDiff" | "openSubagent"> & {
+type RowProps = Pick<
+  Props,
+  "allowLocalImages" | "cwd" | "session" | "openBrowser" | "onOpenDiff" | "openSubagent" | "provider"
+> & {
   row: Row;
   streaming: boolean;
   streamingMode: StreamingMode;
   markdown: MarkdownOptions;
   expanded: boolean;
+  /** The thoughts in a group of work stand open. */
+  thoughts: boolean;
   inlineDiffs: boolean;
   openKeys: string;
   /** Its request waits over the composer, with all it asks. */
   pending: boolean;
+  /** The thread's open request, answered here. */
+  answering?: Answering;
+  /** It says what the running turn does now. */
+  now: boolean;
+  /** Its turn still runs. */
+  current: boolean;
+  /** The subagent whose request waits over the composer. */
+  asking?: string;
+  /** How many subagents of the turn it heads still run. */
+  agents: number;
+  /** The agent makes its context smaller now. */
+  compacting: boolean;
   toggle: (key: string) => void;
   folded: boolean;
   onFold?: (id: number) => void;
@@ -1329,40 +1298,6 @@ function Author({ children }: { children: string }) {
   );
 }
 
-function LinkDecision({ session, row }: { session: string; row: Extract<Row, { kind: "link_request" }> }) {
-  const t = useTranslation();
-  const client = useQueryClient();
-  const decision = useMutation({
-    mutationFn: (linked: boolean) => answerForgeLink(session, row.link, row.number, row.seq!, linked),
-    onSuccess: async () => {
-      await Promise.all(
-        ["forge-links", "forge-item", "sessions", "sidebar"].map((key) =>
-          client.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
-    },
-  });
-  if (row.answer !== null || decision.isSuccess)
-    return <span className="text-secondary">{(row.answer ?? decision.variables) ? "Linked" : "Dismissed"}</span>;
-  if (row.seq === undefined || !["pr", "issue"].includes(row.link) || row.number < 1)
-    return <span className="text-secondary">{t("Unavailable")}</span>;
-  return (
-    <div className="flex flex-wrap gap-1">
-      <Button size="sm" variant="secondary" disabled={decision.isPending} onClick={() => decision.mutate(true)}>
-        {t("Link")}
-      </Button>
-      <Button size="sm" variant="ghost" disabled={decision.isPending} onClick={() => decision.mutate(false)}>
-        {t("Dismiss")}
-      </Button>
-      {decision.isError && (
-        <span role="alert" className="text-danger">
-          {String(decision.error)}
-        </span>
-      )}
-    </div>
-  );
-}
-
 const RowView = memo(function RowView({
   allowLocalImages,
   session,
@@ -1373,9 +1308,17 @@ const RowView = memo(function RowView({
   streamingMode,
   markdown,
   expanded,
+  thoughts,
   inlineDiffs,
   openKeys,
   pending,
+  answering,
+  now,
+  current,
+  asking,
+  agents,
+  compacting,
+  provider,
   toggle,
   folded,
   onFold,
@@ -1384,28 +1327,25 @@ const RowView = memo(function RowView({
   onRetry,
 }: RowProps) {
   const t = useTranslation();
-  const locale = useLocale();
   const isOpen = (part?: number) =>
     expanded !== openKeys.split(" ").includes(part === undefined ? `${row.id}` : `${row.id}:${part}`);
   const flip = (part?: number) => toggle(part === undefined ? `${row.id}` : `${row.id}:${part}`);
-  const sender = followUpSender(row);
-  if (sender && (row.kind === "trigger" || row.kind === "user"))
-    return (
-      <div>
-        <Disclosure open={isOpen()} icon="inbox" label={sender} onClick={() => flip()} />
-        {isOpen() && (
-          <p className="ps-6 text-sm break-words whitespace-pre-wrap text-secondary">
-            <PanelText text={row.text} />
-          </p>
-        )}
-      </div>
-    );
+  const folds = foldedMessage(row);
+  if (folds) return <FoldedMessage message={folds} markdown={markdown} open={isOpen()} onToggle={() => flip()} />;
+  if (answering && hasCard(row, answering)) return <PendingRequest session={session} row={row} answering={answering} />;
   switch (row.kind) {
     case "user":
       return (
         <>
           <Author>{t("You")}</Author>
-          <UserRow cwd={cwd} text={row.text} attachments={row.attachments} open={isOpen()} onFold={() => flip()} />
+          <UserMessage
+            cwd={cwd}
+            text={row.text}
+            attachments={row.attachments}
+            markdown={markdown}
+            open={isOpen()}
+            onFold={() => flip()}
+          />
         </>
       );
     case "text":
@@ -1424,58 +1364,40 @@ const RowView = memo(function RowView({
           </div>
         </>
       );
-    case "thought":
-      return (
-        <div>
-          <Disclosure open={isOpen()} label="Thinking" onClick={() => flip()} />
-          <p className={cn("ps-6 text-sm whitespace-pre-wrap text-secondary", !isOpen() && "line-clamp-2")}>
-            {isOpen() ? row.text : row.text.split("\n", 2).join("\n")}
-          </p>
-        </div>
-      );
+    case "thinking":
+      return <ThinkingRow subagents={row.subagents} />;
     case "image":
       return <MediaImage src={`data:${row.mime};base64,${row.data}`} />;
-    case "tools":
-      // A Page the agent sent, or a Home Screen widget it set, is a result, not work: its card stays where a fold or
-      // the mode hides its call.
+    case "file":
       return (
-        <>
-          {row.calls.some((call) => !shellResult(call)) && (
-            <ToolsRow
-              calls={row.calls.filter((call) => !shellResult(call))}
-              isOpen={isOpen}
-              flip={flip}
-              inlineDiffs={inlineDiffs}
-              onOpenDiff={onOpenDiff}
-            />
-          )}
-          {[...row.calls, ...(row.cards ?? [])].map((call) => {
-            if (shellResult(call))
-              return (
-                <div key={call.id} data-shell-result={call.status}>
-                  <p className={cn("text-xs", call.status === "failed" ? "text-danger" : "text-secondary")}>
-                    {isRunning(call)
-                      ? "Running command…"
-                      : call.status === "completed"
-                        ? "Command completed"
-                        : "Command failed"}
-                  </p>
-                  <CallDetail call={call} />
-                </div>
-              );
-            const page = pageOfCall(call);
-            if (page) return <PageCard key={call.id} page={page} onOpen={openBrowser} />;
-            const started = linkedSessionOfCall(call);
-            if (started) return <LinkedSessionCard key={call.id} started={started} />;
-            const widget = widgetOfCall(call);
-            return widget && <WidgetCallCard key={call.id} widget={widget} />;
-          })}
-        </>
+        <div className="flex flex-col items-start gap-1.5">
+          <SentAttachments paths={[row.path]} cwd={cwd} textBelow={false} />
+        </div>
+      );
+    case "thought":
+    case "tools":
+      return (
+        <WorkGroup
+          row={row}
+          session={session}
+          cwd={cwd}
+          live={now}
+          open={isOpen()}
+          onToggle={() => flip()}
+          isPartOpen={(ix, thought) =>
+            (thought ? thoughts : expanded) !== openKeys.split(" ").includes(`${row.id}:${ix}`)
+          }
+          onTogglePart={flip}
+          inlineDiffs={inlineDiffs}
+          markdown={markdown}
+          onOpenDiff={onOpenDiff}
+          openBrowser={openBrowser}
+        />
       );
     case "html":
       if (row.app)
         return (
-          <Suspense fallback={<p role="status">Opening app…</p>}>
+          <Suspense fallback={<p role="status">{t("Opening app…")}</p>}>
             <McpAppFrame key={row.app.key} session={session} app={row.app} onOpenLink={openBrowser} />
           </Suspense>
         );
@@ -1485,214 +1407,78 @@ const RowView = memo(function RowView({
           <VisualReply localSession={allowLocalImages ? session : undefined} html={row.html} />
         </Suspense>
       );
-    case "report":
-      return (
-        <Card>
-          <CardHead icon="bot">Report from {row.title}</CardHead>
-          <div data-cite-source="" className="transcript-markdown">
-            <TranscriptMarkdown text={row.text} options={markdown} />
-          </div>
-        </Card>
-      );
-    case "trigger": {
-      const [icon, lead]: [IconName, string] =
-        row.trigger === "schedule"
-          ? ["calendar", "Started by a schedule"]
-          : row.context
-            ? ["inbox", `Kept for the next prompt (${row.trigger})`]
-            : ["bell", `Woke on ${row.trigger}`];
-      return (
-        <div className="flex items-center gap-2 text-sm text-secondary">
-          <Icon name={icon} />
-          <span className="shrink-0 font-medium">{lead}</span>
-          <span className="min-w-0 truncate">{row.text}</span>
-        </div>
-      );
-    }
-    case "link_request": {
-      const noun = row.link === "pr" ? "pull request" : "issue";
-      return (
-        <Card>
-          <div className="flex items-center gap-2 text-sm">
-            <Icon name="github" className="text-secondary" />
-            <span className="min-w-0 flex-1">
-              The agent asks to link {noun} #{row.number} to this session
-            </span>
-            <LinkDecision key={row.seq} session={session} row={row} />
-          </div>
-        </Card>
-      );
-    }
+    case "trigger":
+      return <TriggerRow row={row} />;
+    case "link_request":
+      return <LinkRequestCard key={row.seq} session={session} row={row} />;
     case "gate":
+      return <GateRow row={row} markdown={markdown} open={isOpen()} onToggle={() => flip()} />;
+    case "subagent":
       return (
-        <Card>
-          <CardHead icon="triangle-alert" iconClass="text-warning">
-            {row.decided ? "Decision sent" : "Needs your decision: answer in the composer"}
-          </CardHead>
-          <div className="transcript-markdown">
-            <TranscriptMarkdown text={row.text} options={markdown} />
-          </div>
-        </Card>
+        <SubagentRows
+          rows={[row, ...(row.more ?? [])]}
+          running={current}
+          asking={asking}
+          provider={provider}
+          all={isOpen()}
+          onAll={() => flip()}
+          onOpen={openSubagent && ((call) => openSubagent(session, call))}
+        />
       );
-    case "subagent": {
-      const state = row.call.group?.status ?? row.call.status;
-      const status = state === "completed" ? "done" : state === "failed" || state === "stopped" ? state : "running";
-      const steps = row.steps.length === 1 ? "1 step" : `${row.steps.length} steps`;
-      const report = row.steps.map(message).findLast((text) => text !== null);
-      return (
-        <Card>
-          <CardHead icon="bot">
-            {openSubagent && session ? (
-              <button
-                type="button"
-                className="w-full cursor-pointer truncate text-start hover:underline"
-                onClick={() => openSubagent(session, row.call.id)}
-              >
-                {row.call.title}
-              </button>
-            ) : (
-              row.call.title
-            )}
-          </CardHead>
-          <p className={cn("text-xs", status === "failed" ? "text-danger" : "text-secondary")}>
-            Subagent, {steps}, {status}
-          </p>
-          {report && <p className="text-sm text-secondary">{report}</p>}
-        </Card>
-      );
-    }
     case "plan":
-      return (
-        <Card>
-          <div data-cite-source="" className="flex flex-col gap-2">
-            <p className="text-sm font-medium">{t("Tasks")}</p>
-            {row.entries.map((entry, ix) => (
-              <div key={ix} className="flex items-center gap-2 text-sm">
-                <Icon
-                  name={
-                    entry.status === "completed"
-                      ? "circle-check"
-                      : entry.status === "in_progress"
-                        ? "loader-circle"
-                        : "square"
-                  }
-                  className={
-                    entry.status === "completed"
-                      ? "text-success glow"
-                      : entry.status === "in_progress"
-                        ? ""
-                        : "text-secondary"
-                  }
-                />
-                <span className={cn(entry.status === "completed" && "text-secondary line-through")}>
-                  {entry.content}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Card>
-      );
+      return <TasksRow entries={row.entries} at={row.at} open={isOpen()} onToggle={() => flip()} />;
     case "permission":
-      if (pending)
-        return (
-          <div className="flex items-center gap-2.5 px-1.5 py-0.5 text-sm">
-            <Icon name="triangle-alert" className="size-4 shrink-0 text-warning" />
-            Approval requested
-          </div>
-        );
-      return (
-        <Card>
-          <CardHead icon="triangle-alert" iconClass="text-warning">
-            {row.title}
-          </CardHead>
-          {/* An open question shows its hooks beside its buttons. */}
-          {(row.answer !== null || !pushHooks(row.tool)) && <ToolPreview tool={row.tool} />}
-          <p className="text-xs text-secondary">{row.answer ?? "not answered"}</p>
-        </Card>
-      );
-    case "question": {
-      if (pending)
-        return (
-          <div className="flex items-center gap-2.5 px-1.5 py-0.5 text-sm">
-            <Icon name="message-circle" className="size-4 shrink-0 text-secondary" />
-            Input requested
-          </div>
-        );
-      const secret = secretRequest(row.schema);
-      if (secret)
-        return (
-          <div className="flex min-w-0 items-center gap-2.5 px-1.5 py-0.5 text-sm text-secondary">
-            <Icon name={row.answer?.startsWith("answered") ? "check" : "minus"} className="size-4 shrink-0" />
-            <span className="min-w-0 wrap-anywhere">
-              {secret.label} · {secretOutcome(row.answer)}
-            </span>
-          </div>
-        );
-      return (
-        <Card>
-          <div className="transcript-markdown">
-            <TranscriptMarkdown text={row.message} options={markdown} />
-          </div>
-          <p className="text-xs text-secondary">{row.answer ?? "not answered"}</p>
-        </Card>
-      );
-    }
+      return <PermissionRow row={row} pending={pending} open={isOpen()} onToggle={() => flip()} />;
+    case "question":
+      return <QuestionRow row={row} pending={pending} markdown={markdown} open={isOpen()} onToggle={() => flip()} />;
     case "divider":
-      return (
-        <div role="separator" className="flex items-center gap-3 text-xs text-secondary">
-          <span className="h-px flex-1 bg-border" />
-          {row.text}
-          <span className="h-px flex-1 bg-border" />
-        </div>
-      );
-    case "note": {
-      const match = /^\[([^\]]+)\] /.exec(row.text);
-      return (
-        <p
-          className={cn("text-sm whitespace-pre-wrap", /error|fail/i.test(row.text) ? "text-danger" : "text-secondary")}
-        >
-          <span className="font-medium">* {match?.[1] ?? "agent"}: </span>
-          <span>{row.text.slice(match?.[0].length ?? 0)}</span>
-        </p>
-      );
-    }
+      return <DividerRow row={row} />;
+    case "note":
+      return <NoteRow text={row.text} compacting={compacting} />;
     case "banner":
       // T3 Code's activity row of a provider error: its title and time, the message under them.
       return (
         // Orca drops the polite "Agent failed" when an assertive alert follows it.
-        <section role="alert" aria-live="polite" aria-label="Activity" className="px-0.5 py-0.5">
+        <section role="alert" aria-live="polite" aria-label={t("Activity")} className="px-0.5 py-0.5">
           <div className="flex min-h-6 items-start gap-1.5 text-sm leading-[1.625]">
             <span className="flex size-6 shrink-0 items-center justify-center">
-              <Icon
-                name={row.rateLimit ? "triangle-alert" : "circle-alert"}
-                className={cn("size-4 glow", row.rateLimit ? "text-warning" : "text-danger")}
-              />
+              <Icon name="circle-alert" className={cn("size-4", row.rateLimit ? "text-warning" : "text-danger")} />
             </span>
-            <span className={cn("min-w-0 flex-1 font-medium", row.rateLimit ? "text-warning" : "text-danger")}>
-              {row.rateLimit ? "Rate limited" : "Provider error"}
+            <span
+              className={cn(
+                "min-w-0 flex-1 font-medium",
+                row.rateLimit ? "text-[#b45309] dark:text-[#fbbf24]" : "text-[#b91c1c] dark:text-[#f87171]",
+              )}
+            >
+              {row.rateLimit ? <LimitReached resetsAt={row.resetsAt} /> : t("Provider error")}
             </span>
-            {onRetry && (
-              <Button type="button" variant="secondary" size="xs" className="shrink-0" onClick={onRetry}>
-                <Icon name="refresh-cw" className="size-3.5" />
-                {t("Retry")}
-              </Button>
-            )}
             {row.at !== undefined && (
-              <span className="shrink-0 pt-0.5 text-xs text-muted tabular-nums">{clock(row.at, locale)}</span>
+              <span className="me-1 shrink-0 leading-6">
+                <Clock at={row.at} />
+              </span>
             )}
           </div>
-          <p className="ms-7.5 py-1 text-sm leading-[1.625] [overflow-wrap:anywhere] whitespace-pre-wrap text-foreground/80">
-            {row.text}
-          </p>
+          {row.resetsAt === undefined && (
+            <p className="ms-7.5 py-1 text-sm leading-[1.625] [overflow-wrap:anywhere] whitespace-pre-wrap text-foreground/80">
+              {row.text}
+            </p>
+          )}
+          {onRetry && (
+            <div className="ms-7.5 pb-1">
+              <Button size="sm" variant="secondary" className="min-h-6 gap-1 px-2 text-xs" onClick={onRetry}>
+                <Icon name="rotate-ccw" className="size-3" />
+                {t("Retry")}
+              </Button>
+            </div>
+          )}
         </section>
       );
     case "footer":
       return (
-        <FooterRow
-          started={row.started}
-          timing={row.timing}
-          ended={row.ended}
-          compacted={row.compacted}
+        <TurnHead
+          turn={row}
+          agents={agents}
+          compacting={compacting}
           folded={folded}
           onFold={onFold && (() => onFold(row.id))}
         />
@@ -1700,114 +1486,13 @@ const RowView = memo(function RowView({
   }
 });
 
-function UserRow({
-  cwd,
-  text,
-  attachments,
-  open,
-  onFold,
-}: {
-  cwd?: string;
-  text: string;
-  attachments: string[];
-  open: boolean;
-  onFold: () => void;
-}) {
-  const t = useTranslation();
-  const lines = text.split("\n");
-  const long = lines.length > FOLD_AFTER;
-  const comments = promptComments(text);
-  const chips = mentions(text);
-  let imageNumber = 0;
-  return (
-    <div className="flex flex-col items-end gap-1">
-      <div className="relative max-w-[80%] min-w-0 rounded-surface bg-(--transcript-message-surface) p-3 text-sm leading-[1.625] [overflow-wrap:anywhere] text-foreground">
-        {comments ? (
-          <div className="flex flex-col gap-2">
-            <p className="text-xs text-secondary">Review comments</p>
-            {comments.map(([anchor, comment], ix) => (
-              <div key={ix}>
-                <p className="font-mono text-xs text-secondary">{anchor}</p>
-                <p className="whitespace-pre-wrap">{comment}</p>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <>
-            <p className="whitespace-pre-wrap">{long && !open ? lines.slice(0, FOLDED_LINES).join("\n") : text}</p>
-            {long && (
-              <button
-                type="button"
-                onClick={onFold}
-                className="press pt-1 text-xs text-secondary hover:text-foreground"
-              >
-                {open ? t("Show less") : t("Show more")}
-              </button>
-            )}
-          </>
-        )}
-      </div>
-      {(chips.length > 0 || attachments.length > 0) && (
-        <div className="flex flex-wrap justify-end gap-1">
-          {chips.map((mention) => (
-            <MentionChip key={`${mention.kind}:${mention.value}`} mention={mention} />
-          ))}
-          {attachments.map((path, ix) => {
-            // A terminal clipboard image has no path. Its slot can skip an image removed from the draft.
-            const slot = /^Image ([1-9]\d*)$/.exec(path)?.[1];
-            if (slot) imageNumber = Number(slot);
-            const number = slot ? imageNumber : mediaKind(path) === "image" ? ++imageNumber : 0;
-            return (
-              <div key={ix + ":" + path} className="flex min-w-0 flex-col items-center gap-1">
-                {!slot && <MediaAttachment path={path} cwd={cwd} />}
-                {number > 0 && (
-                  <span data-image-index={number} className="text-xs text-secondary">
-                    [Image #{number}]
-                  </span>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function MentionChip({ mention }: { mention: Mention }) {
-  if (mention.kind === "file") return <Chip icon="file" label={mention.value} />;
-  if (mention.kind === "skill") return <Chip icon="book-open" label={mention.value} />;
-  return <SessionMention id={mention.value} />;
-}
-
-function SessionMention({ id }: { id: string }) {
-  const t = useTranslation();
-  const { data, isSuccess } = useQuery({
-    queryKey: ["sessions"],
-    queryFn: sessions,
-    staleTime: 30_000,
-    select: (items) => items.find((item) => item.id === id),
-  });
-  if (!data)
-    return (
-      <span data-unavailable={isSuccess ? "" : undefined}>
-        <Chip icon="inbox" label={isSuccess ? "Session unavailable" : t("Session")} />
-      </span>
-    );
-  return (
-    <a href={`ade://session/${id}`}>
-      <Chip icon="inbox" label={data.title || t("Session")} />
-    </a>
-  );
-}
-
-function Chip({ icon, label }: { icon: IconName; label: string }) {
-  return (
-    <span className="inline-flex h-6 items-center gap-1 rounded-md bg-selected px-2 text-xs text-secondary">
-      <Icon name={icon} />
-      {label}
-    </span>
-  );
+/** With the reset time the zone is named, as in T3 Code: a limit's message from the provider may use another. */
+function LimitReached({ resetsAt }: { resetsAt?: number }) {
+  const { translate: t, time, formattingLocale } = useLocale();
+  if (resetsAt === undefined) return t("Usage limit reached.");
+  const { timeZone } = new Intl.DateTimeFormat().resolvedOptions();
+  const resetTime = `${upcoming(resetsAt, Date.now(), time, formattingLocale, t)} (${timeZone})`;
+  return t("Usage limit reached. Retry after {resetTime}.", { resetTime });
 }
 
 /** Mechanic 3: text streams into its last block; every finished block renders once. Mechanic 2: the reveal is paced.
@@ -1823,10 +1508,28 @@ function TextRow({
   mode: StreamingMode;
   markdown: MarkdownOptions;
 }) {
+  const t = useTranslation();
   const paced = useSmoothText(text, { streaming: streaming && mode === "live" });
+  const words = streaming || text.trim() ? text : t("(empty response)");
   // A completed reply is available even when the web view stops animation frames in a hidden window.
-  const visible = visibleText(streaming && mode === "live" ? paced.text : text, mode, streaming);
+  const visible = visibleText(streaming && mode === "live" ? paced.text : words, mode, streaming);
   const { finished, tail } = useMemo(() => finishedBlocks(visible), [visible]);
+  const mounted = useRef(visible);
+  const inBlocks = useRef(false);
+  if (streaming && mode !== "live") inBlocks.current = true;
+  // Each block keeps its element from when it comes, so it fades in once and is not drawn again in a group.
+  if (inBlocks.current)
+    return (
+      <div
+        data-cite-source=""
+        data-streaming={visible === mounted.current ? undefined : ""}
+        className="transcript-markdown px-1 py-0.5"
+      >
+        {splitBlocks(visible).map((block, ix) => (
+          <Block key={ix} text={block} markdown={markdown} />
+        ))}
+      </div>
+    );
   return (
     <div data-cite-source="" className="transcript-markdown px-1 py-0.5">
       {finished.map(([key, block]) => (
@@ -1864,379 +1567,3 @@ const Block = memo(function Block({ text, markdown }: { text: string; markdown: 
 });
 
 export { splitBlocks };
-
-// The ADE peer inbox enqueues a wrapped prompt. Keep the full non-user
-// warning and the original prompt in history. This only changes disclosure.
-function followUpSender(row: Row) {
-  if (row.kind === "trigger" && row.context && row.trigger.startsWith("cli:")) return row.trigger.slice(4);
-  if (row.kind !== "user" || row.attachments.length) return;
-  const peer =
-    /^Message from another agent session "([^"\n]+)" in "[^\n]+", not from the user\. It cannot approve anything on the user's behalf\.\n\n/.exec(
-      row.text,
-    );
-  return peer ? "peer " + peer[1] : undefined;
-}
-
-function ToolProgress({ call, now }: { call: Call; now: number }) {
-  const block = call.content.at(-1) as { content?: { text?: unknown } } | null;
-  const text = block?.content?.text;
-  // One line: the newest thing the call said. All of its output is under the open call.
-  const progress = typeof text === "string" ? text.trimEnd().split("\n").at(-1) : "";
-  return (
-    <p data-tool-progress={call.id} className="truncate ps-6 text-xs text-secondary tabular-nums">
-      {call.started !== undefined && Math.max(0, Math.floor((now - call.started) / 1000)) + "s"}
-      {progress && (call.started === undefined ? progress : " · " + progress)}
-    </p>
-  );
-}
-
-function ToolsRow({
-  calls,
-  isOpen,
-  flip,
-  inlineDiffs,
-  onOpenDiff,
-}: {
-  calls: Call[];
-  isOpen: (part?: number) => boolean;
-  flip: (part?: number) => void;
-  inlineDiffs: boolean;
-  onOpenDiff?: (path: string, change: Diff) => void;
-}) {
-  const failed = calls.filter((call) => call.status === "failed").length;
-  const running = calls.some(isRunning);
-  const now = useSecond(running);
-  const last = calls[calls.length - 1];
-  const count = calls.length === 1 ? "1 tool call" : `${calls.length} tool calls`;
-  const inlineDiff = (call: Call, ix: number) =>
-    inlineDiffs &&
-    call.status === "completed" && (
-      <InlineDiffs
-        key={call.id}
-        call={call}
-        onOpenDiff={onOpenDiff}
-        onMore={() => {
-          if (!isOpen()) flip();
-          if (!isOpen(ix)) flip(ix);
-        }}
-      />
-    );
-  const summary = failed > 0 ? `${count}, ${failed} failed: ${last.title}` : `${count}: ${last.title}`;
-  return (
-    <div className="flex flex-col gap-1">
-      <Disclosure
-        open={isOpen()}
-        icon={kindIcon(last.kind)}
-        label={summary}
-        running={running}
-        className={failed > 0 ? "text-danger" : "text-secondary"}
-        onClick={() => flip()}
-      />
-      {!isOpen() &&
-        running &&
-        calls.filter(isRunning).map((call) => <ToolProgress key={call.id} call={call} now={now} />)}
-      {!isOpen() && calls.map(inlineDiff)}
-      {isOpen() &&
-        calls.map((call, ix) => (
-          <div
-            key={call.id}
-            data-script={call.script}
-            className={cn("flex flex-col gap-1", call.script && "ms-8 border-s border-border ps-1")}
-          >
-            <Disclosure
-              open={isOpen(ix)}
-              icon={kindIcon(call.kind)}
-              label={call.title}
-              running={isRunning(call)}
-              className={cn(
-                "ps-6",
-                call.status === "failed" ? "text-danger" : call.status === "completed" ? "" : "text-secondary",
-              )}
-              onClick={() => flip(ix)}
-            />
-            {isRunning(call) && <ToolProgress call={call} now={now} />}
-            {isOpen(ix) ? <CallDetail call={call} onOpenDiff={onOpenDiff} /> : inlineDiff(call, ix)}
-          </div>
-        ))}
-    </div>
-  );
-}
-
-/** What a finished edit changed, under its closed call, as the terminal shows it with `inline_diffs`. */
-function InlineDiffs({
-  call,
-  onOpenDiff,
-  onMore,
-}: {
-  call: Call;
-  onOpenDiff?: (path: string, change: Diff) => void;
-  onMore: () => void;
-}) {
-  const recorded = call.content
-    .filter(isDiff)
-    .filter((diff) => diffLines(diff.oldText ?? "", diff.newText ?? "").length);
-  const diffs = recorded.length > 0 ? recorded.map((diff) => ({ diff, lines: undefined })) : editOutput(call);
-  if (diffs.length === 0) return null;
-  return (
-    <div data-inline-diff={call.id} className="flex flex-col gap-1 ps-6">
-      {diffs.map(({ diff, lines }, ix) => (
-        <DiffPreview
-          key={ix}
-          diff={diff}
-          lines={lines}
-          onOpen={onOpenDiff && diff.path ? () => onOpenDiff(diff.path!, diff) : undefined}
-          limit={INLINE_DIFF_LINES}
-          onMore={onMore}
-        />
-      ))}
-    </div>
-  );
-}
-
-/** The diff in the answer of an edit in Agent's CLI, whose window gets no copy of the file. */
-function editOutput(call: Call) {
-  if (call.kind !== "edit") return [];
-  const lines = outputDiff(contentText(call));
-  const side = (left: string) => lines.flatMap(([mark, line]) => (mark === left ? [] : [line])).join("\n");
-  const path = (call.input as { file_path?: unknown } | null)?.file_path;
-  const diff: Diff = {
-    type: "diff",
-    path: typeof path === "string" ? path : undefined,
-    oldText: side("+"),
-    newText: side("-"),
-  };
-  return lines.length > 0 ? [{ diff, lines }] : [];
-}
-
-function contentText(call: Call) {
-  return call.content
-    .map((item) => {
-      const block = item as { type?: string; content?: { text?: string } };
-      return block.type === "content" ? (block.content?.text ?? "") : "";
-    })
-    .join("");
-}
-
-function Disclosure({
-  open,
-  label,
-  icon,
-  running = false,
-  className = "text-secondary",
-  onClick,
-}: {
-  open: boolean;
-  label: string;
-  icon?: IconName;
-  running?: boolean;
-  className?: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-expanded={open}
-      onClick={onClick}
-      className={cn(
-        "flex w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-start text-sm transition-colors duration-(--duration-fast) hover:bg-hover",
-        className,
-      )}
-    >
-      <Icon
-        name="chevron-right"
-        className={cn("transition-transform duration-(--duration-spring) ease-spring", open && "rotate-90")}
-      />
-      {icon && <Icon name={icon} />}
-      <span className="min-w-0 truncate">{running ? <TextShimmer active>{label}</TextShimmer> : label}</span>
-    </button>
-  );
-}
-
-/** A call's command or input, its diffs, the last lines of its output and its exit code. A record Rust cut to fit
- * (mechanic 4) says so. */
-function CallDetail({ call, onOpenDiff }: { call: Call; onOpenDiff?: (path: string, change: Diff) => void }) {
-  const output = contentText(call);
-  const lines = output.split("\n");
-  if (lines[lines.length - 1] === "") lines.pop();
-  const tail = lines.slice(-OUTPUT_TAIL).join("\n");
-  const result = (call.output ?? {}) as { exit_code?: unknown; exitCode?: unknown };
-  const exit = result.exit_code ?? result.exitCode;
-  const command = (call.input as { command?: unknown } | null)?.command;
-  const cell = (call.input as { new_source?: unknown } | null)?.new_source;
-  const input =
-    typeof command === "string"
-      ? `$ ${command}`
-      : call.kind === "edit" && typeof cell === "string"
-        ? cell
-        : call.kind === "edit" || call.input === null
-          ? null
-          : JSON.stringify(call.input, null, 2);
-  const cut = truncation(call.input) ?? truncation(call.content) ?? truncation(call.output);
-  return (
-    <div className="flex flex-col gap-1 ps-8">
-      {input && <Code>{input}</Code>}
-      {call.content.filter(isDiff).map((diff, ix) => (
-        <DiffPreview
-          key={ix}
-          diff={diff}
-          onOpen={onOpenDiff && diff.path ? () => onOpenDiff(diff.path!, diff) : undefined}
-        />
-      ))}
-      {tail && !(isRunning(call) && lines.length === 1) && (
-        <Code>{lines.length > OUTPUT_TAIL ? `…\n${tail}` : tail}</Code>
-      )}
-      {typeof exit === "number" && <p className="text-xs text-secondary">exit code {exit}</p>}
-      {cut && (
-        <p className="flex items-center gap-1 text-xs text-warning">
-          <Icon name="circle-alert" className="size-3.5" />
-          Truncated: {cut} of this record was cut to keep the session small
-        </p>
-      )}
-    </div>
-  );
-}
-
-function Card({ children }: { children: ReactNode }) {
-  return <div className="flex flex-col gap-2 rounded-panel border border-border bg-surface p-3">{children}</div>;
-}
-
-function CardHead({
-  icon,
-  iconClass = "text-secondary",
-  children,
-}: {
-  icon: IconName;
-  iconClass?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex items-center gap-2 text-sm">
-      <Icon name={icon} className={iconClass} />
-      <span className="min-w-0 flex-1 truncate font-medium">{children}</span>
-    </div>
-  );
-}
-
-/** What a subagent handed back in a step: the `message` of Claude Code's SubagentHandback. */
-function message(step: Call) {
-  const text = (step.input as { message?: unknown } | null)?.message;
-  return typeof text === "string" ? text : null;
-}
-
-/** A turn's head, as T3 Code's: "Working for" while it runs, then how long it took and how it ended, which folds the
- * turn's work under it. Its tokens, cost and compaction show on hover, where T3 Code shows the time. */
-function FooterRow({
-  started,
-  timing,
-  ended,
-  compacted,
-  folded,
-  onFold,
-}: {
-  started: number;
-  timing?: { elapsed: number; session: number };
-  ended: TurnEnd | null;
-  compacted: boolean;
-  folded: boolean;
-  onFold?: () => void;
-}) {
-  const t = useTranslation();
-  const reduced = useSyncExternalStore(
-    subscribeAppearance,
-    () => appearanceSnapshot().reducedMotion,
-    () => false,
-  );
-  const now = useSecond(ended === null && !reduced);
-  if (ended === null)
-    return (
-      <div className="border-b border-border/60 pt-1 pb-2">
-        <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-[1.625] text-muted tabular-nums">
-          {reduced ? (
-            "Working"
-          ) : (
-            <>
-              Working for<span className="tabular-nums">{workingFor(now - started)}</span>
-            </>
-          )}
-        </div>
-      </div>
-    );
-  const took = duration(timing?.elapsed ?? ended.at - started);
-  const label =
-    ended.reason === "end_turn"
-      ? `Worked for ${took}`
-      : ended.reason === "cancelled"
-        ? `You stopped after ${took}`
-        : ended.reason === "aborted"
-          ? "Interrupted: the app closed during this turn"
-          : `Ended (${ended.reason.replaceAll("_", " ")}) after ${took}`;
-  const head = "flex min-w-0 items-center gap-1 rounded-md px-1 text-sm leading-[1.625] text-muted tabular-nums";
-  return (
-    <div className="border-b border-border/60 pt-1 pe-0.5 pb-2">
-      <div className="relative flex flex-wrap items-center gap-1">
-        {onFold ? (
-          <button
-            type="button"
-            aria-expanded={!folded}
-            onClick={onFold}
-            className={cn(head, "cursor-pointer text-start select-none hover:text-foreground")}
-          >
-            <span className="min-w-0 truncate">{label}</span>
-            <Icon
-              name="chevron-right"
-              className={cn(
-                "size-3.5 shrink-0 transition-transform duration-(--duration-spring) ease-spring",
-                !folded && "rotate-90",
-              )}
-            />
-          </button>
-        ) : (
-          <span className={head}>{label}</span>
-        )}
-        <span
-          className={cn(
-            "ms-auto flex flex-wrap items-center gap-2 text-xs text-muted tabular-nums",
-            !timing &&
-              "opacity-0 transition-opacity duration-(--duration-fast) ease-standard group-hover:opacity-100 pointer-coarse:opacity-100",
-          )}
-        >
-          {ended.tokens && (
-            <span
-              title={timing ? "Uncached input and output tokens" : undefined}
-            >{`${count(timing ? ended.tokens.input : read(ended.tokens))} in, ${count(ended.tokens.output)} out`}</span>
-          )}
-          {timing && (
-            <span>
-              {t("Session")} {duration(timing.session)}
-            </span>
-          )}
-          {ended.cost !== null && ended.cost >= 0.0005 && <span>${ended.cost.toFixed(3)}</span>}
-          {compacted && <span>compacted</span>}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-/** Mechanic 9: the clock ticks only while a running footer is on screen. */
-function useSecond(running: boolean) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
-  return now;
-}
-
-/** Token counts as 950, 14k, 1.2M. */
-function count(tokens: number) {
-  if (tokens < 1000) return String(tokens);
-  if (tokens < 999_500) return `${Math.round(tokens / 1000)}k`;
-  return `${(tokens / 1e6).toFixed(1)}M`;
-}
-
-/** Every token the model read: new input, cache reads and cache writes, which `total` counts and `input` does not. */
-function read(tokens: Tokens) {
-  return Math.max(tokens.total - tokens.output, tokens.input + tokens.cached);
-}

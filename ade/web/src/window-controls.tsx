@@ -9,7 +9,8 @@ import {
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { ToolbarIcon } from "../icons";
-import { ToolbarGlyph } from "./icon";
+import { Icon, ToolbarGlyph } from "./icon";
+import { IconSwap } from "./icon-swap";
 import { useTranslation } from "./internationalization";
 import type { CommandId } from "./keys";
 import { COLLAPSE_WIDTH, SIDEBAR_WIDTH, type SidePanel } from "./navigation";
@@ -24,10 +25,12 @@ export function Tool({
   pressed,
   disabled,
   small,
+  side,
 }: {
   label: string;
   title?: string;
   icon: ToolbarIcon;
+  side?: "bottom";
   /** The command it runs, whose key its tooltip shows. */
   command?: CommandId;
   onClick?: React.MouseEventHandler<HTMLButtonElement>;
@@ -35,17 +38,20 @@ export function Tool({
   disabled?: boolean;
   small?: boolean;
 }) {
+  const unavailable = disabled || !onClick;
   return (
-    <Tip label={title ?? label} command={command}>
+    <Tip label={title ?? label} command={command} side={side}>
       <button
         type="button"
         className="window-tool"
         aria-label={label}
         aria-pressed={pressed}
-        disabled={disabled || !onClick}
-        onClick={onClick}
+        aria-disabled={unavailable || undefined}
+        onClick={unavailable ? undefined : onClick}
       >
-        <ToolbarGlyph name={icon} className={small ? "size-3.5" : "size-4"} />
+        <IconSwap at={icon}>
+          <ToolbarGlyph name={icon} className={small ? "size-3.5" : "size-4"} />
+        </IconSwap>
       </button>
     </Tip>
   );
@@ -62,9 +68,15 @@ export function HeaderControls({
   forward?: () => void;
   children: ReactNode;
 }) {
+  const t = useTranslation();
   return (
     <div className="sidebar-header" data-tauri-drag-region="deep">
-      <Tool label="Toggle main sidebar" icon="panel-left-close" command="ade::ToggleSidebar" onClick={panel.toggle} />
+      <Tool
+        label={t("Toggle main sidebar")}
+        icon="panel-left-close"
+        command="ade::ToggleSidebar"
+        onClick={panel.toggle}
+      />
       {/* The window's title bar has them on a wide window. */}
       {panel.compact && <HistoryControls back={back} forward={forward} />}
       {children}
@@ -76,8 +88,8 @@ export function HistoryControls({ back, forward }: { back?: () => void; forward?
   const t = useTranslation();
   return (
     <div className="window-history">
-      <Tool small label={t("Go back")} icon="arrow-left" command="ade::GoBack" onClick={back} />
-      <Tool small label="Go forward" icon="arrow-right" command="ade::GoForward" onClick={forward} />
+      <Tool small side="bottom" label={t("Go back")} icon="arrow-left" command="ade::GoBack" onClick={back} />
+      <Tool small side="bottom" label={t("Go forward")} icon="arrow-right" command="ade::GoForward" onClick={forward} />
     </div>
   );
 }
@@ -175,9 +187,7 @@ export function SidebarSurface({ panel, children }: { panel: SidePanel; children
     ) {
       // The title bar becomes focusable only after React removes inert.
       // Selecting a conversation transfers focus to its editor when it loads.
-      document
-        .querySelector<HTMLElement>('.window-titlebar [aria-label="Toggle main sidebar"]')
-        ?.focus({ preventScroll: true });
+      document.querySelector<HTMLElement>(".window-titlebar > .window-tool")?.focus({ preventScroll: true });
     }
     wasOpen.current = overlay;
   }, [overlay]);
@@ -203,12 +213,25 @@ export function SidebarSurface({ panel, children }: { panel: SidePanel; children
 export function NoActiveThreadState() {
   const t = useTranslation();
   return (
-    <EmptyStateRoot aria-label={t("No active thread")} className="w-full max-w-lg px-8 py-12">
-      <EmptyStateBody>
-        <EmptyStateTitle>Pick a thread to continue</EmptyStateTitle>
-        <EmptyStateDescription>Select an existing thread or create a new one to get started.</EmptyStateDescription>
-      </EmptyStateBody>
-    </EmptyStateRoot>
+    <section aria-label={t("No active thread")} className="w-full max-w-lg px-8 py-12 text-center">
+      <h2 className="text-xl font-semibold">{t("Pick a thread to continue")}</h2>
+      <p className="mt-1 text-sm text-muted">{t("Select an existing thread or create a new one to get started.")}</p>
+    </section>
+  );
+}
+
+/** The new thread that the empty window opens did not start: T3's `DraftStartError`. */
+export function DraftStartError({ retry }: { retry: () => void }) {
+  const t = useTranslation();
+  return (
+    <section role="alert" className="max-w-md px-8 text-center">
+      <h2 className="text-xl font-semibold">{t("Couldn’t start a new thread")}</h2>
+      <p className="mt-1 text-sm text-muted">{t("The project is still available. Try opening the draft again.")}</p>
+      <Button size="sm" className="mt-5" onClick={retry}>
+        <Icon name="refresh-cw" className="size-4" />
+        {t("Try again")}
+      </Button>
+    </section>
   );
 }
 

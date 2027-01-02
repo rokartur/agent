@@ -1,173 +1,454 @@
 // The sidebar's settings, with T3 Code 0.1.18's names (`SidebarNavigationSettings.tsx`, `SnoozePresetsSettings.tsx`,
-// `SettingsPanels.tsx`, `LabsSettingsPanel.tsx`). Each part is a control for a settings row; settings-page.tsx places
-// them, and `useSidebarPrefs` gives them the device's values and the setter.
-import { Button, buttonClass } from "@rokartur/ui/button";
+// `SettingsPanels.tsx`, `BoringSidebarSettings.tsx`, `LabsSettingsPanel.tsx`). Each part is the rows of one group on
+// General, Threads or Labs, over the device's values (`useSidebarPrefs`).
+import { Button } from "@rokartur/ui/button";
 import { Menu, MenuCheckboxItem, MenuContent, MenuTrigger } from "@rokartur/ui/menu";
-import { Switch } from "@rokartur/ui/switch";
-import { cn } from "cn";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { ChoiceSelect } from "./choice-select";
 import { DateField } from "./date-field";
+import { Fold } from "./fold";
 import { Icon } from "./icon";
-import { useLocale, useTranslation } from "./internationalization";
+import { useLocale, useTranslation, type Translate } from "./internationalization";
+import { AdvancedSettings, SettingResetButton, SettingsRow } from "./settings-layout";
+import { ChoiceRow, NumberField, SwitchRow } from "./settings-rows";
 import {
+  DEFAULT_PREFS,
   DEFAULT_SNOOZE_PRESETS,
   MAX_SNOOZE_PRESET_MINUTES,
-  SNOOZE_UNITS,
   MAX_SNOOZE_PRESETS,
   NAV_ENTRIES,
   NAV_LABELS,
-  snoozeMenuSummary,
+  resolveSnoozePresets,
+  SNOOZE_UNITS,
   snoozePresetPreviews,
-  type NavEntry,
+  type GroupingMode,
   type PrefField,
   type SidebarPrefs,
   type SnoozeDay,
   type SnoozePresetSetting,
 } from "./sidebar-model";
+import { useSidebarPrefs } from "./sidebar-prefs";
 
-type Setter = <K extends PrefField>(field: K, value: SidebarPrefs[K]) => void;
+type SwitchField = { [K in PrefField]: SidebarPrefs[K] extends boolean ? K : never }[PrefField];
 
-export const NAVIGATION_TITLE = "Navigation entries";
-export const NAVIGATION_DESCRIPTION =
-  "Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.";
-
-/** A settings row: its name, what it does and its control, as T3's `SettingsRow`. */
-export function SettingRow({
-  title,
-  description,
-  control,
-  children,
-  reset,
+/** A switch of the sidebar's preferences, with a reset while it is not what the app ships with. */
+function PrefSwitch({
+  field,
+  resetLabel,
+  ...row
 }: {
+  field: SwitchField;
+  resetLabel?: string;
+  id?: string;
   title: string;
   description?: string;
-  control?: ReactNode;
-  children?: ReactNode;
-  reset?: ReactNode;
 }) {
+  const [prefs, set] = useSidebarPrefs();
   return (
-    <div className="sb-setting">
-      <div className="sb-setting-head">
-        <div className="sb-setting-text">
-          <span className="sb-setting-title">{title}</span>
-          {description && <span className="sb-setting-description">{description}</span>}
-        </div>
-        {reset}
-        {control}
-      </div>
-      {children}
-    </div>
+    <SwitchRow
+      {...row}
+      checked={prefs[field]}
+      onChange={(on) => void set(field, on)}
+      reset={
+        !!resetLabel &&
+        prefs[field] !== DEFAULT_PREFS[field] && {
+          label: resetLabel,
+          run: () => void set(field, DEFAULT_PREFS[field]),
+        }
+      }
+    />
   );
 }
 
-function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
+/** What the sidebar groups by once grouping is on again: the mode it had when it was turned off. */
+let groupedBy: GroupingMode = "repository";
+
+/** General → Sidebar, T3 Code's rows; the order of threads, which only ADE has, folds under Advanced. */
+export function SidebarSettings() {
+  const t = useTranslation();
+  const [prefs, set] = useSidebarPrefs();
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-xs"
-      aria-label={label}
-      title={label}
-      className="sb-setting-reset"
-      onClick={onClick}
-    >
-      <Icon name="undo-2" className="size-3.5" />
-    </Button>
+    <>
+      <NavigationEntries />
+      <SwitchRow
+        id="project-grouping"
+        title={t("Project grouping")}
+        description={t("Combine matching repositories across environments.")}
+        checked={prefs.grouping !== "separate"}
+        onChange={(on) => {
+          if (!on) groupedBy = prefs.grouping;
+          void set("grouping", on ? groupedBy : "separate");
+        }}
+        reset={
+          prefs.grouping !== DEFAULT_PREFS.grouping && {
+            label: t("Reset project grouping to default"),
+            run: () => void set("grouping", DEFAULT_PREFS.grouping),
+          }
+        }
+      />
+      <ChoiceRow
+        id="project-order"
+        title={t("Project order")}
+        description={t("Order of projects in the sidebar project picker and command palette.")}
+        width="min-w-44"
+        value={prefs.projectSort}
+        options={[
+          { value: "updated_at", label: t("Recently updated") },
+          { value: "created_at", label: t("Recently created") },
+          { value: "manual", label: t("Manual") },
+        ]}
+        onChange={(value) => void set("projectSort", value)}
+        reset={
+          prefs.projectSort !== DEFAULT_PREFS.projectSort && {
+            label: t("Reset project order to default"),
+            run: () => void set("projectSort", DEFAULT_PREFS.projectSort),
+          }
+        }
+      />
+      <PrefSwitch
+        field="workingShelf"
+        id="working-shelf"
+        title={t("Working section")}
+        description={t(
+          "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar has no Working section.",
+        )}
+        resetLabel={t("Reset working section to default")}
+      />
+      <PrefSwitch
+        field="boring"
+        id="boring-sidebar"
+        title={t("Boring sidebar (group by project)")}
+        description={t("Organize threads into project folders, similar to Claude Code and Codex.")}
+      />
+      <Fold open={prefs.boring} className="settings-advanced-panel">
+        <PrefSwitch
+          field="multiline"
+          id="boring-sidebar-multiline"
+          title={t("Two-line folder rows")}
+          description={t(
+            "Show folder threads on two lines: the title, then the branch or what went wrong, the pull request and the agent.",
+          )}
+        />
+      </Fold>
+    </>
+  );
+}
+
+/** General → Sidebar → Advanced: how the threads are sorted, which T3 Code does not offer. */
+export function ThreadOrderRow() {
+  const t = useTranslation();
+  const [prefs, set] = useSidebarPrefs();
+  return (
+    <ChoiceRow
+      id="thread-order"
+      title={t("Thread order")}
+      description={t("Order of threads in the sidebar's list and folders.")}
+      width="min-w-44"
+      value={prefs.threadSort}
+      options={[
+        { value: "updated_at", label: t("Recently updated") },
+        { value: "created_at", label: t("Recently created") },
+      ]}
+      onChange={(value) => void set("threadSort", value)}
+    />
   );
 }
 
 /** The footer's optional links, Pull requests, Issues and Usage, each on or off on this device (NAV-21, NAV-22). */
-export function NavigationEntries({
-  hidden,
-  onChange,
-}: {
-  hidden: NavEntry[];
-  onChange: (hidden: NavEntry[]) => void;
-}) {
+function NavigationEntries() {
   const t = useTranslation();
-  const shown = NAV_ENTRIES.filter((entry) => !hidden.includes(entry)).length;
-  const summary = `${shown} of ${NAV_ENTRIES.length} on`;
+  const { formattingLocale } = useLocale();
+  const [{ hiddenNavigation: hidden }, set] = useSidebarPrefs();
+  const shown = NAV_ENTRIES.filter((entry) => !hidden.includes(entry)).map((entry) => t(NAV_LABELS[entry]));
+  const summary = shown.length
+    ? new Intl.ListFormat(formattingLocale, { type: "conjunction", style: "narrow" }).format(shown)
+    : t("None");
   return (
-    <div className="sb-setting-control">
-      {hidden.length > 0 && <ResetButton label="Show all navigation entries" onClick={() => onChange([])} />}
-      <Menu>
-        <MenuTrigger
-          aria-label={t("Navigation entries: {summary}", { summary })}
-          className={cn(buttonClass({ variant: "secondary" }), "sb-select-trigger")}
-        >
-          {summary}
-          <Icon name="chevron-down" className="size-3.5" />
-        </MenuTrigger>
-        <MenuContent align="end">
-          {NAV_ENTRIES.map((entry) => (
-            <MenuCheckboxItem
-              key={entry}
-              value={entry}
-              checked={!hidden.includes(entry)}
-              onCheckedChange={(checked) =>
-                onChange(checked ? hidden.filter((each) => each !== entry) : [...hidden, entry])
-              }
-            >
-              {t(NAV_LABELS[entry])}
-            </MenuCheckboxItem>
-          ))}
-        </MenuContent>
-      </Menu>
-    </div>
+    <SettingsRow
+      id="navigation-entries"
+      title={t("Navigation entries")}
+      description={t("Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.")}
+      reset={
+        hidden.length > 0 && (
+          <SettingResetButton
+            label={t("Show all navigation entries")}
+            onReset={() => void set("hiddenNavigation", [])}
+          />
+        )
+      }
+      control={
+        <Menu>
+          <MenuTrigger
+            aria-label={t("Navigation entries: {summary}", { summary })}
+            className="settings-select-trigger max-w-80"
+          >
+            <span className="truncate">{summary}</span>
+            <Icon name="chevron-down" className="size-3.5" />
+          </MenuTrigger>
+          <MenuContent align="end">
+            {NAV_ENTRIES.map((entry) => (
+              <MenuCheckboxItem
+                key={entry}
+                value={entry}
+                checked={!hidden.includes(entry)}
+                onCheckedChange={(checked) =>
+                  void set("hiddenNavigation", checked ? hidden.filter((each) => each !== entry) : [...hidden, entry])
+                }
+              >
+                {t(NAV_LABELS[entry])}
+              </MenuCheckboxItem>
+            ))}
+          </MenuContent>
+        </Menu>
+      }
+    />
   );
 }
 
-const WHEN: [SnoozeDay | "after", string][] = [
-  ["after", "After"],
-  ["today", "Today"],
-  ["tomorrow", "Tomorrow"],
-  ["monday", "Monday"],
-  ["tuesday", "Tuesday"],
-  ["wednesday", "Wednesday"],
-  ["thursday", "Thursday"],
-  ["friday", "Friday"],
-  ["saturday", "Saturday"],
-  ["sunday", "Sunday"],
+/** General → Confirmations (BAR-25, BAR-40, BAR-42). */
+export function SidebarConfirmations() {
+  const t = useTranslation();
+  return (
+    <>
+      <PrefSwitch
+        field="confirmUnpin"
+        id="unpin-confirmation"
+        title={t("Unpin confirmation")}
+        description={t("Ask before unpinning a thread from the pinned section.")}
+        resetLabel={t("Reset unpin confirmation to default")}
+      />
+      <PrefSwitch
+        field="confirmArchive"
+        id="archive-confirmation"
+        title={t("Archive confirmation")}
+        description={t("Ask before archiving a thread.")}
+        resetLabel={t("Reset archive confirmation to default")}
+      />
+      <PrefSwitch
+        field="confirmDelete"
+        id="delete-confirmation"
+        title={t("Delete confirmation")}
+        description={t("Ask before deleting a thread and its chat history.")}
+        resetLabel={t("Reset delete confirmation to default")}
+      />
+    </>
+  );
+}
+
+const SETTLE_DAYS = DEFAULT_PREFS.autoSettleAfterDays ?? 7;
+
+/** Threads → Auto-settle (BAR-29, BAR-34). */
+export function AutoSettleSettings() {
+  const t = useTranslation();
+  const [prefs, set] = useSidebarPrefs();
+  const days = prefs.autoSettleAfterDays;
+  const daysTitle = t("Days of inactivity before auto-settle");
+  return (
+    <>
+      <PrefSwitch
+        field="autoSettleOnMerge"
+        id="auto-settle-merged-threads"
+        title={t("Auto-settle merged threads")}
+        description={t(
+          "Settle a thread when its pull request merges. Closed pull requests still settle automatically.",
+        )}
+        resetLabel={t("Reset auto-settle on merge to default")}
+      />
+      <SwitchRow
+        id="auto-settle-inactive-threads"
+        title={t("Auto-settle inactive threads")}
+        description={t("Sidebar threads with no activity for this long settle automatically.")}
+        checked={days !== null}
+        onChange={(on) => void set("autoSettleAfterDays", on ? SETTLE_DAYS : null)}
+        reset={
+          days !== DEFAULT_PREFS.autoSettleAfterDays && {
+            label: t("Reset auto-settle to default"),
+            run: () => void set("autoSettleAfterDays", DEFAULT_PREFS.autoSettleAfterDays),
+          }
+        }
+      />
+      <Fold open={days !== null} className="settings-advanced-panel">
+        <SettingsRow
+          title={daysTitle}
+          description={t("Any new activity un-settles a thread automatically.")}
+          control={
+            <NumberField
+              label={daysTitle}
+              min={1}
+              max={90}
+              value={days ?? SETTLE_DAYS}
+              onSave={(value) => void set("autoSettleAfterDays", value)}
+            />
+          }
+        />
+        <PrefSwitch
+          field="autoSettleKeepPullRequests"
+          id="keep-threads-with-pull-requests"
+          title={t("Keep threads with a PR")}
+          description={t("Inactivity does not settle threads with a pull request. Merge and close still do.")}
+        />
+      </Fold>
+    </>
+  );
+}
+
+/** Threads: the details of a watched pull request under a thread's title. */
+export function PullRequestCardsRow() {
+  const t = useTranslation();
+  return (
+    <PrefSwitch
+      field="pullRequestCards"
+      id="pull-request-cards"
+      title={t("Pull request cards")}
+      description={t("Show the watched pull request, branch and pending checks below the thread title.")}
+    />
+  );
+}
+
+/** Labs → Thread groups (BAR-56, BAR-58, BAR-62). */
+export function ThreadGroupsRow() {
+  const t = useTranslation();
+  return (
+    <PrefSwitch
+      field="groupsEnabled"
+      id="thread-groups"
+      title={t("Thread groups")}
+      description={t("Group related threads together in the sidebar.")}
+    />
+  );
+}
+
+/** Labs: the color behind a thread group, while groups are on. */
+export function ThreadGroupTintRow() {
+  const t = useTranslation();
+  const [prefs] = useSidebarPrefs();
+  return (
+    <Fold open={prefs.groupsEnabled} className="settings-advanced-panel">
+      <PrefSwitch
+        field="groupTint"
+        id="thread-group-tint"
+        title={t("Group color background")}
+        description={t("Tint a thread group and its threads with the group's icon color.")}
+      />
+    </Fold>
+  );
+}
+
+const groupingModes = (t: Translate) => [
+  { value: "repository" as const, label: t("Group by repository") },
+  { value: "repository_path" as const, label: t("Group by repository path") },
 ];
+
+/** The rule one repository goes by instead of the global grouping. */
+export function GroupingRuleRow({
+  repository,
+  title,
+  description,
+}: {
+  repository: string;
+  title: string;
+  description: string;
+}) {
+  const t = useTranslation();
+  const [prefs, set] = useSidebarPrefs();
+  return (
+    <ChoiceRow
+      title={title}
+      description={description}
+      value={prefs.groupingOverrides[repository] ?? "inherit"}
+      options={[
+        { value: "inherit" as const, label: t("Use global grouping") },
+        ...groupingModes(t),
+        { value: "separate" as const, label: t("Keep separate") },
+      ]}
+      onChange={(value) => {
+        const overrides = { ...prefs.groupingOverrides };
+        if (value === "inherit") delete overrides[repository];
+        else overrides[repository] = value;
+        void set("groupingOverrides", overrides);
+      }}
+    />
+  );
+}
+
+/** Projects → what counts as one project, and the repositories that go their own way. */
+export function ProjectGroupingOverrides({ keys }: { keys: readonly string[] }) {
+  const t = useTranslation();
+  const [prefs, set] = useSidebarPrefs();
+  return (
+    <>
+      <ChoiceRow
+        id="project-grouping-mode"
+        title={t("Group projects by")}
+        description={t("What makes two projects one while Project grouping is on in General.")}
+        value={prefs.grouping === "separate" ? groupedBy : prefs.grouping}
+        options={groupingModes(t)}
+        disabled={prefs.grouping === "separate"}
+        onChange={(value) => void set("grouping", value)}
+      />
+      {keys.length > 0 && (
+        <AdvancedSettings targetIds={[]}>
+          {keys.map((key) => (
+            <GroupingRuleRow
+              key={key}
+              repository={key}
+              title={key}
+              description={t("Overrides the global grouping for this repository.")}
+            />
+          ))}
+        </AdvancedSettings>
+      )}
+    </>
+  );
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Threads → Snooze (BAR-37). */
+export function SnoozeOptionsRow() {
+  const t = useTranslation();
+  const [prefs, set] = useSidebarPrefs();
+  // The previews say what each option means today; the page is short-lived, so the day it opened will do.
+  const [now] = useState(() => new Date());
+  return (
+    <SettingsRow
+      id="snooze-options"
+      title={t("Snooze options")}
+      description={t("Choices in every snooze menu, listed soonest first. Weekdays mean the next one after today.")}
+      reset={
+        !same(prefs.snoozePresets, DEFAULT_SNOOZE_PRESETS) && (
+          <SettingResetButton
+            label={t("Reset snooze options to default")}
+            onReset={() => void set("snoozePresets", DEFAULT_SNOOZE_PRESETS)}
+          />
+        )
+      }
+    >
+      <SnoozePresetList presets={prefs.snoozePresets} now={now} onChange={(list) => void set("snoozePresets", list)} />
+    </SettingsRow>
+  );
+}
+
 const UNITS = { minutes: 1, hours: 60, days: 1440 } as const;
 type Unit = keyof typeof UNITS;
 const unitOf = (minutes: number): Unit => (minutes % 1440 === 0 ? "days" : minutes % 60 === 0 ? "hours" : "minutes");
 
-/** A whole number from `min` to `max`: any other text stays while the field has the focus, then the value is back. */
-function NumberField({
-  label,
-  value,
-  min,
-  max,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  onChange: (value: number) => void;
-}) {
-  // What was typed, and the value it goes with: another value from outside takes its place.
-  const [typed, setTyped] = useState<{ text: string; value: number } | null>(null);
-  return (
-    <input
-      aria-label={label}
-      className="sb-input sb-input-number field"
-      type="number"
-      min={min}
-      max={max}
-      value={typed?.value === value ? typed.text : value}
-      onChange={(event) => {
-        const text = event.target.value;
-        const next = Math.round(Number(text));
-        const taken = next >= min && next <= max;
-        setTyped({ text, value: taken ? next : value });
-        if (taken) onChange(next);
-      }}
-      onBlur={() => setTyped(null)}
-    />
-  );
+const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
+
+/** When a snooze ends, by name: T3 Code's `whenLabel`. */
+function whenOptions(t: Translate, locale: string) {
+  const fixed: { value: SnoozeDay | "after"; label: string }[] = [
+    { value: "after", label: t("After") },
+    { value: "today", label: t("Today") },
+    { value: "tomorrow", label: t("Tomorrow") },
+  ];
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" });
+  const days = WEEKDAYS.map((value, index) => {
+    // 2024-01-01 was a Monday.
+    const name = weekday.format(Date.UTC(2024, 0, 1 + index));
+    return { value, label: name.charAt(0).toLocaleUpperCase(locale) + name.slice(1) };
+  });
+  return [...fixed, ...days];
 }
 
 function PresetFields({
@@ -178,6 +459,7 @@ function PresetFields({
   onChange: (next: SnoozePresetSetting) => void;
 }) {
   const t = useTranslation();
+  const { catalogLocale } = useLocale();
   const when = preset.kind === "after" ? "after" : preset.day;
   // The unit stays while an amount is typed: 60 minutes on the way to 605 does not turn into 1 hour.
   const [chosen, setChosen] = useState<Unit>();
@@ -187,8 +469,9 @@ function PresetFields({
     <div className="sb-preset-fields">
       <ChoiceSelect
         label={t("When")}
+        className="w-32"
         value={when}
-        options={WHEN.map(([value, label]) => ({ value, label }))}
+        options={whenOptions(t, catalogLocale)}
         onChange={(value) => {
           if (value === "after") onChange({ kind: "after", minutes: preset.kind === "after" ? preset.minutes : 60 });
           else onChange({ kind: "at", day: value, time: preset.kind === "at" ? preset.time : "09:00" });
@@ -197,11 +480,11 @@ function PresetFields({
       {preset.kind === "after" ? (
         <>
           <NumberField
-            label="Amount"
+            label={t("Amount")}
             min={1}
             max={Math.floor(MAX_SNOOZE_PRESET_MINUTES / UNITS[unit])}
             value={preset.minutes / UNITS[unit]}
-            onChange={(amount) => {
+            onSave={(amount) => {
               setChosen(unit);
               onChange({ kind: "after", minutes: amount * UNITS[unit] });
             }}
@@ -219,7 +502,7 @@ function PresetFields({
         </>
       ) : (
         <>
-          <span className="sb-setting-description">{t("at")}</span>
+          <span className="settings-row-description">{t("at")}</span>
           <div className="w-36 flex-none">
             <DateField
               kind="time"
@@ -237,7 +520,7 @@ function PresetFields({
 }
 
 /** The snooze options, what each adds to the menu today and the menu's order (BAR-37). */
-export function SnoozePresetList({
+function SnoozePresetList({
   presets,
   now,
   onChange,
@@ -249,6 +532,12 @@ export function SnoozePresetList({
   const t = useTranslation();
   const locale = useLocale();
   const previews = snoozePresetPreviews(presets, now, locale);
+  const menu = resolveSnoozePresets(now, presets, locale);
+  const names = menu.map((preset) => preset.label);
+  // A name two entries share is followed by its time.
+  const order = names.map((name, at) =>
+    names.indexOf(name) !== names.lastIndexOf(name) ? `${name} ${menu[at]!.when}` : name,
+  );
   const full = presets.length >= MAX_SNOOZE_PRESETS;
   const next = (): SnoozePresetSetting => {
     const used = new Set(presets.flatMap((preset) => (preset.kind === "after" ? [preset.minutes] : [])));
@@ -259,12 +548,13 @@ export function SnoozePresetList({
     <div className="sb-presets">
       {presets.map((preset, index) => {
         const preview = previews[index]!;
+        const number = index + 1;
         return (
           <div
             // oxlint-disable-next-line react/no-array-index-key -- options have no id; their place is what the user edits.
             key={index}
             role="group"
-            aria-label={`Snooze option ${index + 1}`}
+            aria-label={t("Snooze option {number}", { number })}
             className="sb-preset"
           >
             <PresetFields
@@ -273,7 +563,7 @@ export function SnoozePresetList({
             />
             <span className="sb-preset-preview">
               {"text" in preview ? (
-                preview.text
+                t(preview.text)
               ) : (
                 <>
                   <span className="sb-preset-label">{preview.label}</span>
@@ -282,11 +572,9 @@ export function SnoozePresetList({
               )}
             </span>
             <Button
-              type="button"
               variant="ghost"
-              size="icon-xs"
-              aria-label={`Remove snooze option ${index + 1}`}
-              className="sb-setting-reset"
+              size="sm"
+              aria-label={t("Remove snooze option {number}", { number })}
               onClick={() => onChange(presets.filter((_, at) => at !== index))}
             >
               <Icon name="close" className="size-3.5" />
@@ -294,180 +582,22 @@ export function SnoozePresetList({
           </div>
         );
       })}
-      <p className="sb-setting-description">{snoozeMenuSummary(presets, now, locale)}</p>
+      <p className="settings-row-description">{t("Menu now: {options}", { options: order.join(" · ") })}</p>
       <div className="sb-preset-add">
         <Button
-          type="button"
           variant="ghost"
-          size="xs"
-          className="sb-text-button"
+          size="sm"
+          className="text-muted hover:text-foreground"
           aria-disabled={full || undefined}
           onClick={full ? undefined : () => onChange([...presets, next()])}
         >
           <Icon name="plus" className="size-3.5" />
-          Add option
+          {t("Add option")}
         </Button>
         {full && (
-          <span className="sb-setting-description">
-            Up to {MAX_SNOOZE_PRESETS} {t("options")}
-          </span>
+          <span className="settings-row-description">{t("Up to {max} options", { max: MAX_SNOOZE_PRESETS })}</span>
         )}
       </div>
-    </div>
-  );
-}
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-function SwitchRow({
-  title,
-  description,
-  checked,
-  onChange,
-}: {
-  title: string;
-  description?: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <SettingRow
-      title={title}
-      description={description}
-      control={<Switch aria-label={title} checked={checked} onCheckedChange={(on) => onChange(!!on)} />}
-    />
-  );
-}
-
-/** Settings → Threads: the Working section, auto-settle and the snooze options (BAR-29, BAR-34, BAR-35, BAR-37). */
-export function SidebarThreadSettings({ prefs, set, now }: { prefs: SidebarPrefs; set: Setter; now: Date }) {
-  const t = useTranslation();
-  const days = prefs.autoSettleAfterDays;
-  return (
-    <div className="sb-settings">
-      <SwitchRow
-        title="Pull request cards"
-        description="Show the watched pull request, branch and pending checks below the thread title."
-        checked={prefs.pullRequestCards}
-        onChange={(on) => set("pullRequestCards", on)}
-      />
-      <SwitchRow
-        title={t("Working section")}
-        description="Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar in Labs has no Working section."
-        checked={prefs.workingShelf}
-        onChange={(on) => set("workingShelf", on)}
-      />
-      <SwitchRow
-        title={t("Auto-settle inactive threads")}
-        description="Any new activity un-settles a thread automatically."
-        checked={days !== null}
-        onChange={(on) => set("autoSettleAfterDays", on ? 7 : null)}
-      />
-      {days !== null && (
-        <SettingRow
-          title="Days of inactivity before auto-settle"
-          description="Sidebar threads with no activity for this long settle automatically."
-          control={
-            <NumberField
-              label="Days of inactivity before auto-settle"
-              min={1}
-              max={90}
-              value={days}
-              onChange={(value) => set("autoSettleAfterDays", value)}
-            />
-          }
-        />
-      )}
-      <SwitchRow
-        title={t("Keep threads with a PR")}
-        description="Inactivity does not settle threads with a pull request. Merge and close still do."
-        checked={prefs.autoSettleKeepPullRequests}
-        onChange={(on) => set("autoSettleKeepPullRequests", on)}
-      />
-      <SwitchRow
-        title={t("Auto-settle merged threads")}
-        description="Settle a thread when its pull request merges or closes."
-        checked={prefs.autoSettleOnMerge}
-        onChange={(on) => set("autoSettleOnMerge", on)}
-      />
-      <SettingRow
-        title={t("Snooze options")}
-        description="Choices in every snooze menu, listed soonest first. Weekdays mean the next one after today."
-        reset={
-          same(prefs.snoozePresets, DEFAULT_SNOOZE_PRESETS) ? null : (
-            <ResetButton
-              label="Reset snooze options to default"
-              onClick={() => set("snoozePresets", DEFAULT_SNOOZE_PRESETS)}
-            />
-          )
-        }
-      >
-        <SnoozePresetList presets={prefs.snoozePresets} now={now} onChange={(list) => set("snoozePresets", list)} />
-      </SettingRow>
-    </div>
-  );
-}
-
-/** Settings → General → Confirmations (BAR-25, BAR-40, BAR-42). */
-export function SidebarConfirmationSettings({ prefs, set }: { prefs: SidebarPrefs; set: Setter }) {
-  const t = useTranslation();
-  return (
-    <div className="sb-settings">
-      <SwitchRow
-        title={t("Unpin confirmation")}
-        description="Ask before a thread leaves the pinned section."
-        checked={prefs.confirmUnpin}
-        onChange={(on) => set("confirmUnpin", on)}
-      />
-      <SwitchRow
-        title={t("Archive confirmation")}
-        description="Ask before archiving a thread."
-        checked={prefs.confirmArchive}
-        onChange={(on) => set("confirmArchive", on)}
-      />
-      <SwitchRow
-        title={t("Delete confirmation")}
-        description="Ask before deleting a thread and its history."
-        checked={prefs.confirmDelete}
-        onChange={(on) => set("confirmDelete", on)}
-      />
-    </div>
-  );
-}
-
-/** Settings → Labs: the boring sidebar and thread groups (BAR-55, BAR-56, BAR-58, BAR-62). */
-export function SidebarLabsSettings({ prefs, set }: { prefs: SidebarPrefs; set: Setter }) {
-  const t = useTranslation();
-  return (
-    <div className="sb-settings">
-      <SwitchRow
-        title={t("Boring sidebar (group by project)")}
-        description="Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders."
-        checked={prefs.boring}
-        onChange={(on) => set("boring", on)}
-      />
-      {prefs.boring && (
-        <SwitchRow
-          title={t("Two-line folder rows")}
-          description="Show folder threads on two lines: the title, then the branch or what went wrong, the pull request and the agent."
-          checked={prefs.multiline}
-          onChange={(on) => set("multiline", on)}
-        />
-      )}
-      <SwitchRow
-        title={t("Thread groups")}
-        description="In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate."
-        checked={prefs.groupsEnabled}
-        onChange={(on) => set("groupsEnabled", on)}
-      />
-      {prefs.groupsEnabled && (
-        <SwitchRow
-          title={t("Group color background")}
-          description="Tint a thread group and its threads with the group's icon color."
-          checked={prefs.groupTint}
-          onChange={(on) => set("groupTint", on)}
-        />
-      )}
     </div>
   );
 }

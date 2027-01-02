@@ -1,66 +1,29 @@
-// Thread groups (BAR-58, BAR-59): the picker that adds threads to a group or makes one, and the editor of its look.
-import { Button, buttonClass } from "@rokartur/ui/button";
-import {
-  CommandPaletteClear,
-  CommandPaletteHeader,
-  CommandPaletteInput,
-  CommandPaletteList,
-  CommandPaletteRoot,
-  CommandPaletteSearchIcon,
-  useCommandPalette,
-  type CommandItem,
-} from "@rokartur/ui/command-palette";
-import { Dialog, DialogPopup, DialogTitle } from "@rokartur/ui/dialog";
-import { EmojiPickerCategories, EmojiPickerGrid, EmojiPickerHeader, EmojiPickerRoot } from "@rokartur/ui/emoji-picker";
-import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
-import { SearchField } from "@rokartur/ui/search-field";
-import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
-import { cn } from "cn";
-import { useEffect, useState } from "react";
+// Thread groups (BAR-58, BAR-59), after T3 Code's `ThreadGroupDialog.tsx` and `ThreadGroupIconEditor.tsx`: the dialog
+// that adds threads to a group or makes one, and the editor of its look.
+import { Button } from "@rokartur/ui/button";
+import { Dialog, DialogBody, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "@rokartur/ui/dialog";
+import { useState, type ReactNode } from "react";
+import { DialogFooter } from "./dialog-footer";
 import { Icon } from "./icon";
-import { useTranslation, interpolate, type Translate } from "./internationalization";
-import { groupGlyphs } from "./project-glyphs";
-import { PROJECT_COLORS, type ThreadGroup } from "./sidebar-model";
-import { customColor, GroupMark } from "./sidebar-row";
+import { IconFields, type IconMode } from "./icon-fields";
+import { useTranslation } from "./internationalization";
+import type { ThreadGroup } from "./sidebar-model";
+import { GroupMark } from "./sidebar-row";
 
 export type GroupRequest = { kind: "add"; ids: string[] } | { kind: "edit"; group: ThreadGroup };
 
-const NEW_GROUP = "group:new";
-const threads = (count: number) => `${count} ${count === 1 ? "thread" : "threads"}`;
+const NAME_LENGTH = 80;
 
-export function groupChoices(
-  groups: ThreadGroup[],
-  titlesOf: (group: string) => string[],
-  query: string,
-  t: Translate = interpolate,
-) {
-  const items: CommandItem[] = groups.map((group) => {
-    const titles = titlesOf(group.id);
-    return {
-      id: group.id,
-      label: group.name,
-      description: [threads(titles.length), ...titles.slice(0, 1)].join(" · "),
-      icon: <GroupMark icon={group.icon} color={group.color} />,
-      group: t("Groups"),
-    };
-  });
-  const name = query.trim();
-  if (name && !groups.some((group) => group.name.toLowerCase() === name.toLowerCase()))
-    items.push({
-      id: NEW_GROUP,
-      label: t("Create group “{name}”", { name }),
-      icon: <Icon name="plus" className="size-4" />,
-      group: t("New"),
-      pinned: true,
-    });
-  return items;
-}
-
-/** Hands the palette's own query to the dialog, which offers a group of that name. */
-function QueryReader({ onQuery }: { onQuery: (query: string) => void }) {
-  const { query } = useCommandPalette().state;
-  useEffect(() => onQuery(query), [query, onQuery]);
-  return null;
+function Heading({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <DialogHeader>
+      <div className="flex items-center gap-2">
+        <Icon name="list-tree" className="size-4" />
+        <DialogTitle>{title}</DialogTitle>
+      </div>
+      {children}
+    </DialogHeader>
+  );
 }
 
 export function GroupPicker({
@@ -79,41 +42,66 @@ export function GroupPicker({
 }) {
   const t = useTranslation();
   const [query, setQuery] = useState("");
-  const pick = (item: CommandItem) => {
-    const known = groups.find((group) => group.id === item.id);
-    onPick(known ?? { id: crypto.randomUUID(), name: query.trim(), icon: null, color: null, collapsed: false });
-  };
+  const name = query.trim();
+  const typed = name.toLowerCase();
+  const named = groups.find((group) => group.name.toLowerCase() === typed);
+  const matching = groups.filter((group) => group.name.toLowerCase().includes(typed));
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
-      <DialogPopup className="p-0">
-        <DialogTitle className="sr-only">{title}</DialogTitle>
-        <CommandPaletteRoot
-          autoFocus
-          items={groupChoices(groups, titlesOf, query, t)}
-          onClose={onClose}
-          onSelect={pick}
-          className="border-0 bg-transparent shadow-none"
+      <DialogPopup className="w-[min(100%-2rem,28rem)]">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (name) onPick(named ?? { id: crypto.randomUUID(), name, icon: null, color: null, collapsed: false });
+          }}
         >
-          <QueryReader onQuery={setQuery} />
-          <CommandPaletteHeader className="palette-header">
-            <CommandPaletteSearchIcon />
-            <CommandPaletteInput label={t("Group name")} placeholder={t("Find or create a group…")} />
-            <CommandPaletteClear />
-          </CommandPaletteHeader>
-          <CommandPaletteList
-            empty={<p className="px-2 py-4 text-center text-muted">{t("Type a name to create the first group.")}</p>}
-          />
-        </CommandPaletteRoot>
+          <Heading title={title} />
+          <DialogBody>
+            <input
+              autoFocus
+              aria-label={t("Group name")}
+              placeholder={t("Group name")}
+              maxLength={NAME_LENGTH}
+              className="sb-input w-full"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {matching.length > 0 && (
+              <div className="mt-3 flex max-h-72 flex-col overflow-y-auto">
+                {matching.map((group) => (
+                  <button
+                    key={group.id}
+                    type="button"
+                    className="flex h-9 flex-none items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-hover"
+                    onClick={() => onPick(group)}
+                  >
+                    <GroupMark icon={group.icon} color={group.color} />
+                    <span className="truncate" dir="auto">
+                      {group.name}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-end text-xs text-muted" dir="auto">
+                      {titlesOf(group.id)[0]}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <DialogFooter>
+              <Button type="button" variant="secondary" onClick={onClose}>
+                {t("Cancel")}
+              </Button>
+              <Button type="submit" disabled={!name}>
+                {named ? t("Add to group") : t("Create group")}
+              </Button>
+            </DialogFooter>
+          </DialogBody>
+        </form>
       </DialogPopup>
     </Dialog>
   );
 }
 
-type Tab = "icons" | "emoji" | "monogram";
-type Category = keyof typeof groupGlyphs;
-const CATEGORIES = Object.keys(groupGlyphs) as Category[];
-
-function tabOf(icon: string | null): Tab {
+function modeOf(icon: string | null): IconMode {
   if (!icon || icon.startsWith("iconly:")) return "icons";
   return /^[\p{L}\p{N}]+$/u.test(icon) ? "monogram" : "emoji";
 }
@@ -134,193 +122,96 @@ export function GroupEditor({
   const [name, setName] = useState(group.name);
   const [icon, setIcon] = useState(group.icon);
   const [color, setColor] = useState(group.color);
-  const [tab, setTab] = useState(() => tabOf(group.icon));
-  const [unnamed, setUnnamed] = useState(false);
+  const [mode, setMode] = useState(() => modeOf(group.icon));
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
-      <DialogPopup size="lg">
+      <DialogPopup className="w-[min(100%-2rem,34rem)]">
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (!name.trim()) return setUnnamed(true);
-            onSave({ ...group, name: name.trim(), icon: icon?.trim() || null, color });
+            if (name.trim()) onSave({ ...group, name: name.trim(), icon: icon?.trim() || null, color });
           }}
         >
-          <div className="flex items-center gap-3 p-4">
-            <span className="grid size-10 flex-none place-items-center rounded-control bg-surface-muted">
-              <GroupMark icon={icon} color={color} className="text-lg" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <DialogTitle className="text-xs font-normal text-muted">{`Edit group · ${threads(count)}`}</DialogTitle>
-              <input
-                aria-label={t("Group name")}
-                aria-invalid={unnamed || undefined}
-                placeholder={t("Group name")}
-                className="mt-1 w-full border-0 bg-transparent text-base font-medium"
-                value={name}
-                onChange={(event) => {
-                  setName(event.target.value);
-                  setUnnamed(false);
-                }}
-              />
-              {unnamed && (
-                <p role="alert" className="sb-error">
-                  {t("Name the group.")}
-                </p>
-              )}
-            </div>
-            <ColorMenu color={color} onChange={setColor} />
-          </div>
-          <div className="px-4 pb-3">
-            <SegmentedControlRoot
-              label={t("Icon type")}
-              options={[
-                { value: "icons", label: "Icons" },
-                { value: "emoji", label: "Emoji" },
-                { value: "monogram", label: "Monogram" },
-              ]}
-              value={tab}
-              onValueChange={(next) => setTab(next as Tab)}
-            >
-              <SegmentedControlList />
-            </SegmentedControlRoot>
-          </div>
-          <div className="h-80 border-y border-border-subtle">
-            {tab === "icons" && <GlyphPicker icon={icon} onPick={setIcon} />}
-            {tab === "emoji" && (
-              <EmojiPickerRoot
-                label="Group emoji"
-                className="h-full w-full border-0 bg-transparent shadow-none"
-                onSelect={({ emoji }) => setIcon(emoji)}
-              >
-                <EmojiPickerHeader />
-                <EmojiPickerCategories />
-                <EmojiPickerGrid />
-              </EmojiPickerRoot>
-            )}
-            {tab === "monogram" && (
-              <div className="p-4">
+          <Heading title={t("Edit group")}>
+            <DialogDescription>{t("Change the group's name, icon, and color.")}</DialogDescription>
+          </Heading>
+          <DialogBody>
+            <div className="flex flex-col gap-4">
+              <label className="flex flex-col gap-1.5 font-medium">
+                {t("Name")}
                 <input
-                  aria-label="Group monogram"
-                  placeholder={t("Up to two letters")}
-                  className="sb-input field"
-                  value={tabOf(icon) === "monogram" ? (icon ?? "") : ""}
-                  onChange={(event) =>
-                    setIcon([...event.target.value.replace(/[^\p{L}\p{N}]/gu, "")].slice(0, 2).join("") || null)
-                  }
+                  autoFocus
+                  autoComplete="off"
+                  aria-invalid={!name.trim() || undefined}
+                  maxLength={NAME_LENGTH}
+                  className="sb-input font-normal"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
                 />
-              </div>
-            )}
-          </div>
-          <div className="flex items-center gap-2 p-3">
-            <Button type="button" variant="ghost" disabled={!icon} onClick={() => setIcon(null)}>
-              {t("Remove icon")}
-            </Button>
-            <span className="flex-1" />
-            <Button type="button" variant="ghost" onClick={onClose}>
-              {t("Cancel")}
-            </Button>
-            <Button type="submit">{t("Save")}</Button>
-          </div>
+              </label>
+              <Preview
+                name={name.trim() || group.name}
+                {...{ icon, color, count }}
+                remove={icon ? () => setIcon(null) : undefined}
+              />
+              <IconFields
+                mode={mode}
+                glyph={modeOf(icon) === "icons" && icon ? icon.slice("iconly:".length) : null}
+                color={color}
+                letters={modeOf(icon) === "monogram" && icon ? icon : ""}
+                customColors
+                onMode={setMode}
+                onGlyph={(name) => setIcon("iconly:" + name)}
+                onColor={setColor}
+                onEmoji={setIcon}
+                onLetters={(letters) =>
+                  setIcon([...letters.replace(/[^\p{L}\p{N}]/gu, "")].slice(0, 2).join("") || null)
+                }
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="secondary" onClick={onClose}>
+                {t("Cancel")}
+              </Button>
+              <Button type="submit" disabled={!name.trim()}>
+                {t("Save")}
+              </Button>
+            </DialogFooter>
+          </DialogBody>
         </form>
       </DialogPopup>
     </Dialog>
   );
 }
 
-function ColorMenu({ color, onChange }: { color: string | null; onChange: (color: string | null) => void }) {
+function Preview({
+  name,
+  icon,
+  color,
+  count,
+  remove,
+}: Pick<ThreadGroup, "name" | "icon" | "color"> & { count: number; remove?: () => void }) {
   const t = useTranslation();
   return (
-    <Popover>
-      <PopoverTrigger
-        type="button"
-        aria-label={t("Group color: {named}", { named: color ?? "none" })}
-        className={cn(buttonClass({ variant: "secondary" }), "gap-2 capitalize")}
-      >
-        <span className="sb-color size-3" data-color={color ?? undefined} style={customColor(color)} />
-        {customColor(color) ? color?.toUpperCase() : (color ?? t("No color"))}
-        <Icon name="chevron-down" className="size-3.5" />
-      </PopoverTrigger>
-      <PopoverContent align="end" className="grid gap-3">
-        <div role="radiogroup" aria-label={t("Group color")} className="grid grid-cols-9 gap-2">
-          {PROJECT_COLORS.map((each) => (
-            <button
-              key={each}
-              type="button"
-              role="radio"
-              aria-checked={color === each}
-              aria-label={each}
-              data-color={each}
-              className={cn("sb-color", color === each && "sb-color-on")}
-              onClick={() => onChange(color === each ? null : each)}
-            />
-          ))}
-        </div>
-        <label className="flex items-center justify-between gap-2 text-muted">
-          {t("Custom color")}
-          <input
-            type="color"
-            value={customColor(color) && color ? color : "#3b82f6"}
-            onChange={(event) => onChange(event.target.value)}
-          />
-        </label>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function GlyphPicker({ icon, onPick }: { icon: string | null; onPick: (icon: string) => void }) {
-  const t = useTranslation();
-  const [category, setCategory] = useState<Category | null>(null);
-  const [query, setQuery] = useState("");
-  const words = query.trim().toLowerCase();
-  const all = Object.values(groupGlyphs).flat();
-  const listed = words
-    ? all.filter((name) => name.replaceAll("-", " ").includes(words))
-    : category
-      ? groupGlyphs[category]
-      : all;
-  return (
-    <div className="flex h-full">
-      <div role="group" aria-label="Icon category" className="flex w-28 flex-none flex-col gap-0.5 p-2">
-        {[null, ...CATEGORIES].map((each) => (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex h-6 items-center justify-between font-medium">
+        {t("Preview")}
+        {remove && (
           <button
-            key={each ?? "All"}
             type="button"
-            aria-pressed={!words && category === each}
-            className="row press w-full text-start text-muted hover:bg-hover hover:text-foreground aria-pressed:bg-selected aria-pressed:text-foreground"
-            onClick={() => {
-              setCategory(each);
-              setQuery("");
-            }}
+            className="h-6 rounded-md px-2 text-xs font-medium text-danger hover:bg-danger/8"
+            onClick={remove}
           >
-            {each ?? t("All")}
+            {t("Remove icon")}
           </button>
-        ))}
+        )}
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-2 border-s border-border-subtle p-2">
-        <SearchField
-          label={t("Search icons")}
-          hideLabel
-          placeholder={t("Search icons")}
-          value={query}
-          onValueChange={setQuery}
-        />
-        <div className="grid flex-1 auto-rows-min grid-cols-[repeat(auto-fill,2.25rem)] overflow-y-auto">
-          {listed.map((name) => (
-            <button
-              key={name}
-              type="button"
-              aria-label={`Use ${name} icon`}
-              aria-pressed={icon === "iconly:" + name}
-              className="press grid size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground aria-pressed:bg-selected aria-pressed:text-foreground"
-              onClick={() => onPick("iconly:" + name)}
-            >
-              <Icon name={name} className="size-4.5" />
-            </button>
-          ))}
-          {!listed.length && <p className="col-span-full p-4 text-center text-muted">No icon has that name.</p>}
-        </div>
+      <div aria-hidden className="flex h-9 items-center gap-2 rounded-control border border-border/60 px-2 font-medium">
+        <GroupMark icon={icon} color={color} />
+        <span className="min-w-0 flex-1 truncate" dir="auto">
+          {name}
+        </span>
+        <span className="text-xs font-normal text-muted tabular-nums">{count}</span>
       </div>
     </div>
   );

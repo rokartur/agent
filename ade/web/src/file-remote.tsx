@@ -1,14 +1,15 @@
-import { Button } from "@rokartur/ui/button";
 import { useQuery } from "@tanstack/react-query";
+import { cn } from "cn";
 import { lazy, Suspense, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { OpenInPicker } from "./external-editor";
 import { remoteRead, remoteWrite } from "./file-preview-ipc";
 import { pendingRemoteDrafts, remoteDraftVersion, subscribeRemoteDrafts } from "./file-remote-drafts";
 import { LargeTextViewer } from "./file-preview-text";
+import { fileToolbar } from "./file-breadcrumbs";
 import type { OpenFile } from "./files-tab";
-import { IconButton } from "./icon";
 import { useTranslation } from "./internationalization";
 import type { SessionInfo } from "./ipc";
+import { PanelFailure, PanelLoading } from "./panel-loading";
 
 const FileEditor = lazy(async () => ({ default: (await import("./file-editor")).FileEditor }));
 const permission = "filesystem:write";
@@ -30,10 +31,12 @@ export function RemoteFiles({
   truncated,
   visible,
   inDialog,
+  crumbs,
   onBack,
 }: {
   session: SessionInfo;
   file: OpenFile | null;
+  crumbs: ReactNode;
   explorer: ReactNode;
   granted: boolean;
   truncated: boolean;
@@ -42,24 +45,15 @@ export function RemoteFiles({
   onBack: () => void;
 }) {
   const t = useTranslation();
-  const host = session.remote_host || "Remote workspace";
+  const host = session.remote_host || t("Remote workspace");
   const [editable, setEditable] = useState(false);
   return (
     <div className="flex h-full min-h-0 flex-col" data-file-view={file?.path}>
-      <div
-        data-file-toolbar=""
-        className="flex h-10 min-w-0 shrink-0 items-center gap-2 border-b border-border-subtle px-2 text-xs"
-      >
-        {file && !inDialog && <IconButton label="Back to the files" icon="chevron-left" onClick={onBack} />}
-        <span className="min-w-0 flex-1 truncate" title={host}>
+      <div data-file-toolbar="" className={fileToolbar(inDialog)}>
+        <span className={cn("truncate text-muted", crumbs ? "max-w-40 shrink-0" : "min-w-0 flex-1")} title={host}>
           <bdi>{host}</bdi>
-          {file && (
-            <>
-              {" "}
-              / <bdi title={file.path}>{file.path}</bdi>
-            </>
-          )}
         </span>
+        {crumbs}
         <span className="shrink-0 text-secondary">
           {(file ? editable : granted) ? t("Editing on host") : t("Read-only")}
         </span>
@@ -131,6 +125,7 @@ function RemoteDocument({
   const pending = pendingRemoteDrafts(scope);
   if (offered === undefined && !source.isPending) setOffered(pending[0]?.id ?? null);
   const draft = pending.find((entry) => entry.id === offered);
+  const button = "mt-2 rounded-md border border-border-subtle px-3 py-1 text-foreground hover:bg-surface-muted";
   if (draft && !source.isPending && (!revision || disclosed === undefined)) {
     const text = visible && disclosed === draft.id ? draft.reveal() : null;
     const large = source.data?.large;
@@ -143,42 +138,41 @@ function RemoteDocument({
             : !revision
               ? t("Reconnect with write permission to resume editing.")
               : ""}
-          <div className="mt-2 flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2">
             {discarding === draft.id ? (
               <>
                 <p className="w-full">{t("Discard the only copy of this edit? This cannot be undone.")}</p>
-                <Button size="sm" variant="secondary" type="button" onClick={() => setDiscarding(undefined)}>
-                  Keep edit
-                </Button>
-                <Button size="sm" variant="danger" type="button" onClick={draft.discard}>
-                  Confirm discard
-                </Button>
+                <button type="button" className={button} onClick={() => setDiscarding(undefined)}>
+                  {t("Keep edit")}
+                </button>
+                <button type="button" className={button} onClick={draft.discard}>
+                  {t("Confirm discard")}
+                </button>
               </>
             ) : (
               <>
-                <Button
-                  size="sm"
-                  variant="secondary"
+                <button
                   type="button"
+                  className={button}
                   onClick={() => setDisclosed(text === null ? draft.id : undefined)}
                 >
-                  {revision ? "Resume editing" : text === null ? "Show unsaved edit" : "Hide unsaved edit"}
-                </Button>
+                  {revision ? t("Resume editing") : text === null ? t("Show unsaved edit") : t("Hide unsaved edit")}
+                </button>
                 {large ? (
-                  <Button size="sm" variant="secondary" type="button" onClick={() => setAllowLarge(true)}>
-                    Load anyway
-                  </Button>
+                  <button type="button" className={button} onClick={() => setAllowLarge(true)}>
+                    {t("Load anyway")}
+                  </button>
                 ) : (
                   !revision && (
-                    <Button size="sm" variant="secondary" type="button" onClick={() => void source.refetch()}>
+                    <button type="button" className={button} onClick={() => void source.refetch()}>
                       {t("Retry")}
-                    </Button>
+                    </button>
                   )
                 )}
                 {text !== null && (
-                  <Button size="sm" variant="danger" type="button" onClick={() => setDiscarding(draft.id)}>
-                    Discard unsaved edit
-                  </Button>
+                  <button type="button" className={button} onClick={() => setDiscarding(draft.id)}>
+                    {t("Discard unsaved edit")}
+                  </button>
                 )}
               </>
             )}
@@ -197,21 +191,8 @@ function RemoteDocument({
       </>
     );
   }
-  if (source.isError)
-    return (
-      <div role="alert" className="p-4 text-sm">
-        <p className="text-danger">{String(source.error)}</p>
-        <Button className="mt-2" size="sm" variant="secondary" type="button" onClick={() => void source.refetch()}>
-          {t("Retry")}
-        </Button>
-      </div>
-    );
-  if (!source.data)
-    return (
-      <p role="status" className="p-4 text-sm text-secondary">
-        {t("Loading…")}
-      </p>
-    );
+  if (source.isError) return <PanelFailure retry={() => void source.refetch()}>{String(source.error)}</PanelFailure>;
+  if (!source.data) return <PanelLoading label={t("Loading…")} />;
   const { size, text, large } = source.data;
   if (large)
     return (
@@ -221,20 +202,15 @@ function RemoteDocument({
             size: Math.ceil(size / 1024).toLocaleString("en-US"),
           })}
         </p>
-        <Button className="mt-2" size="sm" variant="secondary" type="button" onClick={() => setAllowLarge(true)}>
-          Load anyway
-        </Button>
+        <button type="button" className={button} onClick={() => setAllowLarge(true)}>
+          {t("Load anyway")}
+        </button>
       </div>
     );
-  if (text === null)
-    return (
-      <p role="alert" className="p-4 text-sm text-danger">
-        {t("The remote file is unavailable.")}
-      </p>
-    );
+  if (text === null) return <PanelFailure>{t("The remote file is unavailable.")}</PanelFailure>;
   if (revision)
     return (
-      <Suspense fallback={<p role="status">Opening editor…</p>}>
+      <Suspense fallback={<PanelLoading label={t("Loading…")} />}>
         <FileEditor
           session={session.id}
           file={file}
@@ -250,7 +226,9 @@ function RemoteDocument({
               const revision = writable(latest);
               if (!revision || latest.text === null) {
                 onEditable(false);
-                throw new Error("The host no longer permits this edit. Check filesystem:write and reopen the file.");
+                throw new Error(
+                  t("The host no longer permits this edit. Check {permission} and reopen the file.", { permission }),
+                );
               }
               onEditable(true);
               return { text: latest.text, revision };

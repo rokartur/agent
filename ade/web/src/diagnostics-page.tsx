@@ -6,7 +6,7 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { notify } from "./add-project-toasts";
 import {
   errorText,
@@ -43,7 +43,7 @@ const bucketOf = (windows: readonly { windowMs: number; bucketMs: number }[], wi
   windows.find((entry) => entry.windowMs === windowMs)?.bucketMs ?? 30_000;
 
 /** The page inside a settings section that fills its column: it scrolls itself, in a column of its own width. */
-export function DiagnosticsPage() {
+export function DiagnosticsPage({ children }: { children?: ReactNode }) {
   const t = useTranslation();
   const client = useQueryClient();
   const snapshot = useResourceSnapshot();
@@ -155,6 +155,7 @@ export function DiagnosticsPage() {
         <ResourceHistorySection history={history} windowMs={historyWindow} onWindow={setHistoryWindow} />
         <TraceSections traces={traces} openingLogs={openingLogs} openLogsError={openLogsError} onOpenLogs={openLogs} />
         {exportShown ? <TelemetryExportSettings /> : null}
+        {children}
       </div>
       {confirming ? (
         <Dialog open onOpenChange={(open) => !open && cancelKill()}>

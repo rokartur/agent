@@ -433,7 +433,7 @@ export function ComposerField({
     }
     event.preventDefault();
     if (disposition === "reject") {
-      report(`${PASTE_REJECTED.title}. ${PASTE_REJECTED.description}`);
+      report(`${t(PASTE_REJECTED.title)}. ${t(PASTE_REJECTED.description)}`);
       return;
     }
     const name = pastedFileName(files.map((file) => file.name));

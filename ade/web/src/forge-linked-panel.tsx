@@ -1,26 +1,47 @@
 // The pull requests and issues linked to a session as a surface of the right panel, after T3 Code's
 // ThreadPullRequestsPanel.tsx (MIT, public/licenses/t3-code-MIT.txt), and the dialog that links one.
-import { Button, buttonClass } from "@rokartur/ui/button";
+import { Button } from "@rokartur/ui/button";
 import { ContextMenuPanel, ContextMenuRoot, ContextMenuTrigger } from "@rokartur/ui/context-menu";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@rokartur/ui/menu";
+import { Menu, MenuContent, MenuItem, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@rokartur/ui/menu";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { useState, type MouseEvent } from "react";
 import type { IconName } from "../icons";
+import { useNow } from "./use-now";
 import { useProbeInterval } from "./background-probe";
+import { DiffStat } from "./diff-stat";
 import { forgeLinks, forgeSettings, linkSession, unlinkSession, type ForgeKind, type ForgeLink } from "./forge-ipc";
-import { linkFacts } from "./forge-links";
 import { forgeOpensInApp, isWeb, linkRefusal, parseItemUrl } from "./forge-model";
+import { reviewOf, type Review } from "./forge-list-model";
+import { moment, repository } from "./forge-panel-model";
+import { ago, Face, SmallButton } from "./forge-panel-parts";
 import { notStarted, toggleWatch, useForgeWatches } from "./forge-watch";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { type Translate, useTranslation } from "./internationalization";
 import { openLink } from "./ipc";
 import { CheckIcon } from "./thread-links";
-import { checksState, checksText, linkState } from "./thread-links-model";
+import {
+  checksState,
+  checksText,
+  LINK_ORDERS,
+  linkMark,
+  sortStacks,
+  stacks,
+  type LinkOrder,
+} from "./thread-links-model";
 
 const TINY = "text-2xs text-muted";
+const ORDER_KEY = "ade.linked.order";
+const savedOrder = () => LINK_ORDERS.find(([id]) => id === localStorage.getItem(ORDER_KEY))?.[0] ?? "added";
+
+/** The state and the checks of a link without pull request details. */
+function linkFacts(link: ForgeLink, t: Translate) {
+  const state = link.state ? link.state[0] + link.state.slice(1).toLowerCase() : "";
+  return [state && t(state), link.checks, link.watching ? t("Watching") : ""].filter(Boolean).join(" · ");
+}
+
 const kindOf = (link: ForgeLink): ForgeKind => (link.kind === "pr" ? "pull_requests" : "issues");
 
 export function LinkedPanel({ session, open }: { session: string; open: (kind: ForgeKind, number: number) => void }) {
@@ -29,6 +50,7 @@ export function LinkedPanel({ session, open }: { session: string; open: (kind: F
   const every = useProbeInterval(key, 120_000);
   const links = useQuery({ queryKey: key, queryFn: () => forgeLinks(session), refetchInterval: every });
   const [linking, setLinking] = useState(false);
+  const [order, setOrder] = useState<LinkOrder>(savedOrder);
   if (!links.data)
     return (
       <div className="flex h-full items-center justify-center p-6 text-xs">
@@ -61,24 +83,46 @@ export function LinkedPanel({ session, open }: { session: string; open: (kind: F
     );
   const pulls = links.data.filter((link) => link.kind === "pr");
   const issues = links.data.filter((link) => link.kind !== "pr");
-  const rows = (some: ForgeLink[]) =>
-    some.map((link) => <LinkedRow key={`${link.kind}-${link.number}`} session={session} link={link} open={open} />);
-  const section = (name: string, some: ForgeLink[], className?: string) => (
-    <section className={className}>
-      <h3 className="px-2 py-1 text-xs font-medium text-muted">{t(name)}</h3>
-      <ul aria-label={t(name)}>{rows(some)}</ul>
-    </section>
+  const chains = sortStacks(stacks(pulls), order);
+  const homes = new Set(pulls.map(({ url }) => repository(url)).filter(Boolean));
+  const home = homes.size === 1 ? [...homes][0] : "";
+  const row = (link: ForgeLink, place?: Partial<Place>) => (
+    <LinkedRow key={`${link.kind}-${link.number}`} session={session} link={link} open={open} {...place} />
   );
+  const pullRows = chains.flatMap((chain) =>
+    chain.map((link, depth) => row(link, { depth, size: chain.length, repo: home ? "" : repository(link.url) })),
+  );
+  const heading = "px-2 py-1 text-xs font-medium text-muted";
   return (
     <section aria-label={t("Linked items")} className="flex h-full flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-        {issues.length > 0 ? (
-          <>
-            {section("Issues", issues)}
-            {pulls.length > 0 && section("Pull requests", pulls, "mt-2 border-t border-border-subtle pt-1")}
-          </>
-        ) : (
-          <ul aria-label={t("Linked pull requests and issues")}>{rows(pulls)}</ul>
+        {issues.length > 0 && (
+          <section>
+            <h3 className={heading}>{t("Issues")}</h3>
+            <ul aria-label={t("Issues")}>{issues.map((link) => row(link))}</ul>
+          </section>
+        )}
+        {pulls.length > 0 && (
+          <section className={issues.length > 0 ? "mt-2 border-t border-border-subtle pt-1" : undefined}>
+            {issues.length > 0 && <h3 className={heading}>{t("Pull requests")}</h3>}
+            {(home || chains.length > 1) && (
+              <div className="flex min-h-6 items-center justify-between gap-2 pb-1 pl-2">
+                <span className="min-w-0 truncate font-mono text-xs text-muted" title={home}>
+                  {home}
+                </span>
+                {chains.length > 1 && (
+                  <Order
+                    order={order}
+                    pick={(next) => {
+                      setOrder(next);
+                      localStorage.setItem(ORDER_KEY, next);
+                    }}
+                  />
+                )}
+              </div>
+            )}
+            <ul aria-label={t("Linked pull requests")}>{pullRows}</ul>
+          </section>
         )}
       </div>
       <footer
@@ -94,6 +138,7 @@ export function LinkedPanel({ session, open }: { session: string; open: (kind: F
               <span>{t("{count} open", { count: pulls.filter((link) => link.state === "OPEN").length })}</span>
             </>
           )}
+          <Synced at={links.dataUpdatedAt} />
         </span>
         <Button variant="ghost" size="xs" onClick={() => setLinking(true)}>
           <Icon name="plus" className="size-3.5" />
@@ -105,26 +150,65 @@ export function LinkedPanel({ session, open }: { session: string; open: (kind: F
   );
 }
 
+function Synced({ at }: { at: number }) {
+  const t = useTranslation();
+  useNow();
+  return <span className="truncate">{t("synced {time}", { time: ago(at, t) })}</span>;
+}
+
+function Order({ order, pick }: { order: LinkOrder; pick: (order: LinkOrder) => void }) {
+  const t = useTranslation();
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <SmallButton variant="secondary" icon="sort-descending">
+            {t("Sort")}
+          </SmallButton>
+        }
+      />
+      <MenuContent align="end">
+        <MenuRadioGroup value={order} onValueChange={(next) => pick(next as LinkOrder)}>
+          {LINK_ORDERS.map(([id, name]) => (
+            <MenuRadioItem key={id} value={id}>
+              {t(name)}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuContent>
+    </Menu>
+  );
+}
+
+const REVIEWS: Record<Review, { label: string; icon: IconName; tone: string } | undefined> = {
+  approved: { label: "Approved", icon: "user-check", tone: "text-success" },
+  changes: { label: "Changes requested", icon: "user", tone: "text-warning" },
+  required: { label: "Awaiting review", icon: "user", tone: "text-muted" },
+  none: undefined,
+};
+
 type Action = { label: string; icon: IconName; onSelect: () => void };
 
-function markOf(link: ForgeLink): [IconName, string] {
-  if (link.kind === "pr") {
-    const { icon, tone } = linkState(link);
-    return [icon, tone];
-  }
-  if (link.state === "CLOSED") return ["check", linkState({ state: "MERGED" }).tone];
-  return ["circle-dot", link.state === "OPEN" ? "text-success" : "text-muted"];
-}
+type Place = {
+  /** How many it stands on in its stack, and how many are in it. */
+  depth: number;
+  size: number;
+  /** Its repository, where the rows are of several. */
+  repo: string;
+};
 
 function LinkedRow({
   session,
   link,
   open,
+  depth = 0,
+  size = 1,
+  repo = "",
 }: {
   session: string;
   link: ForgeLink;
   open: (kind: ForgeKind, number: number) => void;
-}) {
+} & Partial<Place>) {
   const t = useTranslation();
   const client = useQueryClient();
   const settings = useQuery({ queryKey: ["forge-settings"], queryFn: forgeSettings });
@@ -166,13 +250,15 @@ function LinkedRow({
     onSelect: () =>
       void unlinkSession(session, kindOf(link), number).then(refresh, (error) => setProblem(String(error))),
   });
-  const [icon, tone] = markOf(link);
+  const [icon, tone] = linkMark(link);
   const checks = link.state === "OPEN" ? (pull?.checks ?? []) : [];
   const state = checksState(checks);
   const note = isPull && watches.note(session, number);
   const meta = pull
-    ? `${pull.branch} → ${pull.base}`
+    ? [repo, `${pull.branch} → ${pull.base}`].filter(Boolean).join(" · ")
     : [linkFacts(link, t), isPull ? "" : link.assignees.join(", ")].filter(Boolean).join(" · ");
+  const review = pull && link.state === "OPEN" ? REVIEWS[reviewOf(pull)] : undefined;
+  const updated = moment(link.updated);
   return (
     <li className="flex flex-col">
       <ContextMenuRoot
@@ -183,7 +269,11 @@ function LinkedRow({
           onSelect,
         }))}
       >
-        <ContextMenuTrigger className="group relative flex w-full items-center gap-2 rounded-control py-1 pr-1 pl-2 transition-colors hover:bg-hover">
+        <ContextMenuTrigger
+          className="group relative flex w-full items-center gap-2 rounded-md py-1 pr-1 hover:bg-hover"
+          style={{ paddingInlineStart: 8 + Math.min(depth, 3) * 20 }}
+        >
+          {depth > 0 && <span aria-hidden className="-ml-2 h-6 w-px flex-none bg-border/70" />}
           <button
             type="button"
             aria-label={`${isPull ? "PR" : t("Issue")} #${number} ${link.title}`}
@@ -221,31 +311,45 @@ function LinkedRow({
                       <CheckIcon state={state} />
                     </span>
                   )}
+                  {review && (
+                    <span role="img" aria-label={t(review.label)} title={t(review.label)} className={review.tone}>
+                      <Icon name={review.icon} className="size-3.5" />
+                    </span>
+                  )}
                 </span>
                 {pull && pull.additions + pull.deletions > 0 && (
-                  <span
-                    role="group"
-                    aria-label={t("{added} additions, {removed} deletions", {
-                      added: pull.additions,
-                      removed: pull.deletions,
-                    })}
-                    className="ml-auto flex flex-none gap-1 font-mono text-2xs tabular-nums"
-                  >
-                    <span className="text-success">+{pull.additions}</span>
-                    <span className="text-danger">-{pull.deletions}</span>
-                  </span>
+                  <DiffStat added={pull.additions} removed={pull.deletions} className="ml-auto" />
                 )}
               </span>
-              <span className={cn("min-w-0 truncate", TINY, pull && "font-mono")}>{meta}</span>
+              <span className={cn("flex min-w-0 items-center gap-1.5", TINY)}>
+                {size > 1 && depth === 0 && (
+                  <span
+                    role="img"
+                    aria-label={t("{count} pull requests chained by base branch.", { count: size })}
+                    title={t("{count} pull requests chained by base branch.", { count: size })}
+                    className="flex flex-none items-center gap-0.5 text-foreground/70"
+                  >
+                    <Icon name="layers" className="size-3" />
+                    {size}
+                  </span>
+                )}
+                {link.author && (
+                  <span className="flex flex-none items-center gap-1" title={link.author}>
+                    <Face login={link.author} size={14} picture={{ scope: { session }, url: link.picture }} />
+                    <span className="max-w-28 truncate">{link.author}</span>
+                  </span>
+                )}
+                <span className={cn("min-w-0 truncate", pull && "font-mono")}>{meta}</span>
+                {updated > 0 && (
+                  <span className="ml-auto flex-none whitespace-nowrap tabular-nums">{ago(updated, t)}</span>
+                )}
+              </span>
             </span>
           </button>
           <Menu>
             <MenuTrigger
               aria-label={`${t("Actions for")} #${number}`}
-              className={cn(
-                buttonClass({ variant: "ghost", size: "icon-2xs" }),
-                "absolute right-1 bottom-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 aria-expanded:bg-selected aria-expanded:opacity-100",
-              )}
+              className="absolute right-1 bottom-1 flex size-5 items-center justify-center rounded-md bg-background opacity-0 group-hover:opacity-100 hover:bg-surface-muted focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100"
             >
               <Icon name="ellipsis" className="size-3.5" />
             </MenuTrigger>
@@ -280,7 +384,7 @@ function LinkedRow({
   );
 }
 
-function LinkDialog({
+export function LinkDialog({
   session,
   open,
   onOpenChange,

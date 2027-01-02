@@ -160,6 +160,12 @@ export function useVisits(list: SessionInfo[] | undefined) {
   return { session, open, back: step(back, -1), forward: step(forward, 1) };
 }
 
+/** The project a thread was last updated in; `list` has the newest first. Without any thread, the first project. */
+export function lastProject(projects: readonly { path: string }[], list: readonly Pick<SessionInfo, "project">[]) {
+  const known = new Set(projects.map((project) => project.path));
+  return list.find((session) => known.has(session.project))?.project ?? projects[0]?.path;
+}
+
 // Scratch threads share the parent as their project. A child folder becomes
 // its own project after Turn into project, even though its path stays put.
 export function isScratch(session: Pick<SessionInfo, "project">) {

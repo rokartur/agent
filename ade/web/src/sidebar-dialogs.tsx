@@ -3,14 +3,14 @@
 // The bodies are plain views; the dialogs around them keep the state and answer once.
 import { Button } from "@rokartur/ui/button";
 import { AlertDialog, Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
-import { cn } from "cn";
 import { useState, type FormEvent } from "react";
 import { ChoiceSelect } from "./choice-select";
 import { DateInput } from "./date-field";
-import { useTranslation } from "./internationalization";
+import { DialogFooter } from "./dialog-footer";
+import { msg, useTranslation, type MessageValues } from "./internationalization";
 import type { Removal } from "./sidebar-ipc";
 import { Icon } from "./icon";
+import { SlidingFill } from "./sliding-fill";
 import { customSnoozeUntil, SNOOZE_UNITS } from "./sidebar-model";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -52,20 +52,25 @@ export function CustomSnoozeBody({
   onChange: (form: SnoozeForm) => void;
 }) {
   const t = useTranslation();
+  const mode = (value: SnoozeForm["mode"], label: string) => (
+    <button
+      type="button"
+      data-key={value}
+      aria-pressed={form.mode === value}
+      className="sb-toggle"
+      onClick={() => onChange({ ...form, mode: value })}
+    >
+      {label}
+    </button>
+  );
+  const step = (by: number) => onChange({ ...form, amount: Math.max(0, (form.amount || 0) + by) });
   return (
     <div className="sb-dialog-body">
-      <SegmentedControlRoot
-        label={t("Schedule type")}
-        options={[
-          { value: "date", label: t("Date and time") },
-          { value: "duration", label: t("Duration") },
-        ]}
-        value={form.mode}
-        onValueChange={(mode) => onChange({ ...form, mode: mode === "date" ? "date" : "duration" })}
-        className="self-start"
-      >
-        <SegmentedControlList />
-      </SegmentedControlRoot>
+      <div role="group" aria-label={t("Schedule type")} className="sb-toggles relative isolate">
+        <SlidingFill of={form.mode} className="sb-toggle-on" />
+        {mode("date", t("Date and time"))}
+        {mode("duration", t("Duration"))}
+      </div>
       {form.mode === "date" ? (
         <div className="sb-dialog-row">
           <div className="sb-field">
@@ -91,18 +96,30 @@ export function CustomSnoozeBody({
         </div>
       ) : (
         <div className="sb-dialog-row">
-          <label className="sb-field">
-            <span>{t("Snooze for")}</span>
-            <input
-              className="sb-input field"
-              type="number"
-              min={1}
-              value={Number.isFinite(form.amount) ? form.amount : ""}
-              onChange={(event) => onChange({ ...form, amount: event.target.valueAsNumber })}
-            />
-          </label>
-          <div className="sb-field justify-end">
+          <div className="sb-field">
+            <label htmlFor="snooze-amount">{t("Snooze for")}</label>
+            <div className="sb-input sb-stepper">
+              <button type="button" aria-label={t("Decrease duration")} onClick={() => step(-1)}>
+                <Icon name="dash" className="size-3.5" />
+              </button>
+              <input
+                id="snooze-amount"
+                required
+                type="number"
+                min={0}
+                step="any"
+                value={Number.isFinite(form.amount) ? form.amount : ""}
+                onChange={(event) => onChange({ ...form, amount: event.target.valueAsNumber })}
+              />
+              <button type="button" aria-label={t("Increase duration")} onClick={() => step(1)}>
+                <Icon name="plus" className="size-3.5" />
+              </button>
+            </div>
+          </div>
+          <div className="sb-field">
+            <span>{t("Unit")}</span>
             <ChoiceSelect
+              className="h-8 min-h-8 w-full"
               label={t("Unit")}
               value={form.unit}
               options={SNOOZE_UNITS.map(({ value, label }) => ({ value, label: t(label) }))}
@@ -153,7 +170,7 @@ export function CustomSnoozeDialog({
       }}
     >
       {open && (
-        <DialogPopup>
+        <DialogPopup className="w-[min(100%-2rem,28rem)]">
           <form onSubmit={submit}>
             <DialogHeader
               title={t("Custom snooze")}
@@ -168,105 +185,20 @@ export function CustomSnoozeDialog({
                   setError(null);
                 }}
               />
-              <div className="sb-dialog-footer">
+              <DialogFooter>
                 <Button type="button" variant="ghost" className="sb-dialog-aside" onClick={onEditOptions}>
                   <Icon name="settings-2" className="size-4" />
                   {t("Edit snooze options")}
                 </Button>
-                <Button type="button" variant="ghost" onClick={onClose}>
+                <Button type="button" variant="secondary" onClick={onClose}>
                   {t("Cancel")}
                 </Button>
                 <Button type="submit">{t("Snooze")}</Button>
-              </div>
+              </DialogFooter>
             </DialogBody>
           </form>
         </DialogPopup>
       )}
-    </Dialog>
-  );
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Move to project (BAR-53, BAR-57).
-
-export type ProjectChoice = { name: string; path: string };
-
-export function MoveBody({
-  from,
-  projects,
-  picked,
-  onPick,
-}: {
-  from: string;
-  projects: ProjectChoice[];
-  picked: string | null;
-  onPick: (path: string) => void;
-}) {
-  const t = useTranslation();
-  const others = projects.filter((project) => project.path !== from);
-  return (
-    <div className="sb-dialog-body">
-      {others.length === 0 ? (
-        <p className="sb-setting-description">{t("Add another project first.")}</p>
-      ) : (
-        <div role="radiogroup" aria-label={t("Projects")} className="sb-pick-list">
-          {others.map((project) => (
-            <button
-              key={project.path}
-              type="button"
-              role="radio"
-              aria-checked={picked === project.path}
-              className={cn("sb-pick", picked === project.path && "sb-pick-on")}
-              onClick={() => onPick(project.path)}
-            >
-              <span className="sb-pick-name">{project.name}</span>
-              <span className="sb-pick-path">{project.path}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function MoveDialog({
-  request,
-  projects,
-  onMove,
-  onClose,
-}: {
-  request: { id: string; from: string; to: string | null } | null;
-  projects: ProjectChoice[];
-  onMove: (id: string, project: string) => void;
-  onClose: () => void;
-}) {
-  const t = useTranslation();
-  const [picked, setPicked] = useState<string | null>(request?.to ?? null);
-  if (!request) return null;
-  return (
-    <Dialog
-      open
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
-    >
-      <DialogPopup>
-        <DialogHeader
-          title={t("Move to project")}
-          description={t("The thread keeps its history and runs its next turn in the project you pick.")}
-        />
-        <DialogBody>
-          <MoveBody from={request.from} projects={projects} picked={picked} onPick={setPicked} />
-          <div className="sb-dialog-footer">
-            <Button type="button" variant="ghost" onClick={onClose}>
-              {t("Cancel")}
-            </Button>
-            <Button type="button" disabled={!picked} onClick={() => picked && onMove(request.id, picked)}>
-              {t("Move")}
-            </Button>
-          </div>
-        </DialogBody>
-      </DialogPopup>
     </Dialog>
   );
 }
@@ -277,6 +209,8 @@ export function MoveDialog({
 export type ConfirmKind = "unpin" | "unpin-group" | "archive" | "delete";
 export type Confirmation = {
   title: string;
+  /** What stands for the places in `title`. */
+  values?: MessageValues;
   description: string;
   action: string;
   destructive: boolean;
@@ -286,37 +220,42 @@ export type Confirmation = {
 /** What T3 Code asks before an unpin, an archive or a delete, for one thread or several. */
 export function confirmation(kind: ConfirmKind, titles: string[]): Confirmation {
   const one = titles.length === 1;
+  const values = { title: titles[0]!, count: titles.length };
   switch (kind) {
     case "unpin":
       return {
-        title: one ? `Unpin thread "${titles[0]}"?` : `Unpin ${titles.length} threads?`,
+        title: one ? msg('Unpin thread "{title}"?') : msg("Unpin {count} threads?"),
+        values,
         description: one
-          ? "This will move the thread out of your pinned section."
-          : "This will move these threads out of your pinned section.",
-        action: "Unpin",
+          ? msg("This will move the thread out of your pinned section.")
+          : msg("This will move these threads out of your pinned section."),
+        action: msg("Unpin"),
         destructive: false,
       };
     case "unpin-group":
       return {
-        title: `Unpin group "${titles[0]}"?`,
-        description: "This will move the group's threads out of your pinned section.",
-        action: "Unpin",
+        title: msg('Unpin group "{title}"?'),
+        values,
+        description: msg("This will move the group's threads out of your pinned section."),
+        action: msg("Unpin"),
         destructive: false,
       };
     case "archive":
       return {
-        title: one ? `Archive thread "${titles[0]}"?` : `Archive ${titles.length} threads?`,
-        description: "Archived threads leave the sidebar and search. Unarchive brings them back.",
-        action: "Archive",
+        title: one ? msg('Archive thread "{title}"?') : msg("Archive {count} threads?"),
+        values,
+        description: msg("Archived threads leave the sidebar and search. Unarchive brings them back."),
+        action: msg("Archive|button"),
         destructive: false,
       };
     case "delete":
       return {
-        title: one ? `Delete thread "${titles[0]}"?` : `Delete ${titles.length} threads?`,
+        title: one ? msg('Delete thread "{title}"?') : msg("Delete {count} threads?"),
+        values,
         description: one
-          ? "This permanently clears conversation history for this thread."
-          : "This permanently clears conversation history for these threads.",
-        action: "Delete",
+          ? msg("This permanently clears conversation history for this thread.")
+          : msg("This permanently clears conversation history for these threads."),
+        action: msg("Delete"),
         destructive: true,
       };
   }
@@ -342,7 +281,7 @@ export function ConfirmDialog({
     >
       {request && (
         <DialogPopup>
-          <DialogHeader title={request.title} description={t(request.description)} />
+          <DialogHeader title={t(request.title, request.values)} description={t(request.description)} />
           <DialogBody>
             {request.trees && (
               <div className="max-h-[45vh] overflow-auto text-sm break-all">
@@ -377,8 +316,8 @@ export function ConfirmDialog({
                 ))}
               </div>
             )}
-            <div className="sb-dialog-footer">
-              <Button type="button" variant="ghost" onClick={onClose}>
+            <DialogFooter>
+              <Button type="button" variant="secondary" onClick={onClose}>
                 {t("Cancel")}
               </Button>
               <Button
@@ -390,7 +329,7 @@ export function ConfirmDialog({
               >
                 {t(request.action)}
               </Button>
-            </div>
+            </DialogFooter>
           </DialogBody>
         </DialogPopup>
       )}

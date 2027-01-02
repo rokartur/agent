@@ -1,11 +1,13 @@
 import { usePromptInput } from "@rokartur/ui/prompt-input";
 import { useEffect, useRef } from "react";
+import { msg, useTranslation } from "./internationalization";
 import { pickFolder } from "./project-sources-ipc";
 
-const localOnly = "Local folders cannot be attached to a remote session. Choose a folder on that host instead.";
+const localOnly = msg("Local folders cannot be attached to a remote thread. Choose a folder on that host instead.");
 
 /** Attach a directory by reference. Do not enumerate its contents into the upload queue. */
 export function useComposerFolder(session: string | undefined, remote: boolean, notice: (message: string) => void) {
+  const t = useTranslation();
   const prompt = usePromptInput();
   const current = useRef(prompt);
   current.current = prompt;
@@ -21,13 +23,13 @@ export function useComposerFolder(session: string | undefined, remote: boolean, 
     if (remote) return notice(localOnly);
     if (current.current.disabled) return;
     if (paths.some((path) => /[\0\r\n]/u.test(path)))
-      return notice("This folder name cannot be inserted into a message.");
+      return notice(msg("This folder name cannot be inserted into a message."));
     const input = current.current;
     const refs = paths.map((path) => "@" + path).join(" ");
     const next = input.text + (input.text && !/\s$/u.test(input.text) ? " " : "") + refs + " ";
     input.setText(next);
     input.setCaret(next.length);
-    input.announce(paths.length === 1 ? "Folder attached." : "Folders attached.");
+    input.announce(paths.length === 1 ? t("Folder attached.") : t("Folders attached."));
   }
 
   return { append, choose };
@@ -41,7 +43,7 @@ export function useComposerFolder(session: string | undefined, remote: boolean, 
       notice("");
       append([folder]);
     } catch {
-      if (owner.current === token) notice("Could not open the folder chooser.");
+      if (owner.current === token) notice(msg("Could not open the folder chooser."));
     }
   }
 }

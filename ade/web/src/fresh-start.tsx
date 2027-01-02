@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import { flushDrafts, type Draft } from "./drafts";
 import { matchesFreshPrompt } from "./fresh-session";
 import { Icon, ToolbarGlyph } from "./icon";
+import { useTranslation } from "./internationalization";
 import {
   openCliSession,
   saveDraft,
@@ -22,15 +23,17 @@ type FreshStart = {
   destination?: { host: string | null; session: string };
 };
 
-const freshTitle = "Your next message starts a fresh session";
-const freshDescription = "The agent won't see earlier messages in this thread.";
-
 function NoticeText({ title = false }: { title?: boolean }) {
+  const t = useTranslation();
+  const freshTitle = t("Your next message starts a fresh session");
+  const freshDescription = t("The agent won't see earlier messages in this thread.");
   const text = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [details, setDetails] = useState(false);
   const content = title ? freshTitle : freshDescription;
-  const label = title ? `Show full title: ${freshTitle}` : `Show details: ${freshTitle}`;
+  const label = title
+    ? t("Show full title: {title}", { title: freshTitle })
+    : t("Show details: {title}", { title: freshTitle });
   useLayoutEffect(() => {
     const node = text.current!;
     const range = document.createRange();
@@ -73,7 +76,7 @@ function NoticeText({ title = false }: { title?: boolean }) {
           <PopoverContent
             side="top"
             align="end"
-            aria-label="Notice details"
+            aria-label={t("Notice details")}
             className="max-w-[min(30rem,calc(100vw-2rem))] text-xs"
           >
             {content}
@@ -122,6 +125,7 @@ export function useFreshStart(
   focus: () => void,
   report: (error: unknown) => void,
 ) {
+  const t = useTranslation();
   const client = useQueryClient();
   const [armed, setArmed] = useState(initial);
   const [held, setHeld] = useState<Draft>();
@@ -155,7 +159,7 @@ export function useFreshStart(
   // that gap, never route a second prompt to the original session as a follow-up.
   const track = async (command: string, run: (command: string) => Promise<void>) => {
     if (command.trim() !== "/clear") return run(command);
-    if (confirming.current) throw new Error("Wait for the current /clear request to finish.");
+    if (confirming.current) throw new Error(t("Wait for the current /clear request to finish."));
     confirming.current = true;
     try {
       await run(command);
@@ -166,20 +170,20 @@ export function useFreshStart(
   const pending = () => confirming.current || waiting.current || armed !== !!phase.current;
   const send = async (text: string, paths: string[]) => {
     const start = phase.current;
-    if (!start || waiting.current || !onSession) throw new Error("Reopen the original conversation before sending.");
+    if (!start || waiting.current || !onSession) throw new Error(t("Reopen the original conversation before sending."));
     waiting.current = true;
     const current = ++revision.current;
     const active = () => revision.current === current;
     const check = () => {
-      if (!active()) throw new Error("The conversation changed. Reopen the original draft to continue.");
+      if (!active()) throw new Error(t("The conversation changed. Reopen the original draft to continue."));
     };
     const draft = { text, paths, fresh: true };
     const renew = async (): Promise<never> => {
       const request = await sessionAction(id, "command", "/clear");
       check();
       start.command = confirmation(request);
-      if (!start.command) throw new Error("Cannot verify a fresh session. Reconnect and try /clear again.");
-      throw new Error("Send again to confirm a fresh session. Your message has not been sent.");
+      if (!start.command) throw new Error(t("Cannot verify a fresh session. Reconnect and try /clear again."));
+      throw new Error(t("Send again to confirm a fresh session. Your message has not been sent."));
     };
     let next: string;
     try {
@@ -200,13 +204,13 @@ export function useFreshStart(
           throw error;
         }
         check();
-        if (!reply.session) throw new Error("The new session was not confirmed. Your draft is unchanged.");
+        if (!reply.session) throw new Error(t("The new session was not confirmed. Your draft is unchanged."));
         start.destination = { host: reply.host, session: reply.session };
       }
       const { host, session } = start.destination;
       next = await openCliSession(host === "local" ? null : host, session, id);
       check();
-      if (next === id) throw new Error("The session did not change. Your message has not been sent.");
+      if (next === id) throw new Error(t("The session did not change. Your message has not been sent."));
       await connected();
       check();
       await warmSession(next);
@@ -220,7 +224,7 @@ export function useFreshStart(
         target.working ||
         target.records.some(({ event }) => event.type === "user")
       )
-        throw new Error("Could not verify an empty new session. Your draft is unchanged.");
+        throw new Error(t("Could not verify an empty new session. Your draft is unchanged."));
       await submitFirstMessage(next, draft);
     } catch (error) {
       // PromptInput restores rejected messages after the rejection reaches it. Until
@@ -272,9 +276,9 @@ export function useFreshStart(
           variant="ghost"
           size="icon-xs"
           type="button"
-          aria-label="Keep the current session"
-          title="Keep the current session"
-          className="shrink-0"
+          aria-label={t("Keep the current session")}
+          title={t("Keep the current session")}
+          className="size-6 min-h-0! shrink-0 rounded-panel p-0 text-secondary"
           disabled={!!held}
           onClick={() => change(null)}
         >

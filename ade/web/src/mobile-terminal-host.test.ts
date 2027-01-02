@@ -2,7 +2,8 @@
 // calls, the output stream with its ways of ending and coming back, the order of what is typed, and what a refusal
 // reads as. The computer here is a `fetch` the test answers.
 import { describe, expect, test } from "vitest";
-import { createEventParser } from "./mobile-terminal-host";
+import { createEventParser, problemOf } from "./mobile-terminal-host";
+import { TransportError } from "./mobile-transport";
 
 describe("the event parser", () => {
   const parsed = (chunks: string[]) => {
@@ -25,4 +26,9 @@ describe("the event parser", () => {
       ]);
     }
   });
+});
+
+test.each(["no thread 0a1b", "no session 0a1b"])("%j, from a computer of either age, never shows the id", (said) => {
+  const { detail } = problemOf(new TransportError("not_found", said, 404), "Studio");
+  expect(detail).toBe("This thread is not on Studio any more, or it is private there.");
 });

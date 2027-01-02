@@ -1,7 +1,6 @@
 // The pieces the forge views share: an action that may ask for confirmation first, the bar that asks, a field with
 // its button, and text someone else wrote, of which only web links open.
 import { Button } from "@rokartur/ui/button";
-import { Input } from "@rokartur/ui/input";
 import { Markdown } from "@rokartur/ui/markdown";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChoiceSelect } from "./choice-select";
@@ -101,7 +100,7 @@ export function ConfirmBar({ state }: { state: Confirmed }) {
         </p>
       )}
       {state.message && !ask && (
-        <p role="status" aria-label="Result" className="text-sm text-secondary">
+        <p role="status" aria-label={t("Result")} className="text-sm text-secondary">
           {state.message}
         </p>
       )}
@@ -125,44 +124,6 @@ export function ConfirmBar({ state }: { state: Confirmed }) {
         </div>
       )}
     </>
-  );
-}
-
-/**
- * A field whose text goes through `send` on its button. It empties once `send` says it was taken, unless it started
- * with `initial`; a send that failed leaves the text to try again.
- */
-export function Field({
-  label,
-  initial = "",
-  action,
-  busy,
-  send,
-}: {
-  label: string;
-  initial?: string;
-  action: string;
-  busy: boolean;
-  send: (text: string, taken: () => void) => void | Promise<void>;
-}) {
-  const [text, setText] = useState(initial);
-  useEffect(() => setText(initial), [initial]);
-  return (
-    <div className="flex items-end gap-2">
-      <Input label={label} value={text} onChange={(event) => setText(event.target.value)} className="flex-1" />
-      <Button
-        variant="secondary"
-        disabled={busy || !text.trim()}
-        onClick={() => {
-          const sent = text;
-          void send(text.trim(), () => {
-            if (!initial) setText((now) => (now === sent ? "" : now));
-          });
-        }}
-      >
-        {action}
-      </Button>
-    </div>
   );
 }
 

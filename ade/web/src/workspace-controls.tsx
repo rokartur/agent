@@ -1,14 +1,16 @@
 // Where a session works and what its project runs, for the main window and for a thread's own one: the controls under
 // the composer and the rows of the thread details card. The window says what a choice opens.
+import { cn } from "cn";
 import { lazy, Suspense } from "react";
 import { BranchMenu } from "./branch-menu";
 import { ServersStatus } from "./browser-servers";
 import { Icon, ToolbarGlyph } from "./icon";
-import { useTranslation } from "./internationalization";
+import { translate, useTranslation } from "./internationalization";
 import type { SessionInfo } from "./ipc";
 import { titled } from "./key-title";
 import { useKeys } from "./keys";
 import { isScratch } from "./navigation";
+import { ROW } from "./thread-details-section";
 import type { Action } from "./worktrees";
 
 const OtherRepositories = lazy(async () => ({ default: (await import("./worktrees.tsx")).OtherRepositories }));
@@ -28,7 +30,7 @@ export const showsPlace = (session: SessionInfo) =>
 /** Commands about accounts belong to the computer the session runs on. */
 export function requireAccountsHere(session: SessionInfo | undefined): asserts session is SessionInfo {
   if (!session || session.remote_host || session.transfer || session.command.includes("--on"))
-    throw new Error("Manage accounts on the trusted session host.");
+    throw new Error(translate("Manage accounts on the computer the thread runs on."));
 }
 
 type Choices = { session: SessionInfo; choose: () => void; chooseHost: () => void };
@@ -47,7 +49,7 @@ export function WorkspaceControls({
   return (
     <div className="me-auto flex min-w-0 items-center gap-1">
       <BranchMenu branch={session.branch}>
-        <button type="button" aria-label={"Choose workspace, " + branch} onClick={choose}>
+        <button type="button" aria-label={`${t("Choose workspace")}, ${branch}`} onClick={choose}>
           <ToolbarGlyph name="folder" className="size-3" />
           {branch}
         </button>
@@ -55,8 +57,8 @@ export function WorkspaceControls({
       <button
         type="button"
         className="w-6 shrink-0 px-0!"
-        aria-label="Choose host"
-        title={titled("Start a session on another environment", keys.get("ade::EnvironmentPicker"))}
+        aria-label={t("Choose host")}
+        title={titled(t("Start a thread on another environment"), keys.get("ade::EnvironmentPicker"))}
         onClick={chooseHost}
       >
         <Icon name="globe" className="size-3" />
@@ -72,32 +74,22 @@ export function WorkspaceControls({
   );
 }
 
-/** The same two choices as a row of the thread details card, where the branch has a row of its own. */
-export function WorkspaceRow({ session, choose, chooseHost }: Choices) {
-  const keys = useKeys();
+/** The place as a row of the thread details card, where the machine and the branch have rows of their own. */
+export function WorkspaceRow({ session, choose }: Pick<Choices, "session" | "choose">) {
   const t = useTranslation();
+  const local = session.cwd === session.project;
   return (
-    <div className="thread-location">
-      <button
-        type="button"
-        className="thread-action min-w-0 flex-1"
-        aria-label={"Choose workspace, " + (session.branch ?? t("Local"))}
-        title={session.cwd}
-        onClick={choose}
-      >
-        <ToolbarGlyph name="folder" className="size-4" />
-        <span className="truncate">{t(session.cwd === session.project ? "Local checkout" : "Worktree")}</span>
-      </button>
-      <button
-        type="button"
-        className="thread-location-folder"
-        aria-label="Choose host"
-        title={titled("Start a session on another environment", keys.get("ade::EnvironmentPicker"))}
-        onClick={chooseHost}
-      >
-        <ToolbarGlyph name="globe" className="size-4" />
-      </button>
-    </div>
+    <button
+      type="button"
+      className={cn(ROW, "pe-2")}
+      aria-label={`${t("Choose workspace")}, ${session.branch ?? t("Local")}`}
+      title={session.cwd}
+      onClick={choose}
+    >
+      <Icon name={local ? "folder" : "folder-git-2"} className="size-4 shrink-0 text-muted" />
+      <span className="min-w-0 flex-1 truncate">{t(local ? "Local checkout" : "Worktree")}</span>
+      <Icon name="chevron-down" className="size-4 shrink-0 text-muted" />
+    </button>
   );
 }
 

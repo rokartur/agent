@@ -2,7 +2,6 @@
 // project in their groups, as faces side by side (`bots-faces.tsx`) or as rows like a list of chats. The bots of a project stand in its folder, over its sessions, in the same
 // scrolling list (`sidebar-list.tsx`). Turning bots off in Settings → Bots shows the sessions alone again; the
 // sessions, their pins and folders are the sidebar's own and are not touched here.
-import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { PopoverContent, Popover, PopoverTrigger } from "@rokartur/ui/popover";
 import { useQueryClient } from "@tanstack/react-query";
@@ -18,9 +17,11 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
-import { useNow } from "./automations-tasks";
-import { Carried, clearPicture, Face, Mark, Marked, Order, Talk, WithCard } from "./bots-faces";
+import { useNow } from "./use-now";
+import { useFaceMotion } from "./bots-face-motion";
+import { Carried, clearPicture, Face, faceOf, Mark, Marked, Order, swallowed, Talk, WithCard } from "./bots-faces";
 import { Figure } from "./bots-figure";
 import { changeBots, moveSession, NEW_JOB, useBots, type Bot, type BotsView } from "./bots-ipc";
 import {
@@ -51,12 +52,15 @@ import {
   type PanelItem,
 } from "./bots-model";
 import { setBotPrefs, useBotPrefs } from "./bots-prefs";
-import { react } from "./bots-motion";
+import { greet, react } from "./bots-motion";
 import "./bots.css";
 import { errorText, folderName } from "./automations-model";
 import { Icon, ToolbarGlyph } from "./icon";
 import { Choice } from "./bots-parts";
 import { useTranslation } from "./internationalization";
+import { useListMotion } from "./list-motion";
+import { ease, ms, play } from "./motion";
+import { Rolled } from "./rolled";
 import { SidebarMenu, useSidebarMenu } from "./sidebar-menu";
 import type { MenuNode } from "./sidebar-model";
 import type { MenuAnchor } from "./sidebar-row";
@@ -82,7 +86,7 @@ export function useBotsInList({
   /** The list or form open in a modal. */
   modal: BotPlace | null;
   go: (place: BotPlace) => void;
-  openSession: (id: string) => void;
+  openSession: (id: string, intent?: "new") => void;
   /** Lists only the bots with something new. */
   unread: boolean;
   /** The projects left out of the list. */
@@ -120,10 +124,11 @@ export function useBotsInList({
   };
   const save = (bot: Bot, patch: Partial<Bot>) => run(changeBots(client, { type: "save", bot: { ...bot, ...patch } }));
   const give = async (session: string, bot: Bot, face: Element | null) => {
+    const inFace = face && swallowed(face);
     let given = { made: "", account: null as string | null };
     const work = moveSession(client, { type: "attach", session, bot: bot.id }).then((moved) => (given = moved));
-    if (!(await run(work))) return;
-    react(face, "catch");
+    if (!(await run(work))) return react(face, "shake");
+    void Promise.resolve(inFace).then(() => react(face, "catch"));
     onGiven(
       bot,
       given.account,
@@ -135,19 +140,19 @@ export function useBotsInList({
     const locked = !view || view.read_only;
     const groups = bot.project ? [] : groupNames(view?.bots ?? []).filter((name) => name !== bot.group);
     const nodes: MenuNode[] = [
-      { id: "chat", label: "New conversation", disabled: locked || bot.state !== "active" },
+      { id: "chat", label: t("New conversation"), disabled: locked || bot.state !== "active" },
       { id: "open", label: t("Open") },
-      { id: "edit", label: "Edit profile…", separatorBefore: true },
-      { id: "clone", label: "Clone without credentials" },
-      { id: "captain", label: bot.captain ? "Make a performer" : "Make a captain" },
-      ...groups.map((name) => ({ id: `group:${name}`, label: `Move to ${name}` })),
+      { id: "edit", label: t("Edit profile…"), separatorBefore: true },
+      { id: "clone", label: t("Clone without credentials") },
+      { id: "captain", label: bot.captain ? t("Make a performer") : t("Make a captain") },
+      ...groups.map((name) => ({ id: `group:${name}`, label: t("Move to {name}", { name }) })),
       ...(bot.project
-        ? [{ id: "project:", label: "Take out of the project" }]
+        ? [{ id: "project:", label: t("Take out of the project") }]
         : bot.group
-          ? [{ id: "group:", label: "Move out of its group" }]
+          ? [{ id: "group:", label: t("Move out of its group") }]
           : []),
-      { id: "pause", label: bot.state === "paused" ? t("Resume") : "Pause", separatorBefore: true },
-      bot.state === "archived" ? { id: "restore", label: "Restore" } : { id: "archive", label: t("Archive") },
+      { id: "pause", label: bot.state === "paused" ? t("Resume") : t("Pause"), separatorBefore: true },
+      bot.state === "archived" ? { id: "restore", label: t("Restore") } : { id: "archive", label: t("Archive|button") },
     ];
     const state = (next: Bot["state"]) => run(changeBots(client, { type: "state", bot: bot.id, state: next }));
     menu.open(
@@ -158,8 +163,8 @@ export function useBotsInList({
           if (id === "chat")
             void run(
               changeBots(client, { type: "open", bot: bot.id, project: "" }).then((made) => {
+                openSession(made, "new");
                 void client.invalidateQueries({ queryKey: ["sessions"] });
-                openSession(made);
               }),
             );
           else if (id === "open") go({ page: "bot", id: bot.id });
@@ -182,8 +187,8 @@ export function useBotsInList({
       {
         label: t("Add"),
         items: [
-          { id: "bot", label: "New bot" },
-          { id: "room", label: "New group conversation" },
+          { id: "bot", label: t("New bot") },
+          { id: "room", label: t("New group conversation") },
           { id: "import", label: t("Import from Grok Bot"), separatorBefore: true },
         ],
         run: (id) =>
@@ -243,7 +248,7 @@ export function useBotsInList({
         if (!session || ["archived", "drafts"].includes(row!.getAttribute("data-section") ?? "")) return;
         clearPicture(event.dataTransfer);
         // Read now: the sidebar knows its rows only after it called this hook.
-        setCarried({ id: session, title: titleOf(session) ?? "This thread" });
+        setCarried({ id: session, title: titleOf(session) ?? t("This thread") });
         return;
       }
       event.dataTransfer.setData(MIME, id);
@@ -327,9 +332,23 @@ export function ProjectBot({ id, bots, now, open }: { id: string; bots: BotsInLi
 
 /** The bots of a folded project. */
 export function Miniatures({ list, of }: { list: readonly Bot[]; of: BotsInList["of"] }) {
+  const stack = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    // Folded by hand just now: not when the window opens or the row scrolls into sight.
+    if (!stack.current?.closest("button:hover, button:focus, .sb-folder:hover")) return;
+    for (const [index, figure] of [...stack.current.querySelectorAll("svg")].entries())
+      play(
+        figure,
+        [
+          { scale: 0.6, opacity: 0 },
+          { scale: 1, opacity: 1 },
+        ],
+        { duration: ms.standard, ease: ease.spring, delay: index * 15 },
+      );
+  }, []);
   if (!list.length) return null;
   return (
-    <span className="bots-stack">
+    <span ref={stack} className="bots-stack">
       {list.slice(0, 4).map((bot) => (
         <Figure key={bot.id} avatar={bot.avatar} size={16} />
       ))}
@@ -356,19 +375,13 @@ export function BotRooms({ bots, now }: { bots: BotsInList; now: number }) {
         >
           <Icon name="users" />
           <span className="bots-chat-name">{room.name}</span>
-          <span className="bots-time">{age(roomAt(room), now)}</span>
+          <span className="bots-time">{age(roomAt(room), now, t)}</span>
         </button>
       ))}
       {rooms.length > 5 && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          className="sb-text-button bots-more"
-          onClick={() => setAll(!all)}
-        >
-          {all ? t("Show fewer") : `Show all ${rooms.length} group conversations`}
-        </Button>
+        <button type="button" className="sb-text-button bots-more" onClick={() => setAll(!all)}>
+          {all ? t("Show fewer") : t("Show all {count} group conversations", { count: rooms.length })}
+        </button>
       )}
     </>
   );
@@ -393,14 +406,16 @@ export function BotsPanel(props: Props) {
   if (view) return <Panel {...props} view={view} />;
   return failed ? (
     <p role="alert" className="sb-message">
-      <span className="sb-grow">The bots could not be read. {errorText(failed)}</span>
-      <Button type="button" variant="ghost" size="xs" className="sb-text-button" onClick={retry}>
+      <span className="sb-grow">
+        {t("The bots could not be read.")} {errorText(failed)}
+      </span>
+      <button type="button" className="sb-text-button" onClick={retry}>
         {t("Retry")}
-      </Button>
+      </button>
     </p>
   ) : (
     <p role="status" className="sb-message">
-      Reading the bots…
+      {t("Reading the bots…")}
     </p>
   );
 }
@@ -414,6 +429,12 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
   const { of, modal, go, run, botProps, target, unread, hidden, openSession } = bots;
   const waiting = useMemo(() => inbox(view).length, [view]);
   const running = useMemo(() => activeWork(view).length, [view]);
+  const tray = useRef<HTMLButtonElement>(null);
+  const waited = useRef(waiting);
+  useEffect(() => {
+    if (waiting > waited.current) drop(tray.current!.querySelector("[data-glyph]")!);
+    waited.current = waiting;
+  }, [waiting]);
   const columns = prefs.layout === "faces" ? columnsIn(width) : 0;
   const [unfolded, setUnfolded] = useState("");
   /** What is typed for a bot and not sent yet. */
@@ -469,6 +490,22 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
     },
   });
   useEffect(() => virtual.measure(), [virtual, items]);
+  const height = virtual.getTotalSize();
+  const slots = virtual.getVirtualItems();
+  const scope = JSON.stringify([prefs.filter, projects, unread, columns]);
+  useListMotion(scroll, items, {
+    key: (item) => `bots:${item.key}`,
+    start: (_, index) => virtual.measurementsCache[index]!.start - top,
+    size: (_, index) => virtual.measurementsCache[index]!.size,
+    scope,
+  });
+  useFaceMotion(inner, items, scope);
+  useGlideUnder(inner, height);
+  useEffect(() => {
+    // Once the window is there to be seen.
+    const timer = setTimeout(greet, 400);
+    return () => clearTimeout(timer);
+  }, []);
   useEffect(() => {
     if (!focus.current) return;
     const node = inner.current?.querySelector<HTMLElement>(`[data-stop="${CSS.escape(focus.current)}"]`);
@@ -517,12 +554,14 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
   };
   const order = async (bot: Bot) => {
     if (sending.includes(bot.id)) return;
+    const face = faceOf(bot, inner.current!);
     const prompt = orders[bot.id] ?? "";
     // As on the bot's page, nothing is merged for it unless that is said there.
     const job = { ...NEW_JOB, bot: bot.id, prompt, no_merge: true };
     setSending((ids) => [...ids, bot.id]);
     const started = await run(changeBots(client, { type: "start", job, attachments: [] }));
     setSending((ids) => ids.filter((id) => id !== bot.id));
+    react(face, started ? "catch" : "shake");
     if (started) setOrders((typed) => ({ ...typed, [bot.id]: "" }));
   };
   const draw = (item: PanelItem) => {
@@ -540,7 +579,11 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
         );
       case "faces":
         return (
-          <div className="bots-faces" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+          <div
+            className="bots-faces"
+            data-line={item.key}
+            style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+          >
             {item.bots.map((bot) => (
               <Face
                 key={bot.id}
@@ -587,7 +630,7 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
             onClick={() => go({ page: "bot", id: item.bot.id })}
             {...rowProps(item.key)}
           >
-            {t("All")} {item.count} conversations
+            {t("All {count} conversations", { count: item.count })}
           </button>
         );
       case "group":
@@ -597,7 +640,7 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
             className="bots-group"
             title={item.project || undefined}
             aria-expanded={!item.collapsed}
-            aria-label={`${item.name}, ${item.bots.length === 1 ? "1 bot" : `${item.bots.length} bots`}`}
+            aria-label={`${item.name}, ${item.bots.length === 1 ? t("1 bot") : t("{count} bots", { count: item.bots.length })}`}
             {...rowProps(item.key)}
             onClick={() => fold(item.key, !item.collapsed)}
           >
@@ -610,17 +653,11 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
       case "note":
         return (
           <p className="bots-note">
-            {item.text}
+            {t(item.text)}
             {!unread && !filtering(prefs.filter) && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="xs"
-                className="sb-text-button"
-                onClick={() => go({ page: "edit", id: "" })}
-              >
-                Make the first one
-              </Button>
+              <button type="button" className="sb-text-button" onClick={() => go({ page: "edit", id: "" })}>
+                {t("Make the first one")}
+              </button>
             )}
           </p>
         );
@@ -632,36 +669,37 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
       <div className="bots-heading" data-bot-place="group:" data-drop={target === "group:" || undefined}>
         <h2>{t("Bots")}</h2>
         <button
+          ref={tray}
           type="button"
-          className="bots-tool press"
-          aria-label={waiting ? `Inbox, ${waiting}` : "Inbox"}
-          title="Inbox and active work"
+          className={waiting ? "bots-tool press" : "bots-tool"}
+          aria-label={waiting ? `${t("Inbox")}, ${waiting}` : t("Inbox")}
+          title={t("Inbox and active work")}
           data-count={waiting ? "asks" : undefined}
           aria-current={modal?.page === "inbox" || (modal?.page === "work" && !running) || undefined}
           onClick={() => go({ page: "inbox" })}
         >
           <Icon name="inbox" className="size-4" />
-          {waiting > 0 && <span>{amount(waiting)}</span>}
+          {waiting > 0 && <Rolled value={amount(waiting)} />}
         </button>
         {running > 0 && (
           <button
             type="button"
             className="bots-tool press"
-            aria-label={`Active work, ${running}`}
-            title="Active work"
+            aria-label={`${t("Active work")}, ${running}`}
+            title={t("Active work")}
             data-count="working"
             aria-current={modal?.page === "work" || undefined}
             onClick={() => go({ page: "work" })}
           >
             <Mark status="working" silent />
-            <span>{amount(running)}</span>
+            <Rolled value={amount(running)} />
           </button>
         )}
         <button
           type="button"
-          className="bots-tool press"
-          aria-label="Calendar"
-          title="Calendar"
+          className="bots-tool"
+          aria-label={t("Calendar")}
+          title={t("Calendar")}
           aria-current={modal?.page === "calendar" || undefined}
           onClick={() => go({ page: "calendar" })}
         >
@@ -669,9 +707,9 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
         </button>
         <button
           type="button"
-          className="bots-tool press"
-          aria-label="Add a bot or a conversation"
-          title="Add a bot or a conversation"
+          className="bots-tool"
+          aria-label={t("Add a bot or a conversation")}
+          title={t("Add a bot or a conversation")}
           aria-haspopup="menu"
           onClick={(event) => bots.addMenu(event.currentTarget)}
         >
@@ -687,32 +725,31 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
       {view.read_only && (
         <p role="status" className="bots-lock">
           <Icon name="mode-supervised" className="size-3.5" />
-          <span className="sb-grow">Bots are read-only</span>
-          <Button
+          <span className="sb-grow">{t("Bots are read-only")}</span>
+          <button
             type="button"
-            variant="ghost"
-            size="xs"
             className="sb-text-button"
             onClick={() => void run(changeBots(client, { type: "read_only", on: false }))}
           >
-            Let them work
-          </Button>
+            {t("Let them work")}
+          </button>
         </p>
       )}
       {bots.error && (
         <p role="alert" className="sb-message">
           <span className="sb-grow">{bots.error}</span>
-          <Button type="button" variant="ghost" size="xs" className="sb-text-button" onClick={bots.dismiss}>
+          <button type="button" className="sb-text-button" onClick={bots.dismiss}>
             {t("Dismiss")}
-          </Button>
+          </button>
         </p>
       )}
-      <div ref={inner} className="bots-panel-inner" style={{ height: virtual.getTotalSize() }}>
-        {virtual.getVirtualItems().map((slot) => {
+      <div ref={inner} className="bots-panel-inner" style={{ height }}>
+        {slots.map((slot) => {
           const item = items[slot.index]!;
           return (
             <div
               key={slot.key}
+              data-item-key={`bots:${item.key}`}
               data-bot-place={placeOf(item)}
               data-drop={
                 (target !== null && target === placeOf(item) && (item.kind === "group" || item.kind === "note")) ||
@@ -731,6 +768,21 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
   );
 }
 
+/** The group conversations and the line under them go with the panel's height. The list after them glides by itself. */
+function useGlideUnder(inner: RefObject<HTMLElement | null>, height: number) {
+  const last = useRef(height);
+  useLayoutEffect(() => {
+    const by = last.current - height;
+    last.current = height;
+    if (!by || !navigator.userActivation.hasBeenActive) return;
+    let next = inner.current!.parentElement!.nextElementSibling;
+    for (; next && !next.classList.contains("sb-list-inner"); next = next.nextElementSibling) {
+      const left = Number.parseFloat(getComputedStyle(next).translate.split(" ")[1] ?? "0");
+      play(next, [{ translate: `0 ${by + left}px` }, { translate: "0 0" }], { duration: ms.spring, ease: ease.spring });
+    }
+  }, [inner, height]);
+}
+
 function BotRow({
   bot,
   of,
@@ -742,24 +794,21 @@ function BotRow({
   of: Belongings | undefined;
   now: number;
   openSession: (id: string) => void;
-} & ComponentProps<"button">) {
+} & ComponentProps<"button"> & { "data-drop"?: boolean }) {
+  const t = useTranslation();
   const status = statusOf(bot, of);
-  const line = lineOf(bot, of, status);
+  const line = lineOf(bot, of, status, t);
   return (
     <WithCard bot={bot} of={of} now={now} openSession={openSession}>
       <button type="button" className="bots-row" {...row}>
-        <Marked bot={bot} size={22} status={status} />
+        <Marked bot={bot} size={22} status={status} line={line.text} offered={!!row["data-drop"]} />
         <span className="bots-row-text">
           <span className="bots-row-top">
             <span className="bots-row-name" data-new={status === "unread" || undefined}>
               {bot.name}
             </span>
-            {bot.captain && (
-              <Badge size="sm" className="bots-tag flex-none">
-                captain
-              </Badge>
-            )}
-            <span className="bots-time">{age(lastActive(of), now)}</span>
+            {bot.captain && <span className="bots-tag">{t("captain")}</span>}
+            <span className="bots-time">{age(lastActive(of), now, t)}</span>
           </span>
           <span className="bots-row-line" data-tone={line.tone || undefined}>
             {line.text}
@@ -770,6 +819,10 @@ function BotRow({
   );
 }
 
+/** Something fell into the tray. */
+const drop = (glyph: Element) =>
+  play(glyph, [{ translate: "0 -5px" }, { translate: "0 0" }], { duration: ms.considered, ease: ease.pop });
+
 const URGENCY: BotStatus[] = ["asks", "failed", "working", "unread"];
 function Worst({ statuses }: { statuses: BotStatus[] }) {
   const worst = URGENCY.find((status) => statuses.includes(status));
@@ -777,6 +830,7 @@ function Worst({ statuses }: { statuses: BotStatus[] }) {
 }
 
 function Filter({ view }: { view: BotsView }) {
+  const t = useTranslation();
   const { filter, layout } = useBotPrefs();
   const set = (patch: Partial<typeof filter>) => setBotPrefs({ filter: { ...filter, ...patch } });
   const groups = groupNames(view.bots);
@@ -785,51 +839,51 @@ function Filter({ view }: { view: BotsView }) {
     <Popover>
       <PopoverTrigger
         className="bots-tool"
-        aria-label={filtering(filter) ? "Filter bots, on" : "Filter bots"}
-        title="Filter bots"
+        aria-label={filtering(filter) ? t("Filter bots, on") : t("Filter bots")}
+        title={t("Filter bots")}
         data-on={filtering(filter) || undefined}
       >
         <ToolbarGlyph name="list-filter" className="size-3.5" />
       </PopoverTrigger>
       <PopoverContent className="bots-filter">
         <Choice
-          label="Show bots as"
+          label={t("Show bots as")}
           value={layout}
           options={[
-            ["faces", "Faces"],
-            ["rows", "Rows with what they say"],
+            ["faces", t("Faces")],
+            ["rows", t("Rows with what they say")],
           ]}
           onChange={(next) => setBotPrefs({ layout: next === "rows" ? "rows" : "faces" })}
         />
         <Choice
-          label="Role"
+          label={t("Role")}
           value={filter.role}
           options={[
-            ["", "Any role"],
-            ["captains", "Captains"],
-            ["performers", "Performers"],
+            ["", t("Any role")],
+            ["captains", t("Captains")],
+            ["performers", t("Performers")],
           ]}
           onChange={(role) => set({ role: role as typeof filter.role })}
         />
         <Choice
-          label="Group"
+          label={t("Group")}
           value={filter.group}
-          options={[["", "Any group"], ...groups.map((name) => [name, name] as [string, string])]}
+          options={[["", t("Any group")], ...groups.map((name) => [name, name] as [string, string])]}
           onChange={(group) => set({ group })}
         />
         <Choice
-          label="Project"
+          label={t("Project")}
           value={filter.project}
-          options={[["", "Any project"], ...projects.map((path) => [path, folderName(path)] as [string, string])]}
+          options={[["", t("Any project")], ...projects.map((path) => [path, folderName(path)] as [string, string])]}
           onChange={(project) => set({ project })}
         />
         <Choice
-          label="State"
+          label={t("State")}
           value={filter.status}
           options={[
-            ["", "Any state"],
-            ...(Object.entries(STATUS_LABEL) as [string, string][]),
-            ["archived", "Archived"],
+            ["", t("Any state")],
+            ...Object.entries(STATUS_LABEL).map(([status, label]) => [status, t(label)] as [string, string]),
+            ["archived", t("Archived")],
           ]}
           onChange={(status) => set({ status: status as typeof filter.status })}
         />
@@ -839,7 +893,7 @@ function Filter({ view }: { view: BotsView }) {
           disabled={!filtering(filter)}
           onClick={() => setBotPrefs({ filter: NO_FILTER })}
         >
-          Clear the filter
+          {t("Clear the filter")}
         </Button>
       </PopoverContent>
     </Popover>

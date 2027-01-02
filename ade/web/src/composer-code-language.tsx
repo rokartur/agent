@@ -6,9 +6,9 @@ import { SearchField } from "@rokartur/ui/search-field";
 import { useId, useState } from "react";
 import { CODE_LANGUAGES, codeLanguageEntry, codeLanguageLabel, filterCodeLanguages } from "./composer-markdown";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 
-const PLAIN = "Plain text";
+const PLAIN = msg("Plain text");
 
 /** The list as the picker shows it: T3 Code's languages, with the block's own language first when it is none of them. */
 export function languageChoices(language: string, query: string) {

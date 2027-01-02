@@ -5,6 +5,7 @@
 // BrowserViewportResizeHandles.tsx, useBrowserViewportResize.ts and ScreenRotationIcon.tsx at
 // 3f4e5a218213c8885d9fe10f2c4478829385e5fc. Copyright (c) 2026 T3 Tools Inc. MIT license in
 // public/licenses/t3-code-MIT.txt.
+import { Button } from "@rokartur/ui/button";
 import {
   SelectControl,
   SelectItem,
@@ -41,8 +42,8 @@ import {
   type ViewportSetting,
   type ViewportSize,
 } from "./browser-viewport";
-import { GlyphButton } from "./forge-panel-parts";
-import { useTranslation } from "./internationalization";
+import { Icon } from "./icon";
+import { msg, useTranslation } from "./internationalization";
 
 const RESPONSIVE = "responsive";
 
@@ -243,19 +244,44 @@ export function DeviceToolbar({
         <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
       </form>
 
-      <GlyphButton
-        icon={aspectRatio === null ? "link-2-off" : "link-2"}
-        label={aspectRatio === null ? "Lock viewport aspect ratio" : "Unlock viewport aspect ratio"}
-        title={aspectRatio === null ? "Lock aspect ratio" : "Unlock aspect ratio"}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={aspectRatio === null ? t("Lock viewport aspect ratio") : t("Unlock viewport aspect ratio")}
+        title={aspectRatio === null ? t("Lock aspect ratio") : t("Unlock aspect ratio")}
         aria-pressed={aspectRatio !== null}
         disabled={!custom.valid}
         // The press must not take the focus from a size field, which would apply what is half typed there.
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => onAspectRatioChange(aspectRatio === null ? custom.width / custom.height : null)}
-      />
-      <GlyphButton icon="rotate-cw-square" label="Rotate viewport" onClick={rotate} />
+        className="shrink-0"
+      >
+        <Icon name={aspectRatio === null ? "link-2-off" : "link-2"} className="size-3.5" />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={t("Rotate viewport")}
+        title={t("Rotate viewport")}
+        onClick={rotate}
+        className="shrink-0"
+      >
+        <Icon name="rotate-cw-square" className="size-3.5" />
+      </Button>
       <span className="sticky right-0 ml-auto flex bg-background">
-        <GlyphButton icon="close" label="Close device toolbar" onClick={() => apply(FILL_VIEWPORT, null)} />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t("Close device toolbar")}
+          title={t("Close device toolbar")}
+          onClick={() => apply(FILL_VIEWPORT, null)}
+          className="shrink-0"
+        >
+          <Icon name="close" className="size-3.5" />
+        </Button>
       </span>
     </div>
   );
@@ -279,28 +305,28 @@ const HANDLES: readonly {
 }[] = [
   {
     direction: "west",
-    label: "Resize browser viewport from left edge",
+    label: msg("Resize browser viewport from left edge"),
     kind: "vertical",
     cursor: "cursor-ew-resize",
     place: ({ left, top, height }) => ({ left: left - RESIZE_RAIL_SIZE, top, width: RESIZE_RAIL_SIZE, height }),
   },
   {
     direction: "east",
-    label: "Resize browser viewport from right edge",
+    label: msg("Resize browser viewport from right edge"),
     kind: "vertical",
     cursor: "cursor-ew-resize",
     place: ({ right, top, height }) => ({ left: right, top, width: RESIZE_RAIL_SIZE, height }),
   },
   {
     direction: "south",
-    label: "Resize browser viewport from bottom edge",
+    label: msg("Resize browser viewport from bottom edge"),
     kind: "horizontal",
     cursor: "cursor-ns-resize",
     place: ({ left, bottom, width }) => ({ left, top: bottom, width, height: RESIZE_RAIL_SIZE }),
   },
   {
     direction: "southwest",
-    label: "Resize browser viewport from bottom-left corner",
+    label: msg("Resize browser viewport from bottom-left corner"),
     kind: "corner",
     cursor: "cursor-nesw-resize",
     place: ({ left, bottom }) => ({
@@ -312,7 +338,7 @@ const HANDLES: readonly {
   },
   {
     direction: "southeast",
-    label: "Resize browser viewport from bottom-right corner",
+    label: msg("Resize browser viewport from bottom-right corner"),
     kind: "corner",
     cursor: "cursor-nwse-resize",
     place: ({ right, bottom }) => ({ left: right, top: bottom, width: RESIZE_RAIL_SIZE, height: RESIZE_RAIL_SIZE }),
@@ -332,6 +358,7 @@ export function ViewportResizeHandles({
   onPointerDown: (direction: ResizeDirection, event: ReactPointerEvent<HTMLButtonElement>) => void;
   onKeyDown: (direction: ResizeDirection, event: ReactKeyboardEvent<HTMLButtonElement>) => void;
 }) {
+  const t = useTranslation();
   const edges = {
     left: layout.viewportX,
     top: layout.viewportY,
@@ -346,7 +373,7 @@ export function ViewportResizeHandles({
         <button
           key={direction}
           type="button"
-          aria-label={`${label}. Use arrow keys to resize.`}
+          aria-label={`${t(label)}. ${t("Use arrow keys to resize.")}`}
           data-browser-resize={direction}
           className={cn(
             "group absolute z-10 touch-none border-0 bg-transparent p-0 outline-none focus-visible:bg-foreground/5",

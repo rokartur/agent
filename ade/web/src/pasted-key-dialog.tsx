@@ -3,9 +3,11 @@ import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dial
 import { Input } from "@rokartur/ui/input";
 import { invoke } from "@tauri-apps/api/core";
 import { useState, useRef, type ClipboardEvent } from "react";
+import { DialogFooter } from "./dialog-footer";
 import { useTranslation } from "./internationalization";
-import { splitKeys, type PastedKey } from "./pasted-keys";
+import { savedKey, splitKeys, type PastedKey } from "./pasted-keys";
 import { fillSecretRequest } from "./secret-request";
+import { addedSecret } from "./unsent-secrets";
 
 export function usePastedKeys(session: string, insert: (text: string) => void) {
   const t = useTranslation();
@@ -57,7 +59,8 @@ export function usePastedKeys(session: string, insert: (text: string) => void) {
           headers: { "agent-session": session },
         });
         if (current.current !== session) return;
-        insert(key.name + " (saved in `" + path + "`; read it inside commands and never print it)\n");
+        addedSecret(path);
+        insert(savedKey(key.name, path) + "\n");
         setPending((old) => old.filter((item) => item !== key));
       }
     } catch {
@@ -77,11 +80,13 @@ export function usePastedKeys(session: string, insert: (text: string) => void) {
       >
         <DialogPopup data-no-default={pending.length > 1 || undefined}>
           <DialogHeader
-            title={confirm ? "Paste unprotected keys?" : t("Secure pasted keys")}
+            title={confirm ? t("Paste unprotected keys?") : t("Secure pasted keys")}
             description={
               confirm
-                ? "Anyone who can read the message or its history can see these values."
-                : "Save each key in a private file on this computer for about 24 hours. Only the file reference goes into your message."
+                ? t("Anyone who can read the message or its history can see these values.")
+                : t(
+                    "Save each key in a private file on this computer for about 24 hours. Only the file reference goes into your message.",
+                  )
             }
           />
           <DialogBody>
@@ -124,8 +129,8 @@ export function usePastedKeys(session: string, insert: (text: string) => void) {
                 ))}
               </div>
             )}
-            {error && <p role="alert">{error}</p>}
-            <div className="mt-3 flex flex-wrap justify-end gap-2">
+            {error && <p role="alert">{t(error)}</p>}
+            <DialogFooter>
               <Button type="button" disabled={busy} variant="secondary" onClick={confirm ? () => ask(false) : clear}>
                 {confirm ? t("Back") : t("Discard")}
               </Button>
@@ -143,14 +148,14 @@ export function usePastedKeys(session: string, insert: (text: string) => void) {
                   clear();
                 }}
               >
-                {confirm ? "Paste unprotected" : "Paste as is"}
+                {confirm ? t("Paste unprotected") : t("Paste as is")}
               </Button>
               {!confirm && pending.length > 1 && (
                 <Button type="button" disabled={busy} onClick={() => void secure(pending)}>
-                  Secure all
+                  {t("Secure all")}
                 </Button>
               )}
-            </div>
+            </DialogFooter>
           </DialogBody>
         </DialogPopup>
       </Dialog>

@@ -4,20 +4,31 @@ import { cn } from "cn";
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { PermissionOption_Serialize as PermissionOption } from "./bindings";
 import { notify } from "./add-project-toasts";
+import { ApprovalActions } from "./approval-actions";
+import { approvalLabel, REJECT_WITH_NOTE } from "./approval-options";
+import { createPressGuard } from "./composer-mouse";
 import { useFieldHeight } from "./field-height";
-import { panelCancel } from "./panel-keys";
-import { ActivityPill } from "./activity-pill";
+import { ToolbarGlyph } from "./icon";
 import { useTranslation } from "./internationalization";
-import { REJECT_WITH_NOTE, usePermissionKeys } from "./permission-keys";
+import { panelCancel } from "./panel-keys";
+import { usePermissionKeys } from "./permission-keys";
 import { ToolPreview } from "./tool-preview";
 
-/** The agent's open permission request, answered with one of its options and, for `agent`, a note. */
+/** The answers go out of sight as soon as one is sent, and come back when it did not arrive. */
+const ANSWERS = "transition-opacity duration-(--duration-instant)";
+
+/** The agent's open permission request at its row of the thread, as T3 Code's TimelinePendingApprovalRow, answered with
+ * one of its options and, for `agent`, a note. */
 export function PermissionCard({
   request,
   onReply,
+  onFeedback,
 }: {
   request: { title: string; subagent?: string; options: PermissionOption[]; tool: unknown };
-  onReply: (value: unknown) => Promise<unknown>;
+  /** Null once the agent that asked is gone: nobody would hear an answer. */
+  onReply: ((value: unknown) => Promise<unknown>) | null;
+  /** Goes to the composer, whose next message declines the request with what it says. */
+  onFeedback: () => void;
 }) {
   const t = useTranslation();
   const { options } = request;
@@ -25,9 +36,11 @@ export function PermissionCard({
   const [error, setError] = useState("");
   const [noted, setNoted] = useState<PermissionOption | null>(null);
   const [note, setNote] = useState("");
+  // The card may open under a double click whose first press answered the request before it.
+  const [presses] = useState(createPressGuard);
   const choose = async (optionId: string, note = "") => {
-    if (busy) return;
-    if (optionId === REJECT_WITH_NOTE && noted === null) return openNote(optionId);
+    if (busy || !onReply) return;
+    if (optionId === REJECT_WITH_NOTE) return onFeedback();
     setError("");
     setBusy(true);
     try {
@@ -36,25 +49,30 @@ export function PermissionCard({
         ...(note.trim() && { _meta: { agent: { note: note.trim() } } }),
       });
       if (options.some((option) => option.id === optionId && option.kind === "reject_once"))
-        notify({ type: "warning", title: "Denied " + request.title });
+        notify({ type: "warning", title: t("Denied {title}", { title: request.title }) });
     } catch (error) {
       setError(String(error));
       setBusy(false);
     }
   };
-  const openNote = (id: string) => setNoted(options.find((option) => option.id === id) ?? null);
-  const panel = usePermissionKeys(options, busy, (id) => void choose(id), openNote);
+  const openNote = (id: string) => {
+    if (id === REJECT_WITH_NOTE) onFeedback();
+    else setNoted(options.find((option) => option.id === id) ?? null);
+  };
+  const panel = usePermissionKeys(options, busy || !onReply, (id) => void choose(id), openNote);
   const last = useRef<string | null>(null);
   const noteField = useRef<HTMLTextAreaElement>(null);
   useFieldHeight(noteField, note);
   last.current = noted?.id ?? last.current;
   const back = () => {
     setNoted(null);
-    requestAnimationFrame(() =>
-      panel.current
-        ?.querySelector<HTMLElement>(`[data-permission-option="${CSS.escape(last.current ?? "")}"]`)
-        ?.focus(),
-    );
+    requestAnimationFrame(() => {
+      const option = panel.current?.querySelector<HTMLElement>(
+        `[data-permission-option="${CSS.escape(last.current ?? "")}"]`,
+      );
+      // An answer of the menu has no button to go back to.
+      (option ?? panel.current)?.focus();
+    });
   };
   const onNoteKey = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -75,81 +93,86 @@ export function PermissionCard({
     }
   };
   const { rawInput, ...rest } = (request.tool ?? {}) as { rawInput?: { command?: unknown } };
-  // The title of a command is often the command itself: shown once, as one.
-  const isCommand = rawInput?.command === request.title;
+  const command = typeof rawInput?.command === "string" ? rawInput.command : undefined;
   return (
-    // Composite the approval separately while it is visible. Repainting the transcript behind it
-    // must not change the antialiased edges of the permission buttons.
     <div
       role="group"
       ref={panel}
       tabIndex={-1}
+      data-find-ignore=""
+      data-permission-card=""
       aria-label={request.subagent ? request.subagent + " · " + request.title : request.title}
-      className="mx-auto flex max-w-full shrink-0 flex-col rounded-surface will-change-transform"
+      onMouseDownCapture={(event) => presses.press(event.detail, "card")}
+      onClickCapture={(event) => {
+        if (!presses.isStale(event.detail, "card")) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      className="my-1.5 flex min-w-0 flex-col gap-2.5 rounded-panel border border-border/60 bg-surface-raised p-3 text-xs outline-none"
     >
-      <ActivityPill icon="triangle-alert" iconClass="text-warning" label={t("Waiting for approval")} fixed wide>
-        {/* A command taller than this scrolls here, so the answers below it stay on screen. */}
-        <div
-          data-permission-text=""
-          className="mb-2 flex max-h-[min(20rem,40dvh)] flex-col gap-2 overflow-y-auto px-1 text-sm break-words"
-        >
-          <p className={cn("whitespace-pre-wrap", isCommand && "font-mono text-xs/5")}>
-            {request.subagent && (
-              <strong>
-                <bdi>{request.subagent}</bdi> ·{" "}
-              </strong>
-            )}
-            {request.title}
-          </p>
-          <ToolPreview tool={isCommand ? rest : request.tool} />
+      <div className="flex min-w-0 items-start gap-2">
+        <ToolbarGlyph name="shield" className="mt-0.5 size-4 shrink-0 text-warning" />
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="min-w-0 text-sm font-medium text-foreground wrap-anywhere">
+            {t(approvalLabel(request.tool))}
+          </span>
+          {request.subagent && <bdi className="min-w-0 truncate text-secondary">{request.subagent}</bdi>}
         </div>
-        {noted ? (
-          <div className="flex w-full flex-wrap items-end gap-2" onKeyDown={onNoteKey}>
-            <div className="min-w-48 flex-1">
-              <Textarea
-                ref={noteField}
-                autoFocus
-                rows={1}
-                label={
-                  noted.id === REJECT_WITH_NOTE
-                    ? "What should the agent do instead?"
-                    : `${noted.name || noted.id}: note for the agent`
-                }
-                value={note}
-                disabled={busy}
-                onChange={(event) => setNote(event.currentTarget.value)}
-                className="field-sizing-content max-h-32 resize-none"
-              />
-            </div>
+      </div>
+      {/* A command taller than this scrolls here, so the answers under it stay on screen. */}
+      <div
+        data-permission-text=""
+        className="flex max-h-[min(20rem,40dvh)] min-w-0 flex-col gap-2 overflow-y-auto rounded-control border border-border bg-background px-2.5 py-2 select-text"
+      >
+        <p
+          className={cn(
+            "leading-5 whitespace-pre-wrap wrap-anywhere",
+            command ? "font-mono text-foreground" : "text-secondary",
+          )}
+        >
+          {command ?? request.title}
+        </p>
+        <ToolPreview tool={command ? rest : request.tool} />
+      </div>
+      {/* The title of a command is often the command itself: shown once. */}
+      {command && command !== request.title && (
+        <p className="text-secondary select-text wrap-anywhere">{request.title}</p>
+      )}
+      {!onReply ? (
+        <p className="text-warning">{t("Provider process is gone. Interrupt or restart the run to respond.")}</p>
+      ) : noted ? (
+        <div className="flex w-full flex-wrap items-end gap-2" onKeyDown={onNoteKey}>
+          <div className="min-w-48 flex-1">
+            <Textarea
+              ref={noteField}
+              autoFocus
+              rows={1}
+              label={t("{option}: note for the agent", { option: t(noted.name || noted.id) })}
+              value={note}
+              disabled={busy}
+              onChange={(event) => setNote(event.currentTarget.value)}
+              className="field-sizing-content max-h-32 resize-none"
+            />
+          </div>
+          <div className={cn("flex gap-2", ANSWERS, busy && "opacity-0")}>
             <Button size="sm" variant="secondary" disabled={busy} onClick={back}>
               {t("Back")}
             </Button>
             <Button size="sm" variant="primary" disabled={busy} onClick={() => void choose(noted.id, note)}>
-              Send
+              {t("Send")}
             </Button>
           </div>
-        ) : (
-          <div className="activity-pill-choices">
-            {options.map((option) => (
-              <Button
-                key={option.id}
-                size="sm"
-                data-permission-option={option.id}
-                disabled={busy}
-                variant="secondary"
-                onClick={() => void choose(option.id)}
-              >
-                {option.name || option.id}
-              </Button>
-            ))}
-          </div>
-        )}
-        {error && (
-          <p role="alert" className="pt-2 text-danger">
-            {error}
-          </p>
-        )}
-      </ActivityPill>
+        </div>
+      ) : (
+        <div className={cn(ANSWERS, busy && "opacity-0")}>
+          <ApprovalActions options={options} disabled={busy} onChoose={(id) => void choose(id)} />
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="text-danger wrap-anywhere">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

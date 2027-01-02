@@ -69,6 +69,25 @@ export type Considered = {
 	skipped: string,
 };
 
+export type Device = {
+	id: string,
+	/**  The owner's name for it there. */
+	label: string,
+	/**  What it called itself when it paired. */
+	device: string,
+	/**  `link` for a linked computer, `agent` for an outside app, empty for a device. */
+	kind: string,
+	created: number,
+	last_seen: number,
+	connected: number,
+};
+
+/**  The devices of one computer and its own clock, by which their times are read. */
+export type Devices = {
+	now: number,
+	devices: Device[],
+};
+
 export type Edit = 
 /**  Null goes back to what the layers under the scope say. */
 { kind: "set"; path: string[]; value: Value } | 

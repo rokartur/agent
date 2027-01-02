@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, 
 import { createAudioPlayer, webAudioEngine, type AudioPlayer, type AudioPlayerState } from "./audio";
 import { formatDuration } from "./media";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 
 const IDLE: AudioPlayerState = { status: "idle", duration: 0, position: 0, peaks: [], error: "" };
 /** The bars shown before the file is decoded. */
@@ -22,6 +23,7 @@ export function AudioPlayerFace({
   onToggle: () => void;
   onSeek: (seconds: number) => void;
 }) {
+  const t = useTranslation();
   const playing = state.status === "playing";
   const loading = state.status === "loading";
   const loaded = state.duration > 0;
@@ -50,7 +52,7 @@ export function AudioPlayerFace({
   return (
     <div
       role="group"
-      aria-label={`Audio ${name}`}
+      aria-label={t("Audio {name}", { name })}
       className="flex w-72 max-w-full flex-col gap-1 rounded-panel bg-surface-muted px-2.5 py-2 text-xs"
     >
       <span className="truncate text-secondary" title={name}>
@@ -59,9 +61,7 @@ export function AudioPlayerFace({
       <div className="flex items-center gap-2">
         <Button
           type="button"
-          variant="secondary"
-          size="icon-sm"
-          aria-label={playing ? `Pause ${name}` : `Play ${name}`}
+          aria-label={playing ? t("Pause {name}", { name }) : t("Play {name}", { name })}
           disabled={loading}
           onClick={onToggle}
           className="shrink-0"
@@ -77,11 +77,14 @@ export function AudioPlayerFace({
         <div
           role="slider"
           tabIndex={0}
-          aria-label={`Position in ${name}`}
+          aria-label={t("Position in {name}", { name })}
           aria-valuemin={0}
           aria-valuemax={Math.round(state.duration)}
           aria-valuenow={Math.round(state.position)}
-          aria-valuetext={`${formatDuration(state.position)} of ${formatDuration(state.duration)}`}
+          aria-valuetext={t("{count} of {total}", {
+            count: formatDuration(state.position),
+            total: formatDuration(state.duration),
+          })}
           aria-disabled={!loaded}
           onPointerDown={onPointerDown}
           onKeyDown={onKeyDown}
@@ -102,7 +105,7 @@ export function AudioPlayerFace({
           {loaded ? `${formatDuration(state.position)} / ${formatDuration(state.duration)}` : "–:––"}
         </span>
       </div>
-      {state.status === "error" && <span role="alert">{state.error}</span>}
+      {state.status === "error" && <span role="alert">{t(state.error)}</span>}
     </div>
   );
 }

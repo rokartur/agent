@@ -9,6 +9,7 @@
 import type { ClientAccessView, ScopeOption } from "./client-access-ipc";
 import { since, until } from "./client-access-model";
 import type { ExternalMcpView, LevelView, PendingView, SubscriptionView, ToolView } from "./external-mcp-ipc";
+import { msg, type Translate } from "./internationalization";
 
 export const READ = "orchestration:read";
 export const OPERATE = "orchestration:operate";
@@ -21,19 +22,21 @@ export type Gate =
   | { kind: "off" | "stopped" | "locked" | "problem"; title: string; lines: string[] };
 
 export function gate(access: ClientAccessView, mcp: ExternalMcpView): Gate {
-  if (mcp.problem) return { kind: "problem", title: "Agent cannot use its MCP settings", lines: [mcp.problem] };
+  if (mcp.problem) return { kind: "problem", title: msg("Agent cannot use its MCP settings"), lines: [mcp.problem] };
   if (access.locked)
-    return { kind: "locked", title: "The client access settings cannot be used", lines: [access.problem] };
+    return { kind: "locked", title: msg("The client access settings cannot be used"), lines: [access.problem] };
   if (!access.enabled)
     return {
       kind: "off",
-      title: "Turn on client access first",
+      title: msg("Turn on client access first"),
       lines: [
-        "An app reaches Agent through client access: a server on this computer only (127.0.0.1). It is off, so nothing listens.",
-        "Turning it on connects nothing. Each app still needs a code from you, or your approval in Agent.",
+        msg(
+          "An app reaches Agent through client access: a server on this computer only (127.0.0.1). It is off, so nothing listens.",
+        ),
+        msg("Turning it on connects nothing. Each app still needs a code from you, or your approval in Agent."),
       ],
     };
-  if (!access.running) return { kind: "stopped", title: "Client access is not running", lines: [access.problem] };
+  if (!access.running) return { kind: "stopped", title: msg("Client access is not running"), lines: [access.problem] };
   return { kind: "open" };
 }
 
@@ -61,10 +64,10 @@ export function reaches(access: ClientAccessView): Reach[] {
         {
           origin: access.local,
           url: mcpUrl(access.local),
-          label: `This computer only (${access.local})`,
+          label: access.local,
           local: true,
           usable: true,
-          note: "For an app that runs on this computer.",
+          note: msg("For an app that runs on this computer."),
         },
       ]
     : [];
@@ -77,8 +80,8 @@ export function reaches(access: ClientAccessView): Reach[] {
       local: false,
       usable: address.https,
       note: address.https
-        ? "For an app that can reach this address."
-        : "Not encrypted, so an app cannot sign in through it. Route an https:// address instead.",
+        ? msg("For an app that can reach this address.")
+        : msg("Not encrypted, so an app cannot sign in through it. Route an https:// address instead."),
     })),
   ];
 }
@@ -92,8 +95,8 @@ export function startingReach(list: Reach[], app: McpApp | null): Reach | null {
 /** What an app asked for, in the words of its permissions; empty when it named none this computer gives. The level is
  * the owner's to choose: a scope says which tools an app wants, never how far its threads may go. */
 export function askedFor(pending: PendingView): string {
-  if (pending.asked.includes(OPERATE)) return "Read and act on threads";
-  return pending.asked.includes(READ) ? "Read threads" : "";
+  if (pending.asked.includes(OPERATE)) return msg("Read and act on threads");
+  return pending.asked.includes(READ) ? msg("Read threads") : "";
 }
 
 /** How an app is handed the endpoint's address. Every `link` is https. */
@@ -131,7 +134,7 @@ export const MCP_APPS: McpApp[] = [
     name: "Poke",
     runs: "cloud",
     handoff: { kind: "open", link: (url) => `https://poke.com/integrations/new?name=Agent&url=${encoded(url)}` },
-    steps: ["Open poke.com/integrations/new.", "Paste the URL and add the integration."],
+    steps: [msg("Open poke.com/integrations/new."), msg("Paste the URL and add the integration.")],
     docs: "https://poke.com/docs/mcp-servers",
   },
   {
@@ -145,9 +148,9 @@ export const MCP_APPS: McpApp[] = [
         `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Agent&connectorUrl=${encoded(url)}`,
     },
     steps: [
-      "In Claude, open Customize, then Connectors.",
-      "Choose Add custom connector and paste the URL.",
-      "The Free plan allows one custom connector.",
+      msg("In Claude, open Customize, then Connectors."),
+      msg("Choose Add custom connector and paste the URL."),
+      msg("The Free plan allows one custom connector."),
     ],
     docs: "https://claude.com/docs/connectors/building/directory-vs-custom",
   },
@@ -158,9 +161,9 @@ export const MCP_APPS: McpApp[] = [
     runs: "cloud",
     handoff: { kind: "copy-url", link: "https://chatgpt.com/plugins" },
     steps: [
-      "Open chatgpt.com/plugins on the web, then + and Add custom MCP server.",
-      "Paste the URL. Choose OAuth.",
-      "Create it as a plugin, then install it.",
+      msg("Open chatgpt.com/plugins on the web, then + and Add custom MCP server."),
+      msg("Paste the URL. Choose OAuth."),
+      msg("Create it as a plugin, then install it."),
     ],
     docs: "https://developers.openai.com/api/docs/guides/custom-mcp-server",
   },
@@ -174,8 +177,8 @@ export const MCP_APPS: McpApp[] = [
       link: "https://x.ai/bot",
       message: (url) => `Add the MCP server ${url} and connect it.`,
     },
-    steps: ["Send this message to any of your Grok Bots."],
-    note: "Shared with all your Grok Bots.",
+    steps: [msg("Send this message to any of your Grok Bots.")],
+    note: msg("Shared with all your Grok Bots."),
     docs: "https://docs.x.ai/grok-bot/computer-and-apps",
   },
   {
@@ -187,7 +190,7 @@ export const MCP_APPS: McpApp[] = [
       link: "https://muse.ai",
       message: (url) => `Create a custom connector for the MCP server ${url}.`,
     },
-    steps: ["Send this message to Muse."],
+    steps: [msg("Send this message to Muse.")],
     docs: "https://www.meta.com/help/artificial-intelligence/1687253048996149/",
   },
   {
@@ -199,7 +202,7 @@ export const MCP_APPS: McpApp[] = [
       link: "https://app.instinct.com",
       message: (url) => `Connect the MCP server ${url}.`,
     },
-    steps: ["In Instinct, open Settings, then MCP connections, if your account has it."],
+    steps: [msg("In Instinct, open Settings, then MCP connections, if your account has it.")],
   },
   {
     id: "openclaw",
@@ -216,9 +219,9 @@ export const MCP_APPS: McpApp[] = [
       ],
     },
     steps: [
-      "Open the Control UI, then + and Plugins, and choose Add MCP server.",
-      "Paste the URL, and choose Streamable HTTP and OAuth.",
-      "Select Sign in for it under Settings → MCP.",
+      msg("Open the Control UI, then + and Plugins, and choose Add MCP server."),
+      msg("Paste the URL, and choose Streamable HTTP and OAuth."),
+      msg("Select Sign in for it under Settings → MCP."),
     ],
     docs: "https://docs.openclaw.ai/tools/mcp",
   },
@@ -234,46 +237,46 @@ export const MCP_APPS: McpApp[] = [
       ],
     },
     steps: [
-      "Add agent under mcp_servers in ~/.hermes/config.yaml, with the URL and auth: oauth.",
-      "Run hermes mcp login agent.",
+      msg("Add agent under mcp_servers in ~/.hermes/config.yaml, with the URL and auth: oauth."),
+      msg("Run hermes mcp login agent."),
     ],
-    note: "On a remote host, paste the final URL back when asked.",
+    note: msg("On a remote host, paste the final URL back when asked."),
     docs: "https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp",
   },
 ];
 
 /** The "Something else…" choice: the URL and general steps only. */
-export const OTHER_MCP_APP_STEPS = ["Add a remote MCP server with OAuth."];
+export const OTHER_MCP_APP_STEPS = [msg("Add a remote MCP server with OAuth.")];
 
 /** The primary button for `app`: its label, the https page it opens, and what it copies first. Null for an app set
  * up with commands. It never copies a code. */
 export function handoffAction(
   app: McpApp,
   url: string,
-): { label: string; link: string; copy: { text: string; title: string } | null } | null {
-  const { handoff } = app;
+  t: Translate,
+): { label: string; link: string; copy: string } | null {
+  const { handoff, name } = app;
   switch (handoff.kind) {
     case "open":
-      return { label: `Open in ${app.name}`, link: handoff.link(url), copy: null };
+      return { label: t("Open in {name}", { name }), link: handoff.link(url), copy: "" };
     case "copy-url":
-      return { label: `Copy URL and open ${app.name}`, link: handoff.link, copy: { text: url, title: "URL copied" } };
+      return { label: t("Copy URL and open {name}", { name }), link: handoff.link, copy: url };
     case "copy-message":
-      return {
-        label: `Copy message and open ${app.name}`,
-        link: handoff.link,
-        copy: { text: handoff.message(url), title: "Message copied" },
-      };
+      return { label: t("Copy message and open {name}", { name }), link: handoff.link, copy: handoff.message(url) };
     case "commands":
       return null;
   }
 }
 
 /** Why `app` cannot be handed `reach`, in words for the owner; empty when it can. */
-export function reachProblem(app: McpApp | null, reach: Reach | null): string {
-  if (!reach) return "No address an app can sign in through. Turn on client access, or add an https:// address.";
-  if (!reach.usable) return reach.note;
+export function reachProblem(app: McpApp | null, reach: Reach | null, t: Translate): string {
+  if (!reach) return t("No address an app can sign in through. Turn on client access, or add an https:// address.");
+  if (!reach.usable) return t(reach.note);
   if (app?.runs === "cloud" && reach.local)
-    return `${app.name} runs in the cloud, so it cannot reach 127.0.0.1 on this computer. Route an https:// address it can reach to this computer, add it under “Reachable at”, and choose it here. Agent starts no tunnel for you.`;
+    return t(
+      "{name} runs in the cloud, so it cannot reach 127.0.0.1 on this computer. Route an https:// address it can reach to this computer, add it under “Reachable at”, and choose it here. Agent starts no tunnel for you.",
+      { name: app.name },
+    );
   return "";
 }
 
@@ -287,13 +290,18 @@ export function clock(expires: number, now: number): string {
 export function accessGoesTo(pending: PendingView): { host: string; note: string } {
   return {
     host: pending.redirect,
-    note: pending.loopback ? "on the computer whose browser opened the sign-in" : "· whoever runs it gets this access",
+    note: pending.loopback
+      ? msg("on the computer whose browser opened the sign-in")
+      : msg("· whoever runs it gets this access"),
   };
 }
 
 /** When a sign-in stops waiting. */
-export function pendingLine(pending: PendingView, now: number): string {
-  return `Asked ${since(pending.created, now)} · stops waiting ${until(pending.expires, now)}`;
+export function pendingLine(pending: PendingView, now: number, t: Translate): string {
+  return t("Asked {asked} · stops waiting {ends}", {
+    asked: since(pending.created, now, t),
+    ends: until(pending.expires, now, t),
+  });
 }
 
 /** What the approval page shows. */
@@ -314,12 +322,12 @@ export function approvalState(mcp: ExternalMcpView, request: string | undefined)
 }
 
 /** What the window says while sign-ins wait; empty when none does. An app's name is the app's own word for itself. */
-export function noticeLine(pending: PendingView[]): string {
+export function noticeLine(pending: PendingView[], t: Translate): string {
   const [first] = pending;
   if (!first) return "";
   return pending.length === 1
-    ? `“${first.app}” asks to connect to Agent.`
-    : `${pending.length} apps ask to connect to Agent.`;
+    ? t("“{app}” asks to connect to Agent.", { app: first.app })
+    : t("Apps asking to connect to Agent: {count}.", { count: pending.length });
 }
 
 /** The tools as the owner reads them: by the permission that gives them, in the order an app lists them. */
@@ -337,9 +345,9 @@ export function toolGroups(mcp: ExternalMcpView, options: ScopeOption[]): ToolGr
 
 /** What is different about a tool on this computer; empty when an app gets all of it. */
 export function toolNote(tool: ToolView): string {
-  if (!tool.offered) return "Not offered: this computer keeps it from outside apps";
-  if (tool.limited) return "Reads only: this computer keeps its action from outside apps";
-  if (tool.full) return "Full access only";
+  if (!tool.offered) return msg("Not offered: this computer keeps it from outside apps");
+  if (tool.limited) return msg("Reads only: this computer keeps its action from outside apps");
+  if (tool.full) return msg("Full access only");
   return "";
 }
 
@@ -350,46 +358,45 @@ export function toolCount(mcp: ExternalMcpView, level: LevelView): number {
 }
 
 const DELIVERY_ERRORS: Record<string, string> = {
-  http_4xx: "the receiver refused it",
-  http_5xx: "the receiver failed",
-  connection_refused: "nothing answered at the address",
-  timeout: "the receiver took too long",
-  tls_error: "the receiver's certificate was not accepted",
+  http_4xx: msg("the receiver refused it"),
+  http_5xx: msg("the receiver failed"),
+  connection_refused: msg("nothing answered at the address"),
+  timeout: msg("the receiver took too long"),
+  tls_error: msg("the receiver's certificate was not accepted"),
 };
 
 /** How a webhook subscription stands. */
-export function subscriptionLine(subscription: SubscriptionView, now: number): string {
-  const delivered =
+export function subscriptionLine(subscription: SubscriptionView, now: number, t: Translate): string {
+  const parts = [t("Ends {when} unless the app renews it", { when: until(subscription.expires, now, t) })];
+  parts.push(
     subscription.last_delivery > 0
-      ? `last delivered ${since(subscription.last_delivery, now)}`
-      : "nothing delivered yet";
-  const failed = subscription.last_error
-    ? ` · last try failed: ${DELIVERY_ERRORS[subscription.last_error] ?? subscription.last_error}`
-    : "";
-  return `Ends ${until(subscription.expires, now)} unless the app renews it · ${delivered}${failed}`;
+      ? t("last delivered {when}", { when: since(subscription.last_delivery, now, t) })
+      : t("nothing delivered yet"),
+  );
+  if (subscription.last_error)
+    parts.push(
+      t("last try failed: {reason}", {
+        reason: t(DELIVERY_ERRORS[subscription.last_error] ?? subscription.last_error),
+      }),
+    );
+  return parts.join(" · ");
 }
 
 /** What turning webhook delivery on or off does, for the dialog that asks first. */
-export function webhookSwitchNote(mcp: ExternalMcpView, enable: boolean): string {
+export function webhookSwitchNote(mcp: ExternalMcpView, enable: boolean, t: Translate): string {
   if (enable)
-    return `Agent will send an event to an address a paired app names, the only connection it opens outwards for an app. It sends only to the receivers you list here, signed, and only that a thread finished, needs input or got its answer: never what was said. A subscription lasts ${mcp.webhooks.lease_minutes} minutes unless the app renews it.`;
-  const held = mcp.webhooks.subscriptions.length;
-  const ends =
-    held === 0
-      ? "No subscription is held now."
-      : held === 1
-        ? "1 subscription ends now."
-        : `${held} subscriptions end now.`;
-  return `Agent stops sending events to receivers. ${ends} Apps can still poll or stream events over their own connection.`;
+    return t(
+      "Agent will send an event to an address a paired app names, the only connection it opens outwards for an app. It sends only to the receivers you list here, signed, and only that a thread finished, needs input or got its answer: never what was said. A subscription lasts {minutes} minutes unless the app renews it.",
+      { minutes: mcp.webhooks.lease_minutes },
+    );
+  return t(
+    "Agent stops sending events to receivers. Subscriptions that end now: {count}. Apps can still poll or stream events over their own connection.",
+    { count: mcp.webhooks.subscriptions.length },
+  );
 }
 
 /** The name of the client a subscription belongs to, as client access lists it. */
-export function subscriptionOwner(subscription: SubscriptionView, access: ClientAccessView): string {
+export function subscriptionOwner(subscription: SubscriptionView, access: ClientAccessView, t: Translate): string {
   const client = access.clients.find((known) => known.id === subscription.client);
-  return client ? client.label || client.device || "Unnamed app" : "A revoked app";
-}
-
-/** The apps paired through the endpoint, as client access lists them. */
-export function pairedApps(access: ClientAccessView) {
-  return access.clients.filter((client) => client.kind === "agent");
+  return client ? client.label || client.device || t("Unnamed app") : t("A revoked app");
 }

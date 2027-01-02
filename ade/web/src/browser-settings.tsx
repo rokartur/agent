@@ -5,10 +5,7 @@
 // (BrowserSettingsPanel, BrowserProfilesSetting, BrowserSearchEngineSetting, BrowserViewportSetting,
 // BrowserZoomSetting, BrowserAppearanceSetting) and settingsSearch.ts at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
-import { Badge } from "@rokartur/ui/badge";
 import { Button, buttonClass } from "@rokartur/ui/button";
-import { cn } from "cn";
-import { Switch } from "@rokartur/ui/switch";
 import { Input } from "@rokartur/ui/input";
 import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@rokartur/ui/menu";
 import {
@@ -21,7 +18,7 @@ import {
   SelectTrigger,
 } from "@rokartur/ui/select";
 import { SelectGroup, SelectGroupLabel } from "@ui-sdk/react/select";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState } from "react";
 import { isValidSearchTemplate, SEARCH_ENGINES, type SearchEngine } from "./browser-address";
 import type {
   BrowserImportSource_Serialize as BrowserImportSource,
@@ -29,7 +26,7 @@ import type {
 } from "./bindings";
 import { BrowserImportWizard } from "./browser-import-wizard";
 import { browserImportSources, browserProfileClear } from "./browser-ipc";
-import { ZOOM_LEVELS, zoomLabel } from "./browser-keys";
+import { isMac, ZOOM_LEVELS, zoomLabel } from "./browser-keys";
 import {
   APPEARANCE_IDS,
   browserPreferences,
@@ -57,16 +54,17 @@ import {
 } from "./browser-viewport";
 import { Icon } from "./icon";
 import { msg, useTranslation } from "./internationalization";
+import { KeyRow } from "./settings-fields";
 import {
   AdvancedSettings,
   SettingResetButton,
   SettingsGroup,
-  SettingsInertControl,
+  SettingsLockContext,
   SettingsRow,
   SettingsSection,
 } from "./settings-layout";
 import type { SettingsSectionDefinition } from "./settings-sections";
-import { RecordingControls } from "./browser-recording-bar";
+import { ChoiceRow, SwitchRow } from "./settings-rows";
 import { ConfirmDialog } from "./tool-settings-layout";
 
 export const BROWSER_SECTION = "browser";
@@ -77,6 +75,12 @@ export const CUSTOM_SEARCH_URL_ROW = "browser-custom-search-url";
 export const DEFAULT_VIEWPORT_ROW = "browser-default-viewport";
 export const DEFAULT_ZOOM_ROW = "browser-default-zoom";
 export const DEFAULT_APPEARANCE_ROW = "browser-default-appearance";
+const LINK_TARGET_ROW = "browser-link-target";
+const FLOATING_PREVIEW_ROW = "browser-auto-show-floating-preview";
+const FRAME_RATE_ROW = "browser-recording-frame-rate";
+const KEY_PRESSES_ROW = "browser-recording-key-presses";
+const MOUSE_PRESSES_ROW = "browser-recording-mouse-presses";
+const POINTER_ROW = "browser-recording-pointer";
 
 const FILL = "fill";
 const RESPONSIVE = "responsive";
@@ -84,7 +88,7 @@ const RESPONSIVE = "responsive";
 const RESPONSIVE_SEED_SIZE = { width: 1280, height: 800 } as const;
 
 /** Why a device preference takes no input at a project's scope; the settings page's own words. */
-const DEVICE_ONLY_REASON = msg("Saved on this device. Select This device to change it.");
+const DEVICE_ONLY_REASON = msg("Saved on this device. Select All projects to change it.");
 
 /** The engine's name in the list; "Custom" is the only one that is a word. */
 export const searchEngineLabel = (engine: SearchEngine) =>
@@ -101,20 +105,9 @@ export function browserSettingsSection(): SettingsSectionDefinition {
     group: "agents",
     icon: "globe",
     after: "threads",
-    generated: "Browser",
+    generated: ["Browser"],
     search: [
       { id: PROFILES_ROW, title: msg("Browser profiles"), searchTerms: [msg("Browsing")] },
-      {
-        id: "browser-floating-preview",
-        title: msg("Floating browser preview"),
-        searchTerms: [msg("Picture-in-Picture agent pages")],
-      },
-      {
-        id: "browser-recording",
-        title: msg("Tab recording"),
-        searchTerms: [msg("Frames per second"), msg("Clicks"), msg("Browser shortcuts"), msg("Cursor")],
-      },
-      { id: "browser-open-links", title: msg("Open links in"), searchTerms: [msg("terminal system built-in")] },
       { id: "browser-default-profile", title: msg("Default browser profile"), targetId: PROFILES_ROW },
       {
         id: SEARCH_ENGINE_ROW,
@@ -136,6 +129,28 @@ export function browserSettingsSection(): SettingsSectionDefinition {
         title: msg("Default browser appearance"),
         searchTerms: [msg("preview color scheme light dark system os")],
       },
+      {
+        id: LINK_TARGET_ROW,
+        title: msg("Open links in"),
+        searchTerms: [msg("links default browser in-app browser external open")],
+      },
+      {
+        id: FLOATING_PREVIEW_ROW,
+        title: msg("Auto-show floating preview"),
+        searchTerms: [msg("agent opens browser device simulator pop into view hide")],
+      },
+      { id: FRAME_RATE_ROW, title: msg("Browser recording frame rate") },
+      {
+        id: KEY_PRESSES_ROW,
+        title: msg("Show key presses in recordings"),
+        searchTerms: [msg("browser preview keyboard shortcuts keystrokes overlay capture")],
+      },
+      {
+        id: MOUSE_PRESSES_ROW,
+        title: msg("Show mouse presses in recordings"),
+        searchTerms: [msg("browser preview clicks buttons drag overlay capture")],
+      },
+      { id: POINTER_ROW, title: msg("Show the pointer in recordings") },
     ],
     render: (context) => <BrowserSettings readOnly={context.project !== undefined} />,
   };
@@ -148,7 +163,6 @@ function DraftInput({
   placeholder,
   maxLength,
   describedBy,
-  disabled,
   onCommit,
 }: {
   label: string;
@@ -156,7 +170,6 @@ function DraftInput({
   placeholder?: string;
   maxLength: number;
   describedBy?: string;
-  disabled?: boolean;
   onCommit: (next: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
@@ -176,7 +189,6 @@ function DraftInput({
       aria-describedby={describedBy}
       placeholder={placeholder}
       maxLength={maxLength}
-      disabled={disabled}
       autoCapitalize="none"
       autoCorrect="off"
       spellCheck={false}
@@ -199,163 +211,175 @@ function DraftInput({
 
 export function BrowserSettings({ readOnly }: { readOnly: boolean }) {
   const t = useTranslation();
-  const preferences = useBrowserPreferences();
-  const previewTitle = useId();
-  const recordingTitle = useId();
-  const linksTitle = useId();
-  const engineTitle = useId();
-  const customTitle = useId();
-  const customStatus = useId();
-  const reason = t(DEVICE_ONLY_REASON);
-  const guard = (titleId: string, control: ReactNode) =>
-    readOnly ? (
-      <SettingsInertControl titleId={titleId} reason={reason}>
-        {control}
-      </SettingsInertControl>
-    ) : (
-      control
-    );
-  const { searchEngine, customSearchUrl } = preferences;
+  return (
+    <>
+      <SettingsSection id="browser-agent-access" title={t("Agent access")}>
+        <SettingsGroup>
+          <KeyRow path="enableAgentBrowserAccess" />
+        </SettingsGroup>
+      </SettingsSection>
+      <SettingsLockContext value={readOnly ? t(DEVICE_ONLY_REASON) : ""}>
+        <SettingsSection id="browser" title={t("Browsing")}>
+          <SettingsGroup>
+            <BrowserProfilesSetting />
+            <LinkTargetRow />
+            <FloatingPreviewRow />
+            <SearchEngineRows />
+            <AdvancedSettings targetIds={[DEFAULT_VIEWPORT_ROW, DEFAULT_ZOOM_ROW, DEFAULT_APPEARANCE_ROW]}>
+              <BrowserViewportSetting />
+              <BrowserZoomSetting />
+              <BrowserAppearanceSetting />
+            </AdvancedSettings>
+          </SettingsGroup>
+        </SettingsSection>
+        <Recordings />
+      </SettingsLockContext>
+    </>
+  );
+}
+
+function LinkTargetRow() {
+  const t = useTranslation();
+  const { openLinksIn } = useBrowserPreferences();
+  return (
+    <ChoiceRow
+      id={LINK_TARGET_ROW}
+      title={t("Open links in")}
+      description={t(
+        "Where links in the chat and terminal open. Hold {key} while clicking a link in the chat to open it in your default browser either way.",
+        { key: isMac() ? "⌘" : "Ctrl" },
+      )}
+      value={openLinksIn}
+      options={[
+        { value: "system", label: t("Your default browser") },
+        { value: "builtin", label: t("Built-in browser") },
+      ]}
+      onChange={(value) => browserPreferences.set({ openLinksIn: value })}
+      reset={
+        openLinksIn !== DEFAULT_BROWSER_PREFERENCES.openLinksIn && {
+          label: t("Reset open links in to default"),
+          run: () => browserPreferences.reset(["openLinksIn"]),
+        }
+      }
+    />
+  );
+}
+
+function FloatingPreviewRow() {
+  const t = useTranslation();
+  const { browserAutoShowFloatingPreview: shown } = useBrowserPreferences();
+  return (
+    <SwitchRow
+      id={FLOATING_PREVIEW_ROW}
+      title={t("Auto-show floating preview")}
+      description={t("Show pages opened by the agent over the conversation. Turn off to use the browser panel.")}
+      checked={shown}
+      onChange={(on) => browserPreferences.set({ browserAutoShowFloatingPreview: on })}
+      reset={
+        !shown && {
+          label: t("Reset auto-show floating preview to default"),
+          run: () => browserPreferences.reset(["browserAutoShowFloatingPreview"]),
+        }
+      }
+    />
+  );
+}
+
+function SearchEngineRows() {
+  const t = useTranslation();
+  const { searchEngine, customSearchUrl } = useBrowserPreferences();
+  const status = useId();
   const changed =
     searchEngine !== DEFAULT_BROWSER_PREFERENCES.searchEngine ||
     customSearchUrl !== DEFAULT_BROWSER_PREFERENCES.customSearchUrl;
   const usable = isValidSearchTemplate(customSearchUrl);
-
   return (
-    <SettingsSection id="browser" title={t("Browsing")}>
-      <SettingsGroup>
-        <BrowserProfilesSetting readOnly={readOnly} />
-        <SettingsRow
-          id="browser-floating-preview"
-          title={t("Floating browser preview")}
-          titleId={previewTitle}
-          description={t("Show pages opened by the agent over the conversation. Turn off to use the browser panel.")}
-          reset={
-            !preferences.browserAutoShowFloatingPreview && !readOnly ? (
-              <SettingResetButton
-                label={t("Reset floating browser preview")}
-                onReset={() => browserPreferences.reset(["browserAutoShowFloatingPreview"])}
-              />
-            ) : undefined
+    <>
+      <ChoiceRow
+        id={SEARCH_ENGINE_ROW}
+        title={t("Search engine")}
+        description={t("What the address bar searches when you type something that isn't a URL.")}
+        value={searchEngine}
+        options={SEARCH_ENGINE_IDS.map((engine) => ({ value: engine, label: t(searchEngineLabel(engine)) }))}
+        onChange={(engine) => browserPreferences.set({ searchEngine: engine })}
+        reset={
+          changed && {
+            label: t("Reset search engine to default"),
+            run: () => browserPreferences.reset(["searchEngine", "customSearchUrl"]),
           }
-          control={guard(
-            previewTitle,
-            <Switch
-              aria-labelledby={previewTitle}
-              checked={preferences.browserAutoShowFloatingPreview}
-              onCheckedChange={(value) => browserPreferences.set({ browserAutoShowFloatingPreview: value })}
-            />,
-          )}
-        />
+        }
+      />
+      {searchEngine === "custom" && (
         <SettingsRow
-          id="browser-recording"
-          title={t("Tab recording")}
-          titleId={recordingTitle}
-          description={t("Choose the target frame rate and overlays for recordings saved in Downloads.")}
-          control={guard(recordingTitle, <RecordingControls />)}
-        />
-        <SettingsRow
-          id="browser-open-links"
-          title={t("Open links in")}
-          titleId={linksTitle}
-          description={t("Where to open web links from the terminal.")}
-          reset={
-            preferences.openLinksIn !== DEFAULT_BROWSER_PREFERENCES.openLinksIn && !readOnly ? (
-              <SettingResetButton
-                label={t("Reset open links in to default")}
-                onReset={() => browserPreferences.reset(["openLinksIn"])}
-              />
-            ) : undefined
+          id={CUSTOM_SEARCH_URL_ROW}
+          title={t("Custom search URL")}
+          description={t("Use %s where the search terms go.")}
+          status={!usable && t("Enter an http or https URL containing %s. Searches use DuckDuckGo until then.")}
+          statusId={status}
+          control={
+            <DraftInput
+              label={t("Custom search URL")}
+              value={customSearchUrl}
+              placeholder="https://example.com/search?q=%s"
+              maxLength={CUSTOM_SEARCH_URL_MAX_LENGTH}
+              describedBy={usable ? undefined : status}
+              onCommit={(next) => browserPreferences.set({ customSearchUrl: next.trim() })}
+            />
           }
-          control={guard(
-            linksTitle,
-            <SelectRoot
-              label={t("Open links in")}
-              options={[
-                { value: "system", label: t("System browser") },
-                { value: "builtin", label: t("Built-in browser") },
-              ]}
-              value={preferences.openLinksIn}
-              onValueChange={(value) => {
-                if (value === "system" || value === "builtin") browserPreferences.set({ openLinksIn: value });
-              }}
-            >
-              <SelectLabel className="sr-only" />
-              <SelectControl>
-                <SelectTrigger />
-                <SelectPopup />
-              </SelectControl>
-            </SelectRoot>,
-          )}
         />
-        <SettingsRow
-          id={SEARCH_ENGINE_ROW}
-          title={t("Search engine")}
-          titleId={engineTitle}
-          description={t("What the address bar searches when you type something that isn't a URL.")}
-          reset={
-            changed && !readOnly ? (
-              <SettingResetButton
-                label={t("Reset search engine to default")}
-                onReset={() => browserPreferences.reset(["searchEngine", "customSearchUrl"])}
-              />
-            ) : undefined
-          }
-          control={guard(
-            engineTitle,
-            <SelectRoot
-              label={t("Search engine")}
-              options={SEARCH_ENGINE_IDS.map((engine) => ({ value: engine, label: t(searchEngineLabel(engine)) }))}
-              value={searchEngine}
-              onValueChange={(value) => {
-                const next = SEARCH_ENGINE_IDS.find((engine) => engine === value);
-                if (next) browserPreferences.set({ searchEngine: next });
-              }}
-            >
-              <SelectLabel className="sr-only" />
-              <SelectControl>
-                <SelectTrigger />
-                <SelectPopup />
-              </SelectControl>
-            </SelectRoot>,
-          )}
-        />
-        {searchEngine === "custom" && (
-          <SettingsRow
-            id={CUSTOM_SEARCH_URL_ROW}
-            title={t("Custom search URL")}
-            titleId={customTitle}
-            description={t("Use %s where the search terms go.")}
-            status={
-              usable ? undefined : t("Enter an http or https URL containing %s. Searches use DuckDuckGo until then.")
-            }
-            statusId={customStatus}
-            control={guard(
-              customTitle,
-              <DraftInput
-                label={t("Custom search URL")}
-                value={customSearchUrl}
-                placeholder="https://example.com/search?q=%s"
-                maxLength={CUSTOM_SEARCH_URL_MAX_LENGTH}
-                describedBy={usable ? undefined : customStatus}
-                onCommit={(next) => browserPreferences.set({ customSearchUrl: next.trim() })}
-              />,
-            )}
-          />
-        )}
-      </SettingsGroup>
-      <AdvancedSettings targetIds={[DEFAULT_VIEWPORT_ROW, DEFAULT_ZOOM_ROW, DEFAULT_APPEARANCE_ROW]}>
-        <SettingsGroup>
-          <BrowserViewportSetting guard={guard} readOnly={readOnly} />
-          <BrowserZoomSetting guard={guard} readOnly={readOnly} />
-          <BrowserAppearanceSetting guard={guard} readOnly={readOnly} />
-        </SettingsGroup>
-      </AdvancedSettings>
-    </SettingsSection>
+      )}
+    </>
   );
 }
 
-type Guard = (titleId: string, control: ReactNode) => ReactNode;
+function Recordings() {
+  const t = useTranslation();
+  const preferences = useBrowserPreferences();
+  const rate = preferences.browserRecordingFrameRate;
+  return (
+    <SettingsSection id="browser-recordings" title={t("Recordings")}>
+      <SettingsGroup>
+        <ChoiceRow
+          id={FRAME_RATE_ROW}
+          title={t("Browser recording frame rate")}
+          description={t("Maximum recording rate. 30 fps saves CPU and storage; 60 fps is smoother.")}
+          value={String(rate)}
+          options={["30", "60"].map((fps) => ({ value: fps, label: `${fps} fps` }))}
+          onChange={(fps) => browserPreferences.set({ browserRecordingFrameRate: fps === "60" ? 60 : 30 })}
+          reset={
+            rate !== DEFAULT_BROWSER_PREFERENCES.browserRecordingFrameRate && {
+              label: t("Reset browser recording frame rate to default"),
+              run: () => browserPreferences.reset(["browserRecordingFrameRate"]),
+            }
+          }
+        />
+        <SwitchRow
+          id={KEY_PRESSES_ROW}
+          title={t("Show key presses in recordings")}
+          description={t("Show the browser shortcuts you press in new recordings. Text you type is left out.")}
+          checked={preferences.browserRecordingShowKeyPresses}
+          onChange={(on) => browserPreferences.set({ browserRecordingShowKeyPresses: on })}
+        />
+        <SwitchRow
+          id={MOUSE_PRESSES_ROW}
+          title={t("Show mouse presses in recordings")}
+          description={t("Highlight mouse presses and held buttons in new recordings.")}
+          checked={preferences.browserRecordingShowMousePresses}
+          onChange={(on) => browserPreferences.set({ browserRecordingShowMousePresses: on })}
+        />
+        <AdvancedSettings targetIds={[POINTER_ROW]}>
+          <SwitchRow
+            id={POINTER_ROW}
+            title={t("Show the pointer in recordings")}
+            description={t("Draw the mouse pointer in new recordings.")}
+            checked={preferences.browserRecordingShowCursor}
+            onChange={(on) => browserPreferences.set({ browserRecordingShowCursor: on })}
+          />
+        </AdvancedSettings>
+      </SettingsGroup>
+    </SettingsSection>
+  );
+}
 
 /** What the list shows as chosen for a default viewport. */
 export const viewportChoice = (viewport: ViewportSetting): string =>
@@ -384,10 +408,9 @@ export function withViewportDimension(
   return { kind: "freeform", ...next };
 }
 
-function BrowserViewportSetting({ guard, readOnly }: { guard: Guard; readOnly: boolean }) {
+function BrowserViewportSetting() {
   const t = useTranslation();
   const { defaultViewport: viewport } = useBrowserPreferences();
-  const title = useId();
   const sized = viewport.kind === "fill" ? null : viewport;
   const options = [
     { value: FILL, label: t("Fill panel") },
@@ -400,18 +423,16 @@ function BrowserViewportSetting({ guard, readOnly }: { guard: Guard; readOnly: b
     <SettingsRow
       id={DEFAULT_VIEWPORT_ROW}
       title={t("Default browser viewport")}
-      titleId={title}
       description={t("Tab size for you and agents. Fill fits the panel; other sizes show the device toolbar.")}
       reset={
-        sized && !readOnly ? (
+        sized ? (
           <SettingResetButton
             label={t("Reset default browser viewport to default")}
             onReset={() => browserPreferences.reset(["defaultViewport"])}
           />
         ) : undefined
       }
-      control={guard(
-        title,
+      control={
         <div className="flex flex-wrap items-center justify-end gap-2">
           <SelectRoot
             label={t("Default browser viewport")}
@@ -467,90 +488,52 @@ function BrowserViewportSetting({ guard, readOnly }: { guard: Guard; readOnly: b
               </Button>
             </>
           )}
-        </div>,
-      )}
+        </div>
+      }
     />
   );
 }
 
-function BrowserZoomSetting({ guard, readOnly }: { guard: Guard; readOnly: boolean }) {
+function BrowserZoomSetting() {
   const t = useTranslation();
   const { defaultZoom } = useBrowserPreferences();
-  const title = useId();
   return (
-    <SettingsRow
+    <ChoiceRow
       id={DEFAULT_ZOOM_ROW}
       title={t("Default browser zoom")}
-      titleId={title}
       description={t("Page zoom applied to new browser tabs.")}
+      value={String(defaultZoom)}
+      options={ZOOM_LEVELS.map((level) => ({ value: String(level), label: zoomLabel(level) }))}
+      onChange={(value) => browserPreferences.set({ defaultZoom: Number(value) })}
       reset={
-        defaultZoom !== DEFAULT_BROWSER_PREFERENCES.defaultZoom && !readOnly ? (
-          <SettingResetButton
-            label={t("Reset default browser zoom to default")}
-            onReset={() => browserPreferences.reset(["defaultZoom"])}
-          />
-        ) : undefined
+        defaultZoom !== DEFAULT_BROWSER_PREFERENCES.defaultZoom && {
+          label: t("Reset default browser zoom to default"),
+          run: () => browserPreferences.reset(["defaultZoom"]),
+        }
       }
-      control={guard(
-        title,
-        <SelectRoot
-          label={t("Default browser zoom")}
-          options={ZOOM_LEVELS.map((level) => ({ value: String(level), label: zoomLabel(level) }))}
-          value={String(defaultZoom)}
-          onValueChange={(value) => {
-            const next = ZOOM_LEVELS.find((level) => String(level) === value);
-            if (next !== undefined) browserPreferences.set({ defaultZoom: next });
-          }}
-        >
-          <SelectLabel className="sr-only" />
-          <SelectControl>
-            <SelectTrigger />
-            <SelectPopup />
-          </SelectControl>
-        </SelectRoot>,
-      )}
     />
   );
 }
 
 const APPEARANCE_LABELS = { system: msg("System"), light: msg("Light"), dark: msg("Dark") } as const;
 
-function BrowserAppearanceSetting({ guard, readOnly }: { guard: Guard; readOnly: boolean }) {
+function BrowserAppearanceSetting() {
   const t = useTranslation();
   const { defaultAppearance } = useBrowserPreferences();
-  const title = useId();
   return (
-    <SettingsRow
+    <ChoiceRow
       id={DEFAULT_APPEARANCE_ROW}
       title={t("Default browser appearance")}
-      titleId={title}
       description={t("The color scheme pages are told to prefer. System follows your OS setting.")}
+      value={defaultAppearance}
+      options={APPEARANCE_IDS.map((appearance) => ({ value: appearance, label: t(APPEARANCE_LABELS[appearance]) }))}
+      onChange={(appearance) => browserPreferences.set({ defaultAppearance: appearance })}
       reset={
-        defaultAppearance !== DEFAULT_BROWSER_PREFERENCES.defaultAppearance && !readOnly ? (
-          <SettingResetButton
-            label={t("Reset default browser appearance to default")}
-            onReset={() => browserPreferences.reset(["defaultAppearance"])}
-          />
-        ) : undefined
+        defaultAppearance !== DEFAULT_BROWSER_PREFERENCES.defaultAppearance && {
+          label: t("Reset default browser appearance to default"),
+          run: () => browserPreferences.reset(["defaultAppearance"]),
+        }
       }
-      control={guard(
-        title,
-        <SelectRoot
-          label={t("Default browser appearance")}
-          options={APPEARANCE_IDS.map((appearance) => ({ value: appearance, label: t(APPEARANCE_LABELS[appearance]) }))}
-          value={defaultAppearance}
-          onValueChange={(value) => {
-            const next = APPEARANCE_IDS.find((appearance) => appearance === value);
-            if (next) browserPreferences.set({ defaultAppearance: next });
-          }}
-        >
-          <SelectLabel className="sr-only" />
-          <SelectControl>
-            <SelectTrigger />
-            <SelectPopup />
-          </SelectControl>
-        </SelectRoot>,
-      )}
     />
   );
 }
@@ -588,7 +571,7 @@ export function ImportSourceItems({
  * The profiles that keep something, each with its name to change, the mark of the one new tabs open in, and what can be
  * done to it: made the default, cleared, removed with all it kept. Incognito is not listed: it keeps nothing.
  */
-function BrowserProfilesSetting({ readOnly }: { readOnly: boolean }) {
+function BrowserProfilesSetting() {
   const t = useTranslation();
   const preferences = useBrowserPreferences();
   const title = useId();
@@ -639,7 +622,7 @@ function BrowserProfilesSetting({ readOnly }: { readOnly: boolean }) {
       status={notice ? <span className={notice.failed ? "text-danger" : undefined}>{notice.text}</span> : undefined}
       control={
         <Menu onOpenChange={(open) => open && look()}>
-          <MenuTrigger disabled={readOnly} className={buttonClass({ variant: "secondary", size: "sm" })}>
+          <MenuTrigger className={buttonClass({ variant: "secondary", size: "sm" })}>
             <Icon name="plus" className="size-3.5" />
             {t("Add profile")}
           </MenuTrigger>
@@ -661,7 +644,7 @@ function BrowserProfilesSetting({ readOnly }: { readOnly: boolean }) {
         </Menu>
       }
     >
-      <ul aria-labelledby={title} className="mt-2 overflow-hidden rounded-panel border border-border-subtle">
+      <ul aria-labelledby={title} className="overflow-hidden rounded-control border border-border-subtle">
         {profiles.map((profile, index) => {
           const builtIn = isBuiltInProfile(profile.id);
           const isDefault = profile.id === preferences.defaultProfileId;
@@ -681,23 +664,18 @@ function BrowserProfilesSetting({ readOnly }: { readOnly: boolean }) {
                       label={t("Rename {name}", { name })}
                       value={profile.name}
                       maxLength={PROFILE_NAME_MAX_LENGTH}
-                      disabled={readOnly}
                       onCommit={(next) =>
                         browserPreferences.set(withProfileRenamed(browserPreferences.get(), profile.id, next))
                       }
                     />
                   </span>
                 )}
-                {isDefault && <Badge>{t("Default")}</Badge>}
+                {isDefault && <span className="browser-default-badge">{t("Default")}</span>}
               </span>
               <Menu>
                 <MenuTrigger
                   aria-label={t("{name} options", { name })}
-                  disabled={readOnly}
-                  className={cn(
-                    buttonClass({ variant: "ghost", size: "icon-sm" }),
-                    "aria-expanded:bg-selected aria-expanded:text-foreground",
-                  )}
+                  className="rounded-md p-1.5 text-secondary hover:bg-surface-muted hover:text-foreground"
                 >
                   <Icon name="ellipsis-vertical" />
                 </MenuTrigger>

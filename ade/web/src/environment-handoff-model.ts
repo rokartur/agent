@@ -4,6 +4,7 @@
 //
 // The types are structural, so `SessionReply`, `ThreadTransfer` and `MoveDestination` of `bindings.ts` fit them in
 // both their serialized and deserialized forms.
+import { msg, translate } from "./internationalization";
 
 /** What `/move <host>` may carry; `window_move` refuses any other field. */
 export type HandoffOptions = { scratch?: boolean; project?: string; addProject?: boolean };
@@ -44,11 +45,11 @@ export type HandoffControl = (text: string, handoff?: HandoffOptions) => Promise
 /** This device's name and icon for a computer the session lists. */
 export type HandoffMachine = { name: string; label: string; icon: string };
 
-export const PATH_PROBLEM = "Select an absolute project path without credentials or parent components.";
-export const NOTHING_CHANGED = "Nothing changed. The thread stays here.";
+export const PATH_PROBLEM = msg("Select an absolute project path without credentials or parent components.");
+export const NOTHING_CHANGED = msg("Nothing changed. The thread stays here.");
 /** `movePending` of a receipt the session cannot read (`move_thread::public_state`), not a computer. */
 const UNREADABLE = "unavailable";
-const NO_CONFIRMATION = "The session answered without a confirmation, so nothing was moved. Try again.";
+const NO_CONFIRMATION = msg("The thread answered without a confirmation, so nothing was moved. Try again.");
 
 // A computer's name as `window_move` takes it; `local`, `auto` and the subcommands are not computers.
 const NAME = /^[A-Za-z0-9._-]+$/;
@@ -120,11 +121,11 @@ export function projectProblem(path: string): string | null {
 }
 
 const MODES: Record<string, string> = {
-  plan: "Plan",
-  ask: "Ask",
-  "accept-edits": "Accept edits",
-  auto: "Auto",
-  "full-access": "Full access",
+  plan: msg("Plan"),
+  ask: msg("Ask"),
+  "accept-edits": msg("Accept edits"),
+  auto: msg("Auto"),
+  "full-access": msg("Full access"),
 };
 /** A permission mode as the mode picker names it. */
 export const modeLabel = (mode: string) => MODES[mode] ?? mode;
@@ -136,10 +137,12 @@ export const resumeCommand = (destination: HandoffDestination) =>
 /** The dialog's title and what moving takes along. */
 export function dialogHeader(scratch: boolean) {
   return {
-    title: "Continue on another machine",
+    title: msg("Continue on another machine"),
     description: scratch
-      ? "The thread moves with its conversation and its No project folder. This copy becomes read-only."
-      : "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
+      ? msg("The thread moves with its conversation and its No project folder. This copy becomes read-only.")
+      : msg(
+          "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
+        ),
   };
 }
 
@@ -161,9 +164,9 @@ export function transferState(transfer?: HandoffTransfer | null): TransferState 
 /** Why the composer is closed while the thread has moved or is moving away, or null while it is open. */
 export function handoffSendBlock(transfer?: HandoffTransfer | null): string | null {
   const state = transferState(transfer);
-  if (state?.kind === "moved") return `Continues on ${state.destination.host}`;
-  if (state?.kind === "pending") return `Moving to ${state.host}`;
-  if (state?.kind === "unreadable") return "Transfer state unreadable";
+  if (state?.kind === "moved") return translate("Continues on {name}", { name: state.destination.host });
+  if (state?.kind === "pending") return translate("Moving to {name}", { name: state.host });
+  if (state?.kind === "unreadable") return translate("Transfer state unreadable");
   return null;
 }
 

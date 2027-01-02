@@ -1,53 +1,24 @@
-// The appearance page (T3-143, T3-144, T3-145): color scheme and themes, contrast and glass, layout and motion,
-// typography. Every control previews as it moves and commits as one undo step; the state is appearance-store.ts.
-//
-// A row a link or a settings search result can ask for carries the id T3 Code's search knows it by (`ROWS` of the
-// model), and `target` names the one asked for: the fold that holds it opens, and the composer's and the terminal's
-// font rows turn "Separate fonts" on, since they are only there with it.
+// Settings → Appearance: the color scheme, the themes, what only ADE has (accent color, new session background, app
+// icon), then the interface and typography rows. Every control previews as it moves and commits as one undo step; the
+// state is appearance-store.ts. A row a link or a settings search result can ask for carries its id in `ROWS`.
 import { Button } from "@rokartur/ui/button";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BackdropCards } from "./appearance-backdrops";
-import { AccentPicker, AppIconPicker } from "./appearance-icons";
-import { Choice, Fold, FontField, Range, Row, Section, Select, Toggle } from "./appearance-controls";
-import { appearanceStore, useAppearance } from "./appearance";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { notify } from "./add-project-toasts";
+import { appearanceStore, THEME_EDITOR, useAppearance } from "./appearance";
 import { readEnv } from "./appearance-apply";
-import { DEFAULT_SETTINGS, LIMITS, ROWS, resolveEffective, revealOf, type Settings } from "./appearance-model";
+import { BackdropCards } from "./appearance-backdrops";
+import { AccentPicker, AppIconRow } from "./appearance-icons";
+import { InterfaceSettings } from "./appearance-interface";
+import { DEFAULT_SETTINGS, ROWS, resolveEffective, type Settings } from "./appearance-model";
 import { knownThemes } from "./appearance-store";
-import { ExportDialog, ImportDialog, ThemeCards, ThemeEditor, slotOf } from "./appearance-themes-panel";
-import { supportsMode, type Mode, type Theme } from "./appearance-themes";
+import { SchemeTiles, slotOf, ThemeCards } from "./appearance-theme-cards";
+import { ExportDialog, ImportDialog, ThemeEditor } from "./appearance-themes-panel";
+import type { Theme } from "./appearance-themes";
+import { Typography } from "./appearance-typography";
+import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 import { platformContext } from "./keys-context";
-
-const SANS = ["Inter", "SF Pro Text", "Segoe UI", "Roboto", "Helvetica Neue", "Arial", "Noto Sans", "Georgia"];
-const MONO = [
-  "JetBrains Mono",
-  "Fira Code",
-  "SF Mono",
-  "Menlo",
-  "Consolas",
-  "Cascadia Code",
-  "Source Code Pro",
-  "IBM Plex Mono",
-  "Hack",
-];
-
-/**
- * Whether a fold is open: as the user left it, and opened for them when `wanted` turns true, as it does when the
- * row asked for is inside.
- */
-function useFold(wanted: boolean) {
-  const [open, setOpen] = useState(wanted);
-  const [was, setWas] = useState(wanted);
-  if (was !== wanted) {
-    setWas(wanted);
-    if (wanted) setOpen(true);
-  }
-  return [open, setOpen] as const;
-}
-
-const px = (value: number) => `${value} px`;
-const ms = (value: number) => (value === 0 ? "Off" : `${value} ms`);
-const percent = (value: number) => `${value}%`;
+import { SettingResetButton, SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
 
 /** What keeps Escape while it is open: the page's own dialogs close on it. */
 const DIALOG = '[role="dialog"]:not(.page-modal), [role="alertdialog"]';
@@ -71,36 +42,32 @@ const editable = (target: EventTarget | null) =>
 export function AppearancePage({
   close,
   target = "",
+  embedded = false,
 }: {
   close: () => void;
-  /** The row a link or a settings search result asked for, by its id in `ROWS`; empty when none was. */
+  /** The row a link or a settings search result asked for, by its id in `ROWS`, or "theme-editor"; empty for none. */
   target?: string;
+  /** Inside Settings, which has the title and the way out. */
+  embedded?: boolean;
 }) {
   const t = useTranslation();
   const store = appearanceStore();
   const state = useAppearance();
   const env = readEnv();
   const effective = resolveEffective(state.shown, env);
-  const mode: Mode = effective.mode;
-  const mod = env.mac ? "⌘" : "Ctrl";
+  const { mode } = effective;
   const [editing, setEditing] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState<Theme | null>(null);
   const [message, setMessage] = useState("");
-  const [demoOpen, setDemoOpen] = useState(true);
-  const [advanced, setAdvanced] = useFold(revealOf(target).fold === "layout");
-  const heading = useRef<HTMLHeadingElement>(null);
   const page = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const wasEditing = useRef(false);
 
-  const say = (text: string) => setMessage(text);
   const themes = knownThemes(state);
-  const editedTheme = editing ? themes.find((theme) => theme.id === editing) : undefined;
-  const set = (patch: Partial<Settings>) => store.update(patch);
-  const preview = (patch: Partial<Settings>) => store.preview(patch);
+  const editedTheme = themes.find((theme) => theme.id === editing);
 
-  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => page.current?.focus({ preventScroll: true }), []);
   // A theme can disappear under the editor (undo, another window): the editor goes with it.
   useEffect(() => {
     if (editing && !editedTheme) setEditing(null);
@@ -112,12 +79,12 @@ export function AppearancePage({
     setEditing(id);
   };
   // The editor takes what had the focus with it when it closes, and a key pressed with the focus on nothing is not
-  // the page's any more: the focus goes back to what opened the editor, or to the heading when that is gone too.
+  // the page's any more: the focus goes back to what opened the editor, or to the page when that is gone too.
   useLayoutEffect(() => {
     const closed = wasEditing.current && !editing;
     wasEditing.current = !!editing;
     if (!closed || (document.activeElement && document.activeElement !== document.body)) return;
-    (opener.current?.isConnected ? opener.current : heading.current)?.focus();
+    (opener.current?.isConnected ? opener.current : page.current)?.focus({ preventScroll: true });
   }, [editing]);
 
   // Escape leaves the editor first, then the page, and is marked as taken: nothing else acts on the same press.
@@ -126,89 +93,88 @@ export function AppearancePage({
     if (editing) edit(null);
     else close();
   };
+
+  const change = (redo: boolean) => {
+    if (redo) store.redo();
+    else store.undo();
+    setMessage(redo ? t("Redone.") : t("Undone."));
+  };
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.isComposing || event.getModifierState("AltGraph")) return;
+    const modifier = env.mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (!modifier || event.altKey) return;
+    const redo = event.code === "KeyY" && !env.mac;
+    if ((event.code !== "KeyZ" && !redo) || editable(event.target)) return;
+    event.preventDefault();
+    change(redo || event.shiftKey);
+  });
   // A theme's CSS can hide what has the focus, and the focus is then on nothing. Escape still leaves: it is heard on
   // the root element, ahead of the keys the window hears on the document, which are for the thread under this page.
+  const onUnfocusedKey = useEffectEvent((event: KeyboardEvent) => {
+    if (leaves(event) && (event.target === document.body || event.target === document.documentElement)) leave(event);
+  });
+  const openEditor = () => edit(state.shown[slotOf(mode)] ?? "agent");
+  const onThemeEditor = useEffectEvent((event: Event) => {
+    event.preventDefault();
+    if (editing) edit(null);
+    else openEditor();
+  });
   useEffect(() => {
     const root = document.documentElement;
-    const onKey = (event: KeyboardEvent) => {
-      if (leaves(event) && (event.target === document.body || event.target === root)) leave(event);
+    const onRootKey = (event: KeyboardEvent) => onUnfocusedKey(event);
+    const onWindowKey = (event: KeyboardEvent) => onKey(event);
+    const onEditor = (event: Event) => onThemeEditor(event);
+    root.addEventListener("keydown", onRootKey);
+    window.addEventListener("keydown", onWindowKey);
+    window.addEventListener(THEME_EDITOR, onEditor);
+    return () => {
+      root.removeEventListener("keydown", onRootKey);
+      window.removeEventListener("keydown", onWindowKey);
+      window.removeEventListener(THEME_EDITOR, onEditor);
     };
-    root.addEventListener("keydown", onKey);
-    return () => root.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing, close]);
+  }, []);
+  const onTarget = useEffectEvent(() => {
+    if (target === "theme-editor") openEditor();
+  });
+  useEffect(() => onTarget(), [target]);
 
-  // Keys of the page: undo and redo outside a text field, the theme editor, and the way out.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing || event.getModifierState("AltGraph")) return;
-      const modifier = env.mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-      if (modifier && !event.altKey && event.code === "KeyZ" && !editable(event.target)) {
-        event.preventDefault();
-        if (event.shiftKey) store.redo();
-        else store.undo();
-        say(event.shiftKey ? "Redone." : "Undone.");
-      } else if (modifier && !event.altKey && !env.mac && event.code === "KeyY" && !editable(event.target)) {
-        event.preventDefault();
-        store.redo();
-        say("Redone.");
-      } else if (modifier && event.altKey && event.shiftKey && event.code === "KeyT") {
-        event.preventDefault();
-        edit(editing ? null : (state.shown[slotOf(mode)] ?? "agent"));
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store, mode, state.shown, env.mac, editing]);
+  /** Agent's own theme and the published ones are copied by the first change in the editor, a theme of the user now. */
+  const copy = (theme: Theme) => {
+    if (theme.builtin || theme.published) {
+      edit(theme.id);
+      return;
+    }
+    const copied = store.duplicate(theme.id);
+    if (copied.ok) edit(copied.id);
+    else notify({ type: "error", title: copied.error });
+  };
 
-  const themeOptions = (forMode: Mode) =>
-    themes.filter((theme) => supportsMode(theme, forMode)).map((theme) => ({ value: theme.id, label: theme.name }));
-
-  const undoLabel = useMemo(() => (state.canUndo ? t("Undo") : "Nothing to undo"), [state.canUndo, t]);
+  const reset = (key: keyof Settings, label: string) =>
+    state.settings[key] !== DEFAULT_SETTINGS[key] && (
+      <SettingResetButton label={label} onReset={() => store.reset([key])} />
+    );
 
   return (
     <section
       ref={page}
+      tabIndex={-1}
       aria-label={t("Appearance")}
-      className="appearance-page flex flex-col gap-3"
+      className="appearance-page flex flex-col gap-8 outline-none"
       onKeyDown={(event) => {
         if (leaves(event.nativeEvent)) leave(event);
       }}
     >
-      <header className="flex flex-wrap items-center gap-2 pl-4">
-        <h1 ref={heading} tabIndex={-1} className="text-lg font-semibold">
-          {t("Appearance")}
-        </h1>
-        <div className="flex-1" />
-        <Button
-          variant="ghost"
-          disabled={!state.canUndo}
-          aria-label={undoLabel}
-          onClick={() => {
-            store.undo();
-            say("Undone.");
-          }}
-        >
-          {t("Undo")}
-        </Button>
-        <Button
-          variant="ghost"
-          disabled={!state.canRedo}
-          onClick={() => {
-            store.redo();
-            say("Redone.");
-          }}
-        >
-          Redo
-        </Button>
-        <Button variant="ghost" onClick={close}>
-          {t("Done")}
-        </Button>
-      </header>
-      <div role="status" aria-live="polite" className="min-h-5 text-sm text-secondary">
+      {!embedded && (
+        <header className="flex items-center justify-between gap-2">
+          <h1 className="text-lg font-medium">{t("Appearance")}</h1>
+          <Button variant="ghost" onClick={close}>
+            {t("Done")}
+          </Button>
+        </header>
+      )}
+      <p role="status" className="sr-only">
         {message}
-      </div>
+      </p>
       {state.saveError && (
         <p role="alert" className="text-sm text-danger">
           {state.saveError}
@@ -216,506 +182,112 @@ export function AppearancePage({
       )}
       {state.status === "damaged" && (
         <p role="status" className="text-sm text-secondary">
-          The saved appearance could not be read, so the defaults are shown. The next change replaces it.
+          {t("The saved appearance could not be read, so the defaults are shown. The next change replaces it.")}
         </p>
       )}
 
-      <div className="appearance-body">
-        <Section title="Color">
-          <Row
-            id={ROWS.scheme}
-            title={t("Color scheme")}
-            description="System follows the light or dark setting of your computer."
-          >
-            <Choice
-              label={t("Color scheme")}
-              options={[
-                { value: "system", label: "System" },
-                { value: "light", label: t("Light") },
-                { value: "dark", label: t("Dark") },
-              ]}
-              value={state.shown.scheme}
-              onChange={(scheme) => set({ scheme })}
-            />
-          </Row>
-          <Row
-            id={ROWS.accent}
-            title={t("Accent color")}
-            description="Buttons, switches, links, the text selection and the focus ring. Auto takes the theme's color or your computer's."
-          >
-            <AccentPicker
-              current={state.settings.accent}
-              choose={(accent, name) => {
-                set({ accent });
-                say(`${name} is the accent color.`);
-              }}
-            />
-          </Row>
-          <Row title="Light theme" description="Used when the interface is light.">
-            <Select
-              label="Light theme"
-              options={themeOptions("light")}
-              value={state.shown.lightTheme}
-              onChange={(lightTheme) => set({ lightTheme })}
-            />
-          </Row>
-          <Row title="Dark theme" description="Used when the interface is dark.">
-            <Select
-              label="Dark theme"
-              options={themeOptions("dark")}
-              value={state.shown.darkTheme}
-              onChange={(darkTheme) => set({ darkTheme })}
-            />
-          </Row>
-          <Row
-            id={ROWS.contrast}
-            title={t("Contrast")}
-            description={`Text and borders, ${LIMITS.contrast[0]}–${LIMITS.contrast[1]}%. 100% is the theme as designed.`}
-          >
-            <Range
-              label={t("Contrast")}
-              value={state.shown.contrast}
-              min={LIMITS.contrast[0]}
-              max={LIMITS.contrast[1]}
-              format={percent}
-              onPreview={(contrast) => preview({ contrast })}
-              onCommit={(contrast) => set({ contrast })}
-            />
-          </Row>
-          <Row
-            title="High contrast"
-            description={
-              effective.highContrast
-                ? "On: contrast is at least 150% and the focus ring is heavier."
-                : "Follows your system's high-contrast setting."
-            }
-          >
-            <Choice
-              label="High contrast"
-              options={[
-                { value: "system", label: "System" },
-                { value: "on", label: t("On") },
-              ]}
-              value={state.shown.highContrast}
-              onChange={(highContrast) => set({ highContrast })}
-            />
-          </Row>
-          <Row
-            id={ROWS.glass}
-            title="Glass"
-            description="How solid menus and panels are, 40–100%. At 100% they are opaque."
-          >
-            <Range
-              label="Glass"
-              value={state.shown.glass}
-              min={LIMITS.glass[0]}
-              max={LIMITS.glass[1]}
-              format={percent}
-              onPreview={(glass) => preview({ glass })}
-              onCommit={(glass) => set({ glass })}
-            />
-          </Row>
-          <div className="appearance-row" data-stack="false">
+      <SettingsSection id={ROWS.scheme} title={t("Color scheme")}>
+        <SchemeTiles settings={state.shown} themes={themes} choose={(scheme) => store.update({ scheme })} />
+      </SettingsSection>
+
+      <SettingsSection
+        id={ROWS.themes}
+        title={t("Themes")}
+        headerAction={
+          <div className="flex gap-1.5">
             <Button
-              variant="ghost"
-              onClick={() => {
-                store.reset(["scheme", "accent", "lightTheme", "darkTheme", "contrast", "highContrast", "glass"]);
-                say("Color settings reset.");
-              }}
+              size="sm"
+              variant="secondary"
+              className="pointer-fine:min-h-6! px-2 text-xs"
+              onClick={() => copy(themes.find((theme) => theme.id === state.shown[slotOf(mode)]) ?? themes[0]!)}
             >
-              Reset color settings
+              <Icon name="paintbrush" className="size-3.5" />
+              {t("Create theme")}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="pointer-fine:min-h-6! px-2 text-xs"
+              onClick={() => setImporting(true)}
+            >
+              <Icon name="plus" className="size-3.5" />
+              {t("Add theme")}
             </Button>
           </div>
-        </Section>
-
-        <Section title={t("Themes")} id={ROWS.themes}>
-          <div className="appearance-row" data-stack="true">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="min-w-0 text-sm text-secondary">
-                Pick a theme for {mode} mode. Hover or focus one to preview it.
-              </span>
-              <div className="ml-auto flex flex-wrap gap-2">
-                <Button variant="secondary" size="sm" onClick={() => setImporting(true)}>
-                  Import theme…
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  aria-keyshortcuts={`${env.mac ? "Meta" : "Control"}+Alt+Shift+T`}
-                  onClick={() => edit(editing ? null : (state.shown[slotOf(mode)] ?? "agent"))}
-                >
-                  {editing ? "Close the editor" : "Theme editor"}
-                </Button>
-              </div>
-            </div>
-          </div>
-          <ThemeCards
-            state={state}
-            store={store}
-            mode={mode}
-            disabled={!!editing}
-            say={say}
-            onEdit={edit}
-            onExport={setExporting}
-          />
-        </Section>
-
-        {editing && editedTheme && (
+        }
+      >
+        <ThemeCards state={state} store={store} onCopy={copy} onEdit={edit} onExport={setExporting} />
+        {editedTheme && (
           <ThemeEditor
             key={editedTheme.id + mode}
             state={state}
             store={store}
             theme={editedTheme}
             initialMode={mode}
-            mod={mod}
+            mod={env.mac ? "⌘" : "Ctrl"}
             onClose={() => edit(null)}
-            say={say}
+            say={setMessage}
           />
         )}
+      </SettingsSection>
 
-        <Section title={t("New session background")} id={ROWS.backdrop}>
-          <div className="appearance-row" data-stack="true">
-            <span className="min-w-0 text-sm text-secondary">
-              {effective.highContrast || effective.forcedColors
-                ? "High contrast is on, so an empty session stays plain whatever is chosen here."
-                : "What an empty session shows until its first message."}
-            </span>
-          </div>
-          <BackdropCards
-            current={state.settings.backdrop}
-            choose={(backdrop, name) => {
-              set({ backdrop });
-              say(
-                backdrop === "none" ? "New sessions have no background." : `${name} is the background of new sessions.`,
-              );
-            }}
-          />
-        </Section>
-
-        {platformContext().isDesktop && (
-          <Section title={t("App icon")} id={ROWS.appIcon}>
-            <AppIconPicker
-              current={state.settings.appIcon}
-              choose={(appIcon, name) => {
-                set({ appIcon });
-                say(`${name} is the app icon.`);
-              }}
-            />
-          </Section>
-        )}
-
-        <Section title="Layout and motion">
-          <Row id={ROWS.chatWidth} title="Chat width" description="How wide the conversation and the composer are.">
-            <Choice
-              label="Chat width"
-              options={[
-                { value: "comfortable", label: "Comfortable" },
-                { value: "wide", label: t("Wide") },
-                { value: "full", label: "Full" },
-              ]}
-              value={state.shown.chatWidth}
-              onChange={(chatWidth) => set({ chatWidth })}
-            />
-          </Row>
-          <Row
-            id={ROWS.htmlPreviewWidth}
-            title="HTML preview width"
-            description="How much space visual replies use in a conversation."
-          >
-            <Choice
-              label="HTML preview width"
-              options={[
-                { value: "chat", label: t("Chat") },
-                { value: "wide", label: t("Wide") },
-                { value: "full", label: "Full" },
-              ]}
-              value={state.shown.htmlPreviewWidth}
-              onChange={(htmlPreviewWidth) => set({ htmlPreviewWidth })}
-            />
-          </Row>
-          <Row
-            id={ROWS.sharedPanelWidth}
-            title="Share the panel width"
-            description="The right panel keeps one width in every session, instead of one per session."
-          >
-            <Toggle
-              label="Share the panel width"
-              checked={state.shown.sharedPanelWidth}
-              onChange={(sharedPanelWidth) => set({ sharedPanelWidth })}
-            />
-          </Row>
-          <Row
-            title="Reduce motion"
-            description={
-              effective.reducedMotion
-                ? "On: nothing animates, and panels open at once."
-                : "Follows your system's reduce-motion setting."
+      <SettingsSection id="personalize" title={t("Personalize")}>
+        <SettingsGroup>
+          <SettingsRow
+            id={ROWS.accent}
+            title={t("Accent color")}
+            description={t("Color buttons, switches, links, and selected text.")}
+            reset={reset("accent", t("Reset accent color to default"))}
+            control={
+              <AccentPicker
+                current={state.settings.accent}
+                choose={(accent, name) => {
+                  store.update({ accent });
+                  setMessage(t("{name} is the accent color.", { name }));
+                }}
+              />
             }
-          >
-            <Choice
-              label="Reduce motion"
-              options={[
-                { value: "system", label: "System" },
-                { value: "on", label: t("On") },
-              ]}
-              value={state.shown.reducedMotion}
-              onChange={(reducedMotion) => set({ reducedMotion })}
-            />
-          </Row>
-          <Fold open={advanced} onOpen={setAdvanced}>
-            <Row
-              id={ROWS.panelAnimation}
-              title="Panel animation"
-              description={
-                effective.reducedMotion
-                  ? "Motion is reduced, so panels do not animate whatever this says."
-                  : "How long panels take to open and close. 0 turns it off."
-              }
-            >
-              <Range
-                label="Panel animation"
-                value={state.shown.panelMotionMs}
-                min={LIMITS.panelMotionMs[0]}
-                max={LIMITS.panelMotionMs[1]}
-                step={10}
-                format={ms}
-                onPreview={(panelMotionMs) => preview({ panelMotionMs })}
-                onCommit={(panelMotionMs) => set({ panelMotionMs })}
-              />
-            </Row>
-            <div className="appearance-row" data-stack="true">
-              <div
-                className="appearance-stage"
-                data-open={demoOpen ? "true" : "false"}
-                data-testid="panel-demo"
-                aria-hidden="true"
-              >
-                <div className="appearance-panel-demo" />
-              </div>
-              <div className="flex gap-2">
-                <Button variant="secondary" size="sm" onClick={() => setDemoOpen(!demoOpen)}>
-                  Preview the animation
-                </Button>
-              </div>
-            </div>
-            <Row
-              id={ROWS.environmentIdentification}
-              title="Mark environments"
-              description="How a session shows which environment it runs in."
-            >
-              <Choice
-                label="Mark environments"
-                options={[
-                  { value: "artwork", label: "Artwork" },
-                  { value: "pill", label: "Pill" },
-                  { value: "none", label: t("None") },
-                ]}
-                value={state.shown.environmentIdentification}
-                onChange={(environmentIdentification) => set({ environmentIdentification })}
-              />
-            </Row>
-            <Row
-              id={ROWS.composerContext}
-              title="Composer context"
-              description="Keep branch and worktree controls below the composer after a thread starts."
-            >
-              <Toggle
-                label="Keep composer context visible in active threads"
-                checked={state.shown.persistComposerContextStrip}
-                onChange={(persistComposerContextStrip) => set({ persistComposerContextStrip })}
-              />
-            </Row>
-          </Fold>
-          <div className="appearance-row">
-            <Button
-              variant="ghost"
-              onClick={() => {
-                store.reset([
-                  "chatWidth",
-                  "htmlPreviewWidth",
-                  "sharedPanelWidth",
-                  "persistComposerContextStrip",
-                  "environmentIdentification",
-                  "reducedMotion",
-                  "panelMotionMs",
-                ]);
-                say("Layout and motion reset.");
-              }}
-            >
-              Reset layout and motion
-            </Button>
-          </div>
-        </Section>
-
-        <Typography state={state} store={store} mac={env.mac} say={say} target={target} />
-      </div>
-
-      {importing && (
-        <ImportDialog state={state} store={store} mode={mode} onClose={() => setImporting(false)} say={say} />
-      )}
-      {exporting && <ExportDialog theme={exporting} onClose={() => setExporting(null)} say={say} />}
-    </section>
-  );
-}
-
-function Typography({
-  state,
-  store,
-  mac,
-  say,
-  target,
-}: {
-  state: ReturnType<typeof useAppearance>;
-  store: ReturnType<typeof appearanceStore>;
-  mac: boolean;
-  say: (text: string) => void;
-  target: string;
-}) {
-  const t = useTranslation();
-  const s = state.shown;
-  const set = (patch: Partial<Settings>) => store.update(patch);
-  const preview = (patch: Partial<Settings>) => store.preview(patch);
-  // The composer's and the terminal's rows are asked for by name too: they are drawn at once, and the setting they
-  // need is turned on and saved, since the terminal reads it and a font set without it would change nothing.
-  const asked = revealOf(target);
-  const separate = s.separateFonts || asked.separateFonts;
-  useEffect(() => {
-    if (asked.separateFonts && !store.getState().settings.separateFonts) store.update({ separateFonts: true });
-  }, [asked.separateFonts, store]);
-  const [advanced, setAdvanced] = useFold(s.separateFonts || asked.fold === "typography");
-  const sizeRow = (
-    title: string,
-    key: "fontSizeInterface" | "fontSizePrompt" | "fontSizeCode" | "fontSizeTerminal",
-    description: string,
-    sample: string,
-    kind: "interface" | "prompt" | "code" | "terminal",
-    family?: {
-      key: "fontFamilySans" | "fontFamilyComposer" | "fontFamilyCode" | "fontFamilyTerminal";
-      suggestions: string[];
-    },
-  ) => (
-    <div className="appearance-row" id={ROWS[`${kind}Font`]} data-stack="true" data-testid={`type-${kind}`}>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="appearance-row-text">
-          <span>{title}</span>
-          <span>{description}</span>
-        </div>
-        <div className="appearance-control">
-          <Range
-            label={`${title} size`}
-            value={s[key]}
-            min={LIMITS[key][0]}
-            max={LIMITS[key][1]}
-            format={px}
-            onPreview={(value) => preview({ [key]: value })}
-            onCommit={(value) => set({ [key]: value })}
           />
-        </div>
-      </div>
-      {family && (
-        <FontField
-          label={`${title} font family`}
-          value={s[family.key]}
-          placeholder={t("Default")}
-          suggestions={family.suggestions}
-          onPreview={(text) => preview({ [family.key]: text })}
-          onCommit={(text) => set({ [family.key]: text })}
-          onCancel={() => store.preview(null)}
-        />
-      )}
-      <div className="appearance-sample" data-kind={kind} data-testid={`sample-${kind}`}>
-        {sample}
-      </div>
-    </div>
-  );
-  return (
-    <Section title="Typography">
-      {sizeRow(
-        "Interface",
-        "fontSizeInterface",
-        "Text of the window, 12–20 px.",
-        "Sessions, projects and settings read at this size. The quick brown fox.",
-        "interface",
-        { key: "fontFamilySans", suggestions: SANS },
-      )}
-      {sizeRow(
-        t("Code"),
-        "fontSizeCode",
-        "Code blocks, files and diffs, 10–18 px.",
-        "const answer = 42; // diff and editor text\nfunction add(a, b) { return a + b }",
-        "code",
-        { key: "fontFamilyCode", suggestions: MONO },
-      )}
-      <Fold open={advanced} onOpen={setAdvanced}>
-        <Row
-          id={ROWS.separateFonts}
-          title={t("Separate fonts")}
-          description="Give the composer and the terminal fonts of their own. Off, the composer uses the interface font and the terminal uses the code font, or the one of your Ghostty config while the code font is the default."
-        >
-          <Toggle label={t("Separate fonts")} checked={separate} onChange={(separateFonts) => set({ separateFonts })} />
-        </Row>
-        {separate && (
-          <>
-            {sizeRow(
-              t("Composer"),
-              "fontSizePrompt",
-              "The prompt you type, 12–20 px.",
-              "Explain why the build fails on Windows.",
-              "prompt",
-              { key: "fontFamilyComposer", suggestions: SANS },
-            )}
-            {sizeRow(
-              t("Terminal"),
-              "fontSizeTerminal",
-              "The terminal, 8–20 px.",
-              "$ agent --resume\nready",
-              "terminal",
-              {
-                key: "fontFamilyTerminal",
-                suggestions: MONO,
-              },
-            )}
-          </>
-        )}
-        {mac && (
-          <Row
-            id={ROWS.fontSmoothing}
-            title={t("Font smoothing")}
-            description="Antialiased text, as macOS draws light text on dark. Applies on macOS only."
+          <SettingsRow
+            id={ROWS.backdrop}
+            title={t("New thread background")}
+            description={
+              effective.highContrast || effective.forcedColors
+                ? t("High contrast is on, so an empty thread stays plain whatever is chosen here.")
+                : t("What an empty thread shows until its first message.")
+            }
+            reset={reset("backdrop", t("Reset new thread background to default"))}
           >
-            <Toggle
-              label={t("Font smoothing")}
-              checked={s.fontSmoothing}
-              onChange={(fontSmoothing) => set({ fontSmoothing })}
+            <BackdropCards
+              current={state.settings.backdrop}
+              choose={(backdrop, name) => {
+                store.update({ backdrop });
+                setMessage(
+                  backdrop === "none"
+                    ? t("New threads have no background.")
+                    : t("{name} is the background of new threads.", { name }),
+                );
+              }}
             />
-          </Row>
-        )}
-      </Fold>
-      <div className="appearance-row">
-        <Button
-          variant="ghost"
-          onClick={() => {
-            store.reset([
-              "fontSizeInterface",
-              "fontSizePrompt",
-              "fontSizeCode",
-              "fontSizeTerminal",
-              "fontFamilySans",
-              "fontFamilyComposer",
-              "fontFamilyCode",
-              "fontFamilyTerminal",
-              "separateFonts",
-              "fontSmoothing",
-            ]);
-            say("Typography reset.");
-          }}
-        >
-          Reset typography
-        </Button>
-        <span className="text-xs text-secondary">
-          Defaults: {DEFAULT_SETTINGS.fontSizeInterface} / {DEFAULT_SETTINGS.fontSizeCode} px.
-        </span>
-      </div>
-    </Section>
+          </SettingsRow>
+          {platformContext().isDesktop && (
+            <AppIconRow
+              current={state.settings.appIcon}
+              reset={reset("appIcon", t("Reset app icon to default"))}
+              choose={(appIcon, name) => {
+                store.update({ appIcon });
+                setMessage(t("{name} is the app icon.", { name }));
+              }}
+            />
+          )}
+        </SettingsGroup>
+      </SettingsSection>
+
+      <InterfaceSettings shown={state.shown} effective={effective} store={store} threads={embedded} />
+      <Typography shown={state.shown} store={store} mac={env.mac} target={target} threads={embedded} />
+
+      {importing && <ImportDialog state={state} store={store} onClose={() => setImporting(false)} />}
+      {exporting && <ExportDialog theme={exporting} onClose={() => setExporting(null)} say={setMessage} />}
+    </section>
   );
 }

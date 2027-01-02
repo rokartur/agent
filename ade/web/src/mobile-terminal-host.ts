@@ -438,13 +438,14 @@ export function problemOf(error: unknown, host: string): Problem {
         action: "none",
       };
     case "forbidden":
-      return { title: "No terminal for this session", detail: said, action: "retry" };
+      return { title: "No terminal for this thread", detail: said, action: "retry" };
     case "not_found":
       return {
         title: "Terminal unavailable",
-        // The computer answers for a private session in the words of a missing one, and names it by its id.
-        detail: said.startsWith("no session ")
-          ? `This session is not on ${host} any more, or it is private there.`
+        // The computer answers for a private thread in the words of a missing one, and names it by its id. An Agent from
+        // before the rename says "session".
+        detail: /^no (thread|session) /.test(said)
+          ? `This thread is not on ${host} any more, or it is private there.`
           : said,
         action: "retry",
       };

@@ -14,6 +14,7 @@ import {
   type Settings,
   type StoredStatus,
 } from "./appearance-model";
+import { translate } from "./internationalization";
 import {
   BUILTIN_THEMES,
   DEFAULT_THEME_ID,
@@ -180,8 +181,9 @@ export function createAppearanceStore(options: StoreOptions) {
   /** Writes the committed state. A newer format on disk is never overwritten; the change holds for this session. */
   const persist = (): Result => {
     if (status === "newer") {
-      saveError =
-        "These settings were saved by a newer version of Agent, so this change is kept for this session only and the saved ones are left as they are.";
+      saveError = translate(
+        "These settings were saved by a newer version of Agent, so this change is kept until the window closes and the saved ones are left as they are.",
+      );
       return { ok: false, error: saveError };
     }
     try {
@@ -191,7 +193,9 @@ export function createAppearanceStore(options: StoreOptions) {
       if (status !== "ok") status = "ok";
       return { ok: true };
     } catch {
-      saveError = "Not saved: this device's storage refused the write, so the change is kept until the window closes.";
+      saveError = translate(
+        "Not saved: this device's storage refused the write, so the change is kept until the window closes.",
+      );
       return { ok: false, error: saveError };
     }
   };
@@ -267,15 +271,19 @@ export function createAppearanceStore(options: StoreOptions) {
     };
   };
 
+  const tooMany = () =>
+    translate("Agent keeps at most {count} themes of your own; delete one first.", { count: THEME_LIMITS.themes });
   const renameCheck = (name: string): string | null =>
-    isThemeName(name) ? null : `A theme name has 1 to ${THEME_LIMITS.name} characters.`;
+    isThemeName(name) ? null : translate("A theme name has 1 to {count} characters.", { count: THEME_LIMITS.name });
 
   const checkPalette = (palette: Palette): string | null => {
     const tokens = new Set(KIT_TOKENS.map(([token]) => token));
     for (const [token, color] of Object.entries(palette)) {
-      if (!tokens.has(token)) return `"${token}" is not a color Agent has a place for.`;
+      if (!tokens.has(token)) return translate('"{token}" is not a color Agent has a place for.', { token });
       if (!isThemeColor(color))
-        return `The color for "${token}" is not a literal color such as #1a2b3c or oklch(0.6 0.2 280).`;
+        return translate('The color for "{token}" is not a literal color such as #1a2b3c or oklch(0.6 0.2 280).', {
+          token,
+        });
     }
     return null;
   };
@@ -397,16 +405,17 @@ export function createAppearanceStore(options: StoreOptions) {
 
     addThemes(themes: Theme[]): Result {
       if (committed.themes.length + themes.length > THEME_LIMITS.themes) {
-        return { ok: false, error: `Agent keeps at most ${THEME_LIMITS.themes} themes of your own; delete one first.` };
+        return { ok: false, error: tooMany() };
       }
       const ids = new Set(knownThemes(state).map((theme) => theme.id));
       if (themes.some((theme) => ids.has(theme.id)))
-        return { ok: false, error: "A theme with that id already exists." };
+        return { ok: false, error: translate("A theme with that id already exists.") };
       return commit({ settings: committed.settings, themes: [...committed.themes, ...themes] });
     },
     rename(id: string, name: string): Result {
       const index = customIndex(id);
-      if (index < 0) return { ok: false, error: "This theme keeps its name; duplicate it to make one of your own." };
+      if (index < 0)
+        return { ok: false, error: translate("This theme keeps its name; duplicate it to make one of your own.") };
       const problem = renameCheck(name);
       if (problem) return { ok: false, error: problem };
       const themes = committed.themes.map((theme, at) => (at === index ? { ...theme, name: name.trim() } : theme));
@@ -414,10 +423,12 @@ export function createAppearanceStore(options: StoreOptions) {
     },
     duplicate(id: string): ResultWithId {
       const source = knownThemes(state).findLast((theme) => theme.id === id);
-      if (!source) return { ok: false, error: "That theme is not there any more." };
-      if (committed.themes.length >= THEME_LIMITS.themes)
-        return { ok: false, error: `Agent keeps at most ${THEME_LIMITS.themes} themes of your own; delete one first.` };
-      const identity = freshIdentity(`${source.name} copy`.slice(0, THEME_LIMITS.name), knownThemes(state));
+      if (!source) return { ok: false, error: translate("That theme is not there any more.") };
+      if (committed.themes.length >= THEME_LIMITS.themes) return { ok: false, error: tooMany() };
+      const identity = freshIdentity(
+        translate("{name} copy", { name: source.name }).slice(0, THEME_LIMITS.name),
+        knownThemes(state),
+      );
       const rest = ownPart(source);
       const copy: Theme = { ...structuredClone(rest), ...identity };
       const result = commit({ settings: committed.settings, themes: [...committed.themes, copy] });
@@ -425,7 +436,7 @@ export function createAppearanceStore(options: StoreOptions) {
     },
     remove(id: string): Result {
       const index = customIndex(id);
-      if (index < 0) return { ok: false, error: "Only a theme of your own can be deleted." };
+      if (index < 0) return { ok: false, error: translate("Only a theme of your own can be deleted.") };
       const themes = committed.themes.filter((_, at) => at !== index);
       const settings = { ...committed.settings };
       if (settings.lightTheme === id) settings.lightTheme = DEFAULT_THEME_ID;
@@ -438,14 +449,10 @@ export function createAppearanceStore(options: StoreOptions) {
       const problem = checkPalette(palette);
       if (problem) return { ok: false, error: problem };
       const source = knownThemes(state).findLast((theme) => theme.id === id);
-      if (!source) return { ok: false, error: "That theme is not there any more." };
+      if (!source) return { ok: false, error: translate("That theme is not there any more.") };
       editPreview = null;
       if (source.builtin || source.published) {
-        if (committed.themes.length >= THEME_LIMITS.themes)
-          return {
-            ok: false,
-            error: `Agent keeps at most ${THEME_LIMITS.themes} themes of your own; delete one first.`,
-          };
+        if (committed.themes.length >= THEME_LIMITS.themes) return { ok: false, error: tooMany() };
         const identity = freshIdentity(source.name, knownThemes(state));
         const rest = ownPart(source);
         const copy: Theme = { ...structuredClone(rest), ...identity, [mode]: { ...palette } };
@@ -467,7 +474,10 @@ export function createAppearanceStore(options: StoreOptions) {
     saveCss(id: string, css: string): { ok: true; removed: number } | { ok: false; error: string } {
       const index = customIndex(id);
       if (index < 0)
-        return { ok: false, error: "Only the CSS of your own theme can be changed; duplicate this one first." };
+        return {
+          ok: false,
+          error: translate("Only the CSS of your own theme can be changed; duplicate this one first."),
+        };
       const cleaned = sanitizeCss(css);
       const themes = committed.themes.map((theme, at) => {
         if (at !== index) return theme;

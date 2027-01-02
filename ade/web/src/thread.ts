@@ -1,6 +1,6 @@
 // The transcript's rows, folded from a session's records. Which rows are open, and how far streamed text is revealed, live in the view.
-import { mentionRanges } from "./composer-tokens";
 import { crewAfter, NO_CREW, type Crew } from "./crew";
+import { msg, translate } from "./internationalization";
 import type {
   AgentMember,
   AgentPhase,
@@ -13,7 +13,9 @@ import type {
   Tokens,
 } from "./ipc";
 
+import type { Limit_Serialize as Limit } from "./bindings";
 import { mcpAppsOfCall, mcpAppOfHtml, isMcpAppResource, type McpApp } from "./mcp-app";
+import { fieldsOf } from "./question";
 
 type Value = unknown;
 
@@ -35,6 +37,10 @@ export type Call = {
   /** When a subagent finished or failed. */
   ended?: number;
   script?: string;
+  /** When the agent made it. */
+  at?: number;
+  /** The user refused it. */
+  declined?: boolean;
   id: string;
   title: string;
   kind: string;
@@ -54,11 +60,14 @@ type RowBody =
   /** What the agent sent with a `send_to_user` call: its own words, as a reply. */
   | { kind: "sent"; call: Call; text: string }
   | { kind: "thought"; text: string }
+  /** Only the transcript adds it, never a record: the running turn's "Thinking", or how many subagents it waits on. */
+  | { kind: "thinking"; subagents: number }
   | { kind: "image"; mime: string; data: string }
-  /** `cards`, on a copy the transcript shows: the results of calls it leaves out, a Page the agent sent, which show
-   * as cards wherever the calls are folded or hidden. */
-  | { kind: "tools"; calls: Call[]; cards?: Call[] }
-  | { kind: "subagent"; call: Call; steps: Call[] }
+  /** On a copy the transcript shows, `cards` are the results of calls it leaves out, a Page the agent sent, which show
+   * as cards wherever the calls are folded or hidden, and `parts` the calls with the thoughts between them. */
+  | { kind: "tools"; calls: Call[]; cards?: Call[]; parts?: WorkPart[] }
+  /** `more`, on a copy the transcript shows: the subagents right after it. */
+  | { kind: "subagent"; call: Call; steps: Call[]; more?: Extract<Row, { kind: "subagent" }>[] }
   | { kind: "report"; session: string; title: string; text: string }
   | { kind: "trigger"; trigger: string; text: string; context: boolean }
   | { kind: "link_request"; seq?: number; link: string; number: number; answer: boolean | null }
@@ -82,12 +91,18 @@ type RowBody =
       choices: [string, string][];
       proposal: boolean;
       answer: string | null;
+      /** Each question of the form with what the user answered. */
+      answers?: [question: string, answer: string][];
     }
-  | { kind: "divider"; text: string }
+  /** `tokens`: in the context before a compaction and after it. */
+  | { kind: "divider"; text: string; tokens?: { before: number; after?: number } }
   | { kind: "note"; text: string }
-  /** `at`: when the error came, in milliseconds since the epoch. */
-  | { kind: "banner"; text: string; rateLimit: boolean; at?: number }
+  /** `at`: when the error came, and `resetsAt`: when the usage limit behind it lets a turn run again, both in
+   * milliseconds since the epoch. */
+  | { kind: "banner"; text: string; rateLimit: boolean; at?: number; resetsAt?: number }
   | { kind: "html"; html: string; app?: McpApp }
+  /** A file a call made, which the app keeps among its attachments. */
+  | { kind: "file"; path: string }
   | {
       kind: "footer";
       started: number;
@@ -101,8 +116,11 @@ type RowBody =
       turn?: number;
     };
 
-/** `id` stays with a row while rows move, so the view keys and keeps its open state by it. */
-export type Row = RowBody & { id: number };
+/** `id` stays with a row while rows move, so the view keys and keeps its open state by it. `at`: when it came. */
+export type Row = RowBody & { id: number; at?: number };
+
+export type Thought = Extract<Row, { kind: "thought" }>;
+export type WorkPart = Call | Thought;
 
 /** `usage`: the tokens in the agent's context window and its size, as the agent last reported them. */
 export type Thread = {
@@ -113,6 +131,8 @@ export type Thread = {
   config: ConfigOption[];
   cost: number | null;
   limitsRevision: number;
+  /** When the reached limit of the current agent resets, in milliseconds since the epoch. */
+  resetsAt?: number;
   usage: { used: number; size: number } | null;
   /** The agent's slash commands; a skill's name starts with `skill:`. */
   commands: Command[];
@@ -124,6 +144,8 @@ export type Thread = {
   prompted?: boolean;
   /** Rows with a lower id came with a replay of the history; `Infinity` while it runs. */
   replayedTo?: number;
+  /** The row of a compaction whose size the next `usage` tells. */
+  compacted?: number;
 };
 
 export const emptyThread: Thread = {
@@ -234,6 +256,11 @@ function appendFrame(thread: Thread, html: string, app?: McpApp) {
   thread.rows.splice(tailOf(thread.rows), 0, { id: thread.nextId++, kind: "html", html, app });
 }
 
+function appendFile(thread: Thread, path: string) {
+  if (thread.rows.some((row) => row.kind === "file" && row.path === path)) return;
+  thread.rows.splice(tailOf(thread.rows), 0, { id: thread.nextId++, kind: "file", path });
+}
+
 function callFrames(thread: Thread, call: Call) {
   // Agent CLI flattens embedded MCP resources to plain text. Use only a
   // completed render call's original input, never a tool's arbitrary text.
@@ -244,6 +271,8 @@ function callFrames(thread: Thread, call: Call) {
   if (!call.content.length) return;
   for (const app of mcpAppsOfCall(call)) appendFrame(thread, app.html, app);
   for (const item of call.content) {
+    const file = item as { type?: unknown; path?: unknown } | null;
+    if (file?.type === "attachment" && typeof file.path === "string") appendFile(thread, file.path);
     const block = (
       item as { content?: { type?: string; resource?: { mimeType?: string; uri?: string; text?: string } } } | null
     )?.content;
@@ -308,12 +337,12 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
   }
   const tail = tailOf(rows);
   const last = tail > 0 ? rows[tail - 1] : undefined;
-  const push = (row: RowBody) => rows.splice(tailOf(rows), 0, { ...row, id: thread.nextId++ } as Row);
+  const push = (row: RowBody) => rows.splice(tailOf(rows), 0, { at, ...row, id: thread.nextId++ } as Row);
   const replace = (ix: number, row: Row) => (rows[ix] = row);
 
   switch (event.type) {
     case "agent_text":
-      if (last?.kind === "text") return replace(tail - 1, { ...last, text: last.text + event.text });
+      if (last?.kind === "text") return replace(tail - 1, { ...last, text: last.text + event.text, at });
       return push({ kind: "text", text: event.text });
     case "user":
       thread.prompted = true;
@@ -349,6 +378,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
         ...(script && { script: script.id }),
         ...(event.parent && { parent: event.parent }),
         ...(event.status === "in_progress" && { started: at }),
+        at,
         id: event.id,
         title: event.title,
         kind: event.kind,
@@ -401,7 +431,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       });
     case "plan": {
       const ix = rows.findIndex((row) => row.kind === "plan");
-      if (ix >= 0) return replace(ix, { id: rows[ix].id, kind: "plan", entries: event.entries });
+      if (ix >= 0) return replace(ix, { id: rows[ix].id, at: rows[ix].at, kind: "plan", entries: event.entries });
       return push({ kind: "plan", entries: event.entries });
     }
     case "permission": {
@@ -454,8 +484,19 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
         (row) => (row.kind === "permission" || row.kind === "question") && JSON.stringify(row.request) === asked,
       );
       const row = rows[ix];
-      if (row?.kind === "permission") return replace(ix, { ...row, answer: answerLabel(event.answer, row.options) });
-      if (row?.kind === "question") return replace(ix, { ...row, answer: answerLabel(event.answer, []) });
+      if (row?.kind === "permission") {
+        replace(ix, { ...row, answer: answerLabel(event.answer, row.options) });
+        const call = toolOf(row);
+        if (call && refused(event.answer, row.options))
+          updateCall(rows, call, (asked) => ({ ...asked, declined: true }));
+        return;
+      }
+      if (row?.kind === "question")
+        return replace(ix, {
+          ...row,
+          answer: answerLabel(event.answer, []),
+          answers: answersOf(row.schema, event.answer),
+        });
       return;
     }
     case "notice": {
@@ -465,14 +506,22 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       return push({ kind: "note", text: event.text });
     }
     case "compacted": {
-      push({ kind: "divider", text: "Compacted the conversation" });
+      if (thread.usage) thread.compacted = thread.nextId;
+      push({
+        kind: "divider",
+        text: msg("Context compacted"),
+        ...(thread.usage && { tokens: { before: thread.usage.used } }),
+      });
       const ix = openFooter(rows);
       const footer = rows[ix];
       if (footer?.kind === "footer") replace(ix, { ...footer, compacted: true });
       return;
     }
-    case "error":
-      return push({ kind: "banner", text: event.text, rateLimit: isRateLimit(event.text), at });
+    case "error": {
+      const rateLimit = isRateLimit(event.text);
+      const resetsAt = rateLimit && thread.resetsAt && thread.resetsAt > at ? thread.resetsAt : undefined;
+      return push({ kind: "banner", text: event.text, rateLimit, at, resetsAt });
+    }
     case "mode":
       return applyOne(thread, at, { type: "config", options: withMode(thread.config, event.id) });
     case "config":
@@ -502,10 +551,17 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
           updateCall(rows, call.id, (old) => ({ ...old, group: { ...call.group!, status: "stopped", ended: at } }));
       if (event.resumed) push({ kind: "divider", text: "Resumed the agent's session" });
       return;
-    case "usage":
+    case "usage": {
       thread.cost = event.cost ?? thread.cost;
       thread.usage = { used: event.used, size: event.size };
+      if (thread.compacted === undefined) return;
+      const ix = findLastIndex(rows, (row) => row.id === thread.compacted);
+      thread.compacted = undefined;
+      const row = rows[ix];
+      if (row?.kind === "divider" && row.tokens && event.used < row.tokens.before)
+        replace(ix, { ...row, tokens: { ...row.tokens, after: event.used } });
       return;
+    }
     case "turn_start": {
       thread.failed = false;
       // As `turns_of` in ade/host/src/diagnostics/feedback.rs counts turns: a prompt since the last turn began this.
@@ -542,15 +598,18 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
     case "rewind":
       return push({ kind: "divider", text: "Rewound the conversation" });
     case "handoff":
+      thread.resetsAt = undefined;
       if (event.fresh) return push({ kind: "divider", text: "New session" });
       return push({ kind: "divider", text: `Handed off from ${event.from} to ${event.to}` });
     case "task":
       return push({
         kind: "divider",
-        text: event.after?.length ? `Task ${event.name}, after ${event.after.join(", ")}` : `Task ${event.name}`,
+        text: event.after?.length
+          ? translate("Task {name}, after {others}", { name: event.name, others: event.after.join(", ") })
+          : translate("Task {name}", { name: event.name }),
       });
     case "dispatched":
-      return push({ kind: "divider", text: `Crew session started for ${event.task}` });
+      return push({ kind: "divider", text: translate("Crew thread started for {task}", { task: event.task }) });
     case "gate":
       return push({
         kind: "gate",
@@ -582,6 +641,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       return;
     case "limits":
       thread.limitsRevision++;
+      thread.resetsAt = event.limits.reached ? resetOf(event.limits.windows) : undefined;
       return;
     case "decided": {
       const ix = findLastIndex(rows, (row) => row.kind === "gate" && !row.decided);
@@ -710,6 +770,15 @@ export function isRateLimit(text: string) {
   );
 }
 
+/** When a turn runs again, as `reset_of` in ade/host/src/providers/failover.rs tells it: the last reset of the full
+ * windows, else the reset of the tightest one. */
+function resetOf(windows: Limit[]) {
+  const full = windows.filter((window) => (window.used ?? 0) >= 100);
+  const tightest = windows.toSorted((a, b) => (b.used ?? 0) - (a.used ?? 0)).slice(0, 1);
+  const seconds = Math.max(0, ...(full.length ? full : tightest).map((window) => window.resets_at));
+  return seconds ? seconds * 1000 : undefined;
+}
+
 /** The picked option's name, which Codex's ids such as `acceptForSession` need; its id when the agent named none. */
 export function answerLabel(answer: Value, options: PermissionOption[]) {
   const { outcome, action, content } = (answer ?? {}) as {
@@ -728,6 +797,38 @@ export function answerLabel(answer: Value, options: PermissionOption[]) {
   return typeof choice === "string" ? `answered: ${choice}` : "answered";
 }
 
+/** The call a permission request is about, by its id. */
+export function toolOf(row: Extract<Row, { kind: "permission" }>) {
+  const id = (row.tool as { toolCallId?: unknown } | null)?.toolCallId;
+  return typeof id === "string" ? id : undefined;
+}
+
+function refused(answer: Value, options: PermissionOption[]) {
+  const picked = (answer as { outcome?: { optionId?: unknown } } | null)?.outcome?.optionId;
+  return options.some((option) => option.id === picked && option.kind.startsWith("reject"));
+}
+
+/** What the user answered to each field of a form. A form for a secret has none. */
+export function answersOf(schema: Value, answer: Value): [question: string, answer: string][] {
+  type Choice = { const?: unknown; title?: unknown };
+  type Field = { title?: unknown; description?: unknown; oneOf?: Choice[]; items?: { anyOf?: Choice[] } };
+  const form = schema as { "x-ade-secret"?: unknown; properties?: { [name: string]: Field } } | null;
+  const content = (answer as { content?: { [name: string]: unknown } | null } | null)?.content;
+  if (!content || !form?.properties || form["x-ade-secret"]) return [];
+  const answers: [string, string][] = [];
+  for (const [name] of fieldsOf(schema)) {
+    const field = form.properties[name]!;
+    const picked = [content[name]].flat().filter((value) => value !== undefined && value !== null && value !== "");
+    if (picked.length === 0) continue;
+    const choices = field.oneOf ?? field.items?.anyOf ?? [];
+    const names = picked.map((value) => choices.find((choice) => choice.const === value)?.title ?? value);
+    // Agent asks for a typed answer to `q0` in a field of its own, `q0_typed`.
+    const asked = form.properties[name.replace(/_typed$/, "")] ?? field;
+    answers.push([String(asked.description ?? asked.title ?? name), names.join(", ")]);
+  }
+  return answers;
+}
+
 const COMMENTS_INTRO = "Review comments on your changes. Address each one:\n";
 
 /** The anchor and text of each comment in a prompt sent from diff comments; null for any other prompt. */
@@ -740,18 +841,6 @@ export function promptComments(prompt: string): [string, string][] | null {
     comments.push([item.slice(0, colon), item.slice(colon + 2).replaceAll("\n  ", "\n")]);
   }
   return comments;
-}
-
-export type Mention = { kind: "file" | "skill" | "session"; value: string };
-
-/** Sent prompts use the same token boundaries and code exclusions as drafts. */
-export function mentions(text: string) {
-  const found = new Map<string, Mention>();
-  for (const { kind, value } of mentionRanges(text)) {
-    if (kind === "pull-request" || (kind === "file" && !/[/.]/u.test(value))) continue;
-    found.set(kind + ":" + value, { kind: kind === "thread" ? "session" : kind, value });
-  }
-  return [...found.values()];
 }
 
 const DIFF_CONTEXT = 2;

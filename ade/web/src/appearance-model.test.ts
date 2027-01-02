@@ -1,6 +1,12 @@
 // T3-143, T3-144: the appearance settings as data. Expectations: plans/ade-t3-evidence/appearance.md §1.1, §1.2.
 import { describe, expect, test } from "vitest";
-import { STORAGE_VERSION, readStored, writeStored } from "./appearance-model";
+import { STORAGE_VERSION, normalizeSettings, readStored, writeStored } from "./appearance-model";
+
+test("panels take 200 ms by default, and a chosen motion stays", () => {
+  expect(normalizeSettings({}).panelMotionMs).toBe(200);
+  expect(normalizeSettings({ panelMotionMs: 0 }).panelMotionMs).toBe(0);
+  expect(normalizeSettings({ panelMotionMs: 180 }).panelMotionMs).toBe(180);
+});
 
 describe("A-03 / A-04 / T-02 storage", () => {
   test("a write is read back, and a field this version does not know survives it", () => {

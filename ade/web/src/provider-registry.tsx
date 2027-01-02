@@ -52,24 +52,26 @@ function Install({ entry, current, onAdded }: { entry: Release; current: Managed
       </strong>
       <p className="break-words">{entry.description}</p>
       <p className="break-all text-xs text-secondary">
-        Third-party code runs with your account permissions. Review the source and license before installing.{" "}
-        {entry.license || "License not listed"} · {entry.repository || "Repository not listed"}
+        {t("Third-party code runs with your account permissions. Review the source and license before installing.")}{" "}
+        {entry.license || t("License not listed")} · {entry.repository || t("Repository not listed")}
       </p>
       {entry.verified ? (
-        <p className="break-all text-xs">Download with SHA-256 verification · {entry.archive}</p>
+        <p className="break-all text-xs">
+          {t("Download with SHA-256 verification")} · {entry.archive}
+        </p>
       ) : (
-        <p>No verified binary for this system. Choose your own executable.</p>
+        <p>{t("No verified binary for this system. Choose your own executable.")}</p>
       )}
       <Input
-        label="Executable override"
+        label={t("Executable override")}
         value={path}
-        description="Full path to your existing ACP executable. Agent never removes this file."
+        description={t("Full path to your existing ACP executable. Agent never removes this file.")}
         onChange={(event) => setPath(event.target.value)}
       />
       {!executable && entry.verified && (
         <label className="flex items-center justify-between gap-3">
-          <span>Install verified updates when refreshing provider status</span>
-          <Switch aria-label="Automatic ACP updates" checked={auto} onCheckedChange={setAuto} />
+          <span>{t("Install verified updates when refreshing provider status")}</span>
+          <Switch aria-label={t("Automatic ACP updates")} checked={auto} onCheckedChange={setAuto} />
         </label>
       )}
       <Problem error={update.error} />
@@ -88,7 +90,7 @@ function Install({ entry, current, onAdded }: { entry: Release; current: Managed
           )
         }
       >
-        {update.isPending ? t("Saving…") : executable ? "Use this executable" : "Apply version and settings"}
+        {update.isPending ? t("Saving…") : executable ? t("Use this executable") : t("Apply version and settings")}
       </Button>
     </div>
   );
@@ -103,7 +105,7 @@ export function RegistryInstallation({ id, locked }: { id: string; locked: boole
   const update = useMutation({
     mutationFn: async () => {
       const entry = (await searchRegistry(id)).find((r) => r.id === id);
-      if (!entry) throw Error("This agent is no longer listed.");
+      if (!entry) throw Error(t("This agent is no longer listed."));
       return entry;
     },
   });
@@ -115,7 +117,7 @@ export function RegistryInstallation({ id, locked }: { id: string; locked: boole
       </legend>
       {status.data && (
         <p className="break-all">
-          {status.data.executable || (status.data.auto ? "Automatic updates enabled" : "Manual updates")}
+          {status.data.executable || (status.data.auto ? t("Automatic updates enabled") : t("Manual updates"))}
         </p>
       )}
       <Problem error={status.error || update.error || remove.error} />
@@ -123,11 +125,13 @@ export function RegistryInstallation({ id, locked }: { id: string; locked: boole
         <Install entry={update.data} current={status.data} onAdded={() => update.reset()} />
       ) : (
         <Button type="button" variant="secondary" disabled={update.isPending} onClick={() => update.mutate()}>
-          Check version and executable
+          {t("Check version and executable")}
         </Button>
       )}
       {removing && (
-        <p>Remove this provider and its managed executables? Your chat history and local executable will remain.</p>
+        <p>
+          {t("Remove this provider and its managed executables? Your chat history and local executable will remain.")}
+        </p>
       )}
       <div className="flex gap-2">
         <Button
@@ -135,7 +139,7 @@ export function RegistryInstallation({ id, locked }: { id: string; locked: boole
           variant="danger"
           onClick={() => (removing ? remove.mutate({ action: "remove", id }) : setRemoving(true))}
         >
-          {removing ? "Confirm uninstall" : "Uninstall"}
+          {removing ? t("Confirm uninstall") : t("Uninstall")}
         </Button>
         {removing && (
           <Button type="button" variant="ghost" onClick={() => setRemoving(false)}>

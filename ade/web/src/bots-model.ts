@@ -2,6 +2,7 @@
 // active work and the calendar's days. Everything here is a function of its arguments, so the count in the panel and
 // the list on the page cannot differ: both come from `activeWork` with the same filter.
 import type { Approval, Bot, BotSession, BotsView, Import, Job, JobState, Memory, Room } from "./bots-ipc";
+import { interpolate, msg, type Translate } from "./internationalization";
 
 /** Where the bots' pages are open. */
 export type BotPlace =
@@ -18,25 +19,29 @@ export type BotPlace =
 export const isModalPlace = (place: BotPlace) => place.page !== "bot" && !(place.page === "room" && place.id);
 
 /** What the title bar calls a place, and a screen reader the modal it is in. */
-export function placeName(place: BotPlace, view: Pick<BotsView, "bots" | "rooms"> | undefined): string {
+export function placeName(
+  place: BotPlace,
+  view: Pick<BotsView, "bots" | "rooms"> | undefined,
+  t: Translate = interpolate,
+): string {
   const bot = "id" in place && view?.bots.find((one) => one.id === place.id)?.name;
   switch (place.page) {
     case "inbox":
-      return "Inbox";
+      return t("Inbox");
     case "work":
-      return "Active work";
+      return t("Active work");
     case "calendar":
-      return "Calendar";
+      return t("Calendar");
     case "bot":
-      return bot || "Bot";
+      return bot || t("Bot");
     case "edit":
-      if (!place.id) return "New bot";
-      return bot ? `Edit ${bot}` : "Edit bot";
+      if (!place.id) return t("New bot");
+      return bot ? t("Edit {name}", { name: bot }) : t("Edit bot");
     case "room":
-      if (!place.id) return "New group conversation";
-      return view?.rooms.find((room) => room.id === place.id)?.name ?? "Group conversation";
+      if (!place.id) return t("New group conversation");
+      return view?.rooms.find((room) => room.id === place.id)?.name ?? t("Group conversation");
     case "import":
-      return "Import from Grok Bot";
+      return t("Import from Grok Bot");
   }
 }
 
@@ -45,23 +50,23 @@ export type BotTab = "chats" | "work" | "memory" | "routines" | "computer" | "ac
 // The most urgent first: a question or an error stands before running work, and that before a result.
 export type BotStatus = "asks" | "failed" | "working" | "unread" | "paused" | "idle";
 export const STATUS_LABEL: Record<BotStatus, string> = {
-  asks: "Needs you",
-  failed: "Failed",
-  working: "Working",
-  unread: "New result",
-  paused: "Paused",
-  idle: "Idle",
+  asks: msg("Needs you"),
+  failed: msg("Failed"),
+  working: msg("Working"),
+  unread: msg("New result"),
+  paused: msg("Paused"),
+  idle: msg("Idle"),
 };
 
 export const ended = (state: JobState) => state === "done" || state === "failed" || state === "cancelled";
 export const JOB_LABEL: Record<JobState, string> = {
-  queued: "Queued",
-  suggested: "Suggested",
-  working: "Working",
-  waiting: "Needs you",
-  done: "Done",
-  failed: "Failed",
-  cancelled: "Cancelled",
+  queued: msg("Queued"),
+  suggested: msg("Suggested"),
+  working: msg("Working"),
+  waiting: msg("Needs you"),
+  done: msg("Done"),
+  failed: msg("Failed"),
+  cancelled: msg("Cancelled"),
 };
 export const jobTone = (state: JobState) =>
   state === "failed"
@@ -119,7 +124,7 @@ export function headline(text: string): string {
 }
 
 /** As in a list of chats: its question, what it works on, or what it said last. Its role until it said something. */
-export function lineOf(bot: Bot, of: Belongings | undefined, status: BotStatus): Line {
+export function lineOf(bot: Bot, of: Belongings | undefined, status: BotStatus, t: Translate = interpolate): Line {
   const jobs = [...(of?.jobs ?? [])].sort((a, b) => b.updated - a.updated);
   const sessions = (of?.sessions ?? []).filter((one) => !one.archived).sort((a, b) => b.updated - a.updated);
   const saidIn = (id: string) => (id && of?.sessions.find((one) => one.id === id)?.said) || "";
@@ -135,19 +140,19 @@ export function lineOf(bot: Bot, of: Belongings | undefined, status: BotStatus):
         : asked
           ? asked.said || asked.title
           : idea
-            ? `Suggests: ${idea.title}`
-            : "Proposes a memory";
-    return { text: headline(text) || "Needs you", tone: "asks" };
+            ? t("Suggests: {title}", { title: idea.title })
+            : t("Proposes a memory");
+    return { text: headline(text) || t("Needs you"), tone: "asks" };
   }
   const work = jobs.find((job) => job.state === "working")?.title || sessions.find((one) => one.running)?.title;
-  if (status === "working") return { text: headline(work ?? "") || "Working", tone: "working" };
-  if (bot.state === "paused") return { text: "Paused", tone: "" };
+  if (status === "working") return { text: headline(work ?? "") || t("Working"), tone: "working" };
+  if (bot.state === "paused") return { text: t("Paused"), tone: "" };
   const last = [
     ...jobs.filter((job) => job.report && ended(job.state)).map((job) => ({ at: job.updated, text: job.report })),
     ...sessions.filter((one) => one.said).map((one) => ({ at: one.updated, text: one.said })),
   ].sort((a, b) => b.at - a.at)[0];
   return {
-    text: headline(last?.text ?? "") || bot.role || "No messages yet",
+    text: headline(last?.text ?? "") || bot.role || t("No messages yet"),
     tone: status === "failed" ? "failed" : "",
   };
 }
@@ -157,10 +162,10 @@ export const lastActive = (of: Belongings | undefined) =>
   Math.max(0, ...(of?.sessions ?? []).map((one) => one.updated), ...(of?.jobs ?? []).map((job) => job.updated));
 
 /** An age as the panel shows it: "now", "9m", "20h", "3d", "5w". */
-export function age(at: number, now: number): string {
+export function age(at: number, now: number, t: Translate = interpolate): string {
   if (!at) return "";
   const minutes = Math.floor(Math.max(0, now - at) / 60_000);
-  if (minutes < 1) return "now";
+  if (minutes < 1) return t("now");
   if (minutes < 60) return `${minutes}m`;
   if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
   const days = Math.floor(minutes / (24 * 60));
@@ -290,11 +295,13 @@ export function panelItems({
   const shown = captainsFirst(all);
   const items: PanelItem[] = [];
   const free = shown.filter((bot) => !bot.project);
-  const stand = (bots: Bot[]) => {
+  /** `under` is the heading they stand under. */
+  const stand = (bots: Bot[], under = "") => {
     if (!columns) return items.push(...bots.map((bot): PanelItem => ({ kind: "bot", key: bot.id, bot })));
     for (let at = 0; at < bots.length; at += columns) {
       const line = bots.slice(at, at + columns);
-      items.push({ kind: "faces", key: `faces:${line[0]!.id}`, bots: line });
+      // By its place, so a line stays the same one while its faces change.
+      items.push({ kind: "faces", key: `faces:${under}:${at / columns}`, bots: line });
       const bot = line.find((one) => one.id === unfolded);
       if (!bot) continue;
       const talks = talksOf(of.get(bot.id));
@@ -308,7 +315,7 @@ export function panelItems({
   const heading = (key: string, name: string, project: string, bots: Bot[]) => {
     const folded = collapsed.includes(key);
     items.push({ kind: "group", key, name, project, collapsed: folded, bots });
-    if (!folded) stand(bots);
+    if (!folded) stand(bots, key);
   };
   for (const name of groupNames(free))
     heading(
@@ -324,7 +331,11 @@ export function panelItems({
     items.push({
       kind: "note",
       key: "note:bots",
-      text: unread ? "No bot has anything new" : filtering(filter) ? "No bots match the filter" : "No bots yet",
+      text: unread
+        ? msg("No bot has anything new")
+        : filtering(filter)
+          ? msg("No bots match the filter")
+          : msg("No bots yet"),
     });
   return items;
 }
@@ -367,13 +378,13 @@ export function dropPatch(bot: Bot, place: string): Partial<Bot> | null {
 
 export type InboxKind = "question" | "approval" | "suggestion" | "rule" | "error" | "result" | "message";
 export const INBOX_LABEL: Record<InboxKind, string> = {
-  question: "Question",
-  approval: "Approval",
-  suggestion: "Suggested job",
-  rule: "Memory change",
-  error: "Error",
-  result: "Result",
-  message: "Message",
+  question: msg("Question"),
+  approval: msg("Approval"),
+  suggestion: msg("Suggested job"),
+  rule: msg("Memory change"),
+  error: msg("Error"),
+  result: msg("Result"),
+  message: msg("Message"),
 };
 
 export type InboxEntry = {
@@ -391,7 +402,7 @@ export type InboxEntry = {
 };
 
 /** What waits for the user or was not looked at yet, the newest first. */
-export function inbox(view: BotsView): InboxEntry[] {
+export function inbox(view: BotsView, t: Translate = interpolate): InboxEntry[] {
   const entries: InboxEntry[] = [];
   const worked = new Set<string>();
   for (const job of view.jobs) {
@@ -407,7 +418,7 @@ export function inbox(view: BotsView): InboxEntry[] {
         job,
         session: job.session,
       });
-    if (job.state === "waiting") entry("question", job.report || "It asked something in its session.");
+    if (job.state === "waiting") entry("question", job.report || t("It asked something in its thread."));
     else if (job.state === "suggested") entry("suggestion", job.prompt);
     // A part's result goes to its captain, who answers with one report.
     else if (job.unread && job.state === "failed") entry("error", job.report);
@@ -434,8 +445,8 @@ export function inbox(view: BotsView): InboxEntry[] {
         kind: "rule",
         bot: memory.bot,
         at: memory.proposed.at,
-        title: memory.title || (memory.versions.at(-1)?.text ? "A changed rule" : "A new rule"),
-        text: memory.proposed.text || "Forget it.",
+        title: memory.title || (memory.versions.at(-1)?.text ? t("A changed rule") : t("A new rule")),
+        text: memory.proposed.text || t("Forget it."),
         memory,
         session: memory.proposed.source.session,
       });
@@ -451,10 +462,10 @@ export function inbox(view: BotsView): InboxEntry[] {
         title: session.title,
         text:
           kind === "question"
-            ? "It asked something in its session."
+            ? t("It asked something in its thread.")
             : kind === "error"
-              ? "Its last turn failed."
-              : "A new reply.",
+              ? t("Its last turn failed.")
+              : t("A new reply."),
         session: session.id,
       });
   }
@@ -465,11 +476,18 @@ export function inbox(view: BotsView): InboxEntry[] {
         kind: "error",
         bot: one.bot,
         at: one.updated,
-        title: `Import of ${one.name}`,
+        title: t("Import of {name}", { name: one.name }),
         text: one.analysis.stopped,
         import: one,
       });
-  return entries.sort((a, b) => b.at - a.at || a.key.localeCompare(b.key));
+  return entries.sort(newestFirst);
+}
+const newestFirst = (a: InboxEntry, b: InboxEntry) => b.at - a.at || a.key.localeCompare(b.key);
+
+/** The entries with those just answered as they were, each in its place: they say what became of them before they go. */
+export function withAnswered(entries: readonly InboxEntry[], answered: readonly InboxEntry[]): InboxEntry[] {
+  const keys = new Set(answered.map(({ key }) => key));
+  return [...entries.filter(({ key }) => !keys.has(key)), ...answered].sort(newestFirst);
 }
 
 // ---- Active work ----------------------------------------------------------------------------------------------------
@@ -498,7 +516,12 @@ export type WorkEntry = {
 };
 
 /** The jobs that did not end and the turns running outside of jobs; a captain's parts right under it. */
-export function activeWork(view: BotsView, filter: WorkFilter = ALL_WORK, now = Date.now()): WorkEntry[] {
+export function activeWork(
+  view: BotsView,
+  filter: WorkFilter = ALL_WORK,
+  now = Date.now(),
+  t: Translate = interpolate,
+): WorkEntry[] {
   const jobs = new Map(view.jobs.map((job) => [job.id, job]));
   const parts = new Map<string, Job[]>();
   for (const job of view.jobs) if (job.parent) parts.set(job.parent, [...(parts.get(job.parent) ?? []), job]);
@@ -519,7 +542,7 @@ export function activeWork(view: BotsView, filter: WorkFilter = ALL_WORK, now = 
         job,
         session: job.session,
         project: places.get(job.session) || job.project || (bots.get(job.bot)?.project ?? ""),
-        why: whyQueued(job, jobs, bots.get(job.bot), view.read_only, now),
+        why: whyQueued(job, jobs, bots.get(job.bot), view.read_only, now, t),
         parts: { done: below.filter((part) => ended(part.state)).length, all: below.length },
         tokens: whole(job, "tokens"),
         cost: whole(job, "cost"),
@@ -558,30 +581,44 @@ export function activeWork(view: BotsView, filter: WorkFilter = ALL_WORK, now = 
 
 const DAY = 24 * 60 * 60 * 1000;
 
-function whyQueued(job: Job, jobs: Map<string, Job>, bot: Bot | undefined, readOnly: boolean, now: number): string {
+function whyQueued(
+  job: Job,
+  jobs: Map<string, Job>,
+  bot: Bot | undefined,
+  readOnly: boolean,
+  now: number,
+  t: Translate,
+): string {
   if (job.state !== "queued") return "";
-  if (readOnly) return "Bots are read-only. It starts once you turn that off.";
-  if (bot?.state === "paused") return `${bot.name} is paused.`;
+  if (readOnly) return t("Bots are read-only. It starts once you turn that off.");
+  if (bot?.state === "paused") return t("{name} is paused.", { name: bot.name });
   const before = job.after.map((id) => jobs.get(id)).filter((one): one is Job => !!one && !ended(one.state));
-  if (before.length) return `Waits for ${before.map((one) => one.title).join(", ")}.`;
+  if (before.length) return t("Waits for {jobs}.", { jobs: before.map((one) => one.title).join(", ") });
   // The limits `Bots::ready` holds a job back by.
   const own = bot ? [...jobs.values()].filter((one) => one.bot === bot.id) : [];
   const today = own.filter((one) => one.updated + DAY > now);
   const limit =
     bot?.daily_tokens && today.reduce((sum, one) => sum + one.tokens, 0) >= bot.daily_tokens
-      ? `${amount(bot.daily_tokens)} tokens`
+      ? `${amount(bot.daily_tokens)} ${t("tokens")}`
       : bot?.daily_cost && today.reduce((sum, one) => sum + (one.cost ?? 0), 0) >= bot.daily_cost
         ? dollars(bot.daily_cost)
         : "";
-  if (limit) return `${bot!.name} used its ${limit} for 24 hours. It starts once older work is a day old.`;
+  if (limit)
+    return t("{name} used its {limit} for 24 hours. It starts once older work is a day old.", {
+      name: bot!.name,
+      limit,
+    });
   const running = own.filter((one) => one.state === "working" || one.state === "waiting").length;
   if (bot?.at_once && running >= bot.at_once)
-    return `${bot.name} does ${bot.at_once === 1 ? "one job" : `${bot.at_once} jobs`} at once.`;
-  return "Starts when the bot is free.";
+    return bot.at_once === 1
+      ? t("{name} does one job at once.", { name: bot.name })
+      : t("{name} does {count} jobs at once.", { name: bot.name, count: bot.at_once });
+  return t("Starts when the bot is free.");
 }
 
 /** "$1.24"; a cost under a cent says so. */
-export const dollars = (cost: number) => (cost > 0 && cost < 0.01 ? "under $0.01" : `$${cost.toFixed(2)}`);
+export const dollars = (cost: number, t: Translate = interpolate) =>
+  cost > 0 && cost < 0.01 ? t("under $0.01") : `$${cost.toFixed(2)}`;
 
 /** 1 234 as "1.2k", 1 234 567 as "1.2M". */
 export function amount(count: number): string {

@@ -47,13 +47,13 @@ export function ProjectActionDialog({
     >
       <DialogPopup size="lg">
         <DialogHeader
-          title={"Run " + action.name + "?"}
-          description={"From " + action.source + " in " + session.project}
+          title={t("Run {name}?", { name: action.name })}
+          description={t("From {source} in {project}", { source: action.source, project: session.project })}
         />
         <DialogBody>
           <div className="flex flex-col gap-3 text-sm">
             <p>
-              Review the command first. It will run with your permissions in{" "}
+              {t("Review the command first. It will run with your permissions in")}{" "}
               <span className="font-mono break-all">{session.cwd}</span>.
             </p>
             <pre className="max-h-72 overflow-auto rounded-control border border-border bg-surface-muted p-3 font-mono text-xs whitespace-pre-wrap select-text">
@@ -66,7 +66,7 @@ export function ProjectActionDialog({
                   checked={showPreview}
                   onChange={(event) => setShowPreview(event.target.checked)}
                 />
-                Open preview at {url}
+                {t("Open preview at {url}", { url })}
               </label>
             )}
             {problem && (
@@ -79,7 +79,7 @@ export function ProjectActionDialog({
                 {t("Cancel")}
               </Button>
               <Button size="sm" disabled={busy} onClick={() => void confirm()}>
-                {busy ? "Checking script…" : "Run in terminal"}
+                {busy ? t("Checking script…") : t("Run in terminal")}
               </Button>
             </div>
           </div>

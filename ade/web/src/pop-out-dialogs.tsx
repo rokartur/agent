@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense } from "react";
 import type { AccountMode } from "./device-accounts";
 import { flushDrafts } from "./drafts";
+import { useTranslation } from "./internationalization";
 import { startSession, type SessionInfo } from "./ipc";
 import { isScratch } from "./navigation";
 import { askMain, type MainRequest } from "./pop-out-requests";
@@ -22,7 +23,7 @@ export type PopOutDialog =
   | { kind: "workspace" }
   | { kind: "host"; current?: string }
   | { kind: "script"; action: Action }
-  | { kind: "add-script" }
+  | { kind: "add-script"; edit?: string }
   | { kind: "move" }
   | { kind: "saved"; mode: "resume" | "attach" }
   | { kind: "account"; mode: AccountMode };
@@ -36,9 +37,16 @@ type Props = {
 };
 
 export function PopOutDialogs(props: Props) {
+  const t = useTranslation();
   return (
     <RenderErrorBoundary resetKey={props.dialog.kind}>
-      <Suspense fallback={<p role="status">Opening…</p>}>
+      <Suspense
+        fallback={
+          <p role="status" className="sr-only">
+            {t("Opening…")}
+          </p>
+        }
+      >
         <Shown {...props} />
       </Suspense>
     </RenderErrorBoundary>
@@ -90,7 +98,7 @@ function Shown({ dialog, session, ask, onError, close }: Props) {
       );
     }
     case "add-script":
-      return <AddScript session={session.id} mode="add" close={close} />;
+      return <AddScript session={session.id} mode="add" edit={dialog.edit} close={close} />;
     case "move":
       return <HandoffWindow session={session} close={close} onOpen={open} onError={onError} manage={environments} />;
     case "saved":

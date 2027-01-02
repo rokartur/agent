@@ -1,3 +1,4 @@
+import { translate } from "./internationalization";
 import { recordingName, type VoiceIpc } from "./voice";
 
 // The paired browser only records its own microphone. It never asks the host to open one.
@@ -54,7 +55,7 @@ export function browserAudio(): VoiceIpc {
   return {
     start: async (options, send) => {
       if (options.mode !== "audio" || !browserRecorderAvailable())
-        throw new Error("unavailable: Recording requires HTTPS or localhost.");
+        throw new Error(`unavailable: ${translate("Recording requires HTTPS or localhost.")}`);
       const current = ++turn;
       pendingStop = false;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
@@ -74,7 +75,7 @@ export function browserAudio(): VoiceIpc {
           if (current !== turn) return;
           ++turn;
           close();
-          send({ kind: "error", code: "microphone-failed", message: "Recording interrupted." });
+          send({ kind: "error", code: "microphone-failed", message: translate("Recording interrupted.") });
         };
         active.onstop = async () => {
           if (current !== turn) return;
@@ -89,7 +90,11 @@ export function browserAudio(): VoiceIpc {
             send({ kind: "stopped" });
           } catch {
             if (current === turn)
-              send({ kind: "error", code: "microphone-failed", message: "Could not read the recorded audio." });
+              send({
+                kind: "error",
+                code: "microphone-failed",
+                message: translate("Could not read the recorded audio."),
+              });
           } finally {
             await ctx?.close().catch(() => {});
           }
@@ -114,7 +119,7 @@ export function browserAudio(): VoiceIpc {
     audio: async () => {
       const result = bytes;
       bytes = undefined;
-      if (!result) throw new Error("No recording.");
+      if (!result) throw new Error(translate("No recording."));
       return result;
     },
   };

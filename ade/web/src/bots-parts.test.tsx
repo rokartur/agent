@@ -5,7 +5,7 @@ import { Text } from "./bots-parts";
 
 afterEach(() => vi.unstubAllGlobals());
 
-test("a session link in what a bot wrote opens the session, and a web link is left to the window", () => {
+test("a thread link in what a bot wrote opens the thread, and a web link is left to the window", () => {
   vi.stubGlobal("window", new EventTarget());
   const opened: string[] = [];
   const stop = onBotRequests(

@@ -3,6 +3,7 @@
 // rule that matches a key press wins. `~/.agents/app/keybindings.json` holds them as an object of command
 // ids, which 0.1.138 and older read too, or as T3 Code's array of rules. Nothing here touches the page or the disk.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
+import { interpolate, msg, type Translate } from "./internationalization";
 
 /** T3 Code's limits (`packages/contracts/src/keybindings.ts`). */
 export const MAX_KEYBINDINGS_COUNT = 256;
@@ -77,19 +78,19 @@ export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
  * A key as `keybindings.json` writes it: T3 Code's `mod+shift+k` (`mod++` is the plus key) or ADE's
  * `secondary-shift-k` (`cmd--` is the minus key). `mod` and `secondary` are command on macOS and control elsewhere.
  */
-export function parseKey(text: string, mac: boolean): Parsed<Stroke> {
+export function parseKey(text: string, mac: boolean, t: Translate = interpolate): Parsed<Stroke> {
   const value = text.trim();
-  if (!value) return { ok: false, error: "The shortcut names no key." };
+  if (!value) return { ok: false, error: t("The shortcut names no key.") };
   if (value.length > MAX_KEYBINDING_VALUE_LENGTH)
-    return { ok: false, error: `The shortcut is longer than ${MAX_KEYBINDING_VALUE_LENGTH} characters.` };
+    return { ok: false, error: t("Use at most {max} characters.", { max: MAX_KEYBINDING_VALUE_LENGTH }) };
   if (/\s/.test(value))
-    return { ok: false, error: `"${value}" is a sequence of keys, which this window does not run.` };
+    return { ok: false, error: t('"{key}" is a sequence of keys, which this window does not run.', { key: value }) };
   const lower = value.toLowerCase();
   if (lower.includes("+")) {
     const t3 = parsePlus(lower, mac);
     if (t3) return { ok: true, value: t3 };
   }
-  return parseDash(lower, mac, value);
+  return parseDash(lower, mac, value, t);
 }
 
 function modifiers(stroke: Stroke, token: string, mac: boolean) {
@@ -128,16 +129,17 @@ function parsePlus(lower: string, mac: boolean): Stroke | null {
 }
 
 /** One stroke in ADE's words, joined by dashes. */
-function parseDash(lower: string, mac: boolean, original: string): Parsed<Stroke> {
+function parseDash(lower: string, mac: boolean, original: string, t: Translate): Parsed<Stroke> {
   const parts = lower.split("-");
   // `cmd--` ends in an empty part: the key is the minus itself.
   const last = parts.at(-1) === "" ? "-" : parts.pop()!;
   if (last === "-") parts.splice(-2);
   const key = keyName(last);
-  if (!key) return { ok: false, error: `"${original}" names no key this window knows.` };
+  if (!key) return { ok: false, error: t('"{key}" names no key this window knows.', { key: original }) };
   const stroke: Stroke = { key, ctrl: false, alt: false, shift: false, meta: false };
   for (const part of parts) {
-    if (!modifiers(stroke, part, mac)) return { ok: false, error: `"${original}" has an unknown modifier ${part}.` };
+    if (!modifiers(stroke, part, mac))
+      return { ok: false, error: t('"{key}" has an unknown modifier {part}.', { key: original, part }) };
   }
   return { ok: true, value: stroke };
 }
@@ -264,10 +266,11 @@ export function parseWhen(expression: string): WhenNode | null {
 }
 
 /** Why `expression` is no condition, as the editor says it; empty when it parses. */
-export function whenError(expression: string) {
+export function whenError(expression: string, t: Translate = interpolate) {
   if (!expression.trim() || parseWhen(expression)) return "";
-  if (expression.length > MAX_KEYBINDING_WHEN_LENGTH) return `Use at most ${MAX_KEYBINDING_WHEN_LENGTH} characters.`;
-  return "Use variables with !, &&, ||, and parentheses.";
+  if (expression.length > MAX_KEYBINDING_WHEN_LENGTH)
+    return t("Use at most {max} characters.", { max: MAX_KEYBINDING_WHEN_LENGTH });
+  return t("Use variables with !, &&, ||, and parentheses.");
 }
 
 /** Whether the condition holds; `true` and `false` are themselves, an unknown name is false as in T3 Code. */
@@ -381,7 +384,7 @@ export type KeyDocument =
   | { format: "broken"; issue: KeyIssue };
 
 /** The document `text` holds; null text is a missing file. */
-export function readDocument(text: string | null): KeyDocument {
+export function readDocument(text: string | null, t: Translate = interpolate): KeyDocument {
   if (text === null) return { format: "missing" };
   let value: unknown;
   try {
@@ -390,7 +393,7 @@ export function readDocument(text: string | null): KeyDocument {
     const reason = error instanceof Error ? error.message : String(error);
     return {
       format: "broken",
-      issue: { kind: "malformed-config", message: `keybindings.json is not valid JSON: ${reason}` },
+      issue: { kind: "malformed-config", message: t("keybindings.json is not valid JSON: {reason}", { reason }) },
     };
   }
   if (Array.isArray(value)) return { format: "array", value };
@@ -401,8 +404,9 @@ export function readDocument(text: string | null): KeyDocument {
         format: "broken",
         issue: {
           kind: "unsupported-version",
-          message:
+          message: t(
             "keybindings.json was written by a newer Agent. Open it with a compatible Agent or restore a backup.",
+          ),
         },
       };
     return { format: "object", value: object };
@@ -411,7 +415,7 @@ export function readDocument(text: string | null): KeyDocument {
     format: "broken",
     issue: {
       kind: "malformed-config",
-      message: "keybindings.json must hold an object of command ids or an array of rules.",
+      message: t("keybindings.json must hold an object of command ids or an array of rules."),
     },
   };
 }
@@ -421,6 +425,8 @@ export type RuleContext = {
   mac: boolean;
   /** Other apps' names for a command, such as T3 Code's `sidebar.toggle`, to the command's id. */
   aliases?: Readonly<Record<string, string>>;
+  /** The language of the problems found; English without one. */
+  translate?: Translate;
 };
 
 function commandWhen(command: RuleCommand | undefined) {
@@ -462,15 +468,24 @@ function commandOf(name: unknown, context: RuleContext) {
 type RuleFields = { key: unknown; when?: unknown };
 
 /** One rule's key and condition checked as T3 Code's schema does; a message when they are no rule. */
-function checkRule(fields: RuleFields, mac: boolean): Parsed<{ stroke: Stroke; key: string; when?: WhenNode }> {
-  if (typeof fields.key !== "string") return { ok: false, error: "Its key is not text." };
-  const parsed = parseKey(fields.key, mac);
+function checkRule(
+  fields: RuleFields,
+  { mac, translate: t = interpolate }: RuleContext,
+): Parsed<{ stroke: Stroke; key: string; when?: WhenNode }> {
+  if (typeof fields.key !== "string") return { ok: false, error: t("Its key is not text.") };
+  const parsed = parseKey(fields.key, mac, t);
   if (!parsed.ok) return parsed;
   if (fields.when === undefined) return { ok: true, value: { stroke: parsed.value, key: fields.key } };
-  if (typeof fields.when !== "string") return { ok: false, error: "Its when condition is not text." };
+  if (typeof fields.when !== "string") return { ok: false, error: t("Its when condition is not text.") };
   const when = parseWhen(fields.when);
   if (!when)
-    return { ok: false, error: `Its when condition "${fields.when}" does not parse. ${whenError(fields.when)}` };
+    return {
+      ok: false,
+      error: t('Its when condition "{when}" does not parse. {reason}', {
+        when: fields.when,
+        reason: whenError(fields.when, t),
+      }),
+    };
   return { ok: true, value: { stroke: parsed.value, key: fields.key, when } };
 }
 
@@ -479,6 +494,7 @@ export function customRules(document: KeyDocument, context: RuleContext): Custom
   const rules: KeyRule[] = [];
   const customized = new Set<string>();
   const issues: KeyIssue[] = [];
+  const t = context.translate ?? interpolate;
   if (document.format === "broken") return { rules, customized, issues: [document.issue] };
   if (document.format === "array") {
     document.value.forEach((item, index) => {
@@ -486,7 +502,7 @@ export function customRules(document: KeyDocument, context: RuleContext): Custom
         issues.push({
           kind: "invalid-entry",
           index,
-          message: `Rule ${index + 1} is not an object with a key and a command.`,
+          message: t("Rule {number} is not an object with a key and a command.", { number: index + 1 }),
         });
         return;
       }
@@ -496,16 +512,23 @@ export function customRules(document: KeyDocument, context: RuleContext): Custom
         issues.push({
           kind: "unknown-command",
           index,
-          message: `Rule ${index + 1} names no command of this window: ${JSON.stringify(entry.command)}.`,
+          message: t("Rule {number} names no command of this window: {command}.", {
+            number: index + 1,
+            command: String(JSON.stringify(entry.command)),
+          }),
         });
         return;
       }
-      const checked = checkRule({ key: entry.key, when: entry.when }, context.mac);
+      const checked = checkRule({ key: entry.key, when: entry.when }, context);
       if (!checked.ok) {
         issues.push({
           kind: "invalid-entry",
           index,
-          message: `Rule ${index + 1} (${command}) is skipped. ${checked.error}`,
+          message: t("Rule {number} ({command}) is skipped. {reason}", {
+            number: index + 1,
+            command,
+            reason: checked.error,
+          }),
         });
         return;
       }
@@ -514,7 +537,10 @@ export function customRules(document: KeyDocument, context: RuleContext): Custom
     if (rules.length > MAX_KEYBINDINGS_COUNT) {
       issues.push({
         kind: "too-many",
-        message: `keybindings.json has ${rules.length} rules: only the last ${MAX_KEYBINDINGS_COUNT} apply.`,
+        message: t("keybindings.json has {count} rules: only the last {max} apply.", {
+          count: rules.length,
+          max: MAX_KEYBINDINGS_COUNT,
+        }),
       });
       rules.splice(0, rules.length - MAX_KEYBINDINGS_COUNT);
     }
@@ -528,7 +554,7 @@ export function customRules(document: KeyDocument, context: RuleContext): Custom
       issues.push({
         kind: "unknown-command",
         id: name,
-        message: `keybindings.json names no command of this window: ${name}.`,
+        message: t("keybindings.json names no command of this window: {name}.", { name }),
       });
       continue;
     }
@@ -540,7 +566,7 @@ export function customRules(document: KeyDocument, context: RuleContext): Custom
     // The object's key: the command keeps its own context on its new key, and a key that does not parse leaves it none.
     if (typeof value === "string") {
       customized.add(command);
-      const parsed = parseKey(value, context.mac);
+      const parsed = parseKey(value, context.mac, t);
       if (parsed.ok)
         rules.push({
           command,
@@ -557,7 +583,7 @@ export function customRules(document: KeyDocument, context: RuleContext): Custom
       issues.push({
         kind: "invalid-entry",
         id: name,
-        message: `${name} has a value this window does not read; it stays in the file.`,
+        message: t("{name} has a value this window does not read; it stays in the file.", { name }),
       });
       continue;
     }
@@ -570,18 +596,18 @@ export function customRules(document: KeyDocument, context: RuleContext): Custom
           kind: "invalid-entry",
           id: name,
           index: at,
-          message: `${name}: a rule is not an object with a key.`,
+          message: t("{name}: a rule is not an object with a key.", { name }),
         });
         return;
       }
       const fields = item as Record<string, unknown>;
-      const checked = checkRule({ key: fields.key, when: fields.when }, context.mac);
+      const checked = checkRule({ key: fields.key, when: fields.when }, context);
       if (!checked.ok) {
         issues.push({
           kind: "invalid-entry",
           id: name,
           index: at,
-          message: `${name}: a rule is skipped. ${checked.error}`,
+          message: t("{name}: a rule is skipped. {reason}", { name, reason: checked.error }),
         });
         return;
       }
@@ -597,7 +623,10 @@ export function customRules(document: KeyDocument, context: RuleContext): Custom
   if (rules.length > MAX_KEYBINDINGS_COUNT) {
     issues.push({
       kind: "too-many",
-      message: `keybindings.json has ${rules.length} rules: only the last ${MAX_KEYBINDINGS_COUNT} apply.`,
+      message: t("keybindings.json has {count} rules: only the last {max} apply.", {
+        count: rules.length,
+        max: MAX_KEYBINDINGS_COUNT,
+      }),
     });
     rules.splice(0, rules.length - MAX_KEYBINDINGS_COUNT);
   }
@@ -623,7 +652,7 @@ export type KeyState = {
 
 /** Everything the window needs from the text of `keybindings.json`; null text is a missing file. */
 export function keyState(text: string | null, context: RuleContext): KeyState {
-  return documentState(readDocument(text), context);
+  return documentState(readDocument(text, context.translate), context);
 }
 
 /** The state of a file the app could not read, for `message`: the defaults apply, and nothing is written over it. */
@@ -695,18 +724,20 @@ function sameRule(a: Pick<KeyRule, "command" | "stroke" | "when">, b: Pick<KeyRu
   return a.command === b.command && strokeKey(a.stroke) === strokeKey(b.stroke) && when(a.when) === when(b.when);
 }
 
-function writable(document: KeyDocument): Parsed<KeyDocument> {
+function writable(document: KeyDocument, t: Translate = interpolate): Parsed<KeyDocument> {
   if (document.format !== "broken") return { ok: true, value: document };
   return {
     ok: false,
-    error: `${document.issue.message} Fix keybindings.json before changing a shortcut here; it is unchanged.`,
+    error: t("{problem} Fix keybindings.json before changing a shortcut here; it is unchanged.", {
+      problem: document.issue.message,
+    }),
   };
 }
 
 function checkInput(input: RuleInput, context: RuleContext): Parsed<KeyRule> {
   if (!context.commands.some((command) => command.id === input.command))
     return { ok: false, error: `No command ${input.command}.` };
-  const checked = checkRule({ key: input.key, when: input.when?.trim() ? input.when : undefined }, context.mac);
+  const checked = checkRule({ key: input.key, when: input.when?.trim() ? input.when : undefined }, context);
   if (!checked.ok) return checked;
   return { ok: true, value: { command: input.command, ...checked.value, origin: { kind: "default" } } };
 }
@@ -785,7 +816,10 @@ function currentObjectRules(
   if (!rules)
     return {
       ok: false,
-      error: `The entry for ${command} in keybindings.json has a shape this window does not edit. Change it in the file.`,
+      error: (context.translate ?? interpolate)(
+        "The entry for {command} in keybindings.json has a shape this window does not edit. Change it in the file.",
+        { command },
+      ),
     };
   return { ok: true, value: rules };
 }
@@ -801,7 +835,8 @@ function sameObjectRule(rule: ObjectRule, target: KeyRule, context: RuleContext,
  * still had its defaults keeps its other default keys, which the new rule would otherwise drop.
  */
 export function upsertRule(state: KeyState, context: RuleContext, input: RuleInput, replace?: KeyRule): Edit {
-  const document = writable(state.document);
+  const t = context.translate ?? interpolate;
+  const document = writable(state.document, t);
   if (!document.ok) return document;
   const checked = checkInput(input, context);
   if (!checked.ok) return checked;
@@ -828,7 +863,7 @@ export function upsertRule(state: KeyState, context: RuleContext, input: RuleInp
     });
     const room = MAX_KEYBINDINGS_COUNT - 1;
     if (siblings.length && retained.length + siblings.length > room)
-      return { ok: false, error: "Not enough room to save this shortcut and its inherited shortcuts." };
+      return { ok: false, error: t("Not enough room to save this shortcut and its inherited shortcuts.") };
     const inherited = siblings.map((each) => ({
       key: t3Key(each.stroke, context.mac),
       command: each.command,
@@ -871,7 +906,7 @@ function objectRuleIs(
 
 /** Takes one rule away: T3 Code's removeKeybindingRule; the command's defaults return once it has no rule of its own. */
 export function removeRule(state: KeyState, context: RuleContext, target: KeyRule): Edit {
-  const document = writable(state.document);
+  const document = writable(state.document, context.translate);
   if (!document.ok) return document;
   if (document.value.format === "array") {
     const value = document.value.value.filter((_, index) => {
@@ -896,7 +931,7 @@ export function removeRule(state: KeyState, context: RuleContext, target: KeyRul
 
 /** Leaves the command without this key: T3 Code writes the rule again with `when: false`, the object drops it or nulls the command. */
 export function unassignRule(state: KeyState, context: RuleContext, target: KeyRule): Edit {
-  const document = writable(state.document);
+  const document = writable(state.document, context.translate);
   if (!document.ok) return document;
   if (document.value.format === "array")
     return upsertRule(
@@ -920,11 +955,11 @@ export function unassignRule(state: KeyState, context: RuleContext, target: KeyR
  * object keeps the plain text or null 0.1.138 reads; T3 Code's array drops the command's rules for one in their place.
  */
 export function setCommandKey(state: KeyState, context: RuleContext, command: string, key: string | null): Edit {
-  const document = writable(state.document);
+  const document = writable(state.document, context.translate);
   if (!document.ok) return document;
   const spec = context.commands.find((each) => each.id === command);
   if (!spec) return { ok: false, error: `No command ${command}.` };
-  const parsed = key === null ? null : parseKey(key, context.mac);
+  const parsed = key === null ? null : parseKey(key, context.mac, context.translate);
   if (parsed && !parsed.ok) return parsed;
   if (document.value.format !== "array") {
     const object = document.value.format === "object" ? document.value.value : {};
@@ -957,6 +992,21 @@ export function resetCommand(state: KeyState, command: string): Edit {
   }
   const object = document.value.format === "object" ? document.value.value : {};
   return { ok: true, value: setEntry(object, command, undefined) };
+}
+
+/** Takes the entry `issue` is about out of the file, while the file still has that problem in that place. */
+export function removeIssue(state: KeyState, issue: KeyIssue): Edit {
+  const document = writable(state.document);
+  if (!document.ok) return document;
+  const { id, index, message } = issue;
+  if (!state.issues.some((each) => each.id === id && each.index === index && each.message === message))
+    return { ok: false, error: msg("keybindings.json changed meanwhile. Look at the entry again.") };
+  if (document.value.format === "array")
+    return { ok: true, value: document.value.value.filter((_, at) => at !== index) };
+  if (document.value.format !== "object" || id === undefined) return { ok: false, error: message };
+  const entry = document.value.value[id];
+  const kept = index !== undefined && Array.isArray(entry) ? entry.filter((_, at) => at !== index) : [];
+  return { ok: true, value: setEntry(document.value.value, id, kept.length ? kept : undefined) };
 }
 
 /** The document as `keybindings.json` writes it: two spaces, and a final newline as T3 Code's. */

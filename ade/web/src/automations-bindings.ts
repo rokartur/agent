@@ -159,6 +159,27 @@ export type ListenerView_Serialize = {
 	error: string | null,
 };
 
+/**  The mode the window picked, with what it needs. */
+export type Pick = Pick_Serialize | Pick_Deserialize;
+
+/**  The mode the window picked, with what it needs. */
+export type Pick_Deserialize = { mode: "local" } | { mode: "new"; 
+/**  The ref the branch starts from; empty is the options' default. */
+start_from: string; 
+/**  The branch prefix; `None` is the project's. */
+prefix?: string | null; 
+/**  The repositories of a project folder that holds several; empty when the folder is one repository. */
+repositories: string[] } | { mode: "existing"; path: string };
+
+/**  The mode the window picked, with what it needs. */
+export type Pick_Serialize = { mode: "local" } | { mode: "new"; 
+/**  The ref the branch starts from; empty is the options' default. */
+start_from: string; 
+/**  The branch prefix; `None` is the project's. */
+prefix: string | null; 
+/**  The repositories of a project folder that holds several; empty when the folder is one repository. */
+repositories: string[] } | { mode: "existing"; path: string };
+
 /**  A question a run's session asked, as the session server reports it. */
 export type Question = Question_Serialize | Question_Deserialize;
 
@@ -240,6 +261,9 @@ export type Run_Deserialize = {
 	/**  The folder and agent a new session starts with, as the task had them when the run was made. */
 	project?: string,
 	command?: string[],
+	workspace?: Pick_Deserialize | null,
+	model?: string,
+	effort?: string,
 	/**  The bot whose job the run is; the job has the run's id. */
 	bot?: string,
 	session?: string | null,
@@ -275,6 +299,9 @@ export type Run_Serialize = {
 	/**  The folder and agent a new session starts with, as the task had them when the run was made. */
 	project: string,
 	command: string[],
+	workspace: Pick_Serialize | null,
+	model: string,
+	effort: string,
 	/**  The bot whose job the run is; the job has the run's id. */
 	bot: string,
 	session: string | null,
@@ -380,6 +407,9 @@ export type TaskDraft_Deserialize = {
 	trigger: Trigger_Deserialize,
 	project?: string,
 	command?: string[],
+	workspace?: Pick_Deserialize | null,
+	model?: string,
+	effort?: string,
 	thread?: string | null,
 	thread_mode?: ThreadMode,
 	send_mode?: SendMode,
@@ -393,7 +423,7 @@ export type TaskDraft_Deserialize = {
 	source?: string,
 	/**  Leave out a run that is more than 10 minutes late instead of starting it when the app opens. */
 	skip_missed?: boolean,
-	/**  Whether a new task starts on; None for on. A saved one keeps its switch. */
+	/**  Whether the task is on. None keeps a saved one's switch and starts a new one on. */
 	enabled?: boolean | null,
 	/**  The signature's secret, when the user typed one; None keeps the stored one. */
 	secret?: string | null,
@@ -408,6 +438,9 @@ export type TaskDraft_Serialize = {
 	trigger: Trigger_Serialize,
 	project: string,
 	command: string[],
+	workspace: Pick_Serialize | null,
+	model: string,
+	effort: string,
 	thread: string | null,
 	thread_mode: ThreadMode,
 	send_mode: SendMode,
@@ -421,7 +454,7 @@ export type TaskDraft_Serialize = {
 	source: string,
 	/**  Leave out a run that is more than 10 minutes late instead of starting it when the app opens. */
 	skip_missed: boolean,
-	/**  Whether a new task starts on; None for on. A saved one keeps its switch. */
+	/**  Whether the task is on. None keeps a saved one's switch and starts a new one on. */
 	enabled: boolean | null,
 	/**  The signature's secret, when the user typed one; None keeps the stored one. */
 	secret: string | null,
@@ -465,6 +498,12 @@ export type Task_Deserialize = {
 	project?: string,
 	/**  The agent's command line; empty for the default agent. */
 	command?: string[],
+	/**  Where in `project` a new session works. None follows the project's own setting at each run. */
+	workspace?: Pick_Deserialize | null,
+	/**  The model a new session starts with; empty for the agent's default. */
+	model?: string,
+	/**  The reasoning level a new session starts with; empty for the agent's default. */
+	effort?: string,
 	/**  The session the one-session modes prompt: chosen by the user, or made by the first run. */
 	thread?: string | null,
 	thread_mode?: ThreadMode,
@@ -507,6 +546,12 @@ export type Task_Serialize = {
 	project: string,
 	/**  The agent's command line; empty for the default agent. */
 	command: string[],
+	/**  Where in `project` a new session works. None follows the project's own setting at each run. */
+	workspace: Pick_Serialize | null,
+	/**  The model a new session starts with; empty for the agent's default. */
+	model: string,
+	/**  The reasoning level a new session starts with; empty for the agent's default. */
+	effort: string,
 	/**  The session the one-session modes prompt: chosen by the user, or made by the first run. */
 	thread: string | null,
 	thread_mode: ThreadMode,

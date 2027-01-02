@@ -141,7 +141,7 @@ export const SECURITY_NOTES: Record<Security, string | null> = {
   https: null,
   loopback: null,
   tailnet: null,
-  lan: "This connection is not encrypted: others on this network could read your sessions. Use the HTTPS or Tailscale address the computer shows.",
+  lan: "This connection is not encrypted: others on this network could read your threads. Use the HTTPS or Tailscale address the computer shows.",
   public:
     "This connection is not encrypted and crosses networks you do not control. Pair over HTTPS or Tailscale instead.",
 };

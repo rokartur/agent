@@ -1,21 +1,23 @@
+import { msg } from "./internationalization";
+
 // The pictures there are for the background of an empty session, in the order the settings show them. What each looks like
 // is in backdrop-scenes.ts, which only the worker that draws them loads.
 export const BACKDROPS = {
-  horizon: "Horizon",
-  eclipse: "Eclipse",
-  aurora: "Aurora",
-  galaxy: "Galaxy",
-  nebula: "Nebula",
-  hole: "Black hole",
-  rings: "Rings",
-  storm: "Storm",
-  moon: "Moon",
-  comet: "Comet",
-  sea: "Moonrise",
-  peaks: "Peaks",
-  dunes: "Dunes",
-  forest: "Forest",
-  silk: "Silk",
+  horizon: msg("Horizon"),
+  eclipse: msg("Eclipse"),
+  aurora: msg("Aurora"),
+  galaxy: msg("Galaxy"),
+  nebula: msg("Nebula"),
+  hole: msg("Black hole"),
+  rings: msg("Rings"),
+  storm: msg("Storm"),
+  moon: msg("Moon"),
+  comet: msg("Comet"),
+  sea: msg("Moonrise"),
+  peaks: msg("Peaks"),
+  dunes: msg("Dunes"),
+  forest: msg("Forest"),
+  silk: msg("Silk"),
 } as const;
 
 export type SceneId = keyof typeof BACKDROPS;

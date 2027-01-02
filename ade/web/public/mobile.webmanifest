@@ -2,7 +2,7 @@
   "id": "/mobile.html",
   "name": "Agent",
   "short_name": "Agent",
-  "description": "Your coding agent's sessions on the computer, from this device.",
+  "description": "Your coding agent's threads on the computer, from this device.",
   "start_url": "/mobile.html",
   "scope": "/",
   "display": "standalone",
@@ -19,7 +19,7 @@
     { "src": "/mobile-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "New session", "url": "/mobile.html#/?new=1" },
+    { "name": "New thread", "url": "/mobile.html#/?new=1" },
     { "name": "Usage limits", "url": "/mobile.html#/usage" },
     { "name": "Pull requests", "url": "/mobile.html#/prs" }
   ],

@@ -42,9 +42,11 @@ export const choicesOf = <T extends PanelItem>(items: readonly T[]) => items.fil
 export const letterItem = <T extends PanelItem>(items: readonly T[], letter: string) =>
   choicesOf(items).find((item) => item.key === letter.toUpperCase());
 
-/** The row an arrow goes to from `at` of `count`, around the ends; -1 stands for none. */
+/** The row an arrow, Home or End goes to from `at` of `count`, around the ends; -1 stands for none. */
 export function nextChoice(key: string, at: number, count: number) {
   if (!count) return undefined;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
   if (key === "ArrowDown" || key === "ArrowRight") return (at + 1) % count;
   if (key === "ArrowUp" || key === "ArrowLeft") return at <= 0 ? count - 1 : at - 1;
   return undefined;

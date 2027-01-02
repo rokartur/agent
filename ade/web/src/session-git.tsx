@@ -58,7 +58,7 @@ export function SessionGitPanel({ session, initial, close }: Props) {
     initialData: { git: initial.git, text: initial.text, interval: 3000 },
     queryFn: async () => {
       const { git, text, took } = await ask("/git");
-      if (!git) throw new Error("Close this panel and run /git again.");
+      if (!git) throw new Error(t("Close this panel and run /git again."));
       // Match the CLI sidebar: wait at least three seconds, and longer for slow repositories.
       return { git, text, interval: Math.max(3000, Math.ceil(took * 20)) };
     },
@@ -79,7 +79,7 @@ export function SessionGitPanel({ session, initial, close }: Props) {
     queryKey: ["session-git-preview", session, instance, command],
     enabled: present,
     queryFn: async () => {
-      if (!command?.startsWith("/git diff ")) throw new Error("Select an available file.");
+      if (!command?.startsWith("/git diff ")) throw new Error(t("Select an available file."));
       return (await ask(command)).text;
     },
     retry: false,
@@ -243,7 +243,7 @@ export function SessionGitPanel({ session, initial, close }: Props) {
               ref={bindTree}
               role="tree"
               tabIndex={0}
-              aria-label="Repositories and worktrees"
+              aria-label={t("Repositories and worktrees")}
               aria-keyshortcuts="Q"
               aria-activedescendant={selected ? instance + "-" + active : undefined}
               onKeyDown={keys}
@@ -257,7 +257,7 @@ export function SessionGitPanel({ session, initial, close }: Props) {
                     " · " +
                     (checkout.branch || "HEAD") +
                     " · " +
-                    (checkout.linked ? "worktree" : "repository");
+                    (checkout.linked ? "worktree" : t("repository"));
                   return (
                     <div
                       key={item.key}
@@ -292,7 +292,7 @@ export function SessionGitPanel({ session, initial, close }: Props) {
                           />
                           <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
                           <span className="shrink-0 tabular-nums text-secondary">
-                            {checkout.files.length || "Clean"}
+                            {checkout.files.length || t("Clean")}
                           </span>
                         </>
                       )}
@@ -302,7 +302,11 @@ export function SessionGitPanel({ session, initial, close }: Props) {
               </div>
             </div>
             {present && opened ? (
-              <section role="region" aria-label={"Diff for " + opened.path} className="flex min-h-0 min-w-0 flex-col">
+              <section
+                role="region"
+                aria-label={t("Diff for {path}", { path: opened.path })}
+                className="flex min-h-0 min-w-0 flex-col"
+              >
                 <h3
                   className="truncate border-b border-border-subtle px-4 py-2 text-xs font-medium"
                   title={opened.path}
@@ -311,7 +315,7 @@ export function SessionGitPanel({ session, initial, close }: Props) {
                 </h3>
                 {preview.isPending ? (
                   <p role="status" className="m-auto text-sm text-secondary">
-                    Reading diff…
+                    {t("Reading diff…")}
                   </p>
                 ) : (
                   <pre
@@ -328,8 +332,8 @@ export function SessionGitPanel({ session, initial, close }: Props) {
                 {!rows.length
                   ? text
                   : selected?.file && !selected.file.command
-                    ? "This file name was withheld."
-                    : "Select a changed file to see its diff."}
+                    ? t("This file name was withheld.")
+                    : t("Select a changed file to see its diff.")}
               </p>
             )}
           </div>
@@ -340,11 +344,11 @@ export function SessionGitPanel({ session, initial, close }: Props) {
           )}
           {copy === "failed" && (
             <p role="alert" className="px-4 py-2 text-sm text-danger">
-              Could not write to the clipboard. Allow clipboard access and try again.
+              {t("Could not write to the clipboard. Allow clipboard access and try again.")}
             </p>
           )}
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle p-3">
-            <span className="me-auto text-xs text-secondary">← → Fold · Enter Open · Q Close</span>
+            <span className="me-auto text-xs text-secondary">{t("← → Fold · Enter Open · Q Close")}</span>
             <Button
               size="sm"
               variant="ghost"
@@ -362,7 +366,7 @@ export function SessionGitPanel({ session, initial, close }: Props) {
               disabled={!content || copy === "working"}
               onClick={() => void copyText()}
             >
-              {copy === "done" ? t("Copied") : copy === "failed" ? "Retry copy" : t("Copy")}
+              {copy === "done" ? t("Copied") : copy === "failed" ? t("Retry copy") : t("Copy")}
             </Button>
             <Button size="sm" onClick={close}>
               {t("Done")}

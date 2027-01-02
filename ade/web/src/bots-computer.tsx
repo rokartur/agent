@@ -25,7 +25,9 @@ export function BotComputer({ bot, acts }: { bot: Bot; acts: Acts }) {
     <div className="bots-computer">
       <div className="bots-bar">
         <p role="status" className="min-w-0 flex-1 text-sm">
-          {taken ? "You have the browser and the device. The bot waits." : "The bot has the browser and the device."}
+          {taken
+            ? t("You have the browser and the device. The bot waits.")
+            : t("The bot has the browser and the device.")}
         </p>
         <Button
           size="sm"
@@ -33,7 +35,7 @@ export function BotComputer({ bot, acts }: { bot: Bot; acts: Acts }) {
           disabled={!!acts.busy}
           onClick={() => void acts.change({ type: "take", bot: bot.id, on: !taken })}
         >
-          {taken ? "Hand them back" : "Take over"}
+          {taken ? t("Hand them back") : t("Take over")}
         </Button>
       </div>
       <form
@@ -53,17 +55,17 @@ export function BotComputer({ bot, acts }: { bot: Bot; acts: Acts }) {
           />
         </div>
         <Button size="sm" type="submit" variant="secondary">
-          {tab.data ? "Go" : "Open its browser"}
+          {tab.data ? t("Go") : t("Open its browser")}
         </Button>
       </form>
       {tab.data ? (
         <Stage key={tab.data} tab={tab.data} />
       ) : (
-        <Empty title="Its browser is closed. It opens when the bot or you open a page." />
+        <Empty title={t("Its browser is closed. It opens when the bot or you open a page.")} />
       )}
       {bot.computer.device && (
         <div className="bots-device">
-          <Suspense fallback={<p role="status">Reading devices…</p>}>
+          <Suspense fallback={<p role="status">{t("Reading devices…")}</p>}>
             <DevicePanel threadId={`bot-${bot.id}`} />
           </Suspense>
         </div>
@@ -73,6 +75,7 @@ export function BotComputer({ bot, acts }: { bot: Bot; acts: Acts }) {
 }
 
 function Stage({ tab }: { tab: string }) {
+  const t = useTranslation();
   const stage = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -109,7 +112,7 @@ function Stage({ tab }: { tab: string }) {
   return (
     <>
       {error && <p role="alert">{error}</p>}
-      <div ref={stage} role="region" aria-label="The bot's browser" className="bots-stage" />
+      <div ref={stage} role="region" aria-label={t("The bot's browser")} className="bots-stage" />
     </>
   );
 }

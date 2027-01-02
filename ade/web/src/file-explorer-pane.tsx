@@ -1,6 +1,5 @@
 // The file tree of the Files tab (T3's FileBrowserPanel and FileExplorerPane): git status per row and rolled up per
 // folder, a filter, the file menu (Open, Reveal, Open with) and dragging a row into the composer as an `@` mention.
-import { Button } from "@rokartur/ui/button";
 import type { ContextMenuItem } from "@rokartur/ui/context-menu";
 import { Menu, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger } from "@rokartur/ui/menu";
 import { createMenuController } from "@ui-sdk/react/menu";
@@ -8,6 +7,7 @@ import { cn } from "cn";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fileMenuItems, failureText, runFileMenuAction, useEditors, type FileMenuAction } from "./external-editor";
 import {
+  aloneInside,
   FILE_MENTION_DRAG_TYPE,
   fileTree,
   filterPaths,
@@ -20,22 +20,16 @@ import {
 } from "./file-explorer";
 import { droppedPaths, hasFiles } from "./file-drop";
 import { Icon, IconButton } from "./icon";
+import { CHEVRON } from "./diff-file-header";
 import { FileGlyph } from "./file-glyph";
 import { FileTree } from "./file-tree";
 import { previewStat } from "./file-preview-ipc";
 import { previewKind } from "./file-preview-kind";
+import { copyFile } from "./file-copy";
 import { useFileDownload } from "./file-download";
 import { importFiles } from "./ipc";
 import "./file-explorer.css";
 import { useTranslation } from "./internationalization";
-
-const STATUS_COLOR: Record<string, string> = {
-  A: "text-success",
-  U: "text-success",
-  M: "text-warning",
-  D: "text-danger",
-  "!": "text-danger",
-};
 
 /** Every folder id above `paths`, for a filtered tree that shows its matches open. */
 function foldersOf(paths: readonly string[]) {
@@ -108,7 +102,7 @@ function MenuHost({
       >
         <MenuContent
           className="file-actions"
-          aria-label="File actions"
+          aria-label={t("File actions")}
           sideOffset={0}
           collisionPadding={4}
           finalFocus={() => (restore.current?.isConnected ? restore.current : null)}
@@ -207,8 +201,11 @@ export function FileExplorer({
     setCopies((n) => n + 1);
     try {
       const left = await importFiles(session, folder, sources);
-      const more = left.length > 3 ? ` and ${left.length - 3} more` : "";
-      if (left.length) setFailure(`Not copied, already there or a link: ${left.slice(0, 3).join(", ")}${more}`);
+      const more = left.length > 3 ? ` ${t("and {count} more", { count: left.length - 3 })}` : "";
+      if (left.length)
+        setFailure(
+          t("Not copied, already there or a link: {files}", { files: `${left.slice(0, 3).join(", ")}${more}` }),
+        );
     } catch (error) {
       setFailure(String(error));
     }
@@ -287,7 +284,7 @@ export function FileExplorer({
     if (!remote)
       items.push({
         id: "download",
-        label: download.saving ? t("Preparing file…") : t("Download"),
+        label: download.saving ? t("Downloading file…") : t("Download"),
         disabled: download.saving,
         onSelect: () => void download.save(target.path),
       });
@@ -304,15 +301,17 @@ export function FileExplorer({
     };
     const separator = cwd.includes("\\") ? "\\" : "/";
     const absolute = cwd.replace(/[\\/]+$/, "") + separator + path.replaceAll("/", separator);
+    if (!remote && target.directory === false)
+      items.push({ id: "copy-file", label: t("Copy file"), onSelect: () => void copyFile(session, path, t) });
     items.push(
       { id: "copy-path", label: t("Copy path"), onSelect: () => void copy(absolute) },
-      { id: "copy-mention", label: "Copy mention", onSelect: () => void copy(mentionFromTreePath(path) ?? "") },
+      { id: "copy-mention", label: t("Copy mention"), onSelect: () => void copy(mentionFromTreePath(path) ?? "") },
       {
         id: "mention",
         label: t("Add to chat"),
         onSelect: () => {
           if (onMention) onMention(path);
-          else setFailure("Open a chat for this project and try again.");
+          else setFailure(t("Open a chat for this project and try again."));
         },
       },
     );
@@ -342,19 +341,16 @@ export function FileExplorer({
       aria-label={selected ? undefined : t("File explorer")}
       data-file-explorer=""
     >
-      {download.message}
       <div className="mb-1 flex h-9 shrink-0 items-center gap-1 px-2 text-sm font-medium">
-        <Button
-          size="icon-xs"
-          variant="ghost"
+        <button
           type="button"
-          className="shrink-0"
+          className="grid size-6 shrink-0 place-items-center rounded-control text-secondary hover:bg-surface-muted"
           title={t("Refresh workspace files")}
           aria-label={t("Refresh workspace files")}
           onClick={onRefresh}
         >
           <Icon name="refresh-cw" className={cn("size-3.5", refreshing && "motion-safe:animate-spin")} />
-        </Button>
+        </button>
         <input
           type="text"
           role="searchbox"
@@ -371,28 +367,33 @@ export function FileExplorer({
               setQuery("");
             } else event.currentTarget.blur();
           }}
-          className="field h-6 min-w-0 flex-1 rounded-md border px-2 text-xs font-normal placeholder:text-muted"
+          className="h-[26px] min-w-0 flex-1 bg-transparent px-[9px] text-sm font-normal outline-none placeholder:text-secondary focus-visible:rounded-md focus-visible:bg-surface-muted"
         />
-        <Button
-          size="icon-xs"
-          variant="ghost"
+        <button
           type="button"
           title={toggleLabel}
           aria-label={toggleLabel}
-          className="shrink-0"
+          className="grid size-6 shrink-0 place-items-center rounded-control text-secondary hover:bg-surface-muted disabled:opacity-50"
           disabled={!allFolders.length}
           onClick={() => {
             if (filtering) setQuery("");
             onExpandedChange(canCollapse ? [] : allFolders);
           }}
         >
-          <Icon name="chevrons-up-down" className="size-3.5" />
-        </Button>
+          <Icon name={canCollapse ? "chevrons-down-up" : "chevrons-up-down"} className="size-3.5" />
+        </button>
       </div>
       {error ? (
-        <p role="alert" className="p-4 text-sm text-danger">
-          {error}
-        </p>
+        <button
+          type="button"
+          className="p-4 text-left text-xs wrap-anywhere text-danger"
+          onClick={onRefresh}
+          disabled={refreshing}
+        >
+          <span role="alert">
+            {error} {t("Click to retry.")}
+          </span>
+        </button>
       ) : (
         <MenuHost onTarget={inspect} items={items}>
           <div ref={surface} onClickCapture={selectRows} onKeyDownCapture={selectRows}>
@@ -401,7 +402,11 @@ export function FileExplorer({
               picked={picked}
               aria-label={t("{project} files", { project })}
               expandedIds={expandedIds}
-              onExpandedChange={(ids) => !filtering && onExpandedChange(ids)}
+              onExpandedChange={(ids) => {
+                if (filtering) return;
+                const opened = ids.filter((id) => !expanded.includes(id));
+                onExpandedChange([...new Set([...ids, ...opened.flatMap((id) => aloneInside(paths, id))])]);
+              }}
               onSelect={(node) => {
                 anchor.current = node.id;
                 setPicked(new Set(node.children ? [] : [node.id]));
@@ -413,6 +418,7 @@ export function FileExplorer({
                 return (
                   <>
                     <span
+                      title={status ? `${id} · ${t(statusLabel(status))}` : id}
                       data-item-path={id}
                       data-drop-target={id === dropFolder || undefined}
                       aria-current={id === selected ? "page" : undefined}
@@ -426,33 +432,21 @@ export function FileExplorer({
                       {row.node.children ? (
                         <Icon
                           name="chevron-right"
-                          className={cn(
-                            "size-3.5 shrink-0 text-secondary transition-[rotate] duration-(--duration-standard) ease-standard",
-                            row.expanded && "rotate-90",
-                          )}
+                          className={cn("size-3.5 shrink-0 text-secondary", CHEVRON, row.expanded && "rotate-90")}
                         />
                       ) : (
                         <FileGlyph name={row.node.label} />
                       )}
                       <span className="truncate">{row.node.label}</span>
                     </span>
-                    {/* The label truncates as one inline run, so a space (also read as `name U`) parts the letter. */}
-                    {status && " "}
-                    {status && (
-                      <span
-                        title={statusLabel(status)}
-                        className={cn("ml-auto pl-2 font-mono text-2xs", STATUS_COLOR[status] ?? "text-secondary")}
-                      >
-                        {status}
-                      </span>
-                    )}
+                    {status && <span className="sr-only"> {t(statusLabel(status))}</span>}
                   </>
                 );
               }}
             />
           </div>
           {nodes.length === 0 && (
-            <p className="p-3 text-sm text-secondary">{filtering ? t("No files match.") : t("No files.")}</p>
+            <p className="p-3 text-xs text-muted">{filtering ? t("No matching files.") : t("No files.")}</p>
           )}
         </MenuHost>
       )}

@@ -62,7 +62,7 @@ export default function OutsideFilePreview({ target, close }: { target: OutsideF
               </p>
               {error && (
                 <p role="alert" className="text-sm text-danger">
-                  {error}
+                  {t(error)}
                 </p>
               )}
               <input

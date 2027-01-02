@@ -5,6 +5,7 @@ import { createMobileIpc, FLUSH_RETRY_MS, routeOf } from "./mobile-ipc";
 import { createOffline, isOfflinePath } from "./mobile-offline";
 import { memoryStore } from "./mobile-store";
 import {
+  FILES,
   OPERATE,
   READ,
   TransportError,
@@ -160,7 +161,7 @@ const answers: Answers = {
     },
     {
       id: PRIVATE,
-      title: "Private session",
+      title: "Private thread",
       project: "/fake/project",
       cwd: "/fake/project",
       folder: "~/project",
@@ -176,28 +177,31 @@ const answers: Answers = {
         kind: "project",
         rows: [
           { id: PUBLIC, title: "Public" },
-          { id: PRIVATE, title: "Private session" },
+          { id: PRIVATE, title: "Private thread" },
         ],
       },
     ],
     notices: [],
+    awaiting: [PUBLIC, PRIVATE],
   }),
 };
 const nameHeader = (name: string) => btoa(name);
 
-describe("private sessions on the paired device", () => {
+describe("private threads on the paired device", () => {
   it("keeps nothing of a conversation whose server started it private", async () => {
     const { ipc, store } = setup(answers);
     await ipc.invoke("session_records", { id: PRIVATE });
     await ipc.invoke("session_records", { id: PUBLIC });
+    await ipc.invoke("sidebar", { view: {} });
     await settle();
     const all = await kept(store);
     expect(all).toContain("public words");
+    expect(all).toContain(`"awaiting":["${PUBLIC}"]`);
     expect(all).not.toContain("private plan words");
     expect(all).not.toContain(PRIVATE);
   });
 
-  it("refuses a private session's attachment before any upload, unless the computer keeps it in memory", async () => {
+  it("refuses a private thread's attachment before any upload, unless the computer keeps it in memory", async () => {
     const bytes = new TextEncoder().encode("private file words");
     const headers = { "name-base64": nameHeader("plan.txt"), "agent-session": PRIVATE };
 
@@ -234,6 +238,24 @@ describe("the paired device's IPC", () => {
       await expect(ipc.invoke(command, {})).rejects.toMatchObject({ code: "local_only" });
     }
     expect(calls).toEqual([]);
+  });
+
+  it("reads a thread's changes without naming a checkout, and changes none", async () => {
+    const known = me([], [READ, OPERATE, FILES]);
+    const { ipc, calls } = setup({ review_snapshot: () => ({ patch: "" }) }, known);
+    const args = { id: PUBLIC, scope: { kind: "branch", against: null }, ignoreWhitespace: true };
+    await expect(ipc.invoke("review_snapshot", { ...args, checkout: null })).resolves.toEqual({ patch: "" });
+    expect(calls).toEqual([{ method: "review_snapshot", args }]);
+    await expect(ipc.invoke("review_checkouts", { id: PUBLIC })).resolves.toEqual([]);
+    for (const command of ["review_stage_file", "review_discard_file", "review_apply_hunk", "review_commit"])
+      await expect(ipc.invoke(command, { id: PUBLIC })).rejects.toMatchObject({ code: "local_only" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("offers no commit's diff, which the computer refuses to a paired device", async () => {
+    const { ipc } = setup({ forge_item: () => ({ head: "abc", can: ["comment", "commit_diff"] }) });
+    const item = await ipc.invoke("forge_item", { id: PUBLIC, kind: "pull_requests", number: 7 });
+    expect(item).toEqual({ head: "abc", can: ["comment"] });
   });
 
   /** A computer that knows which copy is the start of its records, as `compared` in backend.rs does. */
@@ -337,7 +359,7 @@ describe("the paired device's IPC", () => {
     expect(((await broken.ipc.invoke("session_records", { id: PUBLIC })) as Read).records).toEqual(computer.records);
   });
 
-  it("reads a private session's transcript whole each time: no copy of it stays here", async () => {
+  it("reads a private thread's transcript whole each time: no copy of it stays here", async () => {
     const computer = growing(true);
     const { ipc, store } = setup({ session_records: computer.session_records }, me(["known-records"]));
     for (let round = 0; round < 2; round++) {
@@ -584,6 +606,32 @@ describe("the paired device's IPC", () => {
     expect(sent.map((call) => call.args.text)).toEqual(["first", "second"]);
     expect(sent.map((call) => call.args.key)).toEqual(queued.map((item) => item.id));
     expect(await offline.queued(HOST)).toEqual([]);
+  });
+
+  it("asks again by the clock while the thread moves to a worktree, as no turn may end after it", async () => {
+    vi.useFakeTimers();
+    try {
+      let moving = true;
+      const { ipc, offline, calls } = setup({
+        ...answers,
+        send_prompt: () => {
+          if (moving) throw new TransportError("busy", "The thread moves to a worktree.", 409, undefined, 5);
+          return "sent";
+        },
+      });
+      const sends = () => calls.filter((call) => call.method === "send_prompt").length;
+      await ipc.invoke("session_records", { id: PUBLIC });
+      expect(await ipc.invoke("send_prompt", { id: PUBLIC, text: "and this" })).toBe("queued");
+      await vi.advanceTimersByTimeAsync(4_000);
+      const asked = sends();
+      expect(asked).toBeLessThanOrEqual(2);
+      moving = false;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(sends()).toBe(asked + 1);
+      expect(await offline.queued(HOST)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sends a queued message only to the computer it was written for", async () => {

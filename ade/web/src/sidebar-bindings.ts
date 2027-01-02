@@ -39,6 +39,8 @@ export type SessionView_Deserialize = {
 	updated: number,
 	/**  When the session was made, read from its id; `updated` for an id that does not hold it. */
 	created: number,
+	/**  When the session was archived; None while it is not, and for one archived before the time was kept. */
+	archived_at?: number | null,
 	order?: number | null,
 	unread: boolean,
 	/**  The session has a title of its own: it has had a prompt. */
@@ -65,6 +67,8 @@ export type SessionView_Serialize = {
 	updated: number,
 	/**  When the session was made, read from its id; `updated` for an id that does not hold it. */
 	created: number,
+	/**  When the session was archived; None while it is not, and for one archived before the time was kept. */
+	archived_at?: number,
 	order: number | null,
 	unread: boolean,
 	/**  The session has a title of its own: it has had a prompt. */

@@ -1,7 +1,7 @@
-/* A page over the window: at most 1280 by 960 px, 24 or 40 px from the edges, and below the window's own buttons. */
+/* A page over the window: at most 1280 by 960 px, 24 or 40 px from the sides, 40 px from the top, and below the window's own buttons. */
 .page-modal {
   --beside: 24px;
-  --above: var(--beside);
+  --above: 40px;
   position: fixed;
   z-index: 40;
   inset: var(--above) var(--beside) var(--beside);
@@ -12,7 +12,7 @@
   margin: auto;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--radius-surface);
+  border-radius: 1rem;
   background: var(--background);
   box-shadow: var(--shadow-floating);
   font: 400 14px/20px var(--window-font);
@@ -30,6 +30,22 @@
 }
 .page-modal-strip {
   display: none;
+}
+.page-modal[data-full],
+.workspace[data-mac="true"] .page-modal[data-full] {
+  --above: 0px;
+  --beside: 0px;
+  width: 100dvw;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+}
+.workspace[data-mac="true"] .page-modal[data-full] > .page-modal-strip {
+  display: block;
+  position: absolute;
+  z-index: 51;
+  inset: 0 0 auto;
+  height: 40px;
 }
 @media (max-width: 639px) {
   .page-modal,

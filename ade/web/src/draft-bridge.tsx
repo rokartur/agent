@@ -23,7 +23,7 @@ export async function upload(
     return await saveAttachment(id, prepared, options);
   } catch (reason) {
     const message = String(reason);
-    throw new UploadError(message, { retryable: !message.startsWith("Private sessions accept") });
+    throw new UploadError(message, { retryable: !/^Private (threads|sessions) accept/.test(message) });
   }
 }
 

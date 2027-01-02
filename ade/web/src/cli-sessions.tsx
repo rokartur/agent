@@ -73,7 +73,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
     queryKey: ["cli-sessions", host, current, "saved"],
     queryFn: async () => {
       const rows = (await sessionAction(current!, "command", "/resume --sessions")).saved_sessions;
-      if (!rows) throw new Error("The agent did not return its sessions.");
+      if (!rows) throw new Error(t("The agent did not return its sessions."));
       return { branch: rows[0]?.branch ?? "", branches: new Map(rows.map((row) => [row.session, row.branch])) };
     },
     enabled: own,
@@ -96,7 +96,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
     retry: false,
     mutationFn: (row: CliSession) => {
       if (!current || !row.pid || !row.running || row.current || mode !== "attach")
-        throw new Error("Refresh the list before stopping this session.");
+        throw new Error(t("Refresh the list before stopping this session."));
       return stopCliSession(current, host, row.session, row.pid);
     },
     onSuccess: async (_result, row) => {
@@ -275,7 +275,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
     <div className="grid gap-3">
       {branch && (
         <Checkbox
-          label={"Only " + branch}
+          label={t("Only {branch}", { branch })}
           checked={branchOnly}
           disabled={pending}
           onCheckedChange={(only) => {
@@ -291,38 +291,41 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
       )}
       <p role="status" className="text-xs text-secondary">
         {stop.isPending
-          ? "Stopping session…"
+          ? t("Stopping session…")
           : deleting && chosen?.session === deleting
-            ? "Press d or Enter to delete it. Any other key keeps it."
+            ? t("Press d or Enter to delete it. Any other key keeps it.")
             : armed && rows.includes(armed)
-              ? "Pressing x again stops it. Any other key keeps it running."
+              ? t("Pressing x again stops it. Any other key keeps it running.")
               : pick.isPending
                 ? t("Opening session…")
                 : sessions.isFetching
-                  ? "Reading sessions…"
+                  ? t("Reading sessions…")
                   : sessions.isError
                     ? ""
                     : rows.length
-                      ? rows.length + " " + (rows.length === 1 ? "session" : "sessions")
+                      ? rows.length === 1
+                        ? t("1 session")
+                        : t("{count} sessions", { count: rows.length })
                       : query
-                        ? "No matching sessions."
+                        ? t("No matching sessions.")
                         : mode === "resume"
-                          ? "No saved sessions."
+                          ? t("No saved sessions.")
                           : mode === "attach"
-                            ? "No other session is running."
-                            : "No sessions on this computer."}
+                            ? t("No other session is running.")
+                            : t("No sessions on this computer.")}
       </p>
       <div
         ref={list}
         id={listId}
         role="list"
-        aria-label="Available sessions"
+        aria-label={t("Available sessions")}
         className="overflow-auto"
         style={{ height: "min(42vh, " + rows.length * rowHeight + "px)" }}
       >
         <div className="relative" style={{ height: virtual.getTotalSize() }}>
           {virtual.getVirtualItems().map(({ index, key, start }) => {
             const row = rows[index]!;
+            const name = row.private ? t("Private session") : row.title || t("Untitled session");
             return (
               <div
                 key={key}
@@ -347,15 +350,15 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                   disabled={pending}
                   onClick={() => pick.mutate(row)}
                 >
-                  <span className="truncate text-sm font-medium">
-                    {row.private ? "Private session" : row.title || "Untitled session"}
-                  </span>
+                  <span className="truncate text-sm font-medium">{name}</span>
                   <span className="text-xs text-secondary">
                     {!row.private && row.updated != null && (
                       <time dateTime={new Date(row.updated).toISOString()}>{ageLabel(row.updated, Date.now())} · </time>
                     )}
-                    {!row.private && row.turns != null && row.turns + (row.turns === 1 ? " turn · " : " turns · ")}
-                    {row.running ? (row.busy ? "Running · working" : t("Running")) : t("Saved")}
+                    {!row.private &&
+                      row.turns != null &&
+                      `${row.turns === 1 ? t("1 turn") : t("{count} turns", { count: row.turns })} · `}
+                    {row.running ? (row.busy ? t("Running · working") : t("Running")) : t("Saved")}
                   </span>
                   <span className="col-span-2 truncate text-xs text-secondary" title={row.cwd}>
                     {row.session} · {row.cwd}
@@ -369,7 +372,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                       variant="ghost"
                       disabled={pending}
                       title={t("Preview")}
-                      aria-label={t("Preview {name}", { name: row.title || "Untitled session" })}
+                      aria-label={t("Preview {name}", { name })}
                       aria-pressed={previewing}
                       aria-keyshortcuts="Control+P"
                       onClick={() => setPreviewing(!previewing)}
@@ -381,7 +384,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                       variant="ghost"
                       disabled={pending}
                       title={t("Rename")}
-                      aria-label={t("Rename {name}", { name: row.title || "Untitled session" })}
+                      aria-label={t("Rename {name}", { name })}
                       aria-keyshortcuts="Control+R"
                       onClick={rename}
                     >
@@ -391,14 +394,14 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                       size={deleting === row.session ? "sm" : "icon-sm"}
                       variant="ghost"
                       disabled={pending}
-                      title="Delete"
+                      title={t("Delete")}
                       aria-label={
-                        (deleting === row.session ? "Confirm delete " : "Delete ") + (row.title || "Untitled session")
+                        deleting === row.session ? t("Confirm delete {name}", { name }) : t("Delete {name}", { name })
                       }
                       aria-keyshortcuts="Control+D"
                       onClick={remove}
                     >
-                      {deleting === row.session ? "Confirm delete" : <Icon name="delete" className="size-4" />}
+                      {deleting === row.session ? t("Confirm delete") : <Icon name="delete" className="size-4" />}
                     </Button>
                   </span>
                 )}
@@ -408,14 +411,11 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                     variant="ghost"
                     disabled={pending || sessions.isFetching}
                     aria-keyshortcuts="X"
-                    aria-label={
-                      (armed === row ? "Confirm stop " : "Stop ") +
-                      (row.private ? "Private session" : row.title || "Untitled session")
-                    }
+                    aria-label={armed === row ? t("Confirm stop {name}", { name }) : t("Stop {name}", { name })}
                     onFocus={() => changeActive(index)}
                     onClick={() => askToStop(row)}
                   >
-                    {armed === row ? "Confirm stop" : t("Stop")}
+                    {armed === row ? t("Confirm stop") : t("Stop")}
                   </Button>
                 )}
               </div>
@@ -425,7 +425,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
       </div>
       {previewing && chosen && (
         <section
-          aria-label="Session preview"
+          aria-label={t("Session preview")}
           aria-busy={preview.isFetching}
           className="grid max-h-40 gap-1 overflow-auto rounded-control border bg-background p-2 text-xs"
         >
@@ -436,12 +436,12 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
           ) : (
             preview.data?.map(([role, text], index) => (
               <p key={index} className="break-words">
-                <span className="text-secondary">{role === "user" ? "You: " : "Agent: "}</span>
+                <span className="text-secondary">{`${role === "user" ? t("You") : t("Agent")}: `}</span>
                 {text}
               </p>
             ))
           )}
-          {preview.data?.length === 0 && <p className="text-secondary">No messages to show.</p>}
+          {preview.data?.length === 0 && <p className="text-secondary">{t("No messages to show.")}</p>}
         </section>
       )}
       {renaming && (
@@ -458,7 +458,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
           <div className="min-w-0 flex-1">
             <Input
               autoFocus
-              label="Session name"
+              label={t("Session name")}
               value={renaming.name}
               onFocus={(event) => event.currentTarget.select()}
               onChange={(event) => setRenaming({ ...renaming, name: event.currentTarget.value })}
@@ -488,15 +488,15 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
         close();
       }}
     >
-      <DialogPopup size="lg" initialFocus={() => search.current}>
-        <DialogHeader title="Agent CLI sessions" />
+      <DialogPopup className="w-[36rem] max-w-[94vw]" initialFocus={() => search.current}>
+        <DialogHeader title={t("Agent CLI sessions")} />
         <DialogBody>
           <div className="grid gap-3" onKeyDown={keys} data-saved-sessions={manage ? "" : undefined}>
             <div className="flex items-center gap-2">
               {discover ? (
                 <ChoiceSelect
                   small
-                  label="Session host"
+                  label={t("Session host")}
                   disabled={pending}
                   value={host ?? ""}
                   options={[
@@ -504,7 +504,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                     ...(host && !hosts.data?.some(([name]) => name === host) ? [{ value: host, label: host }] : []),
                     ...(hosts.data ?? []).map(([name, online]) => ({
                       value: name,
-                      label: name + (online ? "" : " (offline)"),
+                      label: online ? name : t("{name} (offline)", { name }),
                     })),
                   ]}
                   onChange={(next) => {
@@ -523,7 +523,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                 />
               ) : (
                 <Button size="sm" variant="secondary" disabled={pending} onClick={() => setDiscover(true)}>
-                  {host || "Choose a remote host"}
+                  {host || t("Choose a remote host")}
                 </Button>
               )}
               <Button
@@ -550,10 +550,12 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
               </p>
             )}
             {discover && hosts.data?.length === 0 && (
-              <p className="text-xs text-secondary">No remote hosts configured. Add a host with /env in Agent CLI.</p>
+              <p className="text-xs text-secondary">
+                {t("No remote hosts configured. Add a host with /env in Agent CLI.")}
+              </p>
             )}
             <SearchField
-              label="Search CLI sessions"
+              label={t("Search CLI sessions")}
               hideLabel
               autoFocus
               ref={search}
@@ -568,7 +570,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                 askToDelete(null);
                 list.current?.scrollTo(0, 0);
               }}
-              placeholder="Search title, folder or ID"
+              placeholder={t("Search title, folder or ID")}
             />
             {mode === "resume" ? (
               <Tabs
@@ -579,12 +581,16 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                   setScope(next);
                 }}
               >
-                <TabsList aria-label="Session scope">
-                  <TabsTrigger value="current" disabled={pending || host !== sessionHost(source)}>
-                    Current workspace
+                <TabsList aria-label={t("Session scope")}>
+                  <TabsTrigger
+                    value="current"
+                    className="text-secondary"
+                    disabled={pending || host !== sessionHost(source)}
+                  >
+                    {t("Current workspace")}
                   </TabsTrigger>
-                  <TabsTrigger value="all" disabled={pending}>
-                    All workspaces
+                  <TabsTrigger value="all" className="text-secondary" disabled={pending}>
+                    {t("All workspaces")}
                   </TabsTrigger>
                 </TabsList>
                 <TabsContent value={scope}>{results}</TabsContent>

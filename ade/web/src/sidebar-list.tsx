@@ -3,6 +3,8 @@
 // turns keys, drags and the settle sweep into calls (T3 Code 0.1.18, `Sidebar.tsx`, MIT).
 import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "./hover-card";
 import { useTranslation } from "./internationalization";
+import { useListMotion } from "./list-motion";
+import { ease, ms, play } from "./motion";
 import { CARD_CLASS, CARD_DELAY } from "./session-card";
 import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 import {
@@ -45,8 +47,6 @@ import { registerSidebarFocus } from "./workspace-focus";
 
 export const SESSION_MIME = "application/x-ade-session";
 const PADDING = 8;
-/** Past the 180 ms glide of a folding group's neighbors (sidebar.css). */
-const FOLDING_MS = 250;
 
 type GroupItem = Extract<Item, { kind: "group" }>;
 type MoreItem = Extract<Item, { kind: "more" }>;
@@ -55,6 +55,8 @@ export type ListProps = {
   items: Item[];
   /** The T3 inbox, with the boring sidebar's folders, or ADE's Group by project. */
   mode: "inbox" | "folders";
+  /** What the list is narrowed to: with another one the rows change at once, without a glide. */
+  scope?: string;
   prefs: SidebarPrefs;
   current: string | undefined;
   picked: string[];
@@ -213,6 +215,24 @@ export function listLayout(
   };
 }
 
+/** The list moved by `-by` px as what stands over it grew or folded: it goes there from where it is seen. */
+function glide(list: HTMLElement, by: number) {
+  const left = Number.parseFloat(getComputedStyle(list).translate.split(" ")[1] ?? "0");
+  play(list, [{ translate: `0 ${by + left}px` }, { translate: "0 0" }], { duration: ms.spring, ease: ease.spring });
+}
+
+/** A drop is written and read again before the list shows it: until then its rows wait for their place. */
+const LANDS_WITHIN = 2000;
+
+/** The neighborhood of a row: a drop that changed it has landed. */
+function placeOf(items: Item[], key: string) {
+  const at = items.findIndex((item) => item.key === key);
+  const item = items[at];
+  if (item?.kind !== "row") return;
+  const above = items.slice(0, at).findLast((each) => each.kind === "row");
+  return [item.section, item.folder, item.group, above?.key].join(" ");
+}
+
 function focusTarget(wrapper: Element | null | undefined) {
   return wrapper?.querySelector<HTMLElement>("[data-session], button") ?? null;
 }
@@ -227,18 +247,14 @@ export function SidebarList(props: ListProps) {
   const inner = useRef<HTMLDivElement>(null);
   /** The height of what scrolls over the list. */
   const [head, setHead] = useState(0);
+  /** The last height it had, and when it got it. */
+  const headSeen = useRef({ top: 0, at: 0 });
   const [drag, setDrag] = useState<"above" | "into" | null>(null);
   const [many, setMany] = useState(false);
-  const [folding, setFolding] = useState(0);
-  useEffect(() => {
-    if (!folding) return;
-    const timer = setTimeout(() => setFolding(0), FOLDING_MS);
-    return () => clearTimeout(timer);
-  }, [folding]);
-  const toggleGroup = (group: ThreadGroup) => {
-    setFolding((count) => count + 1);
-    props.onToggleGroup(group);
-  };
+  /** The keys of the rows a drag holds. */
+  const [lifted, setLifted] = useState<string[]>([]);
+  /** Dropped rows with the place each had, and when. */
+  const landing = useRef<{ places: Map<string, string | undefined>; at: number } | null>(null);
   const virtual = useVirtualizer({
     count: items.length,
     getScrollElement: () => scroll.current,
@@ -265,7 +281,18 @@ export function SidebarList(props: ListProps) {
   useLayoutEffect(() => {
     setScroller(scroll.current);
     if (!props.head) return setHead(0);
-    const measure = () => setHead(inner.current?.offsetTop ?? 0);
+    const measure = () => {
+      const top = inner.current?.offsetTop ?? 0;
+      const by = headSeen.current.top - top;
+      // A hidden sidebar has no heights.
+      if (by && scroll.current?.clientHeight) {
+        const at = performance.now();
+        // What grows by its own animation moves the list in each frame already, and nothing glides while the app opens.
+        if (at - headSeen.current.at > 50 && navigator.userActivation.hasBeenActive) glide(inner.current!, by);
+        headSeen.current = { top, at };
+      }
+      setHead(top);
+    };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     // Whatever stands over the list moves it: each part is watched, as parts come and go.
@@ -378,7 +405,7 @@ export function SidebarList(props: ListProps) {
       case "ArrowRight": {
         const expand = event.key === "ArrowRight";
         if (item.kind === "folder" && item.collapsed === expand) props.onToggleFolder(item.project);
-        else if (item.kind === "group" && item.collapsed === expand) toggleGroup(item.group);
+        else if (item.kind === "group" && item.collapsed === expand) props.onToggleGroup(item.group);
         else if (
           item.kind === "shelf" &&
           item.expanded !== expand &&
@@ -429,6 +456,7 @@ export function SidebarList(props: ListProps) {
       setTimeout(() => stack.remove());
     }
     dragged.current = id;
+    setLifted(surface ? (count > 1 ? props.picked : [id]).map((each) => `row:${each}`) : []);
     setDrag("into");
     props.onDragRow(id);
   };
@@ -466,22 +494,46 @@ export function SidebarList(props: ListProps) {
       const id = dragged.current;
       if (!key || !props.canDrop(id, key)) return;
       event.preventDefault();
+      landing.current = { places: new Map(lifted.map((row) => [row, placeOf(items, row)])), at: performance.now() };
       props.onDropRow(id, key);
       return;
     }
     if (filesOver(event, key)) {
       event.preventDefault();
+      land(key!);
       handlers.onDropFiles(rowOf(key)!.row.id, event.nativeEvent);
     }
   };
   const onDragEnd = () => {
     dragged.current = null;
+    setLifted([]);
     setDrag(null);
     setTarget(null);
     props.onDragRow(null);
   };
 
+  const land = (key: string) => {
+    const row = inner.current?.querySelector(`[data-item-key="${CSS.escape(key)}"] .sb-row`);
+    if (row) play(row, [{ scale: 1.04 }, { scale: 1 }], { duration: ms.spring, ease: ease.pop });
+  };
   const virtualItems = virtual.getVirtualItems();
+  const waiting =
+    landing.current && performance.now() - landing.current.at < LANDS_WITHIN ? landing.current.places : null;
+  const landed = [...(waiting ?? [])].filter(([key, place]) => placeOf(items, key) !== place).map(([key]) => key);
+  useListMotion(scroller, items, {
+    key: (item) => (item.kind === "spacer" ? undefined : item.key),
+    start: (_, index) => virtual.measurementsCache[index]!.start - head + layout.offset(index),
+    size: (_, index) => virtual.measurementsCache[index]!.size,
+    scope: props.scope,
+    dropped: (key) => landed.includes(key),
+  });
+  useLayoutEffect(() => {
+    for (const key of landed) {
+      // Not done with: the order and the section of a drop are read by two queries, and either can come first.
+      waiting!.set(key, placeOf(items, key));
+      land(key);
+    }
+  });
   return (
     <div
       ref={scroll}
@@ -489,7 +541,6 @@ export function SidebarList(props: ListProps) {
       aria-label={t("Thread list")}
       className="sb-list"
       data-dragging={drag ? (many ? "many" : "one") : undefined}
-      data-folding={folding ? "true" : undefined}
       onKeyDown={onKeyDown}
       onDragStart={(event) => {
         props.bots?.drag.onDragStart?.(event);
@@ -535,17 +586,10 @@ export function SidebarList(props: ListProps) {
               ref={layout.measures(virtualItem.index) ? virtual.measureElement : undefined}
               className="sb-slot-item"
               data-gap={gap ? "true" : undefined}
+              data-lifted={lifted.includes(item.key) ? "true" : undefined}
               style={{ transform: `translateY(${start}px)`, ...(spacer ? { height: `${layout.fill}px` } : {}) }}
             >
-              {spacer ? null : (
-                <ItemView
-                  item={item}
-                  index={virtualItem.index}
-                  target={target && !gap}
-                  toggleGroup={toggleGroup}
-                  props={props}
-                />
-              )}
+              {spacer ? null : <ItemView item={item} index={virtualItem.index} target={target && !gap} props={props} />}
             </div>
           );
         })}
@@ -578,19 +622,7 @@ function trailOf({ items, current }: ListProps, group: string, index: number) {
   }
 }
 
-function ItemView({
-  item,
-  index,
-  target,
-  toggleGroup,
-  props,
-}: {
-  item: Item;
-  index: number;
-  target: boolean;
-  toggleGroup: (group: ThreadGroup) => void;
-  props: ListProps;
-}) {
+function ItemView({ item, index, target, props }: { item: Item; index: number; target: boolean; props: ListProps }) {
   const t = useTranslation();
   const { prefs, handlers } = props;
   const next = props.items[index + 1];
@@ -599,12 +631,14 @@ function ItemView({
     case "divider":
       return <div className="sb-divider" data-testid="sidebar-draft-divider" role="separator" />;
     case "boundary":
-      return <Boundary label={t(item.label)} count={item.count} target={target} />;
+      return <Boundary key={props.scope} label={t(item.label)} count={item.count} target={target} />;
     case "spacer":
       return null;
     case "shelf":
       return (
         <ShelfHeader
+          // Another scope is another list: its count does not roll there from this one's.
+          key={props.scope}
           shelf={item.shelf}
           label={t(item.label)}
           count={item.count}
@@ -647,6 +681,7 @@ function ItemView({
     case "group":
       return (
         <GroupHeader
+          key={props.scope}
           group={{ ...item.group, collapsed: item.collapsed }}
           count={item.rows.length}
           urgency={item.urgency}
@@ -654,7 +689,7 @@ function ItemView({
           open={next?.kind === "row" && next.group === item.group.id}
           target={target}
           draggable={item.section === "pinned" || item.section === "active"}
-          onToggle={() => toggleGroup(item.group)}
+          onToggle={() => props.onToggleGroup(item.group)}
           onMenu={(anchor) => props.onGroupMenu(item, anchor)}
         />
       );

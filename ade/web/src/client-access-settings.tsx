@@ -1,12 +1,12 @@
-// Settings → Client access: the owner turns it on, declares the addresses devices use, pairs a device with a
-// one-time code shown as a link, a QR code and the code itself, and sees and revokes the paired devices
-// (`plans/ade-t3-evidence/client-access.md`). A change that ends live connections is asked about first. A pairing's
-// code lives in this component's state while its dialog is open, and nowhere else in the page.
-import { environmentTailscaleHttps } from "./environment-ipc";
-import { PairedTerminals } from "./paired-terminals";
+// Settings → Sharing & access: every client that can connect, and this computer's server: the switch, the networks
+// and addresses devices use, the MCP URL, the preview tunnel and terminal access
+// (`plans/ade-t3-evidence/client-access.md`). A device pairs with a one-time code shown as a link, a QR code and the
+// code itself. A change that ends live connections is asked about first. A pairing's code lives in this component's
+// state while its dialog is open, and nowhere else in the page.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { useQueryClient } from "@tanstack/react-query";
+import { Switch } from "@rokartur/ui/switch";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
   CLIENT_ACCESS_QUERY,
@@ -18,13 +18,13 @@ import {
   clientAccessSetTerminals,
   clientAccessRemoveAddress,
   clientAccessRename,
-  clientAccessRevoke,
   clientAccessRevokeAll,
   clientAccessSetNetworks,
   clientAccessSetPort,
   clientAccessTicket,
   useClientAccess,
   type ClientAccessView,
+  type ClientView,
   type NetworkAddressView,
   type PairingTicket,
   type Scope,
@@ -41,18 +41,28 @@ import {
   toggleScope,
 } from "./client-access-model";
 import {
-  AccessSwitch,
-  Addresses,
-  ClientRow,
+  AccessRow,
+  AddressesRow,
+  ClientDetails,
+  ClientsTable,
   Confirm,
-  NetworkAccess,
   NetworkChoice,
+  NetworkRow,
+  PairingDetails,
   PairingForm,
-  PairingRow,
-  PortField,
+  PortRow,
   Ticket,
 } from "./client-access-views";
-import { useTranslation } from "./internationalization";
+import { deviceRows, hiddenNotes, revocationOf, type Revocation } from "./device-access";
+import { AccessPlaces, RevokeDeviceDialog, useAccessComputers } from "./device-access-views";
+import { environmentTailscaleHttps, environmentsView } from "./environment-ipc";
+import { RowMenu } from "./environment-row";
+import { McpRows, UseInAnotherAppButton } from "./external-mcp-settings";
+import { Icon } from "./icon";
+import { useTranslation, type Translate } from "./internationalization";
+import { PairedTerminals } from "./paired-terminals";
+import { KeyRow } from "./settings-fields";
+import { SettingsGroup, SettingsLoading, SettingsRow, SettingsSection } from "./settings-layout";
 
 /** A change the owner is asked about before it is made. */
 type Asked =
@@ -81,57 +91,80 @@ type Pairing =
 function asked(
   view: ClientAccessView,
   change: Asked,
+  t: Translate,
 ): { title: string; note: string; action: string; danger: boolean } {
   switch (change.kind) {
     case "terminals":
       return change.enabled
         ? {
-            title: "Allow terminal pairing?",
-            note: "Devices with a dedicated terminal link can read sessions and run shell commands as your user. Existing devices keep their current permissions.",
-            action: "Allow terminal pairing",
+            title: t("Allow terminal pairing?"),
+            note: t(
+              "Devices with a dedicated terminal link can read threads and run shell commands as your user. Existing devices keep their current permissions.",
+            ),
+            action: t("Allow terminal pairing"),
             danger: true,
           }
         : {
-            title: "Turn off terminal access?",
-            note: "Terminal links and terminal grants will stop working. Pair those devices again to restore access.",
-            action: "Turn off",
+            title: t("Turn off terminal access?"),
+            note: t(
+              "Terminal links and terminal grants will stop working. Pair those devices again to restore access.",
+            ),
+            action: t("Turn off"),
             danger: true,
           };
     case "on":
-      return { title: "Turn on client access?", note: switchNote(view, true), action: "Turn on", danger: false };
+      return {
+        title: t("Turn on client access?"),
+        note: switchNote(view, true, t),
+        action: t("Turn on"),
+        danger: false,
+      };
     case "off":
-      return { title: "Turn off client access?", note: switchNote(view, false), action: "Turn off", danger: true };
+      return {
+        title: t("Turn off client access?"),
+        note: switchNote(view, false, t),
+        action: t("Turn off"),
+        danger: true,
+      };
     case "network":
       return {
-        title: view.network.enabled ? "Allow this network?" : "Turn on network access?",
+        title: view.network.enabled ? t("Allow this network?") : t("Turn on network access?"),
         note: networkNote(
           view,
           change.offered.filter((address) => change.chosen.includes(address.network)),
+          t,
         ),
-        action: view.network.enabled ? "Allow this network" : "Turn on",
+        action: view.network.enabled ? t("Allow this network") : t("Turn on"),
         danger: true,
       };
     case "network-off":
-      return { title: "Turn off network access?", note: networkOffNote(view), action: "Turn off", danger: true };
+      return {
+        title: t("Turn off network access?"),
+        note: networkOffNote(view, t),
+        action: t("Turn off"),
+        danger: true,
+      };
     case "port":
       return {
-        title: "Change the port?",
-        note: portNote(view, change.port),
-        action: "Restart on the new port",
+        title: t("Change the port?"),
+        note: portNote(view, change.port, t),
+        action: t("Restart on the new port"),
         danger: true,
       };
     case "remove":
       return {
-        title: "Remove this address?",
-        note: removeAddressNote(view, change.origin),
-        action: "Remove",
+        title: t("Remove this address?"),
+        note: removeAddressNote(view, change.origin, t),
+        action: t("Remove"),
         danger: true,
       };
     case "revoke-all":
       return {
-        title: "Revoke every device?",
-        note: "Every paired device stops working with this, what they have open ends, and every waiting pairing link is cancelled. Each device has to be paired again.",
-        action: "Revoke all",
+        title: t("Sign out all other clients?"),
+        note: t(
+          "Every paired device stops working with this, what they have open ends, and every waiting pairing link is cancelled. Each device has to be paired again.",
+        ),
+        action: t("Sign out all other clients"),
         danger: true,
       };
   }
@@ -142,6 +175,16 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
   const t = useTranslation();
   const client = useQueryClient();
   const state = useClientAccess();
+  // Under its own key: the Environments page's holds what Tailscale answered, this reads two local files.
+  const computer = useQuery({
+    queryKey: ["environment-name"],
+    queryFn: async () => (await environmentsView()).local.name,
+    enabled: !review,
+  }).data;
+  const here = computer || t("This computer");
+  const computers = useAccessComputers(review ? undefined : state.data, here);
+  const rows = deviceRows(computers, t);
+  const [revoking, setRevoking] = useState<Revocation | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [portText, setPortText] = useState("");
@@ -149,7 +192,8 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
   const [addressText, setAddressText] = useState("");
   const [change, setChange] = useState<Asked | null>(null);
   const [changeError, setChangeError] = useState("");
-  const [renaming, setRenaming] = useState<{ id: string; text: string } | null>(null);
+  /** The client, device row or waiting pairing link whose details are open, by its id or key. */
+  const [opened, setOpened] = useState<{ id: string; name: string; error: string } | null>(null);
   const [pairing, setPairing] = useState<Pairing | null>(() =>
     review
       ? {
@@ -203,7 +247,7 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
       setCopied(what);
       setError("");
     } catch {
-      setError("Could not copy. Select the text and copy it yourself.");
+      setError(t("Could not copy. Select the text and copy it yourself."));
     }
   };
 
@@ -212,7 +256,7 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
       return (
         <Dialog open onOpenChange={(shown) => !shown && closePairing()}>
           <DialogPopup>
-            <DialogHeader title="Review pairing request" />
+            <DialogHeader title={t("Review pairing request")} />
             <DialogBody>
               {state.isPending ? t("Reading client access…") : String(state.error)}
               <Button variant="secondary" onClick={closePairing}>
@@ -223,16 +267,18 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
         </Dialog>
       );
     return state.isPending ? (
-      <p role="status" className="text-sm text-secondary">
-        {t("Reading client access…")}
-      </p>
+      <SettingsLoading />
     ) : (
-      <p role="alert" className="text-sm text-danger">
+      <p role="alert" className="settings-alert">
         {String(state.error)}
       </p>
     );
   }
 
+  const ask = (next: Asked) => {
+    setChangeError("");
+    setChange(next);
+  };
   const confirm = async (asking: Asked) => {
     const done = await run(() => {
       switch (asking.kind) {
@@ -260,14 +306,13 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
     }
   };
   const submitPort = () => {
-    const parsed = parsePort(portText);
+    const parsed = parsePort(portText, t);
     if ("error" in parsed) return setPortError(parsed.error);
     setPortError("");
     if (parsed.port === view.port) return setPortText("");
     // Nothing is connected to a server that does not run: the port is set without asking.
     if (!view.running) return void run(() => clientAccessSetPort(parsed.port)).then((done) => done && setPortText(""));
-    setChangeError("");
-    setChange({ kind: "port", port: parsed.port });
+    ask({ kind: "port", port: parsed.port });
   };
   const openPairing = (terminal = false) => {
     setCopied(null);
@@ -295,20 +340,40 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
       setBusy(false);
     }
   };
+  /** Shows what went wrong with the open client or link in its own dialog. */
+  const openedError = (message: string) => setOpened((now) => now && { ...now, error: message });
   const showLink = async (id: string) => {
     setBusy(true);
     try {
       setCopied(null);
       setPairing({ step: "ticket", ticket: await clientAccessTicket(id) });
-      setError("");
+      setOpened(null);
     } catch (failure) {
-      setError(String(failure));
+      openedError(String(failure));
       void client.invalidateQueries({ queryKey: CLIENT_ACCESS_QUERY });
     } finally {
       setBusy(false);
     }
   };
-  const question = change && asked(view, change);
+  const end = (work: () => Promise<ClientAccessView>) =>
+    void run(work, openedError).then((done) => done && setOpened(null));
+  const question = change && asked(view, change, t);
+  const openClient = view.clients.find((paired) => paired.id === opened?.id);
+  const openLink = view.pairings.find((waiting) => waiting.id === opened?.id);
+  const openRow = openClient ? undefined : rows.find((row) => row.key === opened?.id);
+  const revoke = (revocation: Revocation) => {
+    setOpened(null);
+    setRevoking(revocation);
+  };
+  const revokeClient = (paired: ClientView) => {
+    const row = rows.find(({ places }) => places[0]!.devices.some(({ id }) => id === paired.id))!;
+    const alone = row.places.length === 1 && row.places[0]!.devices.length === 1;
+    revoke(
+      alone
+        ? revocationOf(row, computers, t)
+        : { name: row.name, targets: [{ computer: computers[0]!, devices: [paired] }], unreached: [] },
+    );
+  };
 
   const pairingDialog = pairing && (
     <Dialog open onOpenChange={(shown) => !shown && !busy && closePairing()}>
@@ -317,15 +382,17 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
           title={
             pairing.step === "form"
               ? pairing.terminal
-                ? "Create terminal link"
+                ? t("Create terminal link")
                 : review
-                  ? "Review pairing request"
-                  : "Create pairing link"
-              : "Pair a device"
+                  ? t("Review pairing request")
+                  : t("Create pairing link")
+              : t("Pair a device")
           }
           description={
             pairing.step === "form"
-              ? "Generate a one-time link that another device can use to pair with this computer as an authorized client."
+              ? t(
+                  "Generate a one-time link that another device can use to pair with this computer as an authorized client.",
+                )
               : undefined
           }
         />
@@ -372,158 +439,147 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
   );
   if (review) return pairingDialog;
   return (
-    <section aria-label={t("Client access")} className="flex flex-col gap-5">
-      {error && (
-        <p role="alert" className="text-sm break-words text-danger">
-          {error}
-        </p>
-      )}
-      <AccessSwitch
-        view={view}
-        busy={busy}
-        onToggle={(enabled) => {
-          setChangeError("");
-          setChange({ kind: enabled ? "on" : "off" });
-        }}
-        onCopy={(text) => void copy(text)}
-      />
-      <NetworkAccess
-        view={view}
-        busy={busy}
-        onToggle={(enabled) => {
-          setChangeError("");
-          const offered = view.network.addresses;
-          setChange(
-            enabled ? { kind: "network", offered, chosen: suggestedNetworks(offered) } : { kind: "network-off" },
-          );
-        }}
-        onAllow={(address) => {
-          setChangeError("");
-          setChange({ kind: "network", offered: [address], chosen: [address.network] });
-        }}
-        onCopy={(text) => void copy(text)}
-      />
-      <section aria-label="Terminal access" className="flex flex-wrap items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-medium">Terminal access</h3>
-          <p className="text-sm text-secondary">
-            Only devices paired with a terminal link can run commands. Use HTTPS or a local connection.
+    <>
+      <SettingsSection
+        id="authorized-clients"
+        title={t("Clients")}
+        description={t("Every device and browser that can connect, and when each environment last saw it.")}
+        headerAction={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <UseInAnotherAppButton />
+            {view.clients.length + view.pairings.length > 0 && (
+              <RowMenu
+                label={t("More actions for clients")}
+                actions={[
+                  {
+                    label: t("Sign out all other clients"),
+                    run: () => ask({ kind: "revoke-all" }),
+                    disabled: busy || view.locked,
+                    danger: true,
+                  },
+                ]}
+              />
+            )}
+            <Button
+              size="sm"
+              variant="primary"
+              className="pointer-fine:min-h-6! px-2 text-xs"
+              disabled={busy || view.locked || !view.running}
+              title={view.running ? undefined : t("Turn client access on to pair a device.")}
+              onClick={() => openPairing()}
+            >
+              <Icon name="plus" className="size-3" />
+              {t("Create link")}
+            </Button>
+          </div>
+        }
+      >
+        {error && (
+          <p role="alert" className="settings-alert">
+            {error}
           </p>
-        </div>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={busy || view.locked || (!view.running && !view.terminals)}
-          onClick={() => {
-            setChangeError("");
-            setChange({ kind: "terminals", enabled: !view.terminals });
-          }}
-        >
-          {view.terminals ? "Turn off terminal access" : "Allow terminal pairing"}
-        </Button>
-        {view.terminals && (
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy || view.locked || !view.running}
-            onClick={() => openPairing(true)}
-          >
-            Create terminal link
-          </Button>
         )}
-      </section>
-      {view.terminals && <PairedTerminals />}
-      <PortField
-        view={view}
-        text={portText}
-        error={portError}
-        busy={busy}
-        onText={(text) => {
-          setPortText(text);
-          setPortError("");
-        }}
-        onSubmit={submitPort}
-      />
-      <Addresses
-        view={view}
-        text={addressText}
-        busy={busy}
-        onText={setAddressText}
-        onSuggest={() => void suggestAddress()}
-        onAdd={() => void run(() => clientAccessAddAddress(addressText)).then((done) => done && setAddressText(""))}
-        onRemove={(origin) => {
-          setChangeError("");
-          setChange({ kind: "remove", origin });
-        }}
-        onCopy={(text) => void copy(text)}
-      />
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 id="authorized-clients" className="flex-1 text-sm font-medium">
-            {t("Authorized clients")}
-          </h3>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy || view.locked || (view.clients.length === 0 && view.pairings.length === 0)}
-            onClick={() => {
-              setChangeError("");
-              setChange({ kind: "revoke-all" });
+        <SettingsGroup>
+          <ClientsTable
+            view={view}
+            computers={computers}
+            rows={rows}
+            onDevice={(row) => {
+              const [place] = row.places;
+              const own = row.places.length === 1 && place!.computer.link === null && place!.devices.length === 1;
+              setOpened({ id: own ? place!.devices[0]!.id : row.key, name: row.name, error: "" });
             }}
-          >
-            Revoke all
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={busy || view.locked || !view.running}
-            onClick={() => openPairing()}
-          >
-            Create link
-          </Button>
-        </div>
-        {!view.running && <p className="text-sm text-secondary">Turn client access on to pair a device.</p>}
-        {view.clients.length === 0 && view.pairings.length === 0 ? (
-          <p className="text-sm text-secondary">No pairing links or paired devices.</p>
-        ) : (
-          <ul
-            aria-label={t("Authorized clients")}
-            className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
-          >
-            {view.pairings.map((waiting) => (
-              <PairingRow
-                key={waiting.id}
-                pairing={waiting}
-                view={view}
-                busy={busy}
-                onShow={() => void showLink(waiting.id)}
-                onCancel={() => void run(() => clientAccessCancelPairing(waiting.id))}
-              />
-            ))}
-            {view.clients.map((paired) => (
-              <ClientRow
-                key={paired.id}
-                client={paired}
-                view={view}
-                busy={busy}
-                renaming={renaming?.id === paired.id ? renaming.text : null}
-                onRenameText={(text) => setRenaming({ id: paired.id, text })}
-                onRename={() => setRenaming({ id: paired.id, text: paired.label })}
-                onRenameDone={(save) => {
-                  if (!save || !renaming) return setRenaming(null);
-                  void run(() => clientAccessRename(paired.id, renaming.text.trim())).then(
-                    (done) => done && setRenaming(null),
-                  );
-                }}
-                onRevoke={() => void run(() => clientAccessRevoke(paired.id))}
-              />
-            ))}
-          </ul>
+            onPairing={(waiting) => setOpened({ id: waiting.id, name: waiting.label || t("Pairing link"), error: "" })}
+          />
+        </SettingsGroup>
+        {hiddenNotes(computers, t).map((note) => (
+          <p key={note} className="settings-note">
+            {note}
+          </p>
+        ))}
+        {view.clients.length > 0 && (
+          <p className="settings-note">
+            {t("A device unused for {days} days has to pair again.", { days: view.idle_days })}
+          </p>
         )}
-        <p className="text-sm text-secondary">
-          A revoked device loses access with the click. A device unused for {view.idle_days} days has to pair again.
-        </p>
-      </div>
+      </SettingsSection>
+
+      <SettingsSection
+        id="connections-environment"
+        title={
+          <>
+            <Icon name="monitor" className="size-4" />
+            {here}
+          </>
+        }
+      >
+        <SettingsGroup>
+          <AccessRow view={view} busy={busy} onToggle={(enabled) => ask({ kind: enabled ? "on" : "off" })} />
+          <NetworkRow
+            view={view}
+            busy={busy}
+            onToggle={(enabled) => {
+              const offered = view.network.addresses;
+              ask(enabled ? { kind: "network", offered, chosen: suggestedNetworks(offered) } : { kind: "network-off" });
+            }}
+            onAllow={(address) => ask({ kind: "network", offered: [address], chosen: [address.network] })}
+            onCopy={(text) => void copy(text)}
+          />
+          <AddressesRow
+            view={view}
+            text={addressText}
+            busy={busy}
+            onText={setAddressText}
+            onSuggest={() => void suggestAddress()}
+            onAdd={() => void run(() => clientAccessAddAddress(addressText)).then((done) => done && setAddressText(""))}
+            onRemove={(origin) => ask({ kind: "remove", origin })}
+            onCopy={(text) => void copy(text)}
+          />
+          <PortRow
+            view={view}
+            text={portText}
+            error={portError}
+            busy={busy}
+            onText={(text) => {
+              setPortText(text);
+              setPortError("");
+            }}
+            onSubmit={submitPort}
+          />
+          <SettingsRow
+            id="terminal-access"
+            title={t("Terminal access")}
+            description={t(
+              "Only devices paired with a terminal link can run commands. Use HTTPS or a local connection.",
+            )}
+            control={
+              <>
+                {view.terminals && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy || view.locked || !view.running}
+                    onClick={() => openPairing(true)}
+                  >
+                    {t("Create terminal link")}
+                  </Button>
+                )}
+                <Switch
+                  aria-label={t("Terminal access")}
+                  checked={view.terminals}
+                  disabled={busy || view.locked || (!view.running && !view.terminals)}
+                  onCheckedChange={(enabled) => ask({ kind: "terminals", enabled })}
+                />
+              </>
+            }
+          >
+            {view.terminals && <PairedTerminals />}
+          </SettingsRow>
+          <KeyRow path="enablePreviewTunnel" />
+          <McpRows />
+        </SettingsGroup>
+      </SettingsSection>
+
       {change && question && (
         <Dialog open onOpenChange={(shown) => !shown && !busy && setChange(null)}>
           <DialogPopup>
@@ -531,7 +587,7 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
             <DialogBody>
               <Confirm
                 note={question.note}
-                action={busy ? "Working…" : question.action}
+                action={busy ? t("Working…") : question.action}
                 danger={question.danger}
                 busy={busy}
                 error={changeError}
@@ -559,7 +615,56 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
           </DialogPopup>
         </Dialog>
       )}
+      {opened && (
+        <Dialog open onOpenChange={(shown) => !shown && !busy && setOpened(null)}>
+          <DialogPopup className="w-[30rem] max-w-[94vw]">
+            <DialogHeader
+              title={opened.name}
+              description={openLink ? t("Pairing link") : openRow ? openRow.device : here}
+            />
+            <DialogBody>
+              {openClient ? (
+                <ClientDetails
+                  client={openClient}
+                  view={view}
+                  busy={busy}
+                  error={opened.error}
+                  onRename={(name) =>
+                    void run(() => clientAccessRename(openClient.id, name), openedError).then(
+                      (done) => done && setOpened(null),
+                    )
+                  }
+                  onRevoke={() => revokeClient(openClient)}
+                />
+              ) : openRow ? (
+                <AccessPlaces
+                  row={openRow}
+                  onOpen={(device) => setOpened({ ...opened, id: device.id })}
+                  onRevoke={(place, device) =>
+                    revoke({ name: openRow.name, targets: [{ computer: place, devices: [device] }], unreached: [] })
+                  }
+                  onRevokeAll={() => revoke(revocationOf(openRow, computers, t))}
+                />
+              ) : openLink ? (
+                <PairingDetails
+                  pairing={openLink}
+                  view={view}
+                  busy={busy}
+                  error={opened.error}
+                  onShow={() => void showLink(openLink.id)}
+                  onRevoke={() => end(() => clientAccessCancelPairing(openLink.id))}
+                />
+              ) : (
+                <p role="status" className="text-sm">
+                  {t("It was used, revoked or has expired.")}
+                </p>
+              )}
+            </DialogBody>
+          </DialogPopup>
+        </Dialog>
+      )}
+      {revoking && <RevokeDeviceDialog revocation={revoking} onClose={() => setRevoking(null)} />}
       {pairingDialog}
-    </section>
+    </>
   );
 }

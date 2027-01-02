@@ -19,7 +19,6 @@ describe("what a separate window may ask of the main one", () => {
   it("takes a request about a session that is there", () => {
     for (const request of [
       { kind: "session", session: "b", lane: false },
-      { kind: "subagent", owner: "a", call: "call-1", automatic: false },
       { kind: "file", owner: "a", file: { path: "src/main.rs", line: 3 }, document: false },
       { kind: "browser", url: "http://localhost:3000", remember: true },
       { kind: "browser", url: "/tmp/saved.html", remember: false },
@@ -27,7 +26,6 @@ describe("what a separate window may ask of the main one", () => {
       { kind: "command", owner: "a", command: "/env auto" },
       { kind: "script", owner: "a", action: script, preview: false },
       { kind: "script", owner: "a", action: { ...script, preview_url: "http://localhost:3000" }, preview: true },
-      { kind: "projects" },
       { kind: "float-device" },
     ])
       expect(readRequest(request, known)).toBe(request);
@@ -35,7 +33,6 @@ describe("what a separate window may ask of the main one", () => {
 
   it("refuses a session it does not have, whatever the request", () => {
     expect(readRequest({ kind: "session", session: "gone", lane: false }, known)).toBeNull();
-    expect(readRequest({ kind: "subagent", owner: "gone", call: null, automatic: false }, known)).toBeNull();
     expect(readRequest({ kind: "file", owner: "gone", file: { path: "a" }, document: false }, known)).toBeNull();
     expect(readRequest({ kind: "command", owner: "gone", command: "/quit" }, known)).toBeNull();
   });
@@ -50,6 +47,7 @@ describe("what a separate window may ask of the main one", () => {
       { kind: "file", owner: "a", file: { path: "a", line: "3" }, document: false },
       { kind: "browser", url: "java\nscript:alert(1)", remember: false },
       { kind: "browser-tab", url: "/etc/passwd" },
+      { kind: "browser-tab", url: "http://localhost:3000", owner: "gone" },
       { kind: "settings", place: "Anything" },
       { kind: "command", owner: "a", command: "/rewind" },
     ])
@@ -74,7 +72,7 @@ describe("what a separate window may ask of the main one", () => {
   });
 
   it("knows the composer's commands that only the main window runs", () => {
-    expect(["/env box", "/stats", "/voice settings", "/quit"].every(isWindowCommand)).toBe(true);
+    expect(["/env box", "/stats", "/wrapped", "/voice settings", "/quit"].every(isWindowCommand)).toBe(true);
     expect(["/clear", "/envy", "/env a b", "/env", "/move", "/resume", "/login", "stats"].some(isWindowCommand)).toBe(
       false,
     );

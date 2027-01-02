@@ -1,5 +1,6 @@
 import { Button } from "@rokartur/ui/button";
 import { useState } from "react";
+import { useTranslation } from "./internationalization";
 import { composing } from "./keys";
 
 export function SessionEffort({
@@ -15,6 +16,7 @@ export function SessionEffort({
   pending: boolean;
   run: (text: string) => void;
 }) {
+  const t = useTranslation();
   const [index, select] = useState(current);
   const [ultracode, toggle] = useState(enabled);
   const level = levels[index]!;
@@ -26,7 +28,7 @@ export function SessionEffort({
     <div className="flex flex-col gap-3">
       <div
         role="radiogroup"
-        aria-label="Effort level"
+        aria-label={t("Effort level")}
         className="flex flex-wrap gap-1"
         onKeyDown={(event) => {
           if (
@@ -71,17 +73,19 @@ export function SessionEffort({
       </div>
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={ultracode} disabled={pending} onChange={(e) => toggle(e.target.checked)} />
-        Ultracode · Request a workflow on every task in this session
+        Ultracode · {t("Request a workflow on every task in this thread")}
       </label>
-      <p className="text-secondary">Use arrows or a number to choose a level. Tab toggles Ultracode. Esc cancels.</p>
+      <p className="text-secondary">
+        {t("Use arrows or a number to choose a level. Tab toggles Ultracode. Esc cancels.")}
+      </p>
       <div className="flex gap-2">
         {level !== "max" && (
           <Button size="sm" disabled={pending} onClick={() => apply(false)}>
-            Save (Enter)
+            {t("Save")} (Enter)
           </Button>
         )}
         <Button size="sm" variant="secondary" disabled={pending} onClick={() => apply(true)}>
-          This session only (S)
+          {t("This thread only")} (S)
         </Button>
       </div>
     </div>

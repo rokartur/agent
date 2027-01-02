@@ -1,8 +1,9 @@
 // What a mention in a prompt stands for, once the window knows the session's files, skills, sessions, models and
 // machines: the chip it becomes, or nothing when it is only a word that starts with `@` or `$`.
 import { mentionRanges, removeMention, type MentionKind } from "./composer-tokens";
+import { translate } from "./internationalization";
 
-export type ChipKind = "project" | "file" | "thread" | "pull-request" | "skill" | "model" | "environment";
+export type ChipKind = "project" | "file" | "thread" | "pull-request" | "skill" | "model" | "environment" | "secret";
 
 export type Chip = {
   kind: ChipKind;
@@ -46,9 +47,11 @@ export function chipOf(
   switch (mention.kind) {
     case "thread": {
       const title = known.sessions?.get(value);
-      if (title !== undefined) return { kind: "thread", label: title || "Untitled session", value };
-      return { kind: "thread", label: "Session", value, unavailable: known.sessions ? true : undefined };
+      if (title !== undefined) return { kind: "thread", label: title || translate("Untitled thread"), value };
+      return { kind: "thread", label: translate("Thread"), value, unavailable: known.sessions ? true : undefined };
     }
+    case "secret":
+      return { kind: "secret", label: mention.text.slice(0, mention.text.indexOf(" ")), value };
     case "pull-request":
       return { kind: "pull-request", label: `#${value}`, value };
     case "skill":

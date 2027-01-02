@@ -9,8 +9,8 @@ import type {
   BrowserImportSource_Serialize as BrowserImportSource,
 } from "./bindings";
 import { browserImportCookies, browserProfileClear } from "./browser-ipc";
-import { browserPreferences, findProfile, newProfileId, withProfileAdded } from "./browser-prefs";
-import { msg } from "./internationalization";
+import { browserPreferences, findProfile, isBuiltInProfile, newProfileId, withProfileAdded } from "./browser-prefs";
+import { msg, translate } from "./internationalization";
 
 /** The new profile among the wizard's targets; no profile's id is empty. */
 export const NEW_PROFILE = "";
@@ -112,7 +112,8 @@ export async function importCookies(
   if (!isNew) {
     const name = findProfile(preferences, target)?.name;
     if (name === undefined) return { step: "blocked", reason: "targetGone" };
-    return { step: "done", imported, skipped, skippedDomains, profile: name };
+    const profile = isBuiltInProfile(target) ? translate(name) : name;
+    return { step: "done", imported, skipped, skippedDomains, profile };
   }
   const added = imported > 0 ? withProfileAdded(preferences, source.name, newId) : null;
   if (added) {

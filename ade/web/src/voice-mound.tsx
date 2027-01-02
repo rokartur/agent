@@ -2,6 +2,7 @@
 // https://x.com/linziyan0410/status/2136280056049856848.
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { MediaPrefs } from "./media-prefs";
+import { still } from "./motion";
 
 const CELL = { width: 6, height: 8 };
 const ROWS = 9;
@@ -85,8 +86,6 @@ function drawDots(ctx: CanvasRenderingContext2D, dots: Dot[], now: number) {
     ctx.fill();
   }
 }
-
-const still = () => document.documentElement.dataset.reducedMotion === "true";
 
 /** Fills its positioned parent. `words` are the ones the parent shows, each in an element with `data-word`. */
 export function VoiceMound({ look, level, words }: { look: MediaPrefs["voiceLook"]; level: number; words: string[] }) {

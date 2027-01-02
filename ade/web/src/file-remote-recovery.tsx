@@ -33,20 +33,20 @@ function RecoveryItem({ record, index }: { record: Draft; index: number }) {
           <>
             <p className="w-full text-sm">{t("Discard the only copy of this edit? This cannot be undone.")}</p>
             <Button size="sm" variant="secondary" onClick={() => ask(false)}>
-              Keep edit
+              {t("Keep edit")}
             </Button>
             <Button size="sm" variant="danger" onClick={() => record.discard()}>
-              Confirm discard
+              {t("Confirm discard")}
             </Button>
           </>
         ) : (
           <>
             <Button size="sm" variant="secondary" onClick={() => reveal(!visible)}>
-              {visible ? "Hide unsaved edit" : "Show unsaved edit"}
+              {visible ? t("Hide unsaved edit") : t("Show unsaved edit")}
             </Button>
             {visible && (
               <Button size="sm" variant="danger" onClick={() => ask(true)}>
-                Discard unsaved edit
+                {t("Discard unsaved edit")}
               </Button>
             )}
           </>

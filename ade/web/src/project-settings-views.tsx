@@ -1,5 +1,7 @@
-// The parts of the project script editor that take plain props and call nothing, so they render to a string in a test
-// (project-settings.test.tsx); project-settings.tsx wires them to the backend.
+// The parts of the project script editor that take plain props and call nothing; project-settings.tsx wires them to the
+// backend. The list follows T3 Code, apps/web/src/components/settings/ProjectActionsList.tsx at
+// 3f4e5a218213c8885d9fe10f2c4478829385e5fc. Copyright (c) 2026 T3 Tools Inc. MIT license in
+// public/licenses/t3-code-MIT.txt.
 
 import { AlertContent, AlertDescription, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
 import { Badge } from "@rokartur/ui/badge";
@@ -9,9 +11,14 @@ import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
 import type { ReactNode } from "react";
-import { useTranslation } from "./internationalization";
+import { DialogFooter } from "./dialog-footer";
+import { Icon } from "./icon";
+import { msg, useTranslation } from "./internationalization";
+import { label, useKeyState } from "./keys";
+import { never } from "./keys-rules";
 import {
   ICONS,
+  actionGlyph,
   approvalNote,
   diffMark,
   fieldsOf,
@@ -25,6 +32,7 @@ import {
   type ScriptView,
   type Snapshot,
 } from "./project-settings-model";
+import { SettingsRow } from "./settings-layout";
 
 /** A notice at the top of the editor: what happened, and a way on when there is one. */
 export function Alert({
@@ -47,111 +55,100 @@ export function Alert({
   );
 }
 
-const LEVEL = { danger: "Danger", warning: "Warning", info: "Note" } as const;
+const LEVEL = { danger: msg("Danger"), warning: msg("Warning"), info: msg("Note") } as const;
 const TONE = { danger: "danger", warning: "warning", info: "neutral" } as const;
 
 // ---------------------------------------------------------------------------------------------------------------
 // The list of actions.
 
+const BADGE = "shrink-0 rounded-sm border border-border px-1.5 py-px text-[0.6875rem] leading-4 font-normal text-muted";
+
+/** The rows of a group: every action, then the one that adds another. */
 export function ScriptList({
   scripts,
   blocked,
   full,
-  busy,
+  busy = false,
+  addNote,
   onAdd,
   onEdit,
-  onDelete,
 }: {
   scripts: ScriptView[];
   /** Why nothing can be saved, when that is so. */
   blocked: string | null;
   /** The project holds as many actions as T3 Code's menu shows. */
   full: boolean;
-  busy: boolean;
+  busy?: boolean;
+  /** Where a new action runs. */
+  addNote: string;
   onAdd: () => void;
   onEdit: (script: ScriptView) => void;
-  onDelete: (script: ScriptView) => void;
 }) {
   const t = useTranslation();
-  const reason = blocked ?? (full ? "A project holds at most 50 actions; delete one first." : null);
+  const { rules } = useKeyState();
+  const reason =
+    blocked ?? (full ? t("A project holds at most {max} actions; delete one first.", { max: scripts.length }) : null);
   return (
-    <div className="flex flex-col gap-3">
-      {scripts.length === 0 ? (
-        <p className="rounded-panel border border-dashed p-3 text-sm text-secondary">
-          This project has no actions yet. An action is a command you run from the actions menu, the palette or a
-          shortcut.
-        </p>
-      ) : (
-        <ul aria-label={t("Actions")} className="flex flex-col gap-2">
-          {scripts.map((script) => {
-            const note = approvalNote(script);
-            return (
-              <li
-                key={`${script.source}:${script.id}`}
-                className="flex flex-col gap-1 rounded-control border p-2 text-sm"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span dir="auto" className="truncate font-medium">
-                      {script.name}
-                    </span>
-                    <Badge tone="neutral" size="sm">
-                      {script.source}
-                    </Badge>
-                    {script.run_on_worktree_create && (
-                      <Badge tone="info" size="sm">
-                        on worktree creation
-                      </Badge>
-                    )}
-                    {script.run_on_settle && (
-                      <Badge tone="info" size="sm">
-                        on settle
-                      </Badge>
-                    )}
-                  </span>
-                  <span className="flex shrink-0 gap-1">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy || blocked !== null}
-                      aria-label={`Edit ${script.name}`}
-                      onClick={() => onEdit(script)}
-                    >
-                      {t("Edit")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy || blocked !== null}
-                      aria-label={`Delete ${script.name}`}
-                      onClick={() => onDelete(script)}
-                    >
-                      Delete
-                    </Button>
-                  </span>
-                </div>
-                <pre className="max-h-20 overflow-auto font-mono text-xs whitespace-pre-wrap text-secondary">
-                  {script.command}
-                </pre>
-                {note && (
-                  <p className={`text-xs ${script.approval?.approved ? "text-secondary" : "text-warning"}`}>{note}</p>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {reason && (
-        <p role="status" className="text-sm text-warning">
-          {reason}
-        </p>
-      )}
-      <div>
-        <Button size="sm" variant="secondary" disabled={busy || reason !== null} onClick={onAdd}>
-          Add action
-        </Button>
-      </div>
-    </div>
+    <>
+      {scripts.length === 0 && <p className="px-3 py-2 text-sm text-muted sm:px-4">{t("No actions configured.")}</p>}
+      {scripts.map((script) => {
+        const note = approvalNote(script);
+        const key = rules.findLast((rule) => rule.command === `script.${script.id}.run` && !never(rule.when));
+        return (
+          <SettingsRow
+            key={`${script.source}:${script.id}`}
+            title={
+              <span className="flex min-w-0 items-center gap-2">
+                <Icon name={actionGlyph(script.icon)} className="size-4 shrink-0 text-muted" />
+                <span dir="auto" className="min-w-0 truncate">
+                  {script.name}
+                </span>
+                {script.source && <span className={BADGE}>{script.source}</span>}
+                {script.run_on_worktree_create && <span className={BADGE}>{t("setup")}</span>}
+                {script.run_on_settle && <span className={BADGE}>{t("on settle")}</span>}
+                {script.preview_url && <span className={BADGE}>{t("preview")}</span>}
+              </span>
+            }
+            description={
+              <code className="block max-w-full truncate font-mono" title={script.command}>
+                {script.command}
+              </code>
+            }
+            status={note && <span className={script.approval?.approved ? undefined : "text-warning"}>{t(note)}</span>}
+            control={
+              <>
+                {key?.stroke && <span className="text-xs text-muted">{label(key.stroke)}</span>}
+                <button
+                  type="button"
+                  aria-label={t("Edit {name}", { name: script.name })}
+                  disabled={busy || blocked !== null}
+                  className="grid size-6 place-items-center rounded-md text-muted opacity-0 hover:bg-surface-muted hover:text-foreground focus-visible:opacity-100 [[data-slot=settings-row]:focus-within_&]:opacity-100 [[data-slot=settings-row]:hover_&]:opacity-100 pointer-coarse:opacity-100"
+                  onClick={() => onEdit(script)}
+                >
+                  <Icon name="settings" className="size-3.5" />
+                </button>
+              </>
+            }
+          />
+        );
+      })}
+      <SettingsRow
+        title={
+          <span className="inline-flex items-center gap-2">
+            <Icon name="plus" className="size-3.5 text-muted" />
+            {t("Add action")}
+          </span>
+        }
+        description={addNote}
+        status={reason && <span className="text-warning">{reason}</span>}
+        control={
+          <Button size="sm" variant="secondary" disabled={busy || reason !== null} onClick={onAdd}>
+            <Icon name="plus" className="size-3.5" />
+            {t("Add")}
+          </Button>
+        }
+      />
+    </>
   );
 }
 
@@ -168,32 +165,32 @@ export function IconPicker({
   onChange: (icon: string) => void;
 }) {
   const t = useTranslation();
-  const label = ICONS.find((icon) => icon.id === value)?.label ?? "Play";
+  const name = ICONS.find((icon) => icon.id === value)?.label ?? "Play";
   return (
     <Popover>
       <PopoverTrigger
         render={
-          <Button
+          <button
             type="button"
-            size="sm"
-            variant="secondary"
             disabled={disabled}
-            aria-label={t("Choose icon, now {label}", { label: t(label) })}
+            aria-label={t("Choose icon, now {label}", { label: t(name) })}
+            className="grid size-9 shrink-0 place-items-center rounded-md border border-border hover:bg-surface-muted disabled:opacity-50"
           />
         }
       >
-        {t(label)}
+        <Icon name={actionGlyph(value)} className="size-4.5" />
       </PopoverTrigger>
       <PopoverContent>
-        <ul aria-label="Icons" className="grid grid-cols-3 gap-2">
+        <ul aria-label={t("Icons")} className="grid grid-cols-3 gap-2">
           {ICONS.map((icon) => (
             <li key={icon.id}>
               <button
                 type="button"
                 aria-pressed={icon.id === value}
                 onClick={() => onChange(icon.id)}
-                className="press h-control-md w-full rounded-md border px-2 text-xs hover:bg-hover aria-pressed:border-accent aria-pressed:bg-accent-subtle"
+                className="flex w-full flex-col items-center gap-2 rounded-md border border-border px-2 py-2 text-xs hover:bg-surface-muted aria-pressed:bg-surface-muted"
               >
+                <Icon name={icon.glyph} className="size-4" />
                 {t(icon.label)}
               </button>
             </li>
@@ -220,7 +217,7 @@ function SwitchRow({
       className={`flex items-center justify-between gap-3 rounded-control border px-3 py-2 text-sm ${disabled ? "opacity-60" : ""}`}
     >
       <span>{label}</span>
-      <Switch label={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
+      <Switch aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </div>
   );
 }
@@ -231,8 +228,10 @@ export function ScriptForm({
   mode,
   problem,
   busy,
+  submit,
   onChange,
   onReview,
+  onDelete,
   onCancel,
 }: {
   form: Form;
@@ -241,8 +240,11 @@ export function ScriptForm({
   mode: Mode;
   problem: Problem | null;
   busy: boolean;
+  /** The words of the button that goes on, where that is not a review. */
+  submit?: string;
   onChange: (change: Partial<Form>) => void;
   onReview: () => void;
+  onDelete?: () => void;
   onCancel: () => void;
 }) {
   const t = useTranslation();
@@ -286,55 +288,57 @@ export function ScriptForm({
       />
       {editing && (
         <p className="text-xs text-secondary">
-          Shortcut: bind <span className="font-mono">script.{editing.id}.run</span> in the keyboard shortcuts. Renaming
-          the action changes its id.
+          {t("Shortcut: bind {command} in the keyboard shortcuts. Renaming the action changes its id.", {
+            command: `script.${editing.id}.run`,
+          })}
         </p>
       )}
-      {fields.reason && <p className="text-xs text-secondary">{fields.reason}</p>}
+      {fields.reason && <p className="text-xs text-secondary">{t(fields.reason)}</p>}
       <Input
-        label="Preview URL (optional)"
+        label={t("Preview URL (optional)")}
         placeholder="http://localhost:5173"
         autoComplete="off"
-        description="Open this URL in the preview when this action runs."
+        description={t("Open this URL in the preview when this action runs.")}
         value={form.previewUrl}
         error={error("previewUrl")}
         disabled={lock}
         onChange={(event) => onChange({ previewUrl: event.target.value })}
       />
       <SwitchRow
-        label="Run automatically on worktree creation"
+        label={t("Run automatically on worktree creation")}
         checked={form.runOnWorktreeCreate}
         disabled={lock}
         onChange={(runOnWorktreeCreate) => onChange({ runOnWorktreeCreate })}
       />
       <SwitchRow
-        label="Wait for it to finish before the agent starts"
+        label={t("Wait for it to finish before the agent starts")}
         checked={form.waitForSetup}
         disabled={lock || !form.runOnWorktreeCreate}
         onChange={(waitForSetup) => onChange({ waitForSetup })}
       />
       <SwitchRow
-        label="Run in the session's worktree when the session settles"
+        label={t("Run in the thread's worktree when the thread settles")}
         checked={form.runOnSettle}
         disabled={lock}
         onChange={(runOnSettle) => onChange({ runOnSettle })}
       />
       <SwitchRow
-        label="Stop this action when the session settles"
+        label={t("Stop this action when the thread settles")}
         checked={form.stopOnSettle}
         disabled={lock}
         onChange={(stopOnSettle) => onChange({ stopOnSettle })}
       />
       <SwitchRow
-        label="Open preview automatically when this action runs"
+        label={t("Open preview automatically when this action runs")}
         checked={form.autoOpenPreview}
         disabled={lock || form.previewUrl.trim() === ""}
         onChange={(autoOpenPreview) => onChange({ autoOpenPreview })}
       />
       {(form.runOnWorktreeCreate || form.runOnSettle) && (
         <p className="text-xs text-secondary">
-          Saving does not run this action and does not approve it. A script that runs by itself waits for you to approve
-          its exact text.
+          {t(
+            "Saving does not run this action and does not approve it. A script that runs by itself waits for you to approve its exact text.",
+          )}
         </p>
       )}
       {problem?.field === "form" && (
@@ -342,14 +346,19 @@ export function ScriptForm({
           {problem.message}
         </p>
       )}
-      <div className="flex justify-end gap-2">
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
+      <DialogFooter>
+        {onDelete && (
+          <Button type="button" variant="ghost" disabled={busy} className="me-auto text-danger" onClick={onDelete}>
+            {t("Delete")}
+          </Button>
+        )}
+        <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>
           {t("Cancel")}
         </Button>
-        <Button type="submit" size="sm" disabled={busy}>
-          {busy ? t("Checking…") : mode.kind === "add" ? "Review new action" : "Review changes"}
+        <Button type="submit" disabled={busy}>
+          {busy ? t("Checking…") : (submit ?? (mode.kind === "add" ? t("Review new action") : t("Review changes")))}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }
@@ -379,19 +388,19 @@ export function ReviewView({
     <div className="flex flex-col gap-3">
       <p className="text-sm">
         {destructive
-          ? `Delete “${name}”?`
+          ? t("Delete “{name}”?", { name })
           : preview.unchanged
-            ? "Nothing differs from the file now."
+            ? t("Nothing differs from the file now.")
             : preview.creates_file
-              ? `This creates ${preview.file}.`
-              : `This changes ${preview.file}.`}{" "}
-        <span className="text-secondary">Nothing is written until you confirm.</span>
+              ? t("This creates {file}.", { file: preview.file })
+              : t("This changes {file}.", { file: preview.file })}{" "}
+        <span className="text-secondary">{t("Nothing is written until you confirm.")}</span>
       </p>
       <p className="font-mono text-xs break-all text-secondary">{preview.path}</p>
       {preview.diff.length > 0 && (
         <div
           role="group"
-          aria-label={`Changes to ${preview.file}`}
+          aria-label={t("Changes to {file}", { file: preview.file })}
           className="max-h-72 overflow-auto rounded-control border bg-background p-2 font-mono text-xs"
         >
           {preview.diff.map((line, at) => {
@@ -402,7 +411,7 @@ export function ReviewView({
                 className={`flex gap-2 whitespace-pre-wrap ${line.kind === "add" ? "text-success" : line.kind === "remove" ? "text-danger" : "text-secondary"}`}
               >
                 <span aria-hidden>{mark}</span>
-                <span className="sr-only">{label}: </span>
+                <span className="sr-only">{t(label)}: </span>
                 <span className="min-w-0 flex-1 break-all">{line.text}</span>
               </div>
             );
@@ -414,26 +423,21 @@ export function ReviewView({
           {effects.map((effect, at) => (
             <li key={at} className="flex items-start gap-2 text-sm">
               <Badge tone={TONE[effect.level]} size="sm">
-                {LEVEL[effect.level]}
+                {t(LEVEL[effect.level])}
               </Badge>
               <span className="min-w-0 flex-1">{effect.text}</span>
             </li>
           ))}
         </ul>
       )}
-      <div className="flex justify-end gap-2">
-        <Button size="sm" variant="ghost" disabled={busy} onClick={onBack}>
+      <DialogFooter>
+        <Button variant="secondary" disabled={busy} onClick={onBack}>
           {destructive ? t("Cancel") : t("Back")}
         </Button>
-        <Button
-          size="sm"
-          variant={destructive ? "danger" : "primary"}
-          disabled={busy || preview.unchanged}
-          onClick={onConfirm}
-        >
-          {busy ? t("Saving…") : reviewButton(preview, mode)}
+        <Button variant={destructive ? "danger" : "primary"} disabled={busy || preview.unchanged} onClick={onConfirm}>
+          {busy ? t("Saving…") : t(reviewButton(preview, mode))}
         </Button>
-      </div>
+      </DialogFooter>
     </div>
   );
 }
@@ -444,94 +448,62 @@ export function ReviewView({
 export function SourcesView({ snapshot }: { snapshot: Snapshot }) {
   const t = useTranslation();
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-sm text-secondary">
-        {snapshot.kind === "scratch"
-          ? "This session has no project; its actions live in its own folder: "
-          : "The actions come from the main checkout: "}
-        <span className="font-mono break-all">{snapshot.folder}</span>
-      </p>
-      <ul aria-label={t("Files")} className="flex flex-col gap-2">
-        {snapshot.sources.map((source) => (
-          <li key={source.file} className="flex flex-col gap-0.5 rounded-control border p-2 text-sm">
-            <span className="flex items-center justify-between gap-2">
-              <span className="font-mono">{source.file}</span>
-              <Badge
-                tone={source.state === "ok" ? "success" : source.state === "absent" ? "neutral" : "danger"}
-                size="sm"
-              >
-                {source.state === "ok"
-                  ? "read"
-                  : source.state === "absent"
-                    ? "absent"
-                    : source.state === "broken"
-                      ? "broken"
-                      : "not read"}
-              </Badge>
+    <>
+      {snapshot.sources.map((source) => (
+        <SettingsRow
+          key={source.file}
+          title={source.file}
+          description={
+            <span className={source.state === "ok" || source.state === "absent" ? undefined : "text-danger"}>
+              {sourceNote(source, t)}
             </span>
-            <span
-              className={`text-xs ${source.state === "ok" || source.state === "absent" ? "text-secondary" : "text-danger"}`}
+          }
+          control={
+            <Badge
+              tone={source.state === "ok" ? "success" : source.state === "absent" ? "neutral" : "danger"}
+              size="sm"
             >
-              {sourceNote(source)}
-            </span>
-          </li>
+              {source.state === "ok"
+                ? t("read")
+                : source.state === "absent"
+                  ? t("absent")
+                  : source.state === "broken"
+                    ? t("broken")
+                    : t("not read")}
+            </Badge>
+          }
+        />
+      ))}
+      <p className="settings-note py-2.5">
+        {snapshot.kind === "scratch"
+          ? t("This thread has no project; its actions live in its own folder:")
+          : t("The actions come from the main checkout:")}{" "}
+        <span className="break-all">{snapshot.folder}</span>
+        {snapshot.warnings.map((warning) => (
+          <span key={warning} className="mt-1 block text-warning">
+            {warning}
+          </span>
         ))}
-      </ul>
-      {snapshot.warnings.length > 0 && (
-        <ul aria-label="Warnings" className="flex flex-col gap-1 text-sm text-warning">
-          {snapshot.warnings.map((warning) => (
-            <li key={warning}>{warning}</li>
-          ))}
-        </ul>
-      )}
-    </div>
+      </p>
+    </>
   );
 }
 
-function SetupRow({ label, setup }: { label: string; setup: Snapshot["setup"] }) {
+/** The worktree settings in effect, from every layer. */
+export function LayoutView({ worktree }: { worktree: NonNullable<Snapshot["worktree"]> }) {
   const t = useTranslation();
-  if (!setup) return <p className="text-sm text-secondary">{label}: none.</p>;
   return (
-    <div className="flex flex-col gap-1 rounded-control border p-2 text-sm">
-      <span className="flex items-center justify-between gap-2">
-        <span>
-          {label} <span className="text-xs text-secondary">from {setup.file}</span>
-        </span>
-        <Badge tone={setup.approved ? "success" : "warning"} size="sm">
-          {setup.approved ? t("approved") : "not approved"}
-        </Badge>
-      </span>
-      <pre className="max-h-24 overflow-auto font-mono text-xs whitespace-pre-wrap">{setup.script}</pre>
-    </div>
-  );
-}
-
-export function LayoutView({ snapshot }: { snapshot: Snapshot }) {
-  const t = useTranslation();
-  const { worktree } = snapshot;
-  return (
-    <div className="flex flex-col gap-3">
-      {snapshot.layout_error && (
-        <p role="alert" className="text-sm text-danger">
-          {snapshot.layout_error}
-        </p>
-      )}
-      <SetupRow label="Setup script" setup={snapshot.setup} />
-      <SetupRow label="Cleanup script" setup={snapshot.cleanup} />
-      {worktree && (
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-          <dt className="text-secondary">Branch prefix</dt>
-          <dd className="font-mono">{worktree.branch_prefix}</dd>
-          <dt className="text-secondary">Start from</dt>
-          <dd className="font-mono">{worktree.start_from ?? "the current branch"}</dd>
-          <dt className="text-secondary">Shared paths</dt>
-          <dd className="font-mono">{worktree.shared.length > 0 ? worktree.shared.join(", ") : t("none")}</dd>
-          <dt className="text-secondary">Sparse checkout</dt>
-          <dd className="font-mono">{worktree.sparse.length > 0 ? worktree.sparse.join(", ") : "everything"}</dd>
-          <dt className="text-secondary">Submodules</dt>
-          <dd className="font-mono">{worktree.submodules}</dd>
-        </dl>
-      )}
-    </div>
+    <dl className="settings-block grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-xs">
+      <dt className="text-muted">{t("Branch prefix")}</dt>
+      <dd className="font-mono">{worktree.branch_prefix}</dd>
+      <dt className="text-muted">{t("Start from")}</dt>
+      <dd className="font-mono">{worktree.start_from ?? t("the current branch")}</dd>
+      <dt className="text-muted">{t("Shared paths")}</dt>
+      <dd className="font-mono">{worktree.shared.length > 0 ? worktree.shared.join(", ") : t("none")}</dd>
+      <dt className="text-muted">{t("Sparse checkout")}</dt>
+      <dd className="font-mono">{worktree.sparse.length > 0 ? worktree.sparse.join(", ") : t("everything")}</dd>
+      <dt className="text-muted">{t("Submodules")}</dt>
+      <dd className="font-mono">{worktree.submodules}</dd>
+    </dl>
   );
 }

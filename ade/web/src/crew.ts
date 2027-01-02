@@ -1,4 +1,5 @@
 // What a coordinator's records say of its crew: its tasks, and the question that holds them back.
+import { msg } from "./internationalization";
 import type { Event, Status } from "./ipc";
 
 export type CrewTask = {
@@ -65,12 +66,12 @@ export function standingOf(task: CrewTask, sessions: ReadonlyMap<string, Status>
 }
 
 const COUNTS: [message: string, standings: (Status | null)[]][] = [
-  ["{count} waiting for you", ["needs_you"]],
-  ["{count} failed", ["failed"]],
-  ["{count} working", ["working", "starting", "waiting"]],
-  ["{count} idle", ["idle", "asleep"]],
-  ["{count} queued", [null]],
-  ["{count} done", ["done"]],
+  [msg("{count} waiting for you"), ["needs_you"]],
+  [msg("{count} failed"), ["failed"]],
+  [msg("{count} working"), ["working", "starting", "waiting"]],
+  [msg("{count} idle"), ["idle", "asleep"]],
+  [msg("{count} queued"), [null]],
+  [msg("{count} done"), ["done"]],
 ];
 
 /** How many tasks stand where, what needs the user first; nothing of what no task is. */

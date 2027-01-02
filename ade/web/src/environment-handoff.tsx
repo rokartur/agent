@@ -28,6 +28,7 @@ import {
 import { EnvironmentIcon } from "./environment-icons";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
+import { Sentence } from "./sentence";
 
 export { handoffSendBlock } from "./environment-handoff-model";
 
@@ -68,40 +69,48 @@ function Status({ busy, children }: { busy?: boolean; children: string }) {
 }
 
 function Resume({ destination }: { destination: HandoffDestination }) {
+  const t = useTranslation();
   return (
     <p className="text-muted">
-      {"Open it from a terminal with "}
-      <code className="font-mono text-xs text-foreground [overflow-wrap:anywhere]">{resumeCommand(destination)}</code>
-      {"."}
+      <Sentence text={t("Open it from a terminal with {value}.")}>
+        <code className="font-mono text-xs text-foreground [overflow-wrap:anywhere]">{resumeCommand(destination)}</code>
+      </Sentence>
     </p>
   );
 }
 
 /** Where a moved thread continues and what the other computer did with it. */
 function Destination({ destination, label, open }: { destination: HandoffDestination; label: string; open: boolean }) {
+  const t = useTranslation();
   return (
     <div className="grid gap-1.5 text-muted">
       <p className="[overflow-wrap:anywhere]">
-        {"Continues in "}
-        <span className="font-mono text-xs text-foreground">{destination.cwd}</span>
-        {` on ${label}.`}
+        <Sentence text={t("Continues in {value} on {name}.", { name: label })}>
+          <span className="font-mono text-xs text-foreground">{destination.cwd}</span>
+        </Sentence>
       </p>
-      {destination.scratch && <p>It has its own folder under No project there.</p>}
+      {destination.scratch && <p>{t("It has its own folder under No project there.")}</p>}
       {destination.detached && (
         <p>
-          Its branch is in use there or it had none, so the new worktree starts without a branch, on the thread's
-          commit.
+          {t(
+            "Its branch is in use there or it had none, so the new worktree starts without a branch, on the thread's commit.",
+          )}
         </p>
       )}
       {destination.branches && destination.branches.length > 0 && (
         <p className="[overflow-wrap:anywhere]">
-          {"Its subagents' branches came along: "}
-          <code className="font-mono text-xs text-foreground">{destination.branches.join(", ")}</code>
-          {"."}
+          <Sentence text={t("Its subagents' branches came along: {value}.")}>
+            <code className="font-mono text-xs text-foreground">{destination.branches.join(", ")}</code>
+          </Sentence>
         </p>
       )}
       {destination.maxMode && (
-        <p>{`It runs at most in ${modeLabel(destination.maxMode)} mode there until you make it a normal thread on ${label}.`}</p>
+        <p>
+          {t("It runs at most in {mode} mode there until you make it a normal thread on {name}.", {
+            mode: t(modeLabel(destination.maxMode)),
+            name: label,
+          })}
+        </p>
       )}
       {!open && <Resume destination={destination} />}
     </div>
@@ -120,9 +129,10 @@ function MachineChoice({
   machines: Machines;
   choose: (host: string) => void;
 }) {
+  const t = useTranslation();
   const group = `handoff-machine-${useId()}`;
   return (
-    <div role="radiogroup" aria-label="Machine to continue on" className="flex flex-col gap-3">
+    <div role="radiogroup" aria-label={t("Machine to continue on")} className="flex flex-col gap-3">
       {targets.map((host) => {
         const machine = machineOf(machines, host);
         return (
@@ -133,7 +143,7 @@ function MachineChoice({
               value={host}
               checked={host === chosen}
               onChange={() => choose(host)}
-              className="mt-0.5 size-4 shrink-0 appearance-none rounded-full border border-border-strong bg-background transition-[border-width,border-color] checked:border-[5px] checked:border-control-on checked:bg-control-glyph"
+              className="mt-0.5 size-4 shrink-0 appearance-none rounded-full border border-foreground/55 bg-background transition-[border-width,border-color] checked:border-[5px] checked:border-control-on checked:bg-control-glyph"
             />
             <span className="flex min-w-0 items-center gap-1.5 font-medium">
               <EnvironmentIcon name={machine?.icon ?? ""} fallback="desktop" className="size-3.5 shrink-0" />
@@ -166,9 +176,9 @@ function MissingProject({
       <div className="mt-3">
         <Input
           type="text"
-          label={`Project folder on ${label}`}
-          description="Enter an absolute path on the destination computer."
-          error={step.problem || undefined}
+          label={t("Project folder on {name}", { name: label })}
+          description={t("Enter an absolute path on the destination computer.")}
+          error={step.problem ? t(step.problem) : undefined}
           value={path}
           onChange={(event) => setPath(event.target.value)}
           autoComplete="off"
@@ -180,10 +190,10 @@ function MissingProject({
           {t("Back")}
         </Button>
         <Button variant="secondary" size="sm" disabled={!path.trim()} onClick={() => act.useCheckout(path)}>
-          Use this checkout
+          {t("Use this checkout")}
         </Button>
         <Button size="sm" disabled={!path.trim()} onClick={() => act.addProject(path)}>
-          Add project and move
+          {t("Add project and move")}
         </Button>
       </Footer>
     </>
@@ -232,11 +242,11 @@ export function HandoffPanel({
     case "listing":
       return (
         <>
-          <Status busy>Asking your computers…</Status>
+          <Status busy>{t("Asking your computers…")}</Status>
           <Footer>
             {close(t("Cancel"))}
             <Button size="sm" disabled>
-              Move thread
+              {t("Move thread")}
             </Button>
           </Footer>
         </>
@@ -249,8 +259,8 @@ export function HandoffPanel({
               <MachineChoice targets={step.targets} chosen={step.chosen} machines={machines} choose={act.choose} />
               <p className="mt-3 text-xs text-muted">
                 {scratch
-                  ? "Up to 10,000 files and 50 MiB. Environment files, node_modules and private keys stay here."
-                  : "Up to 50 MiB. Ignored files and private credentials stay here."}
+                  ? t("Up to 10,000 files and 50 MiB. Environment files, node_modules and private keys stay here.")
+                  : t("Up to 50 MiB. Ignored files and private credentials stay here.")}
               </p>
             </>
           ) : (
@@ -259,21 +269,25 @@ export function HandoffPanel({
                 {`${step.text} `}
                 {manage && (
                   <button type="button" className="text-foreground underline underline-offset-2" onClick={manage}>
-                    Add one in Settings
+                    {t("Add one in Settings")}
                   </button>
                 )}
               </p>
               <p className="mt-2 text-xs text-muted">
-                {"Your other computers need Tailscale with your login and the agent listener, which "}
-                <code className="font-mono">agent service install</code>
-                {" sets up."}
+                <Sentence
+                  text={t(
+                    "Your other computers need Tailscale with your login and the agent listener, which {value} sets up.",
+                  )}
+                >
+                  <code className="font-mono">agent service install</code>
+                </Sentence>
               </p>
             </>
           )}
           <Footer>
             {close(t("Cancel"))}
             <Button size="sm" disabled={!step.chosen} onClick={act.move}>
-              {step.chosen ? `Move to ${label(step.chosen)}` : "Move thread"}
+              {step.chosen ? t("Move to {name}", { name: label(step.chosen) }) : t("Move thread")}
             </Button>
           </Footer>
         </>
@@ -282,12 +296,14 @@ export function HandoffPanel({
       return (
         <>
           <Status busy>
-            {step.normal ? "Asking to make this a normal thread…" : `Preparing the move to ${label(step.host)}…`}
+            {step.normal
+              ? t("Asking to make this a normal thread…")
+              : t("Preparing the move to {name}…", { name: label(step.host) })}
           </Status>
           <Footer>
             {close(t("Cancel"))}
             <Button size="sm" disabled>
-              {step.normal ? "Make it a normal thread" : `Move to ${label(step.host)}`}
+              {step.normal ? t("Make it a normal thread") : t("Move to {name}", { name: label(step.host) })}
             </Button>
           </Footer>
         </>
@@ -309,7 +325,9 @@ export function HandoffPanel({
     case "moving":
       return (
         <>
-          <Status busy>{step.normal ? "Making this a normal thread…" : `Moving to ${label(step.host)}…`}</Status>
+          <Status busy>
+            {step.normal ? t("Making this a normal thread…") : t("Moving to {name}…", { name: label(step.host) })}
+          </Status>
           <Footer>{close(t("Cancel"), true)}</Footer>
         </>
       );
@@ -319,14 +337,16 @@ export function HandoffPanel({
       return (
         <>
           <div role="status" className="grid gap-2">
-            <p className="[overflow-wrap:anywhere]">{step.text || `Moved the conversation to ${there}.`}</p>
+            <p className="[overflow-wrap:anywhere]">
+              {step.text || t("Moved the conversation to {name}.", { name: there })}
+            </p>
             <Destination destination={destination} label={there} open={Boolean(open)} />
           </div>
           <Footer>
             {close(t("Done"))}
             {open && (
               <Button size="sm" onClick={() => open(destination)}>
-                {`Open on ${there}`}
+                {t("Open on {name}", { name: there })}
               </Button>
             )}
           </Footer>
@@ -340,16 +360,20 @@ export function HandoffPanel({
       return (
         <>
           <div role={step.text ? "alert" : "status"} className="grid gap-1">
-            <p className="[overflow-wrap:anywhere]">{step.text || `The move to ${there} is not confirmed yet.`}</p>
+            <p className="[overflow-wrap:anywhere]">
+              {step.text || t("The move to {name} is not confirmed yet.", { name: there })}
+            </p>
             {!step.text && (
-              <p className="text-muted">{`Check the transfer to ask ${there} for its receipt. Nothing will be sent again.`}</p>
+              <p className="text-muted">
+                {t("Check the transfer to ask {name} for its receipt. Nothing will be sent again.", { name: there })}
+              </p>
             )}
           </div>
           <Footer>
             {close()}
             {allowed && (
               <Button size="sm" onClick={act.check}>
-                Check transfer
+                {t("Check transfer")}
               </Button>
             )}
           </Footer>
@@ -360,8 +384,8 @@ export function HandoffPanel({
       return (
         <>
           <div role="alert" className="grid gap-1">
-            <p className="whitespace-pre-wrap text-danger [overflow-wrap:anywhere]">{step.text}</p>
-            <p className="text-muted">{NOTHING_CHANGED}</p>
+            <p className="whitespace-pre-wrap text-danger [overflow-wrap:anywhere]">{t(step.text)}</p>
+            <p className="text-muted">{t(NOTHING_CHANGED)}</p>
           </div>
           <Footer>
             {close()}
@@ -388,14 +412,18 @@ export function HandoffPanel({
     case "owner":
       return (
         <>
-          <p>Only the window that controls this session can move it.</p>
+          <p>{t("Only the window that controls this thread can move it.")}</p>
           <Footer>{close()}</Footer>
         </>
       );
     case "update":
       return (
         <>
-          <p>{`Update Agent on ${source === "local" ? "this computer" : source} to move this thread.`}</p>
+          <p>
+            {source === "local"
+              ? t("Update Agent on this computer to move this thread.")
+              : t("Update Agent on {name} to move this thread.", { name: source })}
+          </p>
           <Footer>{close()}</Footer>
         </>
       );
@@ -404,14 +432,14 @@ export function HandoffPanel({
       return (
         <>
           <div role="status" className="grid gap-1.5">
-            <p>{`This thread continues on ${there}. This copy is read-only.`}</p>
+            <p>{t("This thread continues on {name}. This copy is read-only.", { name: there })}</p>
             {!open && <Resume destination={step.destination} />}
           </div>
           <Footer>
             {close(t("Done"))}
             {open && (
               <Button size="sm" onClick={() => open(step.destination)}>
-                {`Open on ${there}`}
+                {t("Open on {name}", { name: there })}
               </Button>
             )}
           </Footer>
@@ -421,7 +449,9 @@ export function HandoffPanel({
     case "unreadable":
       return (
         <>
-          <p role="alert">This thread's transfer state is unreadable. Check the original session before continuing.</p>
+          <p role="alert">
+            {t("This thread's transfer state is unreadable. Check the original thread before continuing.")}
+          </p>
           <Footer>{close()}</Footer>
         </>
       );
@@ -429,14 +459,19 @@ export function HandoffPanel({
       return (
         <>
           <div className="grid gap-1">
-            <p>{`This thread was moved here with limited access. It runs at most in ${modeLabel(step.mode)} mode until you make it a normal thread.`}</p>
-            <p className="text-muted">Make this a normal thread on its host before moving it again.</p>
+            <p>
+              {t(
+                "This thread was moved here with limited access. It runs at most in {mode} mode until you make it a normal thread.",
+                { mode: t(modeLabel(step.mode)) },
+              )}
+            </p>
+            <p className="text-muted">{t("Make this a normal thread on its host before moving it again.")}</p>
           </div>
           <Footer>
             {close()}
             {allowed && (
               <Button size="sm" onClick={act.normal}>
-                Make it a normal thread
+                {t("Make it a normal thread")}
               </Button>
             )}
           </Footer>
@@ -463,8 +498,9 @@ function Notice({
   detail?: ReactNode;
   actions?: ReactNode;
 }) {
+  const t = useTranslation();
   return (
-    <section aria-label="Thread transfer" className="mx-auto w-full max-w-3xl px-3 pt-3">
+    <section aria-label={t("Thread transfer")} className="mx-auto w-full max-w-3xl px-3 pt-3">
       <div
         className={cn(
           "flex items-start gap-2.5 rounded-panel border bg-surface p-3 text-sm shadow-resting",
@@ -519,14 +555,14 @@ export function HandoffNotice({ step, owner, capable, act, machines, open }: Han
       return (
         <Notice
           icon={machine(destination.host)}
-          title={`This thread continues on ${there}`}
+          title={t("This thread continues on {name}", { name: there })}
           detail={
             <>
-              <p>This copy is read-only.</p>
+              <p>{t("This copy is read-only.")}</p>
               {!open && <Resume destination={destination} />}
             </>
           }
-          actions={open && action(`Open on ${there}`, () => open(destination))}
+          actions={open && action(t("Open on {name}", { name: there }), () => open(destination))}
         />
       );
     }
@@ -536,9 +572,9 @@ export function HandoffNotice({ step, owner, capable, act, machines, open }: Han
         <Notice
           icon={step.text ? <Icon name="triangle-alert" className="size-4" /> : machine(step.host)}
           alert={Boolean(step.text)}
-          title={`Transfer to ${there} not confirmed`}
-          detail={step.text || `Check whether ${there} received it; nothing is sent again.`}
-          actions={allowed && action("Check transfer", act.check)}
+          title={t("Transfer to {name} not confirmed", { name: there })}
+          detail={step.text || t("Check whether {name} received it; nothing is sent again.", { name: there })}
+          actions={allowed && action(t("Check transfer"), act.check)}
         />
       );
     }
@@ -546,26 +582,32 @@ export function HandoffNotice({ step, owner, capable, act, machines, open }: Han
       return (
         <Notice
           icon={<Icon name="triangle-alert" className="size-4" />}
-          title="This thread's transfer state is unreadable"
-          detail="Check the original session before continuing."
+          title={t("This thread's transfer state is unreadable")}
+          detail={t("Check the original thread before continuing.")}
         />
       );
     case "limited":
       return (
         <Notice
           icon={<Icon name="info" className="size-4" />}
-          title="This thread was moved here with limited access"
-          detail={`It runs at most in ${modeLabel(step.mode)} mode until you make it a normal thread.`}
-          actions={allowed && action("Make it a normal thread", act.normal)}
+          title={t("This thread was moved here with limited access")}
+          detail={t("It runs at most in {mode} mode until you make it a normal thread.", {
+            mode: t(modeLabel(step.mode)),
+          })}
+          actions={allowed && action(t("Make it a normal thread"), act.normal)}
         />
       );
     case "asking":
-      return <Notice icon={spinner} title="Asking to make this a normal thread…" />;
+      return <Notice icon={spinner} title={t("Asking to make this a normal thread…")} />;
     case "moving":
       return (
         <Notice
           icon={spinner}
-          title={step.normal ? "Making this a normal thread…" : `Checking the transfer to ${label(step.host)}…`}
+          title={
+            step.normal
+              ? t("Making this a normal thread…")
+              : t("Checking the transfer to {name}…", { name: label(step.host) })
+          }
         />
       );
     case "confirm":
@@ -590,7 +632,7 @@ export function HandoffNotice({ step, owner, capable, act, machines, open }: Han
           icon={<Icon name="circle-alert" className="size-4" />}
           danger
           alert
-          title={step.text}
+          title={t(step.text)}
           actions={action(t("Back"), act.retry)}
         />
       );
@@ -654,6 +696,7 @@ export type ThreadHandoffDialogProps = {
 
 /** "Continue on another machine": the computers the session lists, its question, and where the thread went. */
 export function ThreadHandoffDialog(props: ThreadHandoffDialogProps) {
+  const t = useTranslation();
   const { source, scratch, owner, capable, machines } = props;
   const latest = useRef(props);
   useEffect(() => {
@@ -682,8 +725,8 @@ export function ThreadHandoffDialog(props: ThreadHandoffDialogProps) {
     });
   return (
     <Dialog open onOpenChange={(shown) => !shown && act.close()}>
-      <DialogPopup>
-        <DialogHeader title={header.title} description={header.description} />
+      <DialogPopup className="w-[min(100%-2rem,32rem)]">
+        <DialogHeader title={t(header.title)} description={t(header.description)} />
         <DialogBody>
           <HandoffPanel
             step={step}

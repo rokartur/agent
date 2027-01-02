@@ -1,27 +1,11 @@
-// An attachment as the thread shows it: a picture opens in a viewer with zoom, a recording plays in place, a video
-// plays on request, any other file is a chip with its name. Each has the same context menu: copy, open, save.
+// A picture in the thread and the viewer it opens in, with zoom.
 import { Button } from "@rokartur/ui/button";
-import { ContextMenuPanel, ContextMenuRoot, ContextMenuTrigger, type ContextMenuItem } from "@rokartur/ui/context-menu";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { claimPlayback } from "./audio";
-import { AudioPlayerView } from "./audio-player";
-import { attachmentPreview } from "./ipc";
-import {
-  attachmentActions,
-  baseName,
-  dataUrlParts,
-  decodable,
-  mediaKind,
-  mimeFor,
-  nextZoom,
-  relativeMediaPath,
-  type AttachmentAction,
-} from "./media";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { dataUrlParts, nextZoom } from "./media";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
-import { mediaAttachment, mediaOpen, mediaSave } from "./media-ipc";
+import { translate, useTranslation } from "./internationalization";
+import { ease, ms, play, still } from "./motion";
 
 /** A picture as a PNG for the clipboard, which takes no other image type. */
 async function pngBlob(dataUrl: string) {
@@ -40,14 +24,14 @@ async function pngBlob(dataUrl: string) {
   return blob;
 }
 
-async function copyImage(dataUrl: string) {
+export async function copyImage(dataUrl: string) {
   // WebKit writes only during the click: the picture is handed over as a promise.
   await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob(dataUrl) })]);
-  return "Copied the image.";
+  return translate("Copied the image.");
 }
 
 /** A short line under an attachment after one of its actions, gone again after a few seconds. */
-function useNotice() {
+export function useNotice() {
   const [notice, setNotice] = useState("");
   useEffect(() => {
     if (!notice) return;
@@ -61,6 +45,9 @@ function useNotice() {
   return { notice, report };
 }
 
+const zoomButton =
+  "inline-flex size-7 items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-40";
+
 /** The controls of the picture viewer. */
 export function ViewerBar({
   zoom,
@@ -71,50 +58,145 @@ export function ViewerBar({
   onZoom: (zoom: number) => void;
   onCopy?: () => void;
 }) {
+  const t = useTranslation();
   return (
-    <div role="toolbar" aria-label="Image viewer" className="flex items-center gap-1 text-xs text-secondary">
-      <Button
-        size="icon-sm"
-        variant="ghost"
+    <div role="toolbar" aria-label={t("Image viewer")} className="flex items-center gap-1 text-xs text-secondary">
+      <button
         type="button"
-        aria-label="Zoom out"
-        title="Zoom out (-)"
+        aria-label={t("Zoom out")}
+        title={`${t("Zoom out")} (-)`}
         disabled={nextZoom(zoom, -1) === zoom}
         onClick={() => onZoom(nextZoom(zoom, -1))}
+        className={zoomButton}
       >
         <Icon name="zoom-out" className="size-4" />
-      </Button>
+      </button>
       <span role="status" className="w-12 text-center tabular-nums">
         {Math.round(zoom * 100)}%
       </span>
-      <Button
-        size="icon-sm"
-        variant="ghost"
+      <button
         type="button"
-        aria-label="Zoom in"
-        title="Zoom in (+)"
+        aria-label={t("Zoom in")}
+        title={`${t("Zoom in")} (+)`}
         disabled={nextZoom(zoom, 1) === zoom}
         onClick={() => onZoom(nextZoom(zoom, 1))}
+        className={zoomButton}
       >
         <Icon name="zoom-in" className="size-4" />
-      </Button>
+      </button>
       <Button variant="ghost" size="sm" disabled={zoom === 1} onClick={() => onZoom(1)}>
-        Fit
+        {t("Fit")}
       </Button>
       {onCopy && (
         <Button variant="ghost" size="sm" onClick={onCopy}>
-          Copy image
+          {t("Copy image")}
         </Button>
       )}
     </div>
   );
 }
 
+/** The picture `shown` is a larger view of, when it is wholly in sight in the page. */
+function thumbnailOf(shown: HTMLImageElement) {
+  const src = shown.getAttribute("src");
+  const popup = popupOf(shown);
+  return [...document.images].find(
+    (image) => image.getAttribute("src") === src && !popup.contains(image) && isInSight(image),
+  );
+}
+
+const popupOf = (shown: HTMLElement) => shown.closest<HTMLElement>('[role="dialog"]')!;
+
+function isInSight(node: Element) {
+  const box = node.getBoundingClientRect();
+  if (!box.width || !box.height) return false;
+  for (let over = node.parentElement; over; over = over.parentElement) {
+    if (getComputedStyle(over).overflowY === "visible") continue;
+    const view = over.getBoundingClientRect();
+    if (box.top < view.top - 1 || box.bottom > view.bottom + 1) return false;
+  }
+  return true;
+}
+
+/** The poses of a picture of the viewer's size at its thumbnail and in the viewer, whose window may still be growing. */
+function posesOf(shown: HTMLImageElement, thumbnail: HTMLImageElement) {
+  const popup = popupOf(shown);
+  const [frame, box, small] = [popup, shown, thumbnail].map((node) => node.getBoundingClientRect());
+  const grown = frame.width / popup.offsetWidth;
+  const [width, height] = [box.width / grown, box.height / grown];
+  const left = popup.offsetLeft + (box.left - frame.left) / grown;
+  const top = popup.offsetTop + (box.top - frame.top) / grown;
+  // The thumbnail covers its box, so it may show the middle of the picture only.
+  const scale = Math.max(small.width / width, small.height / height);
+  const [x, y] = [(width - small.width / scale) / 2, (height - small.height / scale) / 2];
+  let round: Element = thumbnail;
+  while (parseFloat(getComputedStyle(round).borderRadius) === 0 && round.parentElement) round = round.parentElement;
+  const radius = parseFloat(getComputedStyle(round).borderRadius) / scale;
+  return {
+    size: { width, height },
+    small: {
+      transform: `translate(${small.left - x * scale}px, ${small.top - y * scale}px) scale(${scale})`,
+      clipPath: `inset(${y}px ${x}px round ${radius}px)`,
+    },
+    large: { transform: `translate(${left}px, ${top}px) scale(1)`, clipPath: "inset(0px 0px round 6px)" },
+  };
+}
+
+/** A copy of the picture goes from its thumbnail to the viewer and back, over the window of the viewer. */
+function useFlight() {
+  const copy = useRef<HTMLImageElement | null>(null);
+  const fly = (shown: HTMLImageElement, back: boolean) => {
+    const thumbnail = still() || !("showPopover" in shown) ? undefined : thumbnailOf(shown);
+    if (!thumbnail) {
+      copy.current?.remove();
+      return;
+    }
+    const { size, small, large } = posesOf(shown, thumbnail);
+    let from = back ? large : small;
+    if (copy.current) {
+      const { transform, clipPath } = getComputedStyle(copy.current);
+      from = { transform, clipPath };
+      copy.current.remove();
+    }
+    const flying = shown.cloneNode() as HTMLImageElement;
+    copy.current = flying;
+    flying.alt = "";
+    flying.popover = "manual";
+    flying.className = "";
+    flying.style.cssText = `position:fixed;inset:0 auto auto 0;width:${size.width}px;height:${size.height}px;max-width:none;max-height:none;margin:0;padding:0;border:0;background:none;transform-origin:0 0;pointer-events:none`;
+    document.body.append(flying);
+    flying.showPopover();
+    shown.style.visibility = "hidden";
+    const flight = play(flying, [from, back ? small : large], {
+      duration: back ? ms.spring : ms.considered,
+      ease: back ? ease.exit : ease.enter,
+    })!;
+    flight.onfinish = () => {
+      if (!back) shown.style.visibility = "";
+      flying.remove();
+      copy.current = null;
+    };
+  };
+  return fly;
+}
+
 /** A picture over the window: fitted at first, up to eight times larger with `+`, back with `-` and `0`. */
 export function Lightbox({ src, name, onClose }: { src: string; name: string; onClose: () => void }) {
+  const [open, setOpen] = useState(true);
+  const closed = useRef(onClose);
+  closed.current = onClose;
+  useEffect(() => {
+    if (open) return;
+    // The dialog and the picture are on their way out until then.
+    const timer = setTimeout(() => closed.current(), still() ? 0 : ms.spring);
+    return () => clearTimeout(timer);
+  }, [open]);
+  const picture = useRef<HTMLImageElement>(null);
+  const fly = useFlight();
   const [zoom, setZoom] = useState(1);
   /** The size the picture has when it fits, which the zoom multiplies. */
   const [fit, setFit] = useState<{ width: number; height: number } | null>(null);
+  const t = useTranslation();
   const { notice, report } = useNotice();
   const viewport = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null);
@@ -184,9 +266,11 @@ export function Lightbox({ src, name, onClose }: { src: string; name: string; on
   const scale = fit ? Math.min(1, (window.innerWidth * 0.92) / fit.width, (window.innerHeight * 0.76) / fit.height) : 1;
   return (
     <Dialog
-      open
+      open={open}
       onOpenChange={(next) => {
-        if (!next) onClose();
+        if (next || !open) return;
+        if (zoom === 1 && picture.current) fly(picture.current, true);
+        setOpen(false);
       }}
     >
       {/* On the dialog itself, so the keys zoom wherever its focus is, also right after it opens. */}
@@ -203,7 +287,7 @@ export function Lightbox({ src, name, onClose }: { src: string; name: string; on
             <div
               ref={viewport}
               role="region"
-              aria-description="Click or press Enter to toggle zoom. Pinch or Ctrl+scroll to zoom. Drag to pan."
+              aria-description={t("Click or press Enter to toggle zoom. Pinch or Ctrl+scroll to zoom. Drag to pan.")}
               onClick={(event) => {
                 if (moved.current || event.detail > 1) return;
                 changeZoom(zoom > 1 ? 1 : 2, event);
@@ -243,15 +327,17 @@ export function Lightbox({ src, name, onClose }: { src: string; name: string; on
               onPointerUp={cancelDrag}
               style={{ cursor: !zoomed ? "zoom-in" : dragging ? "grabbing" : "grab" }}
               tabIndex={0}
-              aria-label={`${name}, zoomable image`}
+              aria-label={t("{name}, zoomable image", { name })}
               className="mx-auto max-h-[76vh] max-w-[92vw] overflow-auto overscroll-contain rounded-control [--focus-outline-offset:-2px]"
             >
               <img
+                ref={picture}
                 draggable={false}
                 src={src}
                 alt={name}
                 onLoad={(event) => {
                   const shown = event.currentTarget;
+                  if (open) fly(shown, false);
                   setFit({ width: shown.naturalWidth, height: shown.naturalHeight });
                 }}
                 className={zoomed ? "block max-w-none" : "block max-h-[76vh] max-w-full object-contain"}
@@ -267,179 +353,16 @@ export function Lightbox({ src, name, onClose }: { src: string; name: string; on
   );
 }
 
-/** A file that has no preview: its icon and name. */
-export function FileChip({ name, icon, children }: { name: string; icon?: ReactNode; children?: ReactNode }) {
-  return (
-    <span className="inline-flex min-h-control-sm max-w-64 items-center gap-1.5 rounded-control bg-selected px-2 text-xs text-secondary has-[button]:pr-0.5">
-      {icon ?? <Icon name="file" className="size-3.5 shrink-0" />}
-      <span className="truncate" title={name}>
-        {name}
-      </span>
-      {children}
-    </span>
-  );
-}
-
 /** A picture an agent sent, or any picture given as a `data:` URL: click to view it large. */
 export function MediaImage({ src, name = "image.png", className }: { src: string; name?: string; className?: string }) {
   const t = useTranslation();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button
-        type="button"
-        className="press rounded-control"
-        aria-label={t("Open {name}", { name })}
-        onClick={() => setOpen(true)}
-      >
+      <button type="button" aria-label={t("Open {name}", { name })} onClick={() => setOpen(true)}>
         <img src={src} alt={name} className={className ?? "max-h-[360px] max-w-[480px] rounded-control"} />
       </button>
       {open && <Lightbox src={src} name={name} onClose={() => setOpen(false)} />}
     </>
-  );
-}
-
-/** A video attachment: a tile until it is asked for, then the player. Where the app's policy or the codec refuses the
- * file, the tile stays and offers the system's player. */
-function VideoPreview({ name, path, onOpen }: { name: string; path: string; onOpen: () => void }) {
-  const t = useTranslation();
-  const [url, setUrl] = useState("");
-  const [state, setState] = useState<"tile" | "loading" | "playing" | "refused">("tile");
-  const release = useRef(() => {});
-  useEffect(
-    () => () => {
-      release.current();
-      if (url) URL.revokeObjectURL(url);
-    },
-    [url],
-  );
-  const load = () => {
-    setState("loading");
-    mediaAttachment(path).then(
-      (bytes) => {
-        setUrl(URL.createObjectURL(new Blob([bytes], { type: mimeFor(name) })));
-        setState("playing");
-      },
-      () => setState("refused"),
-    );
-  };
-  if (state === "playing" && url) {
-    return (
-      <video
-        src={url}
-        controls
-        autoPlay
-        aria-label={name}
-        className="max-h-[360px] max-w-[480px] rounded-control bg-black"
-        onPlay={(event) => {
-          const video = event.currentTarget;
-          release.current = claimPlayback(() => video.pause());
-        }}
-        onPause={() => release.current()}
-        onError={() => setState("refused")}
-      />
-    );
-  }
-  return (
-    <FileChip name={name} icon={<Icon name="clapperboard" className="size-3.5 shrink-0" />}>
-      {state === "refused" ? (
-        <>
-          <span role="status">cannot be played here</span>
-          <Button variant="ghost" size="xs" onClick={onOpen}>
-            {t("Open")}
-          </Button>
-        </>
-      ) : (
-        <Button variant="ghost" size="xs" loading={state === "loading"} onClick={load}>
-          Play
-        </Button>
-      )}
-    </FileChip>
-  );
-}
-
-function ImageThumb({ name, src }: { name: string; src: string }) {
-  const t = useTranslation();
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button
-        type="button"
-        className="press rounded-control"
-        aria-label={t("Open {name}", { name })}
-        onClick={() => setOpen(true)}
-      >
-        <img src={src} alt={name} className="size-16 rounded-control object-cover" />
-      </button>
-      {open && <Lightbox src={src} name={name} onClose={() => setOpen(false)} />}
-    </>
-  );
-}
-
-/** An attachment of a sent prompt, by the path the app's store keeps it at. */
-export function MediaAttachment({ path, cwd }: { path: string; cwd?: string }) {
-  const t = useTranslation();
-  const relative = relativeMediaPath(path, cwd);
-  const name = baseName(path);
-  const kind = mediaKind(name);
-  // A picture the webview cannot draw (a HEIC photo) is a file with a name, not a broken thumbnail.
-  const drawn = decodable(name);
-  const { notice, report } = useNotice();
-  // The same key as the thread used before, so a thumbnail already loaded is not asked for again.
-  const preview = useQuery({
-    queryKey: ["preview", path],
-    queryFn: () => attachmentPreview(path),
-    staleTime: Infinity,
-    enabled: drawn,
-  });
-  const open = () => report(mediaOpen(path).then(() => ""));
-  const run: Record<AttachmentAction, () => void> = {
-    "copy-image": () =>
-      report(preview.data ? copyImage(preview.data) : Promise.reject(new Error("The image is not loaded yet."))),
-    "copy-full-path": () => report(navigator.clipboard.writeText(path).then(() => "Copied the path.")),
-    "copy-relative-path": () =>
-      relative && report(navigator.clipboard.writeText(relative).then(() => "Copied the relative path.")),
-    "open-file": open,
-    save: () => report(mediaSave(path).then((saved) => `Saved to ${saved}`)),
-  };
-  const items: ContextMenuItem[] = attachmentActions(name, undefined, relative).map((action) => ({
-    id: action.id,
-    label: t(action.label),
-    disabled:
-      action.id === "copy-image" &&
-      (!preview.data ||
-        typeof navigator === "undefined" ||
-        !navigator.clipboard?.write ||
-        typeof ClipboardItem === "undefined"),
-    onSelect: run[action.id],
-  }));
-  const view =
-    drawn && preview.data ? (
-      <ImageThumb name={name} src={preview.data} />
-    ) : kind === "audio" ? (
-      <AudioPlayerView key={path} name={name} load={() => mediaAttachment(path)} />
-    ) : kind === "video" ? (
-      <VideoPreview name={name} path={path} onOpen={open} />
-    ) : null;
-  return (
-    <ContextMenuRoot label={`${name} attachment`} items={items}>
-      <ContextMenuTrigger className="flex max-w-full flex-col items-end gap-1">
-        {view ? (
-          // The trigger opens its menu on any click. A click on a picture, a player or the viewer they open is theirs
-          // alone; the menu stays on the right click and the menu key. A plain file's chip opens the menu on a click.
-          <div className="contents" onClick={(event) => event.stopPropagation()}>
-            {view}
-          </div>
-        ) : (
-          <FileChip name={name} />
-        )}
-        {notice && (
-          <span role="status" className="text-xs text-secondary">
-            {notice}
-          </span>
-        )}
-      </ContextMenuTrigger>
-      <ContextMenuPanel />
-    </ContextMenuRoot>
   );
 }

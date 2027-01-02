@@ -1,229 +1,250 @@
-import { Button } from "@rokartur/ui/button";
+import { Kbd } from "@rokartur/ui/kbd";
 import {
-  CommandPaletteEmpty,
   CommandPaletteHeader,
   CommandPaletteInput,
-  CommandPaletteItem,
   CommandPaletteSearchIcon,
   useCommandPalette,
+  type CommandItem,
 } from "@rokartur/ui/command-palette";
-import { Kbd } from "@rokartur/ui/kbd";
-import { RowLight } from "@rokartur/ui/row-light";
-import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { cn } from "cn";
-import { motion } from "motion/react";
-import { useCallback, useLayoutEffect, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { icons, surface, toolbar } from "virtual:icons";
 import type { IconName, SurfaceIcon, ToolbarIcon } from "../icons";
-import { useAppearance } from "./appearance";
 import { brands } from "./brands";
+import { FileGlyph } from "./file-glyph";
 import { Brand, Icon, SurfaceGlyph, ToolbarGlyph } from "./icon";
 import { useTranslation } from "./internationalization";
-import type { Entry, PaletteIcon, Place } from "./palette-model";
-import { ProjectMark } from "./sidebar-row";
+import { ease, ms, play } from "./motion";
+import { PaletteList } from "./palette-list";
+import { markLetters, markText, phrase, type Entry, type PaletteIcon, type Place } from "./palette-model";
+import { ProjectMark, StatusGlyph } from "./sidebar-row";
 import "./palette.css";
 
-/** The whole is 420 px at most, the field and the footer with it. */
-export const LIST = "max-h-[max(6rem,min(330px,70dvh-88px))] p-2";
-
-export function PaletteHeader({ placeholder }: { placeholder: string }) {
+export function PaletteHeader({
+  placeholder,
+  back,
+  children,
+}: {
+  placeholder: string;
+  back?: () => void;
+  /** Controls at the field's end. */
+  children?: ReactNode;
+}) {
+  const t = useTranslation();
+  const { inputRef } = useCommandPalette().state;
   return (
-    <CommandPaletteHeader className="palette-header h-[2.875rem] min-h-0 border-0 px-[17px] py-0 focus-within:bg-transparent">
-      <CommandPaletteSearchIcon className="size-4">
-        <Icon name="search" />
-      </CommandPaletteSearchIcon>
-      <CommandPaletteInput placeholder={placeholder} />
+    <CommandPaletteHeader className="h-12 min-h-0 shrink-0 gap-0 border-0 px-4 py-0 focus-within:bg-transparent">
+      {back ? (
+        <button
+          type="button"
+          aria-label={t("Back")}
+          className="palette-back"
+          onClick={() => {
+            back();
+            inputRef.current?.focus();
+          }}
+        >
+          <ToolbarGlyph name="arrow-left" />
+        </button>
+      ) : (
+        <CommandPaletteSearchIcon className="mr-2 size-4 translate-x-0.5">
+          <Icon name="search" />
+        </CommandPaletteSearchIcon>
+      )}
+      <CommandPaletteInput placeholder={placeholder} className="palette-input" />
+      {children}
     </CommandPaletteHeader>
   );
 }
 
-export function PaletteEmpty({ children }: { children?: string }) {
-  const t = useTranslation();
-  return (
-    <CommandPaletteEmpty className="py-8 text-center text-sm text-muted">
-      <span>{children ?? t("No matching actions.")}</span>
-    </CommandPaletteEmpty>
-  );
-}
-
-export function PaletteResults({
-  queryChanged,
+/**
+ * The field's keys, ahead of the kit's: Escape and Backspace in an empty field go back, the arrows go round the ends,
+ * and mod-C copies the highlighted thread unless text is selected. `restored` is what the view that shows now was left
+ * with.
+ */
+export function PaletteKeys({
+  onQuery,
+  restored,
   back,
-  warning,
+  close,
+  copy,
 }: {
-  queryChanged: (query: string) => void;
+  onQuery: (query: string) => void;
+  restored: { query: string };
   back?: () => void;
-  warning?: boolean;
+  close: () => void;
+  copy: (session: string) => void;
 }) {
-  const t = useTranslation();
-  const { state } = useCommandPalette();
+  const { state, actions } = useCommandPalette();
   const { query, inputRef, filtered, safeActiveIndex } = state;
-  useLayoutEffect(() => queryChanged(query), [query, queryChanged]);
+  const session = (filtered[Math.max(safeActiveIndex, 0)] as Entry | undefined)?.session;
+  useLayoutEffect(() => actions.setQuery(restored.query), [restored]);
+  useLayoutEffect(() => onQuery(query), [query, onQuery]);
   useLayoutEffect(() => {
-    const input = inputRef.current;
-    if (!input) return;
+    const input = inputRef.current!;
     const intercept = (event: KeyboardEvent) => {
       if (event.isComposing) return;
-      if (event.key === "Backspace" && !query && back) {
+      const take = (action: () => void) => {
         event.preventDefault();
         event.stopPropagation();
-        back();
-        return;
-      }
-      if (event.key === "Enter" && (filtered[safeActiveIndex < 0 ? 0 : safeActiveIndex] as Entry | undefined)?.reason) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
+        action();
+      };
+      if (event.key === "Escape") return take(() => event.repeat || (back ?? close)());
+      if (event.key === "Backspace" && !query && back) return take(back);
+      const end = filtered.length - 1;
+      if (event.key === "ArrowDown" && safeActiveIndex === end) return take(() => actions.setActiveIndex(0));
+      if (event.key === "ArrowUp" && safeActiveIndex <= 0) return take(() => actions.setActiveIndex(end));
+      const copies = event.key.toLowerCase() === "c" && (event.metaKey || event.ctrlKey);
+      const selected = input.selectionStart !== input.selectionEnd || !!window.getSelection()?.toString();
+      if (copies && !event.shiftKey && !event.altKey && session && !selected) take(() => copy(session));
     };
     input.addEventListener("keydown", intercept);
     return () => input.removeEventListener("keydown", intercept);
-  }, [back, query, inputRef, filtered, safeActiveIndex]);
-  return (
-    <>
-      {back && (
-        <Button type="button" variant="ghost" size="xs" className="ml-2 self-start" onClick={back}>
-          ← Back
-        </Button>
-      )}
-      <PaletteList empty={t("No matching commands, projects, or threads.")} />
-      {warning && (
-        <p role="status" className="px-3 text-xs text-secondary">
-          Some sessions could not be searched.
-        </p>
-      )}
-    </>
-  );
+  }, [actions, back, close, copy, query, inputRef, session, filtered, safeActiveIndex]);
+  return null;
 }
 
+/** Moves the list in from the side a level was opened or left to. After the list: its ref is set by then. */
+export function PaletteLevel({ level }: { level: number }) {
+  const { listRef } = useCommandPalette().state;
+  const before = useRef(level);
+  useLayoutEffect(() => {
+    const steps = level - before.current;
+    before.current = level;
+    if (!steps) return;
+    const from = { opacity: 0, translate: steps > 0 ? "12px" : "-12px" };
+    play(listRef.current!, [from, {}], { duration: ms.fast, ease: ease.enter });
+  }, [level, listRef]);
+  return null;
+}
+
+const isTall = ({ place, below, disabled, description }: Entry) => !!(place || below || (disabled && description));
 /** In rem, as `Row` and palette.css draw them. */
-const TWO_LINES = 3;
-const ONE_LINE = 2;
-const HEADING = 1.75;
-const GROUP_GAP = 0.375;
+const SIZES = { heading: 1.75, gap: 0.375, row: (entry: Entry) => (isTall(entry) ? 3 : 2) };
 
-/** The rows in sight and those in `kept`, in their order. */
-export const drawnRows = (range: Range, kept: number[]) =>
-  [...new Set([...kept, ...defaultRangeExtractor(range)])]
-    .filter((index) => index >= 0 && index < range.count)
-    .sort((a, b) => a - b);
-
-/** The results under their headings. Only the rows near the visible ones are in the page. */
-export function PaletteList({ empty }: { empty?: string }) {
+export function PaletteResults({
+  entries,
+  empty,
+  query,
+  jumpKeys,
+}: {
+  entries: Entry[];
+  empty: string;
+  query: string;
+  /** The caps of the key that chooses the nth row a number chooses. */
+  jumpKeys: (place: number) => string[] | undefined;
+}) {
   const t = useTranslation();
-  const { filtered, groups, safeActiveIndex, listRef, inputId } = useCommandPalette().state;
-  const rem = useAppearance().shown.fontSizeInterface;
-  // A heading is a part of its first row, so that the two are drawn together.
-  const above = new Map([...groups.values()].map((rows, at) => [rows[0]!.index, HEADING + (at && GROUP_GAP)]));
-  const virtual = useVirtualizer({
-    count: filtered.length,
-    getScrollElement: () => listRef.current,
-    estimateSize: (index) => rem * ((above.get(index) ?? 0) + rowHeight(filtered[index] as Entry)),
-    // The old heights stay until this function changes, so a new list or font size needs a new one.
-    getItemKey: useCallback((index: number) => filtered[index]!.id, [filtered, rem]),
-    overscan: 10,
-    initialRect: { width: 0, height: 330 },
-    // The field names the lit row, and mod-1 to mod-9 count the first nine in the page.
-    rangeExtractor: (range) => drawnRows(range, [...Array(9).keys(), safeActiveIndex]),
-  });
-  const ends = new Map(virtual.getVirtualItems().map(({ index, end }) => [index, end]));
   return (
-    <motion.div
-      ref={listRef}
-      // Without it the kit's rows slide in from where the list was before End or Home scrolled it.
-      layoutScroll
-      id={inputId + "-results"}
-      role="listbox"
-      aria-label={t("Command results")}
-      className={cn("relative overflow-auto overscroll-contain", LIST)}
-    >
-      {!filtered.length && <PaletteEmpty>{empty}</PaletteEmpty>}
-      <div className="relative" style={{ height: virtual.getTotalSize() }}>
-        <RowLight className="rounded-control!" />
-        {[...groups].map(([group, all]) => {
-          const rows = all.filter(({ index }) => ends.has(index));
-          if (!rows.length) return null;
-          return (
-            <div key={group} role="group" aria-label={t(group)}>
-              {rows[0] === all[0] && (
-                <span
-                  aria-hidden
-                  className="absolute text-xs font-medium text-muted"
-                  style={{ top: ends.get(rows[0]!.index)! - rem * (rowHeight(rows[0]!.item as Entry) + HEADING) }}
-                >
-                  {t(group)}
-                </span>
-              )}
-              {rows.map(({ item, index }) => {
-                const entry = item as Entry;
-                const height = rem * rowHeight(entry);
-                return (
-                  <CommandPaletteItem
-                    key={item.id}
-                    item={item}
-                    index={index}
-                    aria-posinset={index + 1}
-                    aria-setsize={filtered.length}
-                    style={{ position: "absolute", top: ends.get(index)! - height, height }}
-                    disabled={!!entry.reason}
-                    aria-disabled={!!entry.reason}
-                    aria-haspopup={entry.submenu ? "listbox" : undefined}
-                    title={entry.reason}
-                  >
-                    <Row entry={entry} />
-                  </CommandPaletteItem>
-                );
-              })}
-            </div>
-          );
-        })}
-      </div>
-    </motion.div>
+    <PaletteList
+      entries={entries}
+      label={t("Command results")}
+      className="p-2"
+      empty={<p className="px-6 py-8 text-center text-sm text-muted">{empty}</p>}
+      sizes={SIZES}
+      heading={(group) => (
+        <span aria-hidden className="palette-heading">
+          {t(group)}
+        </span>
+      )}
+      row={(entry, number) => <Row entry={entry} keys={entry.jumps ? jumpKeys(number!) : entry.keys} query={query} />}
+    />
   );
 }
 
-const isTall = ({ reason, place, under }: Entry) => !!(reason || place || under);
-const rowHeight = (entry: Entry) => (isTall(entry) ? TWO_LINES : ONE_LINE);
-
-function Row({ entry }: { entry: Entry }) {
-  const { icon, label, description, reason, place, under, time, keys, submenu } = entry;
+function Row({ entry, keys, query }: { entry: Entry; keys?: string[]; query: string }) {
+  const { label, description, place, hit, said, pr, time, submenu, tag, previews, pin, disabled } = entry;
+  const t = useTranslation();
+  const below = entry.below || disabled;
   const tall = isTall(entry);
   return (
     <>
-      {icon && (
-        <span className={cn("flex h-5 items-center text-muted", tall && "mt-1.5 self-start")}>
-          <Glyph name={icon} />
-        </span>
-      )}
+      <span className={cn("flex h-5 min-w-4 items-center justify-center text-muted", tall && "mt-1.5 self-start")}>
+        <Leading entry={entry} />
+      </span>
       <span className={cn("flex min-w-0 flex-1 flex-col", tall && "min-h-12 justify-center")}>
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-sm">{label}</span>
-          {!tall && description && (
-            <span className="max-w-[45%] shrink-0 truncate text-xs text-muted">{description}</span>
+          <span className={cn("truncate text-sm", entry.file && query.trim() && "text-muted")}>
+            <Marked parts={labelParts(entry, query)} />
+          </span>
+          {description && !below && (
+            <span className="max-w-[45%] shrink-0 truncate text-xs text-muted/70">
+              {entry.file ? <Marked parts={markLetters(description, query)} /> : description}
+            </span>
+          )}
+          {hit && place && (
+            <span className="max-w-[45%] shrink-0 truncate text-xs text-muted/70">
+              {[place.project, place.host].filter(Boolean).join(" · ")}
+            </span>
           )}
         </span>
-        {reason ? (
-          <span className="truncate text-xs text-muted">{reason}</span>
-        ) : place ? (
-          <PlaceLine place={place} />
+        {hit ? (
+          <span className="flex min-w-0 gap-1 text-xs text-muted/85">
+            <span className={cn("shrink-0", said ? "text-info" : "text-success")}>
+              {said ? t("You:") : t("Agent:")}
+            </span>
+            <span className="min-w-0 truncate">
+              <Marked parts={markText(hit, phrase(query))} />
+            </span>
+          </span>
         ) : (
-          under && <span className="truncate text-xs text-muted">{description}</span>
+          place && <PlaceLine place={place} />
+        )}
+        {description && below && (
+          <span className={cn("text-xs text-muted/70", !disabled && "truncate")}>{description}</span>
         )}
       </span>
-      {time && <span className="min-w-12 shrink-0 text-right text-xs text-muted tabular-nums">{time}</span>}
-      {keys && (
+      {pr && <span className="shrink-0 text-xs text-muted tabular-nums">#{pr}</span>}
+      {tag && <span className="shrink-0 text-xs text-muted/70">{tag}</span>}
+      {previews && (
+        <span className="flex shrink-0 items-center gap-1" aria-hidden>
+          {previews.map(([background, text, accent], index) => (
+            <span
+              key={index}
+              className="size-3 rounded-full"
+              style={{
+                backgroundColor: background,
+                backgroundImage: `radial-gradient(circle at 30% 25%, ${accent}, transparent 75%), radial-gradient(circle at 85% 90%, color-mix(in oklab, ${text} 45%, transparent), transparent 50%)`,
+                boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 14%, transparent)",
+              }}
+            />
+          ))}
+        </span>
+      )}
+      {pin && <Pin {...pin} name={label} />}
+      {time && <span className="min-w-12 shrink-0 text-right text-xs text-muted/70 tabular-nums">{time}</span>}
+      {keys && !disabled && (
         <span className="flex shrink-0 items-center gap-1">
           {keys.map((key) => (
             <Cap key={key}>{key}</Cap>
           ))}
         </span>
       )}
-      {submenu && (
-        <span className="-mr-0.5 flex text-muted">
+      {submenu && !disabled && (
+        <span className="-mr-0.5 flex text-muted/70">
           <Icon name="chevron-right" />
         </span>
       )}
     </>
   );
+}
+
+function labelParts({ label, file, strong }: Entry, query: string) {
+  if (file) return markLetters(label, query);
+  if (!strong) return [{ text: label, hit: false }];
+  const at = label.lastIndexOf(strong);
+  return [
+    { text: label.slice(0, at), hit: false },
+    { text: strong, hit: true },
+    { text: label.slice(at + strong.length), hit: false },
+  ];
+}
+
+function Leading({ entry }: { entry: Entry }) {
+  if (entry.status) return <StatusGlyph status={entry.status} />;
+  if (entry.mark) return <ProjectMark label={entry.mark.label} icon={entry.mark.icon} className="size-4" />;
+  if (entry.file) return <FileGlyph name={entry.label} />;
+  return entry.icon && <Glyph name={entry.icon} />;
 }
 
 function Glyph({ name }: { name: PaletteIcon }) {
@@ -232,10 +253,42 @@ function Glyph({ name }: { name: PaletteIcon }) {
   if (name in surface) return <SurfaceGlyph name={name as SurfaceIcon} />;
 }
 
+export function Marked({ parts }: { parts: { text: string; hit: boolean }[] }) {
+  return parts.map((part, index) =>
+    part.hit ? (
+      <mark key={index} className="bg-transparent font-semibold text-foreground">
+        {part.text}
+      </mark>
+    ) : (
+      part.text
+    ),
+  );
+}
+
+/** The pin of a project's row. The pin shortcut presses it on the highlighted row, so it is out of the tab order. */
+function Pin({ pinned, toggle, name }: { pinned: boolean; toggle: () => void; name: string }) {
+  const t = useTranslation();
+  return (
+    <span
+      aria-hidden
+      data-pinned={pinned}
+      title={pinned ? t("Unpin {name}", { name }) : t("Pin {name}", { name })}
+      className="palette-pin"
+      onClick={(event) => {
+        event.stopPropagation();
+        toggle();
+      }}
+    >
+      <Icon name="pin" className="size-3.5" />
+      {pinned && <Icon name="pin-off" className="size-3.5" />}
+    </span>
+  );
+}
+
 function PlaceLine({ place }: { place: Place }) {
   const t = useTranslation();
   return (
-    <span className="palette-place flex min-w-0 items-center gap-1 text-xs text-muted">
+    <span className="palette-place flex min-w-0 items-center gap-1 text-xs text-muted/70">
       {place.project && (
         <Part>
           <ProjectMark label={place.project} icon={place.mark} scratch={place.scratch} className="size-3" />
@@ -282,44 +335,77 @@ const Cap = ({ children }: { children: ReactNode }) => (
   </Kbd>
 );
 
-export function PaletteFooter({ nested, close }: { nested?: boolean; close: () => void }) {
+const Hint = ({ keys, children }: { keys: ReactNode[]; children: ReactNode }) => (
+  <span className="flex items-center gap-1">
+    {keys.map((key, index) => (
+      <Cap key={index}>{key}</Cap>
+    ))}
+    {children}
+  </span>
+);
+
+export function PaletteFooter({
+  enter,
+  back,
+  backspace,
+  copyKeys,
+  status,
+  close,
+}: {
+  /** What Enter does. */
+  enter: string;
+  back?: () => void;
+  /** Whether to say that Backspace goes back. */
+  backspace: boolean;
+  /** The key that copies the highlighted thread. */
+  copyKeys: string[];
+  /** Said at the footer's end. */
+  status?: string;
+  close: () => void;
+}) {
   const t = useTranslation();
   const { state, actions } = useCommandPalette();
+  const active = state.filtered[Math.max(state.safeActiveIndex, 0)] as CommandItem | undefined;
   const unlit = state.safeActiveIndex < 0 && state.filtered.length > 0;
   // Enter runs the first row until another is walked to, so it is lit from the start.
   useLayoutEffect(() => {
     if (unlit) actions.setActiveIndex(0);
   });
   return (
-    <footer className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border-subtle px-4 py-2.5 text-xs text-muted">
-      <span className="flex items-center gap-1">
-        <Cap>
-          <Icon name="arrow-up" className="size-3" />
-        </Cap>
-        <Cap>
-          <Icon name="arrow-down" className="size-3" />
-        </Cap>
-        Navigate
+    <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-foreground/7 bg-foreground/2.5 px-4 py-2.5 text-sm font-medium text-muted">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+        <Hint
+          keys={[
+            <Icon key="up" name="arrow-up" className="size-3" />,
+            <Icon key="down" name="arrow-down" className="size-3" />,
+          ]}
+        >
+          {t("Navigate")}
+        </Hint>
+        <Hint keys={["Enter"]}>{enter}</Hint>
+        {(active as Entry | undefined)?.session && (
+          <span className="max-sm:hidden">
+            <Hint keys={copyKeys}>{t("Copy thread")}</Hint>
+          </span>
+        )}
+        {back && backspace && <Hint keys={["Backspace"]}>{t("Back")}</Hint>}
+        <button
+          type="button"
+          aria-label={back ? t("Back") : t("Close command palette")}
+          className="rounded-sm"
+          onClick={() => {
+            (back ?? close)();
+            state.inputRef.current?.focus();
+          }}
+        >
+          <Hint keys={["Esc"]}>{back ? t("Back") : t("Close")}</Hint>
+        </button>
       </span>
-      <span className="flex items-center gap-1">
-        <Cap>Enter</Cap>
-        Select
-      </span>
-      {nested && (
-        <span className="flex items-center gap-1">
-          <Cap>Backspace</Cap>
-          {t("Back")}
+      {status && (
+        <span role="status" className="shrink-0 text-xs font-normal">
+          {status}
         </span>
       )}
-      <button
-        type="button"
-        aria-label={t("Close command palette")}
-        className="press flex items-center gap-1 rounded-sm hover:text-foreground"
-        onClick={close}
-      >
-        <Cap>Esc</Cap>
-        {t("Close")}
-      </button>
     </footer>
   );
 }

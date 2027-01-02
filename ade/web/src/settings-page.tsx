@@ -1,90 +1,93 @@
-import { ThreadGenerator } from "./text-generators";
-import { LimitRecoverySettings } from "./limit-recovery";
-import { usePhones } from "./phones";
-import { SessionLimits } from "./settings-session-limits";
-import { AgentDefaults } from "./agent-defaults";
 // The settings page: T3 Code's settings shell over ADE's own settings. A grouped navigation with its search, a
-// breadcrumb header, the sentence that says whose settings these are, and one column of sections. The pages
-// generated from `Settings` (#511) still write each key to this device's settings.json or the chat project's
-// override and mark where its value comes from, and every section the page had is here under the name its button had.
+// breadcrumb header, the sentence that says whose settings these are, and one column of sections. The keys of
+// settings.json (#511) are read here for the picked scope, and each section draws its own rows of them.
 // The shell is adapted from T3 Code, apps/web/src/routes/_chat.settings.tsx and
 // apps/web/src/components/settings/SettingsBreadcrumb.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
-// Nothing of T3 Connect is here. Diagnostics is the app's own section (diagnostics-settings.tsx), with Doctor's
-// report under it (settings-doctor.tsx); the window adds more through `sections` (settings-sections.ts).
+// Nothing of T3 Connect is here. The window adds more sections through `sections` (settings-sections.ts).
 import "./settings-page.css";
-import { Button } from "@rokartur/ui/button";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AgentDefaults } from "./agent-defaults";
+import { localeStore, useTranslation } from "./internationalization";
+import {
+  addMcpServer,
+  removeMcpServer,
+  resetProjectOverrides,
+  setSetting,
+  setSettingText,
+  settingsView,
+  type SettingField,
+  type SettingsView,
+} from "./ipc";
+import { platformContext } from "./keys-context";
 import type { Value } from "./linked-hosts-bindings";
 import { refreshOwnSettings } from "./linked-hosts-ipc";
-import type { SkillScope } from "./skill-visibility";
-import { toolSettingsView } from "./tool-settings-ipc";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { backgroundSection } from "./background-settings";
-import { CliCommandRow } from "./desktop-cli-row";
-import { diagnosticsSections } from "./diagnostics-settings";
-import { SidebarLayoutEditor } from "./sidebar-layout-editor";
-import { repositoryQuery } from "./sidebar-ipc";
-import { useSidebarPrefs } from "./sidebar-prefs";
-import { SettingRow } from "./sidebar-settings";
-import { localeStore, useTranslation } from "./internationalization";
-import { addMcpServer, removeMcpServer, resetProjectOverrides, setSetting, setSettingText, settingsView } from "./ipc";
-import { platformContext } from "./keys-context";
-import { DOCTOR_SECTION, withDoctor } from "./settings-doctor";
-import { GeneratedFields, HostFields, McpServers } from "./settings-fields";
+import { ease, ms, play } from "./motion";
+import { PanelText } from "./panel-text";
+import { usePhones } from "./phones";
 import { ArchiveSettings } from "./settings-archive";
-import { GeneralDeviceSettings, RestoreDeviceDefaults, ThreadsSettings } from "./settings-general";
-import { snapshotSection } from "./settings-snapshots";
-import { keybindingsSection } from "./settings-keybindings";
-import { HostNotes, HostScopeNotice, HostScopeSelect, useHostNotice, useHostScopes } from "./settings-hosts-view";
-import { SettingsIcon } from "./settings-icons";
 import { BotsSettings } from "./settings-bots";
-import { LabsSettings } from "./settings-labs";
+import { ChatSettings } from "./settings-chat";
+import { DiffsSettings } from "./settings-diffs";
+import {
+  DEVICE_ONLY_REASON,
+  GeneratedFields,
+  KeyRow,
+  McpServers,
+  SettingKeysContext,
+  type SettingKeys,
+} from "./settings-fields";
+import { GeneralSettings, RestoreDeviceDefaults } from "./settings-general";
+import { THIS_DEVICE } from "./settings-hosts";
+import { HostNotes, HostScopeNotice, useHostNotice, useHostScopes, type HostScopes } from "./settings-hosts-view";
+import { SettingsIcon } from "./settings-icons";
+import type { FieldInheritance } from "./settings-inheritance";
+import { keybindingsSection } from "./settings-keybindings";
+import { isPlacedField } from "./settings-keys";
+import { LabsNotice, LabsSettings } from "./settings-labs";
 import {
   revealSettingsTarget,
   SettingsGroup,
   SettingsHashContext,
+  SettingsLoading,
+  SettingsLockContext,
   SettingsSection,
   SettingsTooltip,
 } from "./settings-layout";
 import { LicensesRow, OpenSourceLicenses } from "./settings-licenses";
+import { maintenanceSections } from "./settings-maintenance";
 import { SETTINGS_POPUPS, SettingsNav } from "./settings-nav";
 import { escapeStep, isDrawn } from "./settings-nav-model";
 import { resolveSettingsLocation, type SettingsLocation } from "./settings-routes";
-import { THIS_DEVICE } from "./settings-hosts";
-import { folderName, SettingsScope } from "./settings-scope";
+import { folderName } from "./settings-scope";
+import { ScopeSentence } from "./settings-scope-sentence";
 import {
-  availableSections,
   builtInSections,
   fieldAnchor,
   GENERAL_SECTION,
   generatedSearchItems,
-  isReplacedField,
   mergeSections,
   navigationEntry,
+  sectionOfRemote,
   sectionSearchItems,
   settingsNavGroups,
   withGeneratedSections,
   type SettingsSectionContext,
   type SettingsSectionDefinition,
 } from "./settings-sections";
+import { snapshotSection } from "./settings-snapshots";
 import { languageField, startSettings } from "./settings-start";
-import { SideChatOpenTargetSetting } from "./side-chat-settings";
-import { useDevicePreferences } from "./settings-store";
-import {
-  ComposerSettings,
-  FileLinksSettings,
-  OpeningThreadsSettings,
-  TranscriptAppearanceSettings,
-} from "./settings-transcript";
-import { ChoiceSelect } from "./choice-select";
-import { PanelText } from "./panel-text";
+import { ThreadsSettings } from "./settings-threads";
+import { WorktreesSettings } from "./settings-worktrees";
+import type { SkillScope } from "./skill-visibility";
+import { toolSettingsView } from "./tool-settings-ipc";
 
 const ScheduledTasksSettings = lazy(async () => ({
   default: (await import("./automations-tasks")).ScheduledTasksSettings,
 }));
 const AppearancePage = lazy(async () => ({ default: (await import("./appearance-page")).AppearancePage }));
-const ProjectSettings = lazy(async () => ({ default: (await import("./project-settings")).ProjectSettings }));
+const ProjectsSettings = lazy(async () => ({ default: (await import("./projects-settings")).ProjectsSettings }));
 const AgentDocumentsPage = lazy(async () => ({
   default: (await import("./agent-documents-page")).AgentDocumentsPage,
 }));
@@ -96,20 +99,14 @@ const ProvidersPage = lazy(async () => ({ default: (await import("./providers-pa
 const EnvironmentsSettings = lazy(async () => ({
   default: (await import("./environment-page")).EnvironmentsSettings,
 }));
-const LinkedHostsSettings = lazy(async () => ({
-  default: (await import("./linked-hosts-settings")).LinkedHostsSettings,
-}));
+const TailnetDevices = lazy(async () => ({ default: (await import("./environment-page")).TailnetDevices }));
 const DeviceSettings = lazy(async () => ({ default: (await import("./device-settings")).DeviceSettings }));
-const ExternalMcpSettings = lazy(async () => ({
-  default: (await import("./external-mcp-settings")).ExternalMcpSettings,
-}));
+const PendingSignIns = lazy(async () => ({ default: (await import("./external-mcp-settings")).PendingSignIns }));
+const WebhooksSection = lazy(async () => ({ default: (await import("./external-mcp-settings")).WebhooksSection }));
 const ClientAccessSettings = lazy(async () => ({
   default: (await import("./client-access-settings")).ClientAccessSettings,
 }));
 const WelcomePageSetting = lazy(async () => ({ default: (await import("./onboarding-settings")).WelcomePageSetting }));
-const ImportProjectsSetting = lazy(async () => ({
-  default: (await import("./onboarding-settings")).ImportProjectsSetting,
-}));
 
 // A window whose entry did not start Settings gets Broadcast mode and the shared language with the page's module.
 startSettings();
@@ -117,17 +114,17 @@ startSettings();
 /** A trigger whose menu, list or dialog is open: Escape is the popup's. */
 const OPEN_TRIGGER = '[aria-haspopup][aria-expanded="true"], [role="combobox"][aria-expanded="true"]';
 
-/** What marks a row of a section (settings-layout.tsx). */
-const SETTINGS_ROW = 'data-slot="settings-row"';
-
 /** How long a link's row may take to appear, in frames: a lazy section, or keys still being read. */
 const REVEAL_FRAMES = 180;
 
 /** What marks a part of the page that is still being read. */
 const LOADING_PART = "[data-settings-loading]";
 
+/** Pages whose rows are this device's: at a project's scope they take no input. The other pages guard their own. */
+const LOCKED_PAGES = new Set([GENERAL_SECTION, "chat", "diffs", "threads", "worktrees", "maintenance", "labs"]);
+
 export interface SettingsPageProps {
-  /** The chat's project, whose own settings the page can edit. */
+  /** The chat's project. */
   project: string | undefined;
   session?: string;
   /**
@@ -135,6 +132,9 @@ export interface SettingsPageProps {
    * section's name such as "Scheduled tasks". General when omitted or unknown.
    */
   initialPage?: string;
+  /** The project picked when the page opens. */
+  initialProject?: string;
+  addProject?: () => void;
   sessionTitle?: string;
   skillScope?: SkillScope;
   openWorkflows?: () => void;
@@ -143,15 +143,19 @@ export interface SettingsPageProps {
   agent: string[];
   close: () => void;
   openSession: (id: string) => void;
+  /** Saves what is unsent before an update restarts the app. */
+  prepareRestart: () => Promise<void>;
   /**
-   * Sections the app adds: diagnostics, devices, the web client, an integration. One whose `id` is a section the
-   * page has takes that page over; a new one joins its `group`, after the section `after` names.
+   * Sections the app adds: the browser, an integration. One whose `id` is a section the page has takes that page
+   * over; a new one joins its `group`, after the section `after` names.
    */
   sections?: readonly SettingsSectionDefinition[];
 }
 
 export function SettingsPage({
   initialPage,
+  initialProject,
+  addProject,
   sessionTitle,
   skillScope,
   openWorkflows,
@@ -161,51 +165,25 @@ export function SettingsPage({
   agent,
   close,
   openSession,
+  prepareRestart,
   sections: added,
 }: SettingsPageProps) {
   const t = useTranslation();
   const client = useQueryClient();
-  const labsAccepted = useDevicePreferences().labsWarningAccepted;
-  const [projectScope, setProjectScope] = useState(!!project);
+  /** The project the scoped pages edit; null for all of them, where the page starts, as in T3 Code. */
+  const [picked, setPicked] = useState<string | null>(initialProject ?? null);
+  /** On a quiet page: the project a row's layers button led to. */
+  const [jump, setJump] = useState<string | null>(null);
   /** Where the user went; until then the page shows where `initialPage` leads, read again as the keys arrive. */
   const [navigated, setNavigated] = useState<SettingsLocation | null>(null);
   const [error, setError] = useState("");
   const root = useRef<HTMLElement>(null);
-  const focusedBefore = useRef<HTMLElement | null>(null);
-  /** The row each detail page was opened from, by the page's id. */
-  const openers = useRef(new Map<string, string>());
 
   const deviceView = useQuery({ queryKey: ["settings", null], queryFn: () => settingsView(null) });
-  const [jump, setJump] = useState<{ section: string; path: string; origin?: string }>();
-  const bySetting = useMemo(() => {
-    const groups = new Map<string, { path: string; project: string; value: string }[]>();
-    for (const [path, keys, value] of deviceView.data?.project_overrides ?? []) {
-      const key = JSON.stringify(keys);
-      const entries = groups.get(key) ?? [];
-      entries.push({ path, project: folderName(path), value });
-      groups.set(key, entries);
-    }
-    for (const entries of groups.values()) {
-      const names = new Set<string>();
-      const duplicate = new Set<string>();
-      for (const entry of entries) {
-        if (names.has(entry.project)) duplicate.add(entry.project);
-        names.add(entry.project);
-      }
-      for (const entry of entries) if (duplicate.has(entry.project)) entry.project = entry.path;
-    }
-    return groups;
-  }, [deviceView.data]);
-  const selectedProject = jump && jump.section === navigated?.section && jump.origin === project ? jump.path : project;
-  const projectView = useQuery({
-    queryKey: ["settings", selectedProject ?? null],
-    queryFn: () => settingsView(selectedProject ?? null),
-    enabled: !!selectedProject,
-  });
-  const anyView = deviceView.data ?? projectView.data;
+  const overrides = useMemo(() => projectOverrides(deviceView.data), [deviceView.data]);
 
-  // The app's own sections: Diagnostics with its detail page, and Doctor's report under it. They change with the
-  // words of the agent's command alone: the window hands a new array and a new function each time it draws.
+  // The app's own sections. They change with the words of the agent's command alone: the window hands a new array
+  // and a new function each time it draws.
   const command = JSON.stringify(agent);
   const showSession = useRef(openSession);
   useEffect(() => {
@@ -213,65 +191,32 @@ export function SettingsPage({
   });
   const own = useMemo(
     () => [
-      ...diagnosticsSections({
+      ...maintenanceSections({
         command: JSON.parse(command) as string[],
         openSession: (id) => showSession.current(id),
-      }).map((section) => (section.id === DOCTOR_SECTION ? withDoctor(section) : section)),
-      // Background activity follows Diagnostics; it draws keep_awake and resume_on_start itself.
-      backgroundSection,
-      // T3 Code's Keybindings, before Voice.
+      }),
       keybindingsSection,
       ...(platformContext().isDesktop && platformContext().isMac ? [snapshotSection] : []),
     ],
     [command],
   );
 
-  const chat = !!project;
-  const phones = usePhones();
-  const [scoped, setScoped] = useState(false);
-  const hosts = useHostScopes({
-    active: scoped,
-    project: selectedProject,
-    projectShown: projectScope,
-    local: setProjectScope,
-  });
-  const hostNotice = useHostNotice(hosts);
-  // A page only other computers' settings have, such as each agent's starting mode, is there while they are shown.
-  const extraPages = JSON.stringify(
-    (hosts?.pages ?? [])
-      .map((page) => page.title)
-      .filter((name) => !anyView?.pages.some((known) => known.title === name)),
-  );
-  const navView = useMemo(() => {
-    const titles = JSON.parse(extraPages) as string[];
-    if (!anyView || titles.length === 0) return anyView;
-    return {
-      ...anyView,
-      pages: [...anyView.pages, ...titles.map((name) => ({ title: name, note: null, fields: [] }))],
-    };
-  }, [anyView, extraPages]);
+  const phones = !!usePhones();
   const sections: readonly SettingsSectionDefinition[] = useMemo(
     () =>
       withGeneratedSections(
-        availableSections(
-          // The window's sections come last: one under an id the page has takes that page over.
-          mergeSections<SettingsSectionDefinition>(builtInSections({ project: chat, phones }), [
-            ...own,
-            ...(added ?? []),
-          ]),
-          { project: chat },
-        ),
-        navView,
+        // The window's sections come last: one under an id the page has takes that page over.
+        mergeSections<SettingsSectionDefinition>(builtInSections({ phones }), [...own, ...(added ?? [])]),
+        deviceView.data,
       ),
-    [chat, phones, own, added, navView],
+    [phones, own, added, deviceView.data],
   );
   const items = useMemo(
     () =>
-      [...sectionSearchItems(sections), ...generatedSearchItems(anyView, sections)]
-        // The chat project's scripts are listed only while the chat has a project.
-        .filter((item) => chat || item.id !== "project-scripts")
-        .filter((item) => !["thread-popout-windows", "app-icon"].includes(item.id) || platformContext().isDesktop),
-    [sections, anyView, chat],
+      [...sectionSearchItems(sections), ...generatedSearchItems(deviceView.data, sections)].filter(
+        (item) => !["thread-popout-windows", "app-icon"].includes(item.id) || platformContext().isDesktop,
+      ),
+    [sections, deviceView.data],
   );
   const groups = useMemo(() => settingsNavGroups(sections), [sections]);
 
@@ -281,51 +226,33 @@ export function SettingsPage({
   const { hash } = location;
 
   const sectionScope = section.scope ?? "scoped";
-  useEffect(() => setScoped(sectionScope === "scoped"), [sectionScope]);
+  const hosts = useHostScopes({ active: sectionScope !== "device", project: picked, local: setPicked });
+  const hostNotice = useHostNotice(hosts);
+  const scoped = sectionScope === "scoped" || (sectionScope === "quiet" && !!hosts);
+  const scopePath = scoped ? picked : sectionScope === "quiet" ? jump : null;
+  const scope = scopePath ?? undefined;
+  const pickScope = (path: string | null) => (scoped ? setPicked(path) : setJump(path));
   /** The other computers' settings this section edits; null on a section of this device and at its own scopes. */
-  const remote = sectionScope === "scoped" && hosts?.reads ? hosts : null;
-  const mcpProject = projectScope ? (project ?? null) : null;
+  const remote = scoped && hosts?.reads ? hosts : null;
+  const projectView = useQuery({
+    queryKey: ["settings", scopePath],
+    queryFn: () => settingsView(scopePath),
+    enabled: scopePath !== null,
+  });
+  const view = scope ? projectView : deviceView;
   const mcpErrors = useQuery({
-    queryKey: ["tool-settings", mcpProject],
-    queryFn: () => toolSettingsView(mcpProject),
+    queryKey: ["tool-settings", picked],
+    queryFn: () => toolSettingsView(picked),
     enabled: !skillScope?.remote_host,
-    select: (view) => view.mcp.errors.length,
+    select: (tools) => tools.mcp.errors.length,
     staleTime: 30_000,
   });
-  const scope = sectionScope === "project" || (sectionScope === "scoped" && projectScope) ? selectedProject : undefined;
-  const view = scope ? projectView : deviceView;
-  const ownGroup = section.generated ? view.data?.pages.find((page) => page.title === section.generated) : undefined;
-  const deviceGroup = section.generated
-    ? deviceView.data?.pages.find((page) => page.title === section.generated)
-    : undefined;
-  // A device-only field is deliberately absent from the project's writable schema.
-  // Keep the control visible with the effective device value and no reset action.
-  const inherited =
-    scope && view.data && sectionScope === "scoped" && deviceGroup
-      ? deviceGroup.fields
-          .filter((field) => !ownGroup?.fields.some((own) => JSON.stringify(own.path) === JSON.stringify(field.path)))
-          .map((field) => ({
-            ...field,
-            locked: true,
-            set_here: false,
-            marker: field.locked ? field.marker : t("Only editable in device settings."),
-          }))
-      : [];
-  const shown =
-    inherited.length && deviceGroup
-      ? { ...(ownGroup ?? deviceGroup), fields: [...(ownGroup?.fields ?? []), ...inherited] }
-      : ownGroup;
-  const fill = section.layout === "fill";
 
   const open = (id: string, row = "") => {
-    // A detail page opened from a row of its parent keeps that row: its way back lands there.
-    if (sections.find((known) => known.id === id)?.parent === section.id) {
-      const from = document.activeElement?.closest<HTMLElement>(`[${SETTINGS_ROW}][id]`);
-      if (from && root.current?.contains(from)) openers.current.set(id, from.id);
-      else openers.current.delete(id);
-    }
     setNavigated({ section: id, hash: row });
-    if (id !== section.id) setError("");
+    if (id === section.id) return;
+    setError("");
+    setJump(null);
   };
   const openTarget = (target: string) => {
     const next = resolveSettingsLocation(target, sections, items);
@@ -346,6 +273,34 @@ export function SettingsPage({
     return written;
   };
 
+  const deviceFields = fieldsOf(deviceView.data);
+  const fields = scope ? fieldsOf(projectView.data) : deviceFields;
+  const keys: SettingKeys = remote
+    ? remoteKeys(remote)
+    : {
+        scope: scope ? "project" : "device",
+        fields,
+        // A key only this device sets is absent from the project's own; it is drawn with the value in effect.
+        inherited:
+          scope && projectView.data
+            ? deviceFields.filter((field) => !fields.some((other) => samePath(other, field)))
+            : [],
+        projectName: scope && folderName(scope),
+        device: scope ? deviceFields : undefined,
+        projects: scope ? undefined : overrides,
+        set: (field, value) => void write(setSetting(scopePath, field.path, value)),
+        type: (field, typed) => write(setSettingText(scopePath, field.path, typed)),
+        resetOverride: (field) => {
+          const paths = overrides.get(JSON.stringify(field.path))?.flatMap((entry) => entry.path ?? []) ?? [];
+          void write(resetProjectOverrides(field.path, paths));
+        },
+        openProject: (field, path) => {
+          if (!path) return;
+          pickScope(path);
+          open(section.id, fieldAnchor(field.path));
+        },
+      };
+
   // A device without a language of its own follows `language` of settings.json.
   const sharedLanguage = languageField(deviceView.data)?.value;
   const deviceRead = deviceView.data !== undefined;
@@ -353,19 +308,10 @@ export function SettingsPage({
     if (deviceRead) localeStore.setSettingsLanguage(sharedLanguage);
   }, [deviceRead, sharedLanguage]);
 
-  // The page takes the focus when it opens, unless a section already took it, and gives it back when it closes.
+  // The page takes the focus when it opens, unless a section already took it. PageModal gives it back.
   useEffect(() => {
-    const node = root.current;
-    const active = document.activeElement;
-    if (node && !(active && node.contains(active))) {
-      if (active instanceof HTMLElement && active !== document.body) focusedBefore.current = active;
-      node.focus({ preventScroll: true });
-    }
-    return () => {
-      const before = focusedBefore.current;
-      const lost = !document.activeElement || document.activeElement === document.body;
-      if (before?.isConnected && lost) before.focus({ preventScroll: true });
-    };
+    const node = root.current!;
+    if (!node.contains(document.activeElement)) node.focus({ preventScroll: true });
   }, []);
 
   // Escape closes the page from anywhere in it. A popup, a field that reverts its draft, the search and a section
@@ -395,7 +341,7 @@ export function SettingsPage({
         ownedBySection: ownsEscape && !!target.closest("[data-settings-section-body]"),
       });
       if (step !== "close") return;
-      // Marked handled: a section that listens on the window, as Tools does, does not close the page twice.
+      // Marked handled: a section that listens on the window does not close the page twice.
       event.preventDefault();
       close();
     };
@@ -403,10 +349,17 @@ export function SettingsPage({
     return () => document.removeEventListener("keydown", onKey);
   }, [close, ownsEscape]);
 
-  // A link or a search result names a row: it is scrolled into view, focused and pulsed once it is on the page. A row
-  // behind the Labs warning waits there until the warning is accepted.
   const sectionId = section.id;
-  const keys = view.data;
+  const shownSection = useRef(sectionId);
+  useLayoutEffect(() => {
+    if (shownSection.current === sectionId) return;
+    shownSection.current = sectionId;
+    const drawn = root.current!.querySelector("[data-settings-section-body]")!;
+    play(drawn, [{ opacity: 0, translate: "0 4px" }, {}], { duration: ms.fast, ease: ease.enter });
+  }, [sectionId]);
+
+  // A link or a search result names a row: it is scrolled into view, focused and flashed once it is on the page.
+  const read = view.data;
   const locate = section.locate;
   useEffect(() => {
     if (!hash) return;
@@ -417,7 +370,6 @@ export function SettingsPage({
       const page = root.current;
       // An element by its id, or the one the section itself knows by that name.
       const target = page?.querySelector<HTMLElement>(`#${CSS.escape(hash)}`) ?? (page && locate?.(page, hash));
-      if (target?.closest("[inert]")) return;
       const last = ++tries >= REVEAL_FRAMES;
       // A part of the page still being read moves the rows under it when it arrives, and may take the focus for
       // itself, as the appearance page does for its heading: a row beside it waits for that part as it would for
@@ -434,317 +386,102 @@ export function SettingsPage({
     };
     attempt();
     return () => cancelAnimationFrame(frame);
-  }, [hash, sectionId, labsAccepted, keys, locate]);
+  }, [hash, sectionId, read, locate]);
 
-  const context: SettingsSectionContext = { project: scope, chatProject: project, hash, close, open: openTarget };
   const title = t(section.title);
-  const parent = section.parent ? sections.find((known) => known.id === section.parent) : undefined;
-
-  const hasKeys = shown?.fields.some((field) => !isReplacedField(field)) === true;
-  const hostPage = remote?.pages.find((page) => page.title === section.generated);
-  const generated = !remote && shown && hasKeys && (
-    <GeneratedFields
-      key={scope ?? ""}
-      fields={shown.fields}
-      projects={scope ? undefined : bySetting}
-      scope={scope ? "project" : "device"}
-      projectName={selectedProject ? folderName(selectedProject) : undefined}
-      device={scope ? deviceGroup?.fields : undefined}
-      overrides={
-        !scope && selectedProject
-          ? projectView.data?.pages.find((page) => page.title === shown.title)?.fields
-          : undefined
-      }
-      set={(field, value) => void write(setSetting(scope ?? null, field.path, value))}
-      type={(field, typed) => write(setSettingText(scope ?? null, field.path, typed))}
-      resetOverride={(field) => {
-        const entries = bySetting.get(JSON.stringify(field.path));
-        if (entries)
-          void write(
-            resetProjectOverrides(
-              field.path,
-              entries.map((entry) => entry.path),
-            ),
-          );
-        else if (selectedProject) void write(setSetting(selectedProject, field.path, null));
-      }}
-      openProject={(field, path) => {
-        if (path) setJump({ section: section.id, path, origin: project });
-        setProjectScope(true);
-        open(section.id, fieldAnchor(field.path));
-      }}
-    />
-  );
-  const waiting = (words: string) => (
-    <p role="status" data-settings-loading className="settings-waiting">
-      {words}
-    </p>
-  );
-  const reading = !view.data && (view.isError ? null : waiting(t("Reading settings…")));
-
-  // One computer's own list or map: several at once have no value to show for all of them.
-  const oneOnly = section.generated === "Environment" || section.id === "mcp-servers";
-  const thisDevice = () => hosts?.select(THIS_DEVICE);
-  const [single, another] = remote?.reads ?? [];
-  let hostBody: ReactNode;
-  if (remote && oneOnly && another)
-    hostBody = <HostScopeNotice text={t("Choose one computer: each has its own list here.")} device={thisDevice} />;
-  else if (remote && section.id === "mcp-servers")
-    hostBody = single?.settings && (
-      <SettingsSection title={title} hideTitle>
-        <McpServers
-          servers={single.settings.mcp_servers}
-          locked={single.settings.mcp_locked}
-          add={(name, target) => remote.change(null, { kind: "add_server", name, target })}
-          remove={(at) => {
-            const name = single.settings?.mcp_servers[at]?.name;
-            if (name !== undefined) void remote.change(null, { kind: "remove_server", name });
-          }}
-        />
-      </SettingsSection>
-    );
-  else if (remote && hostPage)
-    hostBody = (
-      <SettingsSection title={title} hideTitle>
-        <HostFields
-          key={remote.value}
-          fields={hostPage.fields}
-          project={remote.reads!.some((read) => read.target.project !== null)}
-          set={(field, value) =>
-            void remote.change(field, { kind: "set", path: field.path, value: (value ?? null) as Value })
-          }
-          type={(field, typed) => remote.change(field, { kind: "type", path: field.path, typed })}
-        />
-      </SettingsSection>
-    );
-  else if (remote && remote.reads!.every((read) => read.settings || read.error))
-    hostBody = <HostScopeNotice text={t("Nothing here can be changed on another computer.")} device={thisDevice} />;
-  // What General keeps is this window's own, whichever computer the rest of the page edits.
-  if (remote && section.id === GENERAL_SECTION)
-    hostBody = (
-      <>
-        {hostBody}
-        <GeneralDeviceSettings readOnly />
-      </>
-    );
-
-  let body: ReactNode;
-  if (remote) body = hostBody;
-  else if (section.render) body = section.render(context);
-  else
+  const context: SettingsSectionContext = { project: scope, chatProject: project, hash, close, open: openTarget };
+  const sectionBody = (): ReactNode => {
+    if (section.render) return section.render(context);
     switch (section.id) {
       case GENERAL_SECTION:
-        body = (
+        return (
           <>
-            <GeneralDeviceSettings readOnly={!!scope} />
-            <AgentDefaults area="general" locked={!!scope} />
+            <GeneralSettings />
+            <AgentDefaults area="general" />
           </>
         );
-        break;
       case "appearance":
-        body = (
-          <Suspense fallback={waiting(t("Reading appearance…"))}>
-            <AppearancePage close={close} target={hash} />
-            <TranscriptAppearanceSettings />
-            <AgentDefaults area="appearance" />
-            <SidebarLayoutEditor />
-          </Suspense>
-        );
-        break;
-      case "chat":
-        body = (
+        return (
           <>
-            <ComposerSettings
-              enterSends={
-                (projectView.data ?? deviceView.data)?.pages
-                  .flatMap((page) => page.fields)
-                  .find((field) => field.path.join(".") === "enter_sends")?.value !== false
-              }
-            />
-            <ThreadGenerator key={project} project={project} />
-            <SettingsSection id="side-threads" title={t("Subagents and side chats")}>
-              <SettingsGroup>
-                <div id="side-thread-open-target" tabIndex={-1} className="settings-anchor">
-                  <SideChatOpenTargetSetting />
-                </div>
-              </SettingsGroup>
-            </SettingsSection>
-            <FileLinksSettings />
-            <SessionLimits group="subagents" />
-            <AgentDefaults area="chat" />
-            <OpeningThreadsSettings />
+            <AppearancePage close={close} target={hash} embedded />
+            <AgentDefaults area="appearance" />
           </>
         );
-        break;
+      case "chat":
+        return <ChatSettings project={project} />;
+      case "diffs":
+        return <DiffsSettings />;
       case "voice":
-        body = (
-          <Embedded title={title}>
-            <Suspense fallback={waiting(t("Reading voice settings…"))}>
-              <VoiceSettings project={project} />
-            </Suspense>
-          </Embedded>
-        );
-        break;
+        return <VoiceSettings project={project} />;
       case "providers":
-        body = (
+        return (
           <Embedded title={title}>
-            <Suspense fallback={waiting(t("Reading providers…"))}>
-              <ProvidersPage session={session} project={project} openSession={openSession} />
-            </Suspense>
+            <ProvidersPage session={session} project={project} openSession={openSession} />
           </Embedded>
         );
-        break;
       case "bots":
-        body = (
+        return (
           <SettingsSection title={title} hideTitle>
             <SettingsGroup>
               <BotsSettings />
             </SettingsGroup>
           </SettingsSection>
         );
-        break;
-      case "instructions":
-        body = (
-          <Suspense fallback={waiting(t("Reading files…"))}>
-            <AgentDocumentsPage key={scope} project={scope ?? null} />
-          </Suspense>
-        );
-        break;
       case "tools":
-        body = (
-          <Suspense fallback={waiting(t("Reading tools…"))}>
-            <ToolSettingsPage close={close} project={scope} skillScope={skillScope} />
-          </Suspense>
+        return (
+          <ToolSettingsPage
+            shared={{
+              servers: view.data?.mcp_servers ?? [],
+              add: (name, target) => write(addMcpServer(scopePath, name, target)),
+              remove: (at) => write(removeMcpServer(scopePath, at)),
+            }}
+            project={scope}
+            skillScope={skillScope}
+          />
         );
-        break;
-      case "mcp-servers":
-        body = view.data ? (
-          <SettingsSection title={title} hideTitle>
-            <McpServers
-              servers={view.data.mcp_servers}
-              add={(name, target) => write(addMcpServer(scope ?? null, name, target))}
-              remove={(at) => void write(removeMcpServer(scope ?? null, at))}
-            />
-          </SettingsSection>
-        ) : (
-          reading
-        );
-        break;
-      case "archive":
-        body = <ArchiveSettings />;
-        break;
+      case "instructions":
+        return <AgentDocumentsPage key={scope} project={scopePath} />;
       case "threads":
-        body = (
-          <>
-            <ThreadsSettings />
-            <LimitRecoverySettings />
-            <SessionLimits group="prune_sessions" />
-          </>
-        );
-        break;
+        return <ThreadsSettings project={scope} />;
       case "devices":
-        body = (
-          <Embedded title={title}>
-            <Suspense fallback={waiting(t("Reading device settings…"))}>
-              <DeviceSettings />
-            </Suspense>
-          </Embedded>
-        );
-        break;
+        return <DeviceSettings />;
       case "scheduled-tasks":
-        body = (
-          <Embedded title={title}>
-            <Suspense fallback={waiting(t("Reading tasks…"))}>
-              <ScheduledTasksSettings
-                project={scope}
-                agent={agent}
-                session={session ? { id: session, title: sessionTitle || session } : undefined}
-                openSession={openSession}
-              />
-            </Suspense>
-          </Embedded>
+        return (
+          <ScheduledTasksSettings
+            project={scope}
+            agent={agent}
+            session={session ? { id: session, title: sessionTitle || session } : undefined}
+            openSession={openSession}
+          />
         );
-        break;
       case "projects":
-        body = (
+        return <ProjectsSettings project={scope} pick={pickScope} addProject={addProject} />;
+      case "source-control":
+        return <ForgeSettings project={scope} />;
+      case "worktrees":
+        return <WorktreesSettings project={scope} chatProject={project} />;
+      case "connections":
+        return <EnvironmentsSettings start={startOn} />;
+      case "access":
+        return (
           <>
-            <SettingsSection title={title} hideTitle>
-              <SettingsGroup id="project-order">
-                <ProjectOrderSettings />
-              </SettingsGroup>
-              <SettingsGroup id="import-projects">
-                <div className="settings-block">
-                  <Suspense fallback={waiting(t("Reading projects…"))}>
-                    <ImportProjectsSetting />
-                  </Suspense>
-                </div>
-              </SettingsGroup>
-            </SettingsSection>
-            {project && (
-              <SettingsSection id="project-scripts" title={t("Project scripts")}>
-                <div className="settings-embed">
-                  <Suspense fallback={waiting(t("Reading project scripts…"))}>
-                    <ProjectSettings project={project} />
-                  </Suspense>
-                </div>
-              </SettingsSection>
-            )}
+            <PendingSignIns />
+            <ClientAccessSettings />
+            <WebhooksSection />
+            <TailnetDevices />
           </>
         );
-        break;
-      case "source-control":
-        body = (
-          <Embedded title={title}>
-            <Suspense fallback={waiting(t("Reading source control settings…"))}>
-              <ForgeSettings project={scope} />
-            </Suspense>
-          </Embedded>
-        );
-        break;
-      case "connections":
-        body = (
-          <Embedded title={title}>
-            <Suspense fallback={waiting(t("Reading environments…"))}>
-              <EnvironmentsSettings start={startOn} />
-              {/* T3 Code's Connections page in its order: the linked environments after the remote ones. */}
-              <LinkedHostsSettings />
-            </Suspense>
-          </Embedded>
-        );
-        break;
-      case "access":
-        body = (
-          <Embedded title={title}>
-            <Suspense fallback={waiting(t("Reading client access…"))}>
-              <ClientAccessSettings />
-              <ExternalMcpSettings
-                onManageAccess={() => document.getElementById("authorized-clients")?.scrollIntoView()}
-              />
-            </Suspense>
-          </Embedded>
-        );
-        break;
       case "labs":
-        body = <LabsSettings openWorkflows={openWorkflows} leave={() => open(GENERAL_SECTION)} />;
-        break;
+        return <LabsSettings openWorkflows={openWorkflows} />;
+      case "archive":
+        return <ArchiveSettings project={picked} />;
       case "about":
-        // T3 Code's two sections. App: the version and the updates, the CLI command, the welcome page.
-        body = (
+        return (
           <>
             <SettingsSection id="about" title={t("App")}>
-              <div className="settings-embed">
-                <Suspense fallback={waiting(t("Reading update information…"))}>
-                  <UpdateSettings />
-                </Suspense>
-              </div>
               <SettingsGroup>
-                {/* The row draws itself once the command's state is read, and not where there is nothing to say. */}
-                <CliCommandRow />
-                <div id="welcome-page" tabIndex={-1} className="settings-block settings-anchor">
-                  <Suspense fallback={waiting(t("Reading the welcome page…"))}>
-                    <WelcomePageSetting />
-                  </Suspense>
-                </div>
+                <UpdateSettings prepareRestart={prepareRestart} />
+                <WelcomePageSetting />
               </SettingsGroup>
             </SettingsSection>
             <SettingsSection id="legal" title={t("Legal")}>
@@ -754,44 +491,56 @@ export function SettingsPage({
             </SettingsSection>
           </>
         );
-        break;
       case "open-source-licenses":
-        body = <OpenSourceLicenses />;
-        break;
+        return <OpenSourceLicenses />;
       default:
         // A page generated from `Settings` alone: its keys are the whole section.
-        body = !shown && !view.data ? reading : null;
+        return null;
     }
+  };
 
-  // A section that draws the view says when the view could not be read; the others have errors of their own.
-  const drawsView = !!section.generated || section.id === "mcp-servers";
-  const failed = error || (drawsView && !remote && view.isError ? String(view.error) : "");
-  const alert = failed && (
-    <p role="alert" className="settings-alert">
-      <PanelText text={failed} session="" />
-    </p>
-  );
-  const scopeStrip = sectionScope === "scoped" && (
+  const leftOver = generatedPages(section, view.data)
+    .map((page) => ({ ...page, fields: page.fields.filter((field) => !isPlacedField(field)) }))
+    .filter((page) => page.fields.length > 0);
+  // The one built-in page that is its keys alone.
+  const waits = section.id === "environment" && !view.data && !view.isError;
+  const readsKeys = sectionScope !== "device" || !!section.generated;
+  const failed = error || (readsKeys && !remote && view.isError ? String(view.error) : "");
+  const top = (
     <>
-      <SettingsScope
-        project={selectedProject}
-        projectScope={projectScope}
-        select={setProjectScope}
-        notice={remote ? hostNotice : view.data?.notice}
-        menu={hosts && <HostScopeSelect scopes={hosts} project={selectedProject} />}
-      />
+      {failed && (
+        <p role="alert" className="settings-alert">
+          <PanelText text={failed} session="" />
+        </p>
+      )}
+      {section.id === "labs" && <LabsNotice />}
+      {(scoped || scope) && (
+        <ScopeSentence
+          project={scopePath}
+          pick={pickScope}
+          scopes={scoped ? hosts : null}
+          notice={remote ? hostNotice : view.data?.notice}
+        />
+      )}
       {remote && <HostNotes scopes={remote} />}
     </>
   );
-  // The keys of a page under a hidden title: the breadcrumb already names the page.
-  const generatedSection = generated && (
-    <SettingsSection title={title} hideTitle>
-      {generated}
-    </SettingsSection>
+  const page = remote ? (
+    <RemoteSection section={section} title={title} remote={remote} />
+  ) : (
+    <Suspense fallback={<SettingsLoading />}>
+      {waits && <SettingsLoading />}
+      {sectionBody()}
+      {leftOver.map((kept) => (
+        <SettingsSection key={kept.title} title={title} hideTitle>
+          {kept.note && <p className="settings-note">{t(kept.note)}</p>}
+          <GeneratedFields fields={kept.fields} />
+        </SettingsSection>
+      ))}
+    </Suspense>
   );
-  const empty = !remote && shown && !hasKeys && !body && (
-    <p className="settings-waiting">{t("This page has no settings yet.")}</p>
-  );
+  const locked = scope && LOCKED_PAGES.has(section.id) ? t(DEVICE_ONLY_REASON) : "";
+  const body = { id: `settings-page-${section.id}`, tabIndex: -1, "data-settings-section-body": true };
 
   return (
     <section aria-label={t("Settings")} ref={root} tabIndex={-1} className="settings-page">
@@ -806,26 +555,10 @@ export function SettingsPage({
       />
       <div className="settings-main">
         <header className="settings-header">
-          {parent && (
-            <SettingsTooltip label={t("Back to {section}", { section: t(parent.title) })}>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("Back to {section}", { section: t(parent.title) })}
-                className="settings-header-button settings-close"
-                // Back on the row that led here; a page opened by a link lands on the row named as the page is.
-                onClick={() => open(parent.id, openers.current.get(section.id) ?? section.id)}
-              >
-                <SettingsIcon name="arrow-left" />
-              </Button>
-            </SettingsTooltip>
-          )}
           <nav aria-label={t("Settings breadcrumb")} className="settings-breadcrumb">
             <ol>
               <li>{t("Settings")}</li>
-              <li aria-hidden="true">
-                <SettingsIcon name="chevron-right" />
-              </li>
+              <li aria-hidden="true">/</li>
               <li aria-current="page">
                 <span id="settings-breadcrumb-current">{title}</span>
               </li>
@@ -833,58 +566,151 @@ export function SettingsPage({
           </nav>
           <div className="settings-header-actions">
             {section.id === GENERAL_SECTION && <RestoreDeviceDefaults />}
-            <SettingsTooltip label={t("Done (Esc)")}>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("Done")}
+            <SettingsTooltip label={t("Close (Esc)")}>
+              <button
+                type="button"
+                aria-label={t("Close")}
                 className="settings-header-button settings-close"
                 onClick={close}
               >
                 <SettingsIcon name="x" />
-              </Button>
+              </button>
             </SettingsTooltip>
           </div>
         </header>
         <SettingsHashContext value={hash}>
-          {fill ? (
-            <div key={section.id} data-settings-page-scroll className="settings-fill">
-              <div className="settings-fill-top">
-                {alert}
-                {scopeStrip}
-              </div>
-              <div
-                id={`settings-page-${section.id}`}
-                tabIndex={-1}
-                data-settings-section-body
-                className="settings-fill-body"
-              >
-                {body}
-              </div>
-              {generatedSection && <div className="settings-fill-bottom">{generatedSection}</div>}
-            </div>
-          ) : (
-            <div key={section.id} data-settings-page-scroll className="settings-scroll">
-              <div
-                id={`settings-page-${section.id}`}
-                tabIndex={-1}
-                data-settings-section-body
-                className="settings-column"
-              >
-                {alert}
-                {scopeStrip}
-                {!remote && shown?.note && <p className="settings-note">{shown.note}</p>}
-                {remote && hostPage?.note && <p className="settings-note">{hostPage.note}</p>}
-                {generatedSection}
-                {body}
-                {empty}
-              </div>
-            </div>
-          )}
+          <SettingKeysContext value={keys}>
+            <SettingsLockContext value={locked}>
+              {section.layout === "fill" ? (
+                <div key={section.id} data-settings-page-scroll className="settings-fill">
+                  <div className="settings-fill-top">{top}</div>
+                  <div {...body} className="settings-fill-body">
+                    {page}
+                  </div>
+                </div>
+              ) : (
+                <div key={section.id} data-settings-page-scroll className="settings-scroll">
+                  <div {...body} className="settings-column">
+                    {top}
+                    {page}
+                  </div>
+                </div>
+              )}
+            </SettingsLockContext>
+          </SettingKeysContext>
         </SettingsHashContext>
       </div>
     </section>
   );
+}
+
+const samePath = (left: SettingField, right: SettingField) => JSON.stringify(left.path) === JSON.stringify(right.path);
+
+const fieldsOf = (view: SettingsView | undefined) => view?.pages.flatMap((page) => page.fields) ?? [];
+
+const generatedPages = (section: SettingsSectionDefinition, view: SettingsView | undefined) =>
+  view?.pages.filter((page) => section.generated?.includes(page.title)) ?? [];
+
+/** The projects whose own settings win over this device's, by the key's path as JSON. */
+function projectOverrides(view: SettingsView | undefined) {
+  const byKey = new Map<string, FieldInheritance["overriddenBy"][number][]>();
+  for (const [path, key, value] of view?.project_overrides ?? []) {
+    const entries = byKey.get(JSON.stringify(key)) ?? [];
+    entries.push({ path, project: folderName(path), value });
+    byKey.set(JSON.stringify(key), entries);
+  }
+  // Two projects of one folder name are told apart by their paths.
+  for (const [key, entries] of byKey) {
+    const named = entries.map((entry) => {
+      const shared = entries.filter((other) => other.project === entry.project).length > 1;
+      return shared ? { ...entry, project: entry.path ?? entry.project } : entry;
+    });
+    byKey.set(key, named);
+  }
+  return byKey;
+}
+
+/** The keys as the picked computers hold them; a change goes to each. */
+function remoteKeys(remote: HostScopes): SettingKeys {
+  const fields = remote.pages.flatMap((page) => page.fields);
+  const known = (field: SettingField) => fields.find((other) => samePath(other, field)) ?? null;
+  return {
+    scope: remote.reads!.some((read) => read.target.project !== null) ? "project" : "device",
+    fields,
+    inherited: [],
+    set: (field, value) =>
+      void remote.change(known(field), { kind: "set", path: field.path, value: (value ?? null) as Value }),
+    type: (field, typed) => remote.change(known(field), { kind: "type", path: field.path, typed }),
+    resetOverride: () => undefined,
+    openProject: () => undefined,
+  };
+}
+
+/** What another computer lets this one change on a page: the keys of settings.json, and nothing of the page's own. */
+function RemoteSection({
+  section,
+  title,
+  remote,
+}: {
+  section: SettingsSectionDefinition;
+  title: string;
+  remote: HostScopes;
+}) {
+  const t = useTranslation();
+  const thisDevice = () => remote.select(THIS_DEVICE);
+  const [single, another] = remote.reads!;
+  // One computer's own list or map: several at once have no value to show for all of them.
+  if (another && (section.id === "environment" || section.id === "tools"))
+    return <HostScopeNotice text={t("Choose one computer: each has its own list here.")} device={thisDevice} />;
+  if (section.id === "tools") {
+    const settings = single?.settings;
+    if (!settings) return null;
+    return (
+      <SettingsSection title={title} hideTitle>
+        <SettingsGroup>
+          <McpServers
+            servers={settings.mcp_servers}
+            locked={settings.mcp_locked}
+            add={(name, target) => remote.change(null, { kind: "add_server", name, target })}
+            remove={(at) => {
+              const name = settings.mcp_servers[at]?.name;
+              if (name !== undefined) void remote.change(null, { kind: "remove_server", name });
+            }}
+          />
+        </SettingsGroup>
+      </SettingsSection>
+    );
+  }
+  const { keys, pages } = sectionOfRemote(section, remote.pages);
+  const rows = (fields: readonly SettingField[]) => (
+    <SettingsGroup>
+      {fields.map((field) => (
+        <KeyRow key={field.path.join(".")} path={field.path.join(".")} />
+      ))}
+    </SettingsGroup>
+  );
+  if (keys.length > 0 || pages.length > 0)
+    return (
+      <>
+        {keys.length > 0 && (
+          <SettingsSection title={title} hideTitle>
+            {rows(keys)}
+          </SettingsSection>
+        )}
+        {pages.map((page) => (
+          <SettingsSection
+            key={page.title}
+            title={t(page.title)}
+            hideTitle={page.title === section.title}
+            description={page.note && t(page.note)}
+          >
+            {rows(page.fields)}
+          </SettingsSection>
+        ))}
+      </>
+    );
+  if (!remote.reads!.every((read) => read.settings || read.error)) return null;
+  return <HostScopeNotice text={t("Nothing here can be changed on another computer.")} device={thisDevice} />;
 }
 
 /** A section another file draws whole, under a title only assistive tech needs: the breadcrumb already shows it. */
@@ -893,88 +719,5 @@ function Embedded({ title, children }: { title: string; children: ReactNode }) {
     <SettingsSection title={title} hideTitle>
       <div className="settings-embed">{children}</div>
     </SettingsSection>
-  );
-}
-
-function ProjectOrderSettings() {
-  const t = useTranslation();
-  const [prefs, set] = useSidebarPrefs();
-  const hints = useQuery(repositoryQuery).data;
-  const keys = [
-    ...new Set([...Array.from(hints?.values() ?? [], (hint) => hint.key), ...Object.keys(prefs.groupingOverrides)]),
-  ].sort();
-  const grouping = (key?: string) => (
-    <ChoiceSelect
-      label={key ?? t("Project grouping")}
-      value={key ? (prefs.groupingOverrides[key] ?? "inherit") : prefs.grouping}
-      options={[
-        ...(key ? [{ value: "inherit" as const, label: t("Use global grouping") }] : []),
-        { value: "repository", label: t("Group by repository") },
-        { value: "repository_path", label: t("Group by repository path") },
-        { value: "separate", label: t("Keep separate") },
-      ]}
-      onChange={(value) => {
-        const overrides = { ...prefs.groupingOverrides };
-        if (!key) {
-          if (value !== "inherit") void set("grouping", value);
-          return;
-        }
-        if (value === "inherit") delete overrides[key];
-        else overrides[key] = value;
-        void set("groupingOverrides", overrides);
-      }}
-    />
-  );
-  return (
-    <div className="sb-settings">
-      <SettingRow
-        title={t("Project grouping")}
-        description={t("Combine matching repositories across environments.")}
-        control={grouping()}
-      />
-      {keys.length > 0 && (
-        <details>
-          <summary>{t("Repository overrides")}</summary>
-          {keys.map((key) => (
-            <SettingRow
-              key={key}
-              title={key}
-              description={t("Overrides the global grouping for this repository.")}
-              control={grouping(key)}
-            />
-          ))}
-        </details>
-      )}
-      <SettingRow
-        title={t("Project order")}
-        description={t("In Manual order, drag project folders in the sidebar.")}
-        control={
-          <ChoiceSelect
-            label={t("Project order")}
-            value={prefs.projectSort}
-            options={[
-              { value: "updated_at", label: t("Recently updated") },
-              { value: "created_at", label: t("Recently created") },
-              { value: "manual", label: t("Manual") },
-            ]}
-            onChange={(value) => void set("projectSort", value)}
-          />
-        }
-      />
-      <SettingRow
-        title={t("Thread order")}
-        control={
-          <ChoiceSelect
-            label={t("Thread order")}
-            value={prefs.threadSort}
-            options={[
-              { value: "updated_at", label: t("Recently updated") },
-              { value: "created_at", label: t("Recently created") },
-            ]}
-            onChange={(value) => void set("threadSort", value)}
-          />
-        }
-      />
-    </div>
   );
 }

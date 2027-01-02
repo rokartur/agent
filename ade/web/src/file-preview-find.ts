@@ -27,14 +27,6 @@ export function stepMatch(active: number | null, direction: 1 | -1, count: numbe
   return (((active + direction) % count) + count) % count;
 }
 
-/** The find field's count, as T3's `formatThreadFindCount`. */
-export function findCount(query: string, count: number, active: number | null) {
-  if (!query.trim()) return "";
-  if (count === 0) return "No results";
-  if (active === null) return count === 1 ? "1 result" : `${count} results`;
-  return `${active + 1} of ${count}`;
-}
-
 const ALL = "ade-file-find";
 const CURRENT = "ade-file-find-current";
 

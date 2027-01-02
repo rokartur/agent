@@ -1,10 +1,12 @@
 // How the bots' figures move. A figure is a pose of a few numbers, each on a spring that follows its target, so any
 // move can break into any other. Its eyes sit on a ball and are drawn as seen from the front: they narrow towards the
 // edge and go round the back. What the bot does sets the pose (`poseOf`); a change adds a short move (`changeMove`),
-// and at rest one timer has a figure blink or look around now and then. Frames are drawn only while something moves,
-// and without an end only for a bot that works. With reduced motion a figure takes its pose at once.
+// and at rest one timer has a figure blink or look around now and then. Frames are drawn only while something moves
+// (`bots-loop.ts`), and without an end only for a bot that works. With reduced motion a figure takes its pose at once.
 import type { BotStatus } from "./bots-model";
 import { bodyOf, eyesOf, figureOf, MIDDLE, outline, POSES, type Body } from "./bots-figures";
+import { makeLoop } from "./bots-loop";
+import { ease, play as animate, still } from "./motion";
 
 /** Lengths are the drawing's units and angles degrees. */
 export type Pose = {
@@ -26,6 +28,10 @@ export type Pose = {
   big: number;
   /** 1 is open, 0 shut. */
   lid: number;
+  /** How far one of its shut eyes is open. */
+  peek: number;
+  /** How far the mouth is open; shut, there is none. */
+  mouth: number;
   /** How much of the mark's bars shows. */
   bars: number;
 };
@@ -45,6 +51,8 @@ const REST: Pose = {
   over: 0,
   big: 1,
   lid: 1,
+  peek: 0,
+  mouth: 0,
   bars: 0,
 };
 
@@ -95,9 +103,38 @@ export const MOVES = {
   ],
   /** The work is done: a jump, and the eyes go once around. */
   cheer: hop(5, 1),
+  /** What it works on changed: a step forward. */
+  nudge: [{ at: 0, by: { x: 1.4, wide: 0.07, tall: -0.05 } }, { at: 170 }],
+  /** You let go of it. */
+  hop: [
+    { at: 0, by: { y: -2, wide: -0.06, tall: 0.09 } },
+    { at: 125, by: { y: 0, wide: 0.05, tall: -0.07 } },
+    { at: 215 },
+  ],
+  /** You let go of one that sleeps. */
+  wobble: [
+    { at: 0, by: { roll: -4, peek: 0.5 } },
+    { at: 130, by: { roll: 3, peek: 0.5 } },
+    { at: 260, by: { peek: 0.5 } },
+    { at: 620 },
+  ],
+  /** Its result was read. */
+  nod: [
+    { at: 0, by: { y: 1.3, tall: -0.05, pitch: -13 } },
+    { at: 95, by: {} },
+    { at: 180, by: { y: 1.3, tall: -0.05, pitch: -13 } },
+    { at: 275 },
+  ],
+  /** It is paused, and falls asleep. */
+  yawn: [
+    { at: 0, by: { tall: 0.13, wide: -0.05, pitch: 15, roll: -7, mouth: 0.6 } },
+    { at: 150, by: { tall: 0.19, wide: -0.06, pitch: 19, roll: -7, mouth: 1 } },
+    { at: 430, by: { y: 1.3, tall: -0.05, mouth: 0.25 } },
+    { at: 700 },
+  ],
   /** A session was dropped on it: it opens up and swallows. */
   catch: [
-    { at: 0, by: { tall: 0.2, wide: 0.08, y: -2, big: 0.3 } },
+    { at: 0, by: { tall: 0.2, wide: 0.08, y: -2, big: 0.3, mouth: 1 } },
     { at: 150, by: { tall: -0.26, wide: 0.24, y: 1, lid: -0.8 } },
     { at: 300, by: { tall: 0.12, wide: -0.08, y: -2 } },
     { at: 440, by: { tall: -0.08, wide: 0.08 } },
@@ -113,16 +150,37 @@ export const MOVES = {
 } as const satisfies Record<string, readonly Key[]>;
 export type Move = keyof typeof MOVES;
 
-/** What a figure at rest does when its turn comes; `chance` is from 0 to 1. A working one has its own motion. */
-export function restingMove(status: BotStatus, asleep: boolean, chance: number): Move | null {
-  if (status === "working") return null;
-  if (status === "asks") return "ask";
-  if (status === "failed") return "blink";
+/** What a figure at rest does when its turn comes; `chance` is from 0 to 1. */
+export function restingMove(status: BotStatus, asleep: boolean, chance: number): Move {
+  if (status === "asks" || status === "failed") return "blink";
   if (asleep || status === "paused") return "breathe";
   if (status === "unread") return chance < 0.7 ? "tilt" : "stretch";
   const moves = ["blink", "blink", "blinkTwice", "lookLeft", "lookUp", "tilt", "stretch"] as const;
   return moves[Math.min(moves.length - 1, Math.floor(chance * moves.length))]!;
 }
+
+/** How long those that wait for the user wait before one of them asks again. */
+const ASKS_EVERY = 20_000;
+
+/** Whose turn it is among the figures at rest, and what it does. `asked` ms ago one last asked. */
+export function turnOf<Who extends { status: BotStatus; asleep: boolean }>(
+  resting: readonly Who[],
+  asked: number,
+  chance = Math.random,
+): { who: Who; move: Move } | null {
+  const asking = asked < ASKS_EVERY ? [] : resting.filter(({ status }) => status === "asks");
+  const from = asking.length ? asking : resting;
+  const who = from[Math.floor(chance() * from.length)];
+  if (!who) return null;
+  return { who, move: asking.length ? "ask" : restingMove(who.status, who.asleep, chance()) };
+}
+
+/** Without a pointer or a key for this long nobody looks: the figures move four times more rarely. */
+const LEFT_ALONE = 30_000;
+
+/** The time to the next move of a figure at rest; `chance` is from 0 to 1. */
+export const restFor = (sinceInput: number, chance: number) =>
+  (900 + chance * 1600) * (sinceInput < LEFT_ALONE ? 1 : 4);
 
 /** What a figure does as its bot goes from one status to another. */
 export function changeMove(from: BotStatus, to: BotStatus): Move | null {
@@ -131,8 +189,9 @@ export function changeMove(from: BotStatus, to: BotStatus): Move | null {
   if (to === "failed") return "shake";
   if (to === "asks") return "ask";
   if (to === "unread") return "cheer";
-  // It woke up, or its question was answered.
-  return to === "idle" && from !== "unread" ? "wake" : null;
+  if (to === "paused") return "yawn";
+  // Else it woke up, or its question was answered.
+  return from === "unread" ? "nod" : "wake";
 }
 
 /** How stiff each spring is, and how soon it rests: below 1 it swings past its target once. */
@@ -149,6 +208,8 @@ const SPRINGS: Record<keyof Pose | "mix", readonly [stiff: number, rest: number]
   over: [220, 0.8],
   big: [300, 0.6],
   lid: [2600, 1],
+  peek: [700, 1],
+  mouth: [520, 0.8],
   bars: [90, 1],
   mix: [210, 0.62],
 };
@@ -178,21 +239,30 @@ export function drawing(look: { rays: Body; eyes: Eyes; pose: Pose }, clock: num
   const lap = (clock / 6.8) % 1;
   const round = lap > 0.88 ? ((1 - Math.cos(((lap - 0.88) / 0.12) * Math.PI)) / 2) * 360 : 0;
   const yaw = pose.yaw + flies * ((line < 0.75 ? line / 0.75 : (1 - line) / 0.25) * 40 - 14 + round);
-  const [path, width] = EYES[eyes];
   const rad = Math.PI / 180;
   const ball = BALL + (SMALL_BALL - BALL) * flies;
+  const mouth = Math.max(0, pose.mouth);
   return {
     body: outline(look.rays),
     turn: `rotate(${pose.turn.toFixed(2)} 12 12)`,
     // Squashed on its feet, leaned about its middle.
     figure: `translate(${pose.x.toFixed(3)} ${y.toFixed(3)}) rotate(${roll.toFixed(2)} 12 14) translate(12 22) scale(${pose.wide.toFixed(3)} ${pose.tall.toFixed(3)}) translate(-12 -22)`,
+    // Under the eyes, on the same ball.
+    mouth: {
+      cx: (MIDDLE + pose.over + ball * Math.sin(yaw * rad) * Math.cos(pose.pitch * rad)).toFixed(2),
+      cy: (pose.eyes + 5 - ball * Math.sin(pose.pitch * rad)).toFixed(2),
+      rx: (1.7 * mouth * Math.max(0, Math.cos(yaw * rad))).toFixed(2),
+      ry: (2.2 * mouth).toFixed(2),
+    },
     eyes: [-1, 1].map((side) => {
+      const peeks = eyes === "shut" && side === 1 && pose.peek > 0.05;
+      const [path, width] = EYES[peeks ? "open" : eyes];
       const angle = (yaw + side * EYE_ANGLE) * rad;
       const facing = Math.cos(angle);
       const x = MIDDLE + pose.over + ball * Math.sin(angle) * Math.cos(pose.pitch * rad);
       const at = pose.eyes - ball * Math.sin(pose.pitch * rad);
       const lean = eyes === "sad" ? side * 24 : 0;
-      const lid = Math.max(0.12, Math.min(1.15, pose.lid));
+      const lid = Math.max(0.12, Math.min(1.15, peeks ? pose.peek : pose.lid));
       return {
         path,
         width,
@@ -216,9 +286,9 @@ class Actor {
   status: BotStatus;
   asleep: boolean;
   avatar: number;
-  /** In the window, by the timer's last look. */
+  /** On the screen. */
   seen = true;
-  /** Its springs are at rest; a bot that works goes on by its clock. */
+  /** No move is on and its springs are at rest; a bot that works goes on by its clock. */
   rests = true;
   private look: Look;
   private springs = Object.fromEntries(KEYS.map((key) => [key, { at: 0, speed: 0 }])) as Record<keyof Pose, Spring>;
@@ -227,12 +297,17 @@ class Actor {
   private eyes: Eyes;
   private keys: { at: number; by: Partial<Pose> }[] = [];
   private by: Partial<Pose> = {};
+  private move: Move | null = null;
+  /** What is held for as long as a button is down on it, or something is carried over it. */
+  private held: Partial<Pose> | null = null;
+  private nudged = -Infinity;
   /** Where the pointer has the eyes, over where the pose has them. */
   private gaze: { yaw: number; pitch: number } | null = null;
   private turns = 0;
   /** Seconds of work, from a start of its own, so that no two bots move as one. */
   private clock = Math.random() * 5;
   private time = 0;
+  private drawn: Frame | undefined;
 
   constructor(
     readonly svg: SVGSVGElement,
@@ -248,7 +323,7 @@ class Actor {
 
   /** Takes the pose at once. */
   settle() {
-    [this.keys, this.by, this.gaze, this.turns, this.rests] = [[], {}, null, 0, true];
+    [this.keys, this.by, this.held, this.gaze, this.turns, this.rests] = [[], {}, null, null, 0, true];
     for (const key of KEYS) this.springs[key] = { at: this.look.pose[key], speed: 0 };
     this.mix = { at: 1, speed: 0 };
     this.eyes = this.look.eyes;
@@ -261,19 +336,58 @@ class Actor {
     [this.avatar, this.status, this.asleep] = [avatar, status, asleep];
     this.look = poseOf(avatar, status, asleep);
     this.gaze = null;
-    if (still()) this.settle();
-    else if (move) this.play(move);
-    this.rests = false;
-    wake(this);
+    if (still() || !this.seen) return this.settle();
+    this.start();
+    if (move === "ask") asked = performance.now();
+    if (move === "cheer") celebrate(this);
+    if (move) this.play(move);
   }
 
-  play(move: Move) {
+  /** `after` ms from now; a launch waits for the end of a catch. */
+  play(move: Move, after = 0) {
+    this.start();
     const keys: readonly Key[] = MOVES[move];
-    this.keys = keys.map(({ at, by = {} }) => ({ at: this.time + at, by }));
+    const swallows = move === "launch" && this.move === "catch" ? this.keys : [];
+    const from = swallows.at(-1)?.at ?? this.time + after;
+    this.keys = [...swallows, ...keys.map(({ at, by = {} }) => ({ at: from + at, by }))];
     for (const { turns = 0 } of keys) this.turns += turns;
-    this.by = {};
+    if (!swallows.length) this.by = {};
+    this.move = move;
+  }
+
+  /** At most once in 4 s: the text of a bot at work can change with every step it takes. */
+  nudge() {
+    if (this.status !== "working" || performance.now() - this.nudged < 4000) return;
+    this.nudged = performance.now();
+    this.play("nudge");
+  }
+
+  /** Flat under the pointer with narrow eyes, or half awake. */
+  press() {
+    this.hold(this.sleeps ? { roll: 4, peek: 0.5 } : { wide: 0.06, tall: -0.1, lid: -0.45 });
+  }
+  release(landed: boolean) {
+    this.hold(null);
+    if (landed) this.play(this.sleeps ? "wobble" : "hop");
+  }
+  /** Something is held over it that it may have. */
+  offer(on: boolean) {
+    this.hold(on ? { y: -0.8, tall: 0.06, big: 0.2, mouth: 0.8 } : null);
+  }
+  private hold(pose: Partial<Pose> | null) {
+    if (!pose && !this.held) return;
+    this.held = pose;
+    this.start();
+  }
+
+  get sleeps() {
+    return this.asleep || this.status === "paused";
+  }
+
+  start() {
+    if (still()) return;
     this.rests = false;
-    wake(this);
+    loop.wake(this);
   }
 
   /** The pointer has its eyes. */
@@ -286,8 +400,8 @@ class Actor {
     const free = this.status === "idle" || this.status === "unread" || this.status === "asks";
     if (!point || !free || this.asleep) {
       if (!this.gaze) return;
-      [this.gaze, this.rests] = [null, false];
-      wake(this);
+      this.gaze = null;
+      this.start();
       return;
     }
     const box = this.svg.getBoundingClientRect();
@@ -295,8 +409,7 @@ class Actor {
     // Turned further the farther the pointer is, up to where both eyes still show.
     const bend = (length: number, most: number) => (most * length) / (Math.abs(length) + 60);
     this.gaze = { yaw: bend(dx, 52), pitch: bend(-dy, 30) };
-    this.rests = false;
-    wake(this);
+    this.start();
   }
 
   private rays(): Body {
@@ -307,15 +420,25 @@ class Actor {
     });
   }
 
-  /** Moves on by `ms`. */
+  pass(ms: number) {
+    this.time += ms;
+  }
+
+  /** Moves on by `ms`; answers when it needs the next frame, for the loop. */
   step(ms: number) {
+    if (still()) {
+      this.settle();
+      return Infinity;
+    }
     this.time += ms;
     while (this.keys.length && this.keys[0]!.at <= this.time) this.by = this.keys.shift()!.by;
     // Other eyes come in behind a blink.
     if (this.eyes !== this.look.eyes && this.springs.lid.at < 0.25) this.eyes = this.look.eyes;
-    let rests = !this.keys.length;
+    let rests = true;
     const spring = (state: Spring, key: keyof typeof SPRINGS, goal: number, enough: number) => {
-      const [stiff, rest] = SPRINGS[key];
+      const [own, rest] = SPRINGS[key];
+      // A press is answered at once.
+      const stiff = this.held ? own * 3 : own;
       const damp = 2 * rest * Math.sqrt(stiff);
       for (let left = ms / 1000; left > 1e-6; left -= 1 / 240) {
         const dt = Math.min(left, 1 / 240);
@@ -327,7 +450,7 @@ class Actor {
       else rests = false;
     };
     for (const key of KEYS) {
-      let goal = this.look.pose[key] + (this.by[key] ?? 0);
+      let goal = this.look.pose[key] + (this.by[key] ?? 0) + (this.held?.[key] ?? 0);
       if (this.gaze && key === "yaw") goal = this.gaze.yaw;
       if (this.gaze && key === "pitch") goal = this.gaze.pitch;
       if (key === "yaw") goal += this.turns * 360;
@@ -345,25 +468,38 @@ class Actor {
       this.turns = 0;
     }
     if (this.status === "working") this.clock += ms / 1000;
-    this.rests = rests;
+    this.rests = rests && !this.keys.length;
     this.draw();
+    if (!rests) return 0;
+    // Work alone is drawn at half the rate.
+    if (this.status === "working" && this.seen) return 30;
+    return this.keys.length ? Math.max(0, this.keys[0]!.at - this.time) : Infinity;
   }
 
   private draw() {
     const pose = Object.fromEntries(KEYS.map((key) => [key, this.springs[key].at])) as Pose;
-    paint(this.svg, drawing({ rays: this.rays(), eyes: this.eyes, pose }, this.clock));
+    const frame = drawing({ rays: this.rays(), eyes: this.eyes, pose }, this.clock);
+    paint(this.svg, frame, this.drawn);
+    this.drawn = frame;
   }
 }
 
-/** Writes a frame on the elements `Figure` made. */
-function paint(svg: SVGSVGElement, frame: ReturnType<typeof drawing>) {
-  const figure = svg.firstElementChild!;
-  const [bars, body, ...eyes] = figure.children;
+type Frame = ReturnType<typeof drawing>;
+
+/** Writes a frame on the elements `Figure` made; `drawn` is the one before it. */
+function paint(svg: SVGSVGElement, frame: Frame, drawn: Frame | undefined) {
+  const figure = svg.lastElementChild!;
+  const [bars, body, mouth, ...eyes] = figure.children;
   figure.setAttribute("transform", frame.figure);
-  bars!.setAttribute("transform", frame.turn);
-  body!.setAttribute("transform", frame.turn);
-  body!.setAttribute("d", frame.body);
+  if (frame.turn !== drawn?.turn) {
+    bars!.setAttribute("transform", frame.turn);
+    body!.setAttribute("transform", frame.turn);
+  }
+  if (frame.body !== drawn?.body) body!.setAttribute("d", frame.body);
+  if (frame.mouth.ry !== "0.00" || drawn?.mouth.ry !== "0.00")
+    for (const [name, value] of Object.entries(frame.mouth)) mouth!.setAttribute(name, value);
   for (const [index, { y, opacity }] of frame.bars.entries()) {
+    if (opacity === "0.000" && drawn?.bars[index]!.opacity === opacity) continue;
     const bar = bars!.children[index]!;
     bar.setAttribute("y", y);
     bar.setAttribute("opacity", opacity);
@@ -377,60 +513,64 @@ function paint(svg: SVGSVGElement, frame: ReturnType<typeof drawing>) {
   }
 }
 
-const actors = new Map<SVGSVGElement, Actor>();
-const moving = new Set<Actor>();
-/** The effective setting, the system's included (`appearance-apply.ts`). */
-const still = () => document.documentElement.dataset["reducedMotion"] === "true";
+const actors = new Map<Element, Actor>();
+const loop = makeLoop();
 
-let frame = 0;
-let last = 0;
-function wake(actor: Actor) {
-  if (still()) return;
-  moving.add(actor);
-  if (frame) return;
-  last = performance.now();
-  frame = requestAnimationFrame(draw);
-}
-function draw(now: number) {
-  frame = 0;
-  const ms = Math.max(0, Math.min(50, now - last));
-  // Work alone is drawn at half the rate; a move gets every frame.
-  if (ms >= 30 || [...moving].some((actor) => !actor.rests)) {
-    last = now;
-    for (const actor of moving) {
-      if (still()) actor.settle();
-      else actor.step(ms);
-      if (still() || (actor.rests && (actor.status !== "working" || !actor.seen))) moving.delete(actor);
-    }
-  }
-  if (moving.size) frame = requestAnimationFrame(draw);
-}
+// ---- At rest --------------------------------------------------------------------------------------------------------
 
+/** When a bot last asked for the user, and when the user last did something. */
+let asked = 0;
+let input = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
-function wait() {
+
+const away = () => document.hidden || document.documentElement.hasAttribute("data-inactive");
+
+function rest() {
+  clearTimeout(timer);
   timer = setTimeout(
     () => {
-      wait();
-      if (document.hidden || still()) return;
-      const all = [...actors.values()].flatMap((actor) => {
-        const box = actor.svg.getBoundingClientRect();
-        actor.seen = box.width > 0 && box.bottom > 0 && box.top < window.innerHeight;
-        if (!actor.seen) return [];
-        // Back in sight, or motion is on again.
-        if (actor.status === "working") wake(actor);
-        const move = actor.rests && !actor.led && restingMove(actor.status, actor.asleep, Math.random());
-        return move ? [{ actor, move }] : [];
-      });
-      // Those that wait for the user share a third of the turns, so one asks now and then and ten do not jump at once.
-      const asking = all.filter(({ move }) => move === "ask");
-      const others = all.filter(({ move }) => move !== "ask");
-      const pool = Math.random() < 0.34 ? asking : others;
-      const next = pool[Math.floor(Math.random() * pool.length)];
-      next?.actor.play(next.move);
+      rest();
+      if (away() || still()) return;
+      // Reduced motion stopped them, and it is off again.
+      for (const actor of actors.values()) if (actor.seen && actor.status === "working" && actor.rests) actor.start();
+      const now = performance.now();
+      const resting = [...actors.values()].filter(
+        (actor) => actor.seen && actor.rests && !actor.led && actor.status !== "working",
+      );
+      const turn = turnOf(resting, now - asked);
+      if (turn?.move === "ask") asked = now;
+      turn?.who.play(turn.move);
     },
-    900 + Math.random() * 1600,
+    restFor(away() ? Infinity : performance.now() - input, Math.random()),
   );
 }
+
+function onInput() {
+  const before = input;
+  input = performance.now();
+  if (input - before >= LEFT_ALONE) rest();
+}
+
+const onSight = (entries: IntersectionObserverEntry[]) => {
+  for (const { target, isIntersecting } of entries) {
+    const actor = actors.get(target);
+    if (!actor || actor.seen === isIntersecting) continue;
+    actor.seen = isIntersecting;
+    if (isIntersecting && actor.status === "working") actor.start();
+  }
+};
+let sight: IntersectionObserver | undefined;
+
+let greeted = false;
+/** The first time the list shows, those in sight wake one after the other. */
+export function greet() {
+  if (greeted) return;
+  greeted = true;
+  const awake = [...actors.values()].filter((actor) => actor.seen && actor.rests && !actor.sleeps);
+  for (const [index, actor] of awake.slice(0, 8).entries()) actor.play("wake", index * 40);
+}
+
+// ---- The pointer and the keys ---------------------------------------------------------------------------------------
 
 /** How near the pointer comes before a figure looks at it. */
 const NEAR = 170;
@@ -440,48 +580,162 @@ let under: Element | null = null;
 const leave = () => {
   for (const actor of actors.values()) actor.follow(null);
 };
-function onPointer(event: MouseEvent) {
-  if (still() || event.timeStamp - moved < 30) return;
-  moved = event.timeStamp;
+/** Eyes on something go home when nothing moved it for a while. */
+const lookAwayLater = () => {
   clearTimeout(idle);
   idle = setTimeout(leave, 2500);
+};
+const farFrom = ({ svg }: Actor, x: number, y: number) => {
+  const box = svg.getBoundingClientRect();
+  return Math.hypot(x - box.x - box.width / 2, y - box.y - box.height / 2);
+};
+function onPointer(event: MouseEvent) {
+  onInput();
+  if (still() || event.timeStamp - moved < 30) return;
+  moved = event.timeStamp;
+  lookAwayLater();
   const over = event.target instanceof Element ? event.target.closest("button") : null;
   for (const actor of actors.values()) {
-    const box = actor.svg.getBoundingClientRect();
-    const far = Math.hypot(event.clientX - box.x - box.width / 2, event.clientY - box.y - box.height / 2);
-    actor.follow(far < NEAR ? { x: event.clientX, y: event.clientY } : null);
+    if (!actor.seen) continue;
+    const near = farFrom(actor, event.clientX, event.clientY) < NEAR;
+    actor.follow(near ? { x: event.clientX, y: event.clientY } : null);
     if (over && over !== under && over.contains(actor.svg) && actor.rests) actor.play("perk");
   }
   under = over;
 }
 
+const inside = (where: Element) => [...actors.values()].filter((actor) => actor.seen && where.contains(actor.svg));
+
+/** A face, or the button it stands in, goes down with the pointer and springs up as it is let go. */
+function onPress(event: PointerEvent) {
+  onInput();
+  const on = event.target instanceof Element && (event.target.closest("button") ?? event.target.closest("[data-does]"));
+  // The Mac's Control-click opens a menu and may never be let go.
+  if (!on || event.button !== 0 || event.ctrlKey || still()) return;
+  const pressed = inside(on);
+  if (!pressed.length) return;
+  for (const actor of pressed) actor.press();
+  const over = new AbortController();
+  const release = (last: Event) => {
+    over.abort();
+    const landed = last.type === "pointerup" && last.target instanceof Node && on.contains(last.target);
+    for (const actor of pressed) actor.release(landed);
+    if (landed) land(pressed[0]!.avatar, "hop");
+  };
+  const options = { capture: true, signal: over.signal };
+  for (const end of ["pointerup", "pointercancel", "dragstart"]) document.addEventListener(end, release, options);
+  window.addEventListener("blur", release, options);
+}
+
+/** Pressed by a key, it hops too. */
+function onClick(event: MouseEvent) {
+  const on = event.detail === 0 && event.target instanceof Element && event.target.closest("button");
+  const pressed = on && !still() ? inside(on) : [];
+  for (const actor of pressed) actor.release(true);
+  if (pressed.length) land(pressed[0]!.avatar, "hop");
+}
+
+/** Lands in a figure that appears in a moment: a click on a face opens the page with the same face at its head. */
+let expected: { avatar: number; move: Move; until: number } | undefined;
+export function land(avatar: number, move: Move) {
+  expected = { avatar, move, until: performance.now() + 1000 };
+}
+
+let attended = 0;
+/** The faces in `where` read along while the user types to them. */
+export function attend(where: Element | null | undefined, field: HTMLInputElement | HTMLTextAreaElement) {
+  const now = performance.now();
+  if (!where || still() || now - attended < 300) return;
+  attended = now;
+  lookAwayLater();
+  const box = field.getBoundingClientRect();
+  const typed = field.value.length - field.value.lastIndexOf("\n") - 1;
+  // About where the caret is, by letters of 6.5 px.
+  const point = { x: box.x + Math.min(box.width, 10 + typed * 6.5), y: box.y + Math.min(box.height, 30) };
+  for (const actor of inside(where)) actor.follow(point);
+}
+
+// ---- Answers --------------------------------------------------------------------------------------------------------
+
 /** Has the living figures inside `where` make a move, as an answer to something the user did. */
 export function react(where: Element | null | undefined, move: Move) {
   if (!where || still()) return;
-  for (const actor of actors.values()) if (where.contains(actor.svg)) actor.play(move);
+  for (const actor of inside(where)) actor.play(move);
 }
+
+/** What the bots in `where` work on changed. */
+export function nudge(where: Element) {
+  if (!still()) for (const actor of inside(where)) actor.nudge();
+}
+
+/** A ring in its color, and a look from the two next to it. */
+function celebrate(actor: Actor) {
+  animate(
+    actor.svg.firstElementChild!,
+    [
+      { opacity: 0, transform: "scale(0.7)" },
+      { opacity: 0.55, transform: "scale(0.75)", offset: 0.07 },
+      { opacity: 0, transform: "scale(1.45)" },
+    ],
+    // As it takes off.
+    { duration: 520, ease: ease.enter, delay: 160 },
+  );
+  const box = actor.svg.getBoundingClientRect();
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const near = [...actors.values()]
+    .filter((other) => other !== actor && other.seen && !other.led)
+    .map((other) => ({ other, far: farFrom(other, at.x, at.y) }))
+    .filter(({ far }) => far > 0 && far < NEAR)
+    .sort((a, b) => a.far - b.far)
+    .slice(0, 2);
+  for (const { other } of near) other.follow(at);
+  if (near.length) setTimeout(() => near.forEach(({ other }) => other.follow(null)), 500);
+}
+
+// ---- On the page ----------------------------------------------------------------------------------------------------
 
 /** Has the figure live as its bot does, until `drop`. */
 export function enliven(svg: SVGSVGElement, avatar: number, status: BotStatus, asleep: boolean) {
   const actor = new Actor(svg, avatar, status, asleep);
-  if (!actors.size) {
-    wait();
-    document.addEventListener("pointermove", onPointer, { passive: true });
-    // A drag sends no pointer events: the figures watch what is carried past them all the same.
-    document.addEventListener("dragover", onPointer, { passive: true });
-  }
+  if (!actors.size) begin();
   actors.set(svg, actor);
-  if (status === "working") wake(actor);
+  sight!.observe(svg);
+  if (status === "working") actor.start();
+  if (expected?.avatar === avatar && performance.now() < expected.until && !still()) {
+    actor.play(actor.sleeps && expected.move === "hop" ? "wobble" : expected.move);
+    expected = undefined;
+  }
   return {
     become: (...now: [avatar: number, status: BotStatus, asleep: boolean]) => actor.become(...now),
+    offer: (on: boolean) => actor.offer(on),
     drop: () => {
       actors.delete(svg);
-      moving.delete(actor);
-      if (actors.size) return;
-      clearTimeout(timer);
-      clearTimeout(idle);
-      document.removeEventListener("pointermove", onPointer);
-      document.removeEventListener("dragover", onPointer);
+      sight?.unobserve(svg);
+      loop.drop(actor);
+      if (!actors.size) end();
     },
   };
+}
+
+function begin() {
+  asked = input = performance.now();
+  sight = new IntersectionObserver(onSight);
+  rest();
+  document.addEventListener("pointermove", onPointer, { passive: true });
+  // A drag sends no pointer events: the figures watch what is carried past them all the same.
+  document.addEventListener("dragover", onPointer, { passive: true });
+  document.addEventListener("pointerdown", onPress, true);
+  document.addEventListener("click", onClick, true);
+  document.addEventListener("keydown", onInput, true);
+}
+
+function end() {
+  sight?.disconnect();
+  clearTimeout(timer);
+  clearTimeout(idle);
+  document.removeEventListener("pointermove", onPointer);
+  document.removeEventListener("dragover", onPointer);
+  document.removeEventListener("pointerdown", onPress, true);
+  document.removeEventListener("click", onClick, true);
+  document.removeEventListener("keydown", onInput, true);
 }

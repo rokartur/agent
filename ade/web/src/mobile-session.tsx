@@ -4,10 +4,10 @@
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { Textarea } from "@rokartur/ui/textarea";
 import { useToastStack } from "@rokartur/ui/toast-stack";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import type { DiffRequest } from "./diff-request";
 import { Icon } from "./icon";
 import { sessions, sidebar, type SessionInfo } from "./ipc";
 import { useFiling } from "./mobile-filing";
@@ -15,7 +15,7 @@ import { FilingActions, PendingBadge, RenameDialog, homeView, rowsOf, STATUS_LAB
 import { isOfflinePath, offlineName, type Queued } from "./mobile-offline";
 import { back, go, useScreen } from "./mobile-routes";
 import { runtime, useFilings, useIsPrivate, useKnown, useLocalDraft, useOutbox, useStaleAt } from "./mobile-runtime";
-import { canOperate, offers, PRIVATE_ATTACHMENTS, TERMINAL } from "./mobile-transport";
+import { canOperate, canReadChanges, offers, PRIVATE_ATTACHMENTS, TERMINAL } from "./mobile-transport";
 import { StaleNote, copyText } from "./mobile-ui";
 import { TabContent } from "./tab-content";
 
@@ -26,13 +26,22 @@ const DESKTOP_COMMANDS = new Set([
   "/env",
   "/move",
   "/voice settings",
+  "/wrapped",
   "/login",
   "/logout",
   "/quit",
   "/exit",
 ]);
 
-export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
+export function SessionScreen({
+  id,
+  wide,
+  openDiff,
+}: {
+  id: string;
+  wide: boolean;
+  openDiff: (request: DiffRequest) => void;
+}) {
   const screen = useScreen();
   const { toast } = useToastStack();
   const known = useKnown();
@@ -59,7 +68,9 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
   const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const secret = useIsPrivate(id);
-  const title = info?.title || "New session";
+  const title = info?.title || "New thread";
+  const hasTerminal = !!known?.client.scopes.includes(TERMINAL) && offers(known, "terminal_open");
+  const hasChanges = canReadChanges(known);
 
   const file = useFiling();
   const pending = useFilings(host).some((filing) => filing.session === id);
@@ -73,9 +84,9 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
     <section className="m-screen m-session" aria-label={title}>
       <div className="m-screen-head">
         {!wide && (
-          <Button variant="ghost" size="icon-sm" className="m-back" aria-label="Back" onClick={() => back(screen)}>
+          <button type="button" className="m-icon-button" aria-label="Back" onClick={() => back(screen)}>
             <Icon name="arrow-left" />
-          </Button>
+          </button>
         )}
         <div className="m-session-title">
           <h1 className="m-title">{title}</h1>
@@ -86,21 +97,23 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
           )}
           {pending && <PendingBadge />}
         </div>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Session actions"
+        {wide && hasChanges && <PanelButton id={id} panel="changes" icon="file-diff" label="Changes" />}
+        {wide && hasTerminal && <PanelButton id={id} panel="terminal" icon="square-terminal" label="Terminal" />}
+        <button
+          type="button"
+          className="m-icon-button"
+          aria-label="Thread actions"
           aria-haspopup="dialog"
           onClick={() => setMenu(true)}
         >
           <Icon name="ellipsis-vertical" />
-        </Button>
+        </button>
       </div>
       {secret && (
         <div className="m-banner" data-tone="info" role="note" data-testid="private-session">
           <Icon name="eye-off" />
           <span className="m-banner-text">
-            <strong>Private session.</strong> Nothing of it is kept on this device: it cannot be read offline, a message
+            <strong>Private thread.</strong> Nothing of it is kept on this device: it cannot be read offline, a message
             cannot wait for the connection
             {known?.host.features?.includes(PRIVATE_ATTACHMENTS)
               ? ", and attachments stay only in the computer's memory."
@@ -117,6 +130,7 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
             tab={{ kind: "chat" }}
             session={info}
             openSession={(next) => go({ name: "session", id: next })}
+            openDiff={hasChanges ? openDiff : undefined}
             providers={() =>
               toast({
                 type: "info",
@@ -136,11 +150,11 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
           />
         ) : list.isPending || listing.isPending ? (
           <p role="status" className="m-loading">
-            Opening the session…
+            Opening the thread…
           </p>
         ) : (
           <p role="alert" className="m-error">
-            {list.isError ? String(list.error) : "This session is not on the computer any more."}
+            {list.isError ? String(list.error) : "This thread is not on the computer any more."}
           </p>
         )}
       </div>
@@ -150,7 +164,14 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
           <DialogBody>
             <div className="m-sheet-actions">
               <MenuAction
-                disabled={!known?.client.scopes.includes(TERMINAL) || !offers(known, "terminal_open")}
+                disabled={!hasChanges}
+                icon="file-diff"
+                label="Changes"
+                run={() => go({ name: "changes", id })}
+                close={setMenu}
+              />
+              <MenuAction
+                disabled={!hasTerminal}
                 icon="square-terminal"
                 label="Terminal"
                 run={() => go({ name: "terminal", id })}
@@ -171,7 +192,7 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
               />
               <MenuAction
                 icon="copy"
-                label="Copy session reference"
+                label="Copy thread reference"
                 run={() =>
                   void copyText(`ade://session/${id}`).then((copied) =>
                     toast({
@@ -196,6 +217,34 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
       </Dialog>
       {renaming && <RenameDialog id={id} title={info?.title ?? ""} close={() => setRenaming(false)} />}
     </section>
+  );
+}
+
+/** Opens what stands beside the session on a wide screen, or closes it. */
+function PanelButton({
+  id,
+  panel,
+  icon,
+  label,
+}: {
+  id: string;
+  panel: "changes" | "terminal";
+  icon: Parameters<typeof Icon>[0]["name"];
+  label: string;
+}) {
+  const { name } = useScreen();
+  const shown = name === panel;
+  return (
+    <button
+      type="button"
+      className="m-icon-button"
+      aria-label={label}
+      title={label}
+      aria-pressed={shown}
+      onClick={() => go({ name: shown ? "session" : panel, id }, name !== "session")}
+    >
+      <Icon name={icon} />
+    </button>
   );
 }
 
@@ -308,7 +357,15 @@ function EditQueued({ item, close }: { item: Queued; close: () => void }) {
               void offline.update({ ...item, text, state: "waiting", problem: "" }).then(close);
             }}
           >
-            <Textarea label="Message" value={text} rows={5} onChange={(event) => setText(event.currentTarget.value)} />
+            <label className="m-field">
+              <span>Message</span>
+              <textarea
+                className="m-textarea"
+                value={text}
+                rows={5}
+                onChange={(event) => setText(event.currentTarget.value)}
+              />
+            </label>
             <div className="m-form-actions">
               <Button type="button" variant="ghost" onClick={close}>
                 Cancel

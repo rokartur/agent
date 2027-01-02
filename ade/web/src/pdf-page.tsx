@@ -165,7 +165,7 @@ export function PdfPage({
       ))}
       {error && (
         <p role="alert" className="absolute inset-x-0 top-0 bg-surface p-3 text-sm text-danger">
-          {error}
+          {t(error)}
         </p>
       )}
     </div>

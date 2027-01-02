@@ -1,23 +1,6 @@
 import type { IconName } from "../icons";
 
-// Save the glyph identifier, never the licensed SVG or a build-specific asset URL.
-export const projectGlyphs = [
-  "folder",
-  "bot",
-  "bookmark",
-  "camera",
-  "cpu",
-  "github",
-  "globe",
-  "heart",
-  "layers",
-  "palette",
-  "pencil",
-  "star",
-  "zap",
-] as const satisfies readonly IconName[];
-
-/** The icons a thread group can take, by category. */
+/** The icons a project or a thread group can take, by category. */
 export const groupGlyphs = {
   Work: [
     "target",
@@ -90,6 +73,7 @@ export const groupGlyphs = {
     "clapperboard",
     "mic",
     "wrench",
+    "pencil",
     "key-round",
     "scale",
     "stethoscope",

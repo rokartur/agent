@@ -248,13 +248,7 @@
 }
 
 .ap-spin {
-  animation: ap-spin 0.75s linear infinite;
-}
-
-@keyframes ap-spin {
-  to {
-    rotate: 360deg;
-  }
+  animation: spin 0.8s linear infinite;
 }
 
 .ap-setup-slot {
@@ -319,7 +313,6 @@
 
 /* The toasts of Add project and of clones float over the palette and take clicks while it is open. */
 .add-project-toasts {
-  z-index: 60;
   pointer-events: auto;
   translate: calc(-1 * var(--notice-shift, 0px)) 0;
 }

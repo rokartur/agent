@@ -2,6 +2,7 @@
 // `~/.agents/app/keybindings.json` maps an id to its key, or to null for no key, so a user's file from then works
 // unchanged; the file may also hold T3 Code's rules with `when` conditions (keys-rules.ts), read again on every change.
 import { useMemo } from "react";
+import { useTranslation } from "./internationalization";
 import { useDevicePreferences } from "./settings-store";
 import { T3_COMMAND_ALIASES } from "./keys-aliases";
 import { contextReader, platformContext } from "./keys-context";
@@ -50,7 +51,7 @@ type Command = {
 
 const jumpCommands = ([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((slot) => ({
   id: `ade::JumpThread${slot}` as const,
-  title: `Open session ${slot}`,
+  title: `Open thread ${slot}`,
   key: `secondary-${slot}`,
   when: "!modelPickerOpen && isDesktop",
 }));
@@ -89,36 +90,34 @@ export const COMMANDS = [
   },
   { id: "desktop::ToggleFullScreen", title: "Toggle full screen", key: mac ? "ctrl-cmd-f" : "f11" },
   { id: "desktop::PasteAsText", title: "Paste as text", key: "secondary-shift-v" },
-  { id: "desktop::CustomFrontend", title: "Custom frontend: Configure…", key: null },
-  { id: "desktop::RestoreFrontend", title: "Custom frontend: Restore bundled frontend", key: null },
   { id: "desktop::CopyPromptLink", title: "Copy prompt link", key: null },
-  { id: "desktop::CopyPromptLinkWithContext", title: "Copy prompt link with context", key: null },
-  { id: "desktop::CopyReference", title: "Copy thread reference", key: "secondary-shift-c", context: "!Terminal" },
+  { id: "desktop::CopyPromptLinkWithContext", title: "Copy prompt link with repo and model", key: null },
+  { id: "desktop::CopyReference", title: "Copy thread", key: "secondary-shift-c", context: "!Terminal" },
   { id: "ade::Quit", title: "Quit", key: "secondary-q" },
   // T3 Code: chat.new on mod+n and mod+shift+o outside a terminal, where mod+n is terminal.new.
   {
     id: "ade::NewSession",
-    title: "New session",
+    title: "New thread",
     key: "secondary-n",
     alternates: ["secondary-shift-o"],
     context: "!Terminal",
   },
-  { id: "ade::NewLocalSession", title: "New session in this checkout", key: "secondary-shift-n", context: "!Terminal" },
+  { id: "ade::NewLocalSession", title: "New thread in this checkout", key: "secondary-shift-n", context: "!Terminal" },
   {
     id: "ade::NewScratchSession",
-    title: "New session without a project",
+    title: "New thread without a project",
     key: "secondary-alt-n",
     context: "!Terminal",
   },
   { id: "ade::OpenSettings", title: "Open settings", key: "secondary-," },
-  // T3 Code has no session jumper and gives mod+j to the terminal; the command palette lists the sessions.
-  { id: "ade::JumpPalette", title: "Jump to session", key: null },
-  { id: "ade::CommandPalette", title: "Command palette", key: "secondary-k" },
+  // T3 Code has no thread jumper and gives mod+j to the terminal; the command palette lists the threads.
+  { id: "ade::JumpPalette", title: "Jump to thread", key: null },
+  { id: "ade::CommandPalette", title: "Command palette", key: "secondary-k", context: "!Terminal" },
   // The file editor comments a line on mod+/.
   { id: "ade::ShowShortcuts", title: "Keyboard shortcuts", key: "secondary-/", context: "!Editor" },
-  { id: "ade::QuickOpen", title: "Open a file", key: "secondary-p" },
-  { id: "ade::SearchFiles", title: "Search the files", key: "secondary-shift-f", context: "!Terminal" },
-  { id: "ade::SearchSessions", title: "Search the sessions", key: "secondary-alt-f", context: "!Terminal" },
+  { id: "ade::QuickOpen", title: "Go to file", key: "secondary-p", context: "!Terminal" },
+  { id: "ade::SearchFiles", title: "Search project contents", key: "secondary-shift-f", context: "!Terminal" },
+  { id: "ade::SearchSessions", title: "Search the threads", key: "secondary-alt-f", context: "!Terminal" },
   { id: "ade::OpenBrowser", title: "Open browser", key: "secondary-shift-j" },
   { id: "ade::GoBack", title: "Go back", key: "secondary-[", context: "!Terminal" },
   { id: "ade::GoForward", title: "Go forward", key: "secondary-]", context: "!Terminal" },
@@ -139,7 +138,7 @@ export const COMMANDS = [
   },
   {
     id: "ade::FindInThread",
-    title: "Find in thread",
+    title: "Find in current thread",
     key: "secondary-f",
     when: "!terminalFocus && !previewFocus && !editorFocus && !browserFocus && !diffFocus",
   },
@@ -154,49 +153,29 @@ export const COMMANDS = [
   { id: "ade::SideChat", title: "Open a side chat", key: "secondary-alt-shift-s", context: "!Terminal" },
   { id: "ade::PopOutTab", title: "Pop out into window", key: null, context: "!Terminal" },
   { id: "ade::ThreadDetails", title: "Toggle thread details panel", key: "secondary-shift-b", context: "!Terminal" },
-  { id: "ade::NewPanelTab", title: "New panel tab", key: "secondary-t", context: "!Terminal" },
+  {
+    id: "ade::NewPanelTab",
+    title: "New panel tab",
+    key: "secondary-t",
+    when: "rightPanelOpen && !terminalFocus",
+  },
   { id: "ade::Appearance", title: "Appearance", key: null },
   { id: "ade::Tools", title: "Tools, MCP servers and skills", key: null },
   { id: "ade::TogglePanel", title: "Toggle panel", key: "secondary-alt-b" },
-  {
-    id: "ade::NextTab",
-    title: "Next tab",
-    key: "secondary-shift-]",
-    when: "!multipleThreads && !terminalFocus",
-    repeats: true,
-  },
-  {
-    id: "ade::PreviousTab",
-    title: "Previous tab",
-    key: "secondary-shift-[",
-    when: "!multipleThreads && !terminalFocus",
-    repeats: true,
-  },
+  { id: "ade::NextTab", title: "Next tab", key: null, context: "!Terminal", repeats: true },
+  { id: "ade::PreviousTab", title: "Previous tab", key: null, context: "!Terminal", repeats: true },
   { id: "ade::CloseTab", title: "Close tab", key: "secondary-w", context: "!Terminal", repeats: true },
   { id: "ade::CloseOtherTabs", title: "Close other tabs", key: null, context: "!Terminal" },
-  {
-    id: "ade::ReopenClosedTab",
-    title: "Reopen closed tab",
-    key: "secondary-shift-t",
-    context: "!Terminal",
-    repeats: true,
-  },
+  { id: "ade::ReopenClosedTab", title: "Reopen closed tab", key: "secondary-shift-t", repeats: true },
   { id: "ade::SplitRight", title: "Split right", key: "secondary-\\", context: "!Terminal" },
   { id: "ade::SplitDown", title: "Split down", key: null, context: "!Terminal" },
-  {
-    id: "ade::PreviousRecentTab",
-    title: "Previous recent tab",
-    key: "ctrl-tab",
-    when: "!multipleThreads",
-    repeats: true,
-  },
-  // The same chords navigate the sidebar as soon as there is another thread to visit.
+  { id: "ade::PreviousRecentTab", title: "Previous recent tab", key: null, repeats: true },
+  // On macOS a focused terminal steps its own tabs on mod-shift-[ and ]: terminal::Previous and Next come later.
   {
     id: "ade::NextThread",
     title: "Next thread",
     key: "secondary-shift-]",
     alternates: ["ctrl-tab"],
-    when: "multipleThreads && !terminalFocus",
     repeats: true,
   },
   {
@@ -204,19 +183,24 @@ export const COMMANDS = [
     title: "Previous thread",
     key: "secondary-shift-[",
     alternates: ["ctrl-shift-tab"],
-    when: "multipleThreads && !terminalFocus",
     repeats: true,
   },
-  { id: "ade::RecentThreadNext", title: "Next recent session", key: null, repeats: true },
-  { id: "ade::RecentThreadPrevious", title: "Previous recent session", key: null, repeats: true },
+  { id: "ade::RecentThreadNext", title: "Next recent thread", key: null, repeats: true },
+  { id: "ade::RecentThreadPrevious", title: "Previous recent thread", key: null, repeats: true },
   ...jumpCommands,
   { id: "ade::CiteSelection", title: "Cite selection", key: null },
   // F6 walks the panes as in VS Code and Windows; Tab stays with the controls inside a pane. T3 Code adds mod-F6, which
   // reaches the page where the browser keeps plain F6 for itself.
-  { id: "ade::FocusNextPane", title: "Focus next pane", key: "f6", alternates: ["secondary-f6"], repeats: true },
+  {
+    id: "ade::FocusNextPane",
+    title: "Focus Next Workspace Area",
+    key: "f6",
+    alternates: ["secondary-f6"],
+    repeats: true,
+  },
   {
     id: "ade::FocusPreviousPane",
-    title: "Focus previous pane",
+    title: "Focus Previous Workspace Area",
     key: "shift-f6",
     alternates: ["secondary-shift-f6"],
     repeats: true,
@@ -238,15 +222,18 @@ export const COMMANDS = [
   { id: "ade::OpenFavoriteEditor", title: "Open in preferred editor", key: "secondary-o" },
   // T3 Code: diff.toggle on mod+d outside a terminal; the file editor selects the next match on it.
   { id: "ade::ReviewChanges", title: "Review the changes", key: "secondary-d", context: "!Terminal && !Editor" },
-  { id: "ade::ShowPullRequests", title: "Show pull requests", key: null },
-  { id: "ade::ShowIssues", title: "Show issues", key: null },
-  { id: "ade::ChooseWorkspace", title: "Choose workspace", key: null },
+  { id: "ade::ShowPullRequests", title: "Open pull requests", key: null },
+  // The file editor deletes a line on this key.
   {
-    id: "ade::CycleWorkspace",
-    title: "Cycle workspace mode",
-    key: "secondary-shift-x",
+    id: "ade::CopyPullRequestNumber",
+    title: "Copy pull request number",
+    key: "secondary-shift-k",
     context: "!Terminal && !Editor",
   },
+  { id: "ade::ShowIssues", title: "Open issues", key: null },
+  { id: "ade::ChooseWorkspace", title: "Choose workspace", key: null },
+  { id: "ade::CycleWorkspace", title: "Cycle workspace mode", key: "secondary-shift-x", context: "!Terminal" },
+  // The file editor selects every match on mod-shift-l and finds the previous one on mod-shift-g.
   {
     id: "ade::PreviousWorktree",
     title: "Use previous worktree",
@@ -278,18 +265,23 @@ export const COMMANDS = [
   { id: "ade::Environments", title: "Environments", key: null },
   {
     id: "ade::EnvironmentPicker",
-    title: "Start a session on another environment",
+    title: "Start a thread on another environment",
     key: "secondary-shift-h",
-    context: "!Terminal && !Editor",
+    context: "!Terminal",
   },
-  { id: "ade::CycleHost", title: "Cycle session host", key: null },
+  { id: "ade::CycleHost", title: "Cycle thread host", key: null },
   { id: "ade::Handoff", title: "Continue on another machine…", key: null },
   { id: "ade::OpenWorkflows", title: "Open workflows", key: null },
   { id: "ade::ShowSchedules", title: "Show schedules", key: null },
   { id: "ade::ShowHistory", title: "Import Claude Code or Codex history", key: null },
   { id: "ade::ScheduledTasks", title: "Scheduled tasks", key: null },
-  { id: "ade::ShowUsage", title: "Usage", key: "secondary-u", context: "!Terminal" },
+  { id: "ade::ShowUsage", title: "Open usage", key: "secondary-u", context: "!Terminal" },
+  { id: "ade::ShowWrapped", title: "Open Wrapped 2026", key: null },
   { id: "ade::ShowActivity", title: "Show activity", key: null },
+  // T3 Code's own names, so a keybindings.json from there is read as it is.
+  { id: "theme.select", title: "Theme: Select", key: "secondary-alt-a", context: "!Terminal" },
+  { id: "appearance.cycle", title: "Appearance: Cycle", key: "secondary-alt-shift-a", context: "!Terminal" },
+  { id: "themeEditor.toggle", title: "Theme Editor: Toggle", key: "secondary-alt-shift-t" },
   { id: "ade::OpenCliSession", title: "Open Agent CLI session", key: null },
   // T3 Code: terminal.toggle on mod+j everywhere, so ctrl-j off macOS hides a focused terminal rather than reaching its
   // shell; ctrl-` stays from 0.1.138 and VS Code.
@@ -319,6 +311,8 @@ export const COMMANDS = [
   { id: "terminal::FloatTerminal", title: "Floating terminal", key: "ctrl-shift-`" },
   // T3 Code: terminal.new on mod+n in a terminal.
   { id: "terminal::NewTerminal", title: "New terminal", key: "secondary-n", context: "Terminal", overShell: true },
+  // Off macOS a focused terminal keeps ctrl-w, which deletes a word in the shell (shellOwns).
+  { id: "ade::CloseTerminal", title: "Close terminal", key: "secondary-w", context: "Terminal" },
 ] as const satisfies readonly Command[];
 
 /** The commands as keybindings.json's rules read them, with T3 Code's names for those it has. */
@@ -342,8 +336,10 @@ export const ADE_NAVIGATION_CONTEXT: RuleContext = {
   }),
 };
 
-export function useRuleContext() {
-  return useDevicePreferences().adeNavigationKeys ? ADE_NAVIGATION_CONTEXT : RULE_CONTEXT;
+export function useRuleContext(): RuleContext {
+  const base = useDevicePreferences().adeNavigationKeys ? ADE_NAVIGATION_CONTEXT : RULE_CONTEXT;
+  const translate = useTranslation();
+  return useMemo(() => ({ ...base, translate }), [base, translate]);
 }
 
 export type Stroke = { key: string; ctrl: boolean; alt: boolean; shift: boolean; meta: boolean };
@@ -481,6 +477,9 @@ const KEY_LABELS: Readonly<Record<string, string>> = {
   right: "Right",
   pageup: "PageUp",
   pagedown: "PageDown",
+  numpad0: "Num 0",
+  numpadadd: "Num +",
+  numpadsubtract: "Num -",
 };
 
 /**

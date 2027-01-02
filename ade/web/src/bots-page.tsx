@@ -2,7 +2,7 @@
 // the forms open in a modal.
 import { Button } from "@rokartur/ui/button";
 import { useEffect, useRef } from "react";
-import { useNow } from "./automations-tasks";
+import { useNow } from "./use-now";
 import { BotPage } from "./bots-bot";
 import { CalendarPage } from "./bots-calendar";
 import { BotForm } from "./bots-form";
@@ -26,7 +26,7 @@ export function BotsPages({
   place: BotPlace;
   go: (place: BotPlace) => void;
   close: () => void;
-  openSession: (id: string) => void;
+  openSession: PageProps["openSession"];
 }) {
   const t = useTranslation();
   const bots = useBots();
@@ -42,14 +42,14 @@ export function BotsPages({
       <div className="bots-pages">
         {bots.isError ? (
           <p role="alert" className="p-6">
-            The bots could not be read. {String(bots.error)}{" "}
+            {t("The bots could not be read.")} {String(bots.error)}{" "}
             <Button size="sm" variant="secondary" onClick={() => void bots.refetch()}>
               {t("Try again")}
             </Button>
           </p>
         ) : (
           <p role="status" className="p-6">
-            Reading the bots…
+            {t("Reading the bots…")}
           </p>
         )}
       </div>
@@ -63,7 +63,9 @@ export function BotsPages({
         // A field, a menu or a dialog in the page takes its own Escape first.
         if (event.key !== "Escape" || event.defaultPrevented) return;
         if (
-          (event.target as HTMLElement).closest("input, textarea, select, [role=dialog], [role=menu], [role=listbox]")
+          (event.target as HTMLElement).closest(
+            "input, textarea, select, [role=dialog]:not(.page-modal), [role=menu], [role=listbox]",
+          )
         )
           return;
         close();

@@ -2,6 +2,7 @@
 // labels and what a closed group shows are ported from T3 Code (ThreadDetailsUsage.tsx, usageLimits.ts and
 // contextWindow.ts at 146d4b69). Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import type { UsageLimitWindow } from "./bindings";
+import { interpolate, msg, type Translate } from "./internationalization";
 import { windowState, type Pace } from "./usage-model";
 
 export type Tone = "error" | "warning" | null;
@@ -27,7 +28,12 @@ export interface Reading {
   tone: Tone;
 }
 
-const LABELS: Record<string, string> = { "5h": "Session", "7d": "Weekly", "30d": "Monthly", month: "Monthly" };
+const LABELS: Record<string, string> = {
+  "5h": msg("Session"),
+  "7d": msg("Weekly"),
+  "30d": msg("Monthly"),
+  month: msg("Monthly"),
+};
 
 /** A window as the agent names it, "5h", "7d" or "7d fable" for one model's week. */
 export function cardLimit(row: UsageLimitWindow): CardLimit {
@@ -64,15 +70,37 @@ export function limitReading(limit: CardLimit, now: number, showUsed: boolean): 
 }
 
 /** "18:30", "tomorrow at 18:30" or "24.12 18:30". */
-export function upcoming(at: number, now: number, time: (date: Date) => string, locale?: string): string {
+export function upcoming(
+  at: number,
+  now: number,
+  time: (date: Date) => string,
+  locale?: string,
+  t: Translate = interpolate,
+): string {
   const date = new Date(at);
   const today = new Date(now);
   const day = (value: Date) => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate()) / 86_400_000;
   const days = day(date) - day(today);
-  if (days <= 0) return time(date);
-  if (days === 1) return `tomorrow at ${time(date)}`;
+  if (days === 0) return time(date);
+  if (days === 1) return t("tomorrow at {time}", { time: time(date) });
   const year = date.getFullYear() === today.getFullYear() ? undefined : "numeric";
   return `${new Intl.DateTimeFormat(locale, { day: "numeric", month: "numeric", year }).format(date)} ${time(date)}`;
+}
+
+/** What a closed group shows: the general week when there is one, else its first windows. */
+export function groupSummary(readings: readonly Reading[]) {
+  const weekly = readings.find(({ limit }) => limit.weekly && !limit.scoped);
+  const shown = weekly ? [weekly] : readings.length > 3 ? readings.slice(0, 2) : readings;
+  return { weekly, shown, overflow: weekly ? 0 : readings.length - shown.length };
+}
+
+const compact = new Intl.NumberFormat("en", { maximumFractionDigits: 1, useGrouping: false });
+/** 850, 9.5k, 341k, 1m. */
+export function compactTokens(value: number): string {
+  if (value < 1_000) return compact.format(Math.round(value));
+  if (value < 10_000) return `${compact.format(Math.round(value / 100) / 10)}k`;
+  if (value < 999_500) return `${compact.format(Math.round(value / 1_000))}k`;
+  return `${compact.format(Math.round(value / 100_000) / 10)}m`;
 }
 
 export type Space = { used: number; total: number };

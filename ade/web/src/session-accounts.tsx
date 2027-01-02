@@ -2,6 +2,7 @@ import { Dialog, DialogHeader, DialogBody, DialogPopup } from "@rokartur/ui/dial
 import { SearchField } from "@rokartur/ui/search-field";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { msg, useTranslation } from "./internationalization";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 import { cliAccounts } from "./providers";
@@ -23,6 +24,7 @@ export function SessionAccounts({
   close: () => void;
   labels: Map<string, string>;
 }) {
+  const t = useTranslation();
   const [accounts, update] = useState(reply);
   const [query, filter] = useState("");
   const [index, select] = useState(0);
@@ -66,7 +68,7 @@ export function SessionAccounts({
         update(result);
         select(next);
         working(false);
-        announce(refresh ? "Account usage refreshed." : "Account priority saved.");
+        announce(refresh ? msg("Account usage refreshed.") : msg("Account priority saved."));
       });
       focus(next);
     } catch (cause) {
@@ -85,7 +87,7 @@ export function SessionAccounts({
       <DialogPopup size="lg" initialFocus={() => list.current?.querySelector("button") ?? null}>
         <DialogHeader
           title="/account"
-          description="Enter selects for this session. Shift+↑ and Shift+↓ change priority. Tab refreshes usage."
+          description={t("Enter selects for this thread. Shift+↑ and Shift+↓ change priority. Tab refreshes usage.")}
         />
         <DialogBody>
           <div
@@ -117,9 +119,9 @@ export function SessionAccounts({
             }}
           >
             <SearchField
-              label="Filter accounts"
+              label={t("Filter accounts")}
               hideLabel
-              placeholder="Filter accounts"
+              placeholder={t("Filter accounts")}
               value={query}
               onValueChange={(value) => {
                 filter(value);
@@ -140,9 +142,9 @@ export function SessionAccounts({
                   {accounts.choices.find((c) => c.command === account.command)?.label} {labels.get(account.command)}
                 </button>
               ))}
-              {!visible.length && <p>No matching accounts.</p>}
+              {!visible.length && <p>{t("No matching accounts.")}</p>}
             </div>
-            <p role="status">{busy ? "Updating accounts…" : status}</p>
+            <p role="status">{busy ? t("Updating accounts…") : t(status)}</p>
             {(failure || error) && <p role="alert">{failure || error}</p>}
           </div>
         </DialogBody>

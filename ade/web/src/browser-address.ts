@@ -2,6 +2,7 @@
 // (packages/shared/src/preview.ts), so both address bars read the same text the same way; ADE adds files on this
 // computer, which the preview server in ade/host/src/local_page.rs shows.
 
+import { translate } from "./internationalization";
 import { isWindowsDrivePath } from "./project-sources-model";
 
 /** A web page, or a file on this computer: an absolute path (`/…` or `C:\…`), `~/` for the home folder, or a `file:` URL. */
@@ -32,10 +33,12 @@ export class AddressError extends Error {
   constructor(reason: Reason, inputLength: number, protocol?: string) {
     super(
       reason === "empty"
-        ? "Type an address or a search."
+        ? translate("Type an address or a search.")
         : reason === "parse"
-          ? "This is not a web address."
-          : `The browser opens http and https pages and files on this computer, not ${protocol ?? "this"} links.`,
+          ? translate("This is not a web address.")
+          : translate("The browser opens http and https pages and files on this computer, not {protocol} links.", {
+              protocol: protocol!,
+            }),
     );
     this.name = "AddressError";
     this.reason = reason;

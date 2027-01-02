@@ -5,26 +5,28 @@
 
 import { createContext, useContext, type ComponentType } from "react";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import type { WidgetCall } from "./widgets-call";
 
 /** What a paired device's page draws in place of the computer's card. */
 export const WidgetCardOnDevice = createContext<ComponentType<{ id: string }> | null>(null);
 
 export function WidgetCallCard({ widget }: { widget: WidgetCall }) {
+  const t = useTranslation();
   const Device = useContext(WidgetCardOnDevice);
   if (Device) return <Device id={widget.id} />;
   return (
     <section
-      aria-label="Home Screen widget"
-      className="my-2 flex items-center gap-3 rounded-panel border border-border bg-surface px-3 py-2 text-sm"
+      aria-label={t("Home Screen widget")}
+      className="my-2 flex items-center gap-3 rounded-control border border-border px-3 py-2 text-sm"
     >
       <Icon name="layout-dashboard" className="shrink-0 text-secondary" />
       <div className="min-w-0">
         <p className="truncate font-medium">
-          {widget.title ? `Home Screen widget: ${widget.title}` : "Home Screen widget"}
+          {widget.title ? `${t("Home Screen widget")}: ${widget.title}` : t("Home Screen widget")}
         </p>
         <p className="text-xs text-secondary">
-          A paired phone or tablet adds it to Home: open this session there, or Settings → Widgets.
+          {t("A paired phone or tablet adds it to Home: open this thread there, or Settings → Widgets.")}
         </p>
       </div>
     </section>

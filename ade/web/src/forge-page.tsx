@@ -1,69 +1,99 @@
-// The pull requests and issues page (#509, T3-126…131): the chat session's repository through its host's tool, a list
-// beside the one picked. The list filters by state, review status, author and label, groups and sorts, keeps named
-// views, and closes several rows at once after a Shift-drag. Linear and Jira issues sit beside the host's own, and the
-// session's linked items, with the watch on each pull request, sit above the list.
+// The pull requests and issues page (#509, T3-126...131): the items of every project in one list, the one picked beside
+// it. In a thread's panel the list is the thread's repository, and an item takes the whole panel. The search, the
+// filters, the order and the saved views are in forge-toolbar.tsx and forge-views.tsx, the reads in forge-list.ts.
+// After T3 Code's PullRequestsPage.tsx, PullRequestsColumn.tsx and IssuesPage.tsx at 146d4b69. Copyright (c) 2026 T3
+// Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import { Button } from "@rokartur/ui/button";
-import { Input } from "@rokartur/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@rokartur/ui/tabs";
-import { cn } from "cn";
-import { useHotkey } from "@tanstack/react-hotkeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
+import { createPortal } from "react-dom";
 import { Detail, type PullRequestRef } from "./forge-detail";
+import { forgeAct, forgeSettings, linkSession, type ForgeKind, type ForgeScope } from "./forge-ipc";
+import { useForgeList, usePlaces, type Place, type Source } from "./forge-list";
 import {
-  forgeAct,
-  linkSession,
-  forgeQuery,
-  forgeRepo,
-  forgeSettings,
-  forgeSettingsSave,
-  type ForgeKind,
-  type ForgeRow,
-  type ForgeScope,
-  type ForgeView,
-} from "./forge-ipc";
-import {
-  GROUPS,
   dragSelection,
+  filterCount,
   filterRows,
-  forgeOpensInApp,
   groupRows,
-  isWeb,
-  parseItemUrl,
+  mergeMethod,
+  MOST,
+  PAGE,
+  quickActions,
   sortRows,
-  restoreView,
-  viewOf,
-  type Grouping,
-  type Sorting,
-} from "./forge-model";
-import { ForgeLinkedItems } from "./forge-links";
+  startingFilters,
+  type Filters,
+  type Listed,
+  type Quick,
+} from "./forge-list-model";
+import { EmptyAction, ListEmpty, ListGhost, PartialFailure } from "./forge-list-states";
+import { forgeOpensInApp, isWeb, parseItemUrl } from "./forge-model";
 import { NewIssue } from "./forge-new-issue";
-import { ConfirmBar, Pick, useConfirmed } from "./forge-parts";
+import { Listing, NewIssueButton, RowMenu, SideHead } from "./forge-listing";
+import { ConfirmBar, useConfirmed } from "./forge-parts";
+import { GroupHead, IssueRow, Line, PullRow } from "./forge-row";
+import { Side, useSideWidth } from "./forge-side";
 import type { ForgeItemRef } from "./forge-tab-item";
-import { TrackerPage, type Tracker } from "./forge-tracker";
+import {
+  CompactFilter,
+  FiltersMenu,
+  hostOptions,
+  involvementsOf,
+  RefreshButton,
+  SearchBox,
+  SortMenu,
+  statesOf,
+} from "./forge-toolbar";
+import {
+  NewTrackerIssue,
+  TrackerDetail,
+  TrackerGroup,
+  trackerKey,
+  trackerName,
+  trackersOf,
+  type Tracker,
+} from "./forge-tracker";
+import { ViewsMenu } from "./forge-views";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 import { openLink, projects as loadProjects, sessions, saveDraft, startInWorktree, startSession } from "./ipc";
+import { Tool } from "./window-controls";
 
-export type { PullRequestRef } from "./forge-detail";
 /** A pull request with the checkout it belongs to: the session's own when `dir` is empty. */
-export type WorkOn = PullRequestRef & { dir: string };
+type WorkOn = PullRequestRef & { dir: string };
 
-type Source = { type: "host" } | Tracker;
+type Shown =
+  | {
+      type: "item";
+      /** Its own: a pull request an issue names shows beside the list of issues. */
+      kind: ForgeKind;
+      place: string;
+      /** The session it is worked on through; empty when no session works in its project. */
+      owner: string;
+      scope: ForgeScope;
+      dir: string;
+      number: number;
+    }
+  | { type: "tracker"; tracker: Tracker; id: string };
+/** The form of a new issue, while it is open, and where it files it. */
+type Filing = { type: "item"; place: Place } | { type: "tracker"; tracker: Tracker; project: string };
 /** The least width that has room for the list and an item beside it. */
 const BOTH = 860;
 /** What Escape closes, or takes back, before the page. */
 const HOLDS =
   '[data-takes-escape], [role="menu"], [role="listbox"], [role="alertdialog"], [role="dialog"]:not([data-panels], .page-modal)';
 const TYPING = "input, textarea, select, [contenteditable=true]";
-/** Whether text is being written that nothing keeps once the page is gone. A review's draft is kept. */
-export const isForgeUnsaved = () => !!document.querySelector("[data-forge] [data-unsaved]");
-const STATES: [string, string][] = [
-  ["open", "Open"],
-  ["closed", "Closed"],
-  ["merged", "Merged"],
-  ["all", "All"],
-];
 
 // Reopening reuses the same tab object. Once it leaves the bounded history, its selection can be reclaimed.
 // A new tab for the same conversation starts at the list. Never put PR numbers into the saved layout.
@@ -79,10 +109,12 @@ export function ForgePage({
   project = "",
   openSession,
   single = false,
-  modal = false,
+  titleBar,
   handOff,
+  addProject,
   onAlone,
 }: {
+  /** The session in front; empty when none is. */
   session: string;
   kind: ForgeKind;
   initialNumber?: number;
@@ -94,14 +126,16 @@ export function ForgePage({
   openSession?: (id: string) => void;
   /** Shows the item alone, opened from elsewhere, and no list. */
   single?: boolean;
-  /** It is a modal, which Escape closes. */
-  modal?: boolean;
+  /** Set when it is the window's whole page: where its name and the controls of a scrolled list go. Escape leaves it. */
+  titleBar?: HTMLElement | null;
   /** Puts a task for the agent in the session's composer. */
   handOff?: (session: string, text: string) => void;
+  addProject?: () => void;
   /** Hears which item has the page to itself, if one has. */
   onAlone?: (item: ForgeItemRef | undefined) => void;
 }) {
   const t = useTranslation();
+  const whole = titleBar !== undefined;
   const page = useRef<HTMLElement>(null);
   const [narrow, setNarrow] = useState(false);
   useLayoutEffect(() => {
@@ -117,92 +151,121 @@ export function ForgePage({
   const client = useQueryClient();
   const [restore] = useState(() => historyKey && selections.get(historyKey));
   const [kind, setKind] = useState(restore?.kind ?? first);
-  const [source, setSource] = useState<Source>({ type: "host" });
-  const [dir, setDir] = useState("");
-  const folders = useQuery({ queryKey: ["projects"], queryFn: loadProjects, enabled: !!openSession });
-  const threads = useQuery({ queryKey: ["sessions"], queryFn: sessions, enabled: !!openSession });
+  const prs = kind === "pull_requests";
+  const [filters, setFilters] = useState(() => startingFilters(kind));
+  /** The search the hosts were asked for. */
+  const [asked, setAsked] = useState("");
+  const [limit, setLimit] = useState(PAGE);
+  const [shown, setShown] = useState<Shown | undefined>(() => {
+    const number = restore?.number ?? initialNumber;
+    if (number === undefined) return undefined;
+    const scope = session ? { session } : { project };
+    return {
+      type: "item",
+      kind,
+      place: whole && project ? project : session,
+      owner: session,
+      scope,
+      dir: project,
+      number,
+    };
+  });
+  /** What the panel showed last, for the button that opens it again. */
+  const [last, setLast] = useState(shown);
+  if (shown && shown !== last) setLast(shown);
+  const [maximized, setMaximized] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [filing, setFiling] = useState<Filing>();
+  const drag = useRef<string | null>(null);
+  const acting = useConfirmed();
+  const width = useSideWidth();
+
+  const change = (next: Partial<Filters>) => {
+    setPicked([]);
+    setLimit(PAGE);
+    setFilters((now) => ({ ...now, ...next }));
+    if (next.text !== undefined && !next.text.trim()) setAsked("");
+  };
+  const show = (next: Shown | undefined) => {
+    setPicked([]);
+    setShown(next);
+    if (!next) setMaximized(false);
+  };
+  const turnTo = (next: ForgeKind) => {
+    setKind(next);
+    setFilters(startingFilters(next));
+    setAsked("");
+    setFiling(undefined);
+    show(undefined);
+  };
+
+  const settings = useQuery({ queryKey: ["forge-settings"], queryFn: forgeSettings });
+  const folders = useQuery({ queryKey: ["projects"], queryFn: loadProjects });
+  const threads = useQuery({ queryKey: ["sessions"], queryFn: sessions });
   const local = (threads.data ?? []).filter((row) => !row.remote_cwd && !row.remote_host && row.project);
-  const projects = openSession
-    ? [...new Set([...(folders.data ?? []).map((entry) => entry.path), ...local.map((row) => row.project)])].filter(
-        (path) => path && path !== project,
-      )
-    : [];
-  const owner = dir ? local.find((row) => row.project === dir)?.id : session;
-  const [text, setText] = useState("");
-  const [state, setState] = useState("open");
-  const [group, setGroup] = useState("");
-  const [author, setAuthor] = useState("");
-  const [assignee, setAssignee] = useState("");
-  const [label, setLabel] = useState("");
-  const [grouping, setGrouping] = useState<Grouping>("review");
-  const [sorting, setSorting] = useState<Sorting>("updated");
-  const [shown, setShown] = useState<number | undefined>(restore?.number ?? initialNumber);
+  const names = new Map((folders.data ?? []).map((entry) => [entry.path, entry.name]));
+  const here: Source = { id: session, dir: project, name: nameOf(project), scope: { session }, owner: session };
+  const isLocal = !!project && local.some((row) => row.id === session);
+  const paths = new Set([...(isLocal ? [project] : []), ...names.keys(), ...local.map((row) => row.project)]);
+  const every = [...paths].map((dir): Source => ({
+    id: dir,
+    dir,
+    name: names.get(dir) || nameOf(dir),
+    scope: { project: dir },
+    owner: dir === project && isLocal ? session : local.find((row) => row.project === dir)?.id,
+  }));
+  const starting = whole && (folders.isPending || threads.isPending);
+  let sources: Source[] = [];
+  if (whole && !starting) sources = session && !isLocal ? [here, ...every] : every;
+  if (!whole) sources = [every.find(({ dir }) => dir === filters.project && dir !== project) ?? here];
+  const { places, reason, pending: finding } = usePlaces(sources);
+  const chosen = places.filter(
+    ({ dir, repo }) =>
+      (!whole || !filters.project || dir === filters.project) && (!filters.host || repo.remote!.host === filters.host),
+  );
+  const list = useForgeList(kind, chosen, filters, asked, limit);
+  const pending = starting || finding || list.pending;
+  const answered = !!asked && asked === filters.text.trim();
+  const kept = sortRows(filterRows(list.rows, filters, answered), filters.sort, filters.text);
+  const groups = prs ? groupRows(kept, filters) : [];
+  const order = (prs ? groups.flatMap((group) => group.rows) : kept).map((row) => row.key);
+  const placeOf = new Map(places.map((place) => [place.id, place]));
+  const github = places.some(({ repo }) => repo.provider === "github");
+  const hosts = hostOptions(places);
+  const trackers = prs
+    ? []
+    : trackersOf(settings.data)
+        .map(({ tracker, projects }) => ({
+          tracker,
+          // One bound to nothing answers for the project in front, or says that it is not bound.
+          projects: projects.length && whole ? projects : [project],
+        }))
+        .filter(({ projects }) => !filters.project || projects.includes(filters.project));
+  const listsTrackers = filters.state !== "closed" && filters.involvement === "all" && !filters.host && !filters.author;
+
   useEffect(() => {
     if (!historyKey) return;
-    if (shown === undefined || source.type !== "host" || dir) selections.delete(historyKey);
-    else selections.set(historyKey, { kind, number: shown });
-  }, [historyKey, kind, shown, source.type, dir]);
+    if (shown?.type !== "item" || !shown.owner || shown.owner !== session) selections.delete(historyKey);
+    else selections.set(historyKey, { kind: shown.kind, number: shown.number });
+  }, [historyKey, shown, session]);
   const alone = shown !== undefined && (single || narrow);
-  const tellAlone = useEffectEvent(() => onAlone?.(alone ? { kind, number: shown } : undefined));
-  useEffect(() => tellAlone(), [alone, kind, shown]);
-  const [picked, setPicked] = useState<number[]>([]);
-  const [filing, setFiling] = useState(false);
-  const [viewName, setViewName] = useState("");
-  const [viewNote, setViewNote] = useState("");
-  const [pendingView, setPendingView] = useState<ForgeView>();
-  const [saving, setSaving] = useState(false);
-  const drag = useRef<number | null>(null);
-  const bulk = useConfirmed();
-  const scope: ForgeScope = useMemo(() => (dir ? { project: dir } : { session }), [dir, session]);
-  const settings = useQuery({ queryKey: ["forge-settings"], queryFn: forgeSettings });
-  const repo = useQuery({ queryKey: ["forge-repo", session, dir], queryFn: () => forgeRepo(scope) });
-  const list = useQuery({
-    queryKey: ["forge", session, kind, dir, state],
-    queryFn: () => forgeQuery(scope, kind, { state }),
-    enabled: source.type === "host",
-  });
-  const all = list.data ?? [];
-  const prs = kind === "pull_requests";
-  const rows = sortRows(
-    filterRows(all, {
-      text: parseItemUrl(text) ? "" : text,
-      group: prs ? group : "",
-      author,
-      assignee: prs ? "" : assignee,
-      label,
-    }),
-    sorting,
+  const number = shown?.type === "item" ? shown.number : undefined;
+  const shownKind = shown?.type === "item" ? shown.kind : kind;
+  const tellAlone = useEffectEvent(() =>
+    onAlone?.(alone && number !== undefined ? { kind: shownKind, number } : undefined),
   );
-  const groups = groupRows(rows, prs ? grouping : "none");
-  const order = groups.flatMap((each) => each.rows.map((row) => row.number));
-  const pick = (next: ForgeKind) => {
-    setViewName("");
-    setViewNote("");
-    setPendingView(undefined);
-    setKind(next);
-    setSource({ type: "host" });
-    setShown(undefined);
-    setPicked([]);
-    setFiling(false);
-  };
-  const term = repo.data?.term || "pull request";
+  useEffect(() => tellAlone(), [alone, shownKind, number]);
 
-  const copyNumber = () => {
-    if (shown !== undefined) void navigator.clipboard.writeText(`#${shown}`);
-  };
-  useHotkey("Mod+Shift+K", copyNumber, {
-    enabled: active && shown !== undefined,
-    ignoreInputs: false,
-    conflictBehavior: "allow",
-  });
   const leave = useEffectEvent(() => {
-    if (modal && !isForgeUnsaved()) close();
+    if (whole) close();
   });
-  // Escape drops the selection, or closes the modal when nothing in it takes the key; mod+shift+K, or the command
-  // behind `ade:forge-copy-number`, copies the open number.
+  const copyShown = useEffectEvent(() => {
+    if (number !== undefined) void navigator.clipboard.writeText(`#${number}`);
+  });
+  // Escape drops the selection, or leaves the page when nothing in it takes the key; the command behind
+  // `ade:forge-copy-number` copies the open number.
   useEffect(() => {
     if (!active) return;
-    const copy = copyNumber;
     let held = false;
     // Seen before anything in the page hears the key and lets go of what it held.
     const before = () => {
@@ -217,132 +280,134 @@ export function ForgePage({
     const up = () => {
       drag.current = null;
     };
+    const copied = () => copyShown();
     window.addEventListener("keydown", before, true);
     window.addEventListener("keydown", key);
     window.addEventListener("pointerup", up);
-    window.addEventListener("ade:forge-copy-number", copy);
+    window.addEventListener("ade:forge-copy-number", copied);
     return () => {
       window.removeEventListener("keydown", before, true);
       window.removeEventListener("keydown", key);
       window.removeEventListener("pointerup", up);
-      window.removeEventListener("ade:forge-copy-number", copy);
+      window.removeEventListener("ade:forge-copy-number", copied);
     };
-  }, [active, shown]);
+  }, [active]);
+  const speed = useSpeed(active && prs);
 
-  const views = (settings.data?.views ?? []).filter((view) => view.kind === kind);
-  const selectedView = views.find((view) => view.name === viewName.trim());
-  const apply = (view: ForgeView) => {
-    const available = STATES.some(([value]) => value === view.state && (prs || value !== "merged"));
-    setState(available ? view.state : "open");
-    setViewName(view.name);
-    setViewNote("");
-    setPicked([]);
-    setShown(undefined);
-    setPendingView(view);
+  const showItem = (place: Place, itemKind: ForgeKind, item: number) => {
+    const { id, owner = "", dir } = place;
+    show({ type: "item", kind: itemKind, place: id, owner, scope: scopeOf(place), dir, number: item });
   };
-  // State selects a different server query. Check author and label against the
-  // requested list, never the state the user just left or an empty loading page.
-  useEffect(() => {
-    if (!pendingView || list.isFetching) return;
-    setPendingView(undefined);
-    if (!list.data) {
-      setViewNote("Could not check the saved filters. Refresh the list and choose the view again.");
-      return;
-    }
-    const restored = restoreView(pendingView, list.data);
-    if (pendingView.state && pendingView.state !== state) restored.dropped.unshift("state");
-    setText(pendingView.search);
-    setAuthor(restored.author);
-    setAssignee(restored.assignee);
-    setLabel(restored.label);
-    setGroup(restored.group);
-    setGrouping(restored.grouping);
-    setSorting(restored.sort);
-    setViewNote(restored.dropped.length ? "Skipped unavailable filters: " + restored.dropped.join(", ") + "." : "");
-  }, [pendingView, list.data, list.isFetching, state]);
-  const saveView = async (remove = false) => {
-    if (!settings.data || saving) return;
-    const view = viewOf(viewName, kind, { text, state, author, assignee, label, group }, grouping, sorting);
-    if (!view.name) return;
-    const others = settings.data.views.filter((each) => !(each.kind === kind && each.name === view.name));
-    setSaving(true);
-    try {
-      const updated = await forgeSettingsSave({ ...settings.data, views: remove ? others : [...others, view] });
-      client.setQueryData(["forge-settings"], updated);
-      setViewName("");
-      setViewNote(remove ? t("View deleted.") : selectedView ? t("View updated.") : t("View saved."));
-    } catch (error) {
-      setViewNote(String(error));
-    } finally {
-      setSaving(false);
-    }
+  const placeAt = (url: string) => places.find(({ repo, slug }) => isIn(url, repo.remote!.host, slug));
+  /** Opens a page an item names, when its repository is one the list reads. */
+  const openItem = (url: string) => {
+    const named = parseItemUrl(url);
+    const place = placeAt(url);
+    if (!named || !place) return false;
+    showItem(place, named.kind, named.number);
+    return true;
   };
+  /** A link or `#number` in the search opens that item, also one the list does not hold; other words ask the hosts. */
+  const submit = (text: string, pasted: boolean) => {
+    const named = parseItemUrl(text);
+    const bare = /^#?\d+$/.test(text.trim());
+    if (named && !(bare && (pasted || chosen.length !== 1))) {
+      const place = bare ? chosen[0] : placeAt(text);
+      if (place) {
+        if (!bare && named.kind !== kind) turnTo(named.kind);
+        change({ text: "" });
+        return showItem(place, bare ? kind : named.kind, named.number);
+      }
+    }
+    if (!pasted) setAsked(text.trim());
+  };
+  const browse = (row: Listed) => {
+    if (isWeb(row.url)) void openLink(session, row.url);
+  };
+  const isShown = (row: Listed) =>
+    shown?.type === "item" && shown.kind === kind && shown.place === row.place && shown.number === row.number;
+  const rowProps = (row: Listed) => {
+    const place = placeOf.get(row.place)!;
+    return {
+      selected: isShown(row),
+      picked: picked.includes(row.key),
+      open: (event: MouseEvent) => {
+        if (event.shiftKey) return;
+        if (prs && !forgeOpensInApp(event, settings.data ?? { pr_links_open_in_app: true })) return browse(row);
+        showItem(place, kind, row.number);
+      },
+      press: (event: PointerEvent) => {
+        if (!event.shiftKey) return;
+        event.preventDefault();
+        drag.current = row.key;
+        setPicked([row.key]);
+      },
+      over: () => {
+        if (drag.current !== null) setPicked(dragSelection(order, drag.current, row.key));
+      },
+    };
+  };
+  const refresh = () => {
+    void list.refresh();
+    if (!prs) void client.invalidateQueries({ queryKey: ["forge-tracker"] });
+  };
+  const reread = (id: string) => void client.invalidateQueries({ queryKey: ["forge", id] });
 
+  const quick = (row: Listed, action: Quick) => {
+    const place = placeOf.get(row.place)!;
+    const method = mergeMethod(settings.data!, place.repo);
+    const request = action === "merge" ? ({ type: "merge", method, auto: false } as const) : { type: action };
+    // Only a merge cannot be taken back, so only a merge is asked about.
+    void acting.run(
+      (token) => forgeAct(scopeOf(place), kind, row.number, request, token),
+      () => reread(place.id),
+      action !== "merge",
+    );
+  };
   // One question for the whole selection: Rust asks for each row, and each row closes with its own token.
-  const tokens = useRef(new Map<number, string>());
+  const tokens = useRef(new Map<string, string>());
   const closePicked = () => {
-    const numbers = [...picked];
-    return bulk.run(
+    const chosenRows = list.rows.filter((row) => picked.includes(row.key));
+    const closeOne = (row: Listed, token?: string) =>
+      forgeAct(scopeOf(placeOf.get(row.place)!), kind, row.number, { type: "close" }, token);
+    const many = chosenRows.length;
+    return acting.run(
       async (token) => {
         if (!token) {
           tokens.current.clear();
-          for (const number of numbers) {
-            const asked = await forgeAct(session, kind, number, { type: "close" });
-            if (asked.confirm) tokens.current.set(number, asked.confirm.token);
+          for (const row of chosenRows) {
+            const question = await closeOne(row);
+            if (question.confirm) tokens.current.set(row.key, question.confirm.token);
           }
-          const many = `${numbers.length} ${prs ? term : "issue"}${numbers.length === 1 ? "" : "s"}`;
+          const title = prs ? "Close {count} pull requests?" : "Close {count} issues?";
+          const detail = chosenRows.map((row) => `#${row.number}`).join(", ");
           return {
             done: false,
-            confirm: { token: "selection", title: `Close ${many}?`, detail: numbers.map((n) => `#${n}`).join(", ") },
+            confirm: { token: "selection", title: t(title, { count: many }), detail },
             message: "",
           };
         }
         const failed: string[] = [];
-        for (const number of numbers) {
+        for (const row of chosenRows) {
           try {
-            await forgeAct(session, kind, number, { type: "close" }, tokens.current.get(number));
+            await closeOne(row, tokens.current.get(row.key));
           } catch (failure) {
-            failed.push(`#${number}: ${String(failure)}`);
+            failed.push(`#${row.number}: ${String(failure)}`);
           }
         }
+        for (const id of new Set(chosenRows.map((row) => row.place))) reread(id);
         if (failed.length > 0) throw new Error(failed.join("\n"));
-        return { done: true, confirm: null, message: `Closed ${numbers.length}.` };
+        return { done: true, confirm: null, message: t("Closed {count}.", { count: many }) };
       },
-      async () => {
-        setPicked([]);
-        await list.refetch();
-      },
+      () => setPicked([]),
     );
   };
 
-  const rowProps = (row: ForgeRow) => ({
-    row,
-    shown,
-    picked: picked.includes(row.number),
-    open: (event: React.MouseEvent) => {
-      if (event.shiftKey) return;
-      if (!owner || (prs && !forgeOpensInApp(event, settings.data ?? { pr_links_open_in_app: true }))) {
-        if (isWeb(row.url)) void openLink(session, row.url);
-        return;
-      }
-      setPicked([]);
-      setShown(row.number);
-    },
-    down: (event: React.PointerEvent) => {
-      if (!event.shiftKey || dir) return;
-      event.preventDefault();
-      drag.current = row.number;
-      setPicked([row.number]);
-    },
-    enter: () => {
-      if (drag.current !== null) setPicked(dragSelection(order, drag.current, row.number));
-    },
-  });
   const handoff = useMutation({
     mutationFn: async ({ pr, work }: { pr: WorkOn; work: boolean }) => {
       const target = pr.dir || project;
-      if (!target) throw new Error("Open a local project first.");
-      if (work && !pr.revision) throw new Error("Reload the pull request to get its head commit.");
+      if (!target) throw new Error(t("Open a local project first."));
+      if (work && !pr.revision) throw new Error(t("Reload the pull request to get its head commit."));
       const id = work ? await startInWorktree(target, null, pr.revision, pr.head) : await startSession([], target);
       const text = work
         ? `Work on pull request #${pr.number}: ${pr.title}`
@@ -356,33 +421,11 @@ export function ForgePage({
       await Promise.all(["sidebar", "sessions"].map((key) => client.invalidateQueries({ queryKey: [key] })));
     },
   });
-  const start = (work: boolean) =>
+  const start = (work: boolean, dir: string) =>
     openSession && !handoff.isPending
       ? (pr: PullRequestRef) => handoff.mutate({ work, pr: { ...pr, dir } })
       : undefined;
-  const authors = [...new Set(all.map((row) => row.author))].filter(Boolean).sort();
-  const assignees = [...new Set(all.flatMap((row) => row.assignees))].sort();
-  const labels = [...new Set(all.flatMap((row) => row.labels))].sort();
-  const trackers: Tracker[] = [
-    ...(settings.data?.linear ?? []).map((linear): Tracker => ({ type: "linear", account: linear.name })),
-    ...(settings.data?.jira ?? []).map((jira): Tracker => ({ type: "jira", site: jira.site })),
-  ];
-  const detail = shown !== undefined && owner && (
-    <Detail
-      key={`${owner}-${kind}-${shown}`}
-      session={owner}
-      kind={kind}
-      number={shown}
-      rows={all}
-      settings={settings.data}
-      open={setShown}
-      back={alone ? () => (single ? close() : setShown(undefined)) : undefined}
-      onWorkOn={start(true)}
-      onExplain={start(false)}
-      handOff={handOff && ((text) => handOff(owner, text))}
-    />
-  );
-  const starting = (
+  const preparing = (
     <>
       {handoff.isPending && <p role="status">{t("Preparing the pull request thread…")}</p>}
       {handoff.isError && (
@@ -392,298 +435,481 @@ export function ForgePage({
       )}
     </>
   );
-  const ground = { ref: page, "aria-label": t("Pull requests and issues"), "data-forge": true };
-  if (alone && detail)
+  let detail: ReactNode = null;
+  if (shown?.type === "item") {
+    const { place, owner, scope, dir } = shown;
+    // Beside the other list's item the way back leads to the list of its own kind.
+    const leaveItem = () => (shown.kind === kind ? show(undefined) : turnTo(shown.kind));
+    detail = (
+      <Detail
+        key={`${place}-${shown.kind}-${shown.number}`}
+        session={owner}
+        scope={scope}
+        kind={shown.kind}
+        number={shown.number}
+        rows={shown.kind === kind ? list.rows.filter((row) => row.place === place) : []}
+        settings={settings.data}
+        open={(next) => show({ ...shown, number: next })}
+        openItem={openItem}
+        back={alone ? (single ? close : leaveItem) : undefined}
+        onWorkOn={start(true, dir)}
+        onExplain={start(false, dir)}
+        handOff={owner && handOff ? (text) => handOff(owner, text) : undefined}
+        changed={() => reread(place)}
+      />
+    );
+  }
+  if (shown?.type === "tracker")
+    detail = (
+      <>
+        {alone && (
+          <Button variant="ghost" size="sm" className="mt-2 ml-2 self-start" onClick={() => show(undefined)}>
+            <Icon name="arrow-left" className="size-3.5" />
+            {t("Back to issues")}
+          </Button>
+        )}
+        <TrackerDetail
+          key={trackerKey(shown.tracker) + shown.id}
+          session={session}
+          tracker={shown.tracker}
+          id={shown.id}
+        />
+      </>
+    );
+
+  const targets = prs
+    ? []
+    : [
+        ...chosen
+          .filter(({ repo }) => repo.can.includes("issue_write") && !repo.blocked)
+          .map((place) => ({ label: place.slug, filing: { type: "item", place } as const })),
+        ...trackers.flatMap(({ tracker, projects }) =>
+          projects.map((path) => ({
+            label: [trackerName(tracker), names.get(path) || nameOf(path)].filter(Boolean).join(" · "),
+            filing: { type: "tracker", tracker, project: path } as const,
+          })),
+        ),
+      ];
+  const search = (ref: Ref<HTMLInputElement>) => (
+    <SearchBox
+      ref={ref}
+      kind={kind}
+      value={filters.text}
+      busy={answered && list.fetching}
+      change={(text) => change({ text })}
+      submit={submit}
+    />
+  );
+  const more = list.fullest >= limit;
+  const loadMore = more && limit < MOST && (
+    <Button
+      variant="secondary"
+      size="sm"
+      disabled={list.fetching}
+      onClick={() => setLimit(Math.min(MOST, limit + PAGE))}
+    >
+      {t(loadMoreLabel(prs, list.fetching))}
+    </Button>
+  );
+  const heading = t(prs ? "Pull requests" : "Issues");
+  const listed = (
+    <Listing
+      whole={whole}
+      titleBar={titleBar}
+      speed={speed}
+      heading={heading}
+      search={search}
+      searching={!!filters.text}
+      covered={maximized}
+      finds={active && whole && !alone}
+      scope={
+        <>
+          <CompactFilter
+            label={t("Filter by state")}
+            options={statesOf(kind)}
+            value={filters.state}
+            pick={(state) => change({ state })}
+          />
+          <CompactFilter
+            label={t("Filter by involvement")}
+            options={involvementsOf(kind, github)}
+            value={filters.involvement}
+            pick={(involvement) => change({ involvement })}
+          />
+        </>
+      }
+      refresh={<RefreshButton quiet kind={kind} busy={list.fetching} refresh={refresh} />}
+      toggle={
+        !detail && (
+          <Tool
+            side="bottom"
+            label={t(last ? "Toggle right panel" : prs ? "Select a pull request first" : "Select an issue first")}
+            icon="panel-right"
+            onClick={last ? () => show(last) : undefined}
+          />
+        )
+      }
+      controls={
+        <>
+          <SortMenu kind={kind} filters={filters} change={change} />
+          <FiltersMenu
+            kind={kind}
+            filters={filters}
+            change={change}
+            rows={list.rows}
+            github={github}
+            everyProject={whole ? "All projects" : "This thread"}
+            projects={
+              whole
+                ? places.map((place) => ({
+                    dir: place.dir,
+                    name: place.name,
+                    unavailable: place.repo.blocked || undefined,
+                  }))
+                : every.filter(({ dir }) => dir !== project)
+            }
+          />
+          <ViewsMenu
+            key={kind}
+            kind={kind}
+            filters={filters}
+            apply={(next) => {
+              setAsked("");
+              change(next);
+            }}
+          />
+          {(hosts.length > 2 || (whole && prs)) && (
+            <CompactFilter
+              outlined
+              label={t("Filter by provider")}
+              options={hosts}
+              value={filters.host}
+              pick={(host) => change({ host })}
+            />
+          )}
+          {targets.length > 0 && <NewIssueButton targets={targets} pick={setFiling} />}
+          <RefreshButton kind={kind} busy={list.fetching} refresh={refresh} />
+        </>
+      }
+    >
+      {!whole && (
+        <Tabs value={prs ? "pull_requests" : "issues"} className="-mt-2">
+          <TabsList aria-label={t("Kind")}>
+            <TabsTrigger value="pull_requests" onClick={() => turnTo("pull_requests")}>
+              {t("Pull requests")}
+            </TabsTrigger>
+            <TabsTrigger value="issues" onClick={() => turnTo("issues")}>
+              {t("Issues")}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+      )}
+      {(picked.length > 0 || acting.ask || acting.error || acting.message) && (
+        <div className="sticky top-2 z-10 flex flex-col gap-2 rounded-control bg-background">
+          {picked.length > 0 && !acting.ask && (
+            <div
+              role="group"
+              aria-label={t("Selection")}
+              data-takes-escape
+              className="flex items-center gap-2 rounded-control border border-border px-3 py-2 text-xs"
+            >
+              <span className="flex-1">{t("{n} selected", { n: picked.length })}</span>
+              <Button variant="secondary" size="sm" disabled={acting.busy} onClick={() => void closePicked()}>
+                {t("Close selected")}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setPicked([])}>
+                {t("Clear")}
+              </Button>
+            </div>
+          )}
+          <ConfirmBar state={acting} />
+        </div>
+      )}
+      {preparing}
+      {filing?.type === "item" && (
+        <NewIssue
+          scope={filing.place.scope}
+          session={session}
+          done={() => {
+            setFiling(undefined);
+            reread(filing.place.id);
+          }}
+        />
+      )}
+      {filing?.type === "tracker" && (
+        <NewTrackerIssue
+          session={session}
+          tracker={filing.tracker}
+          project={filing.project}
+          done={(id) => {
+            setFiling(undefined);
+            if (id) show({ type: "tracker", tracker: filing.tracker, id });
+            void client.invalidateQueries({ queryKey: ["forge-tracker"] });
+          }}
+        />
+      )}
+      {rows()}
+    </Listing>
+  );
+
+  /** The rows, or what stands in their place. */
+  function rows() {
+    const search = filters.text.trim();
+    const failure = list.failed[0];
+    if (whole && !starting && every.length === 0 && !session)
+      return (
+        <ListEmpty
+          kind={kind}
+          title={t("No projects in this workspace")}
+          actions={
+            addProject && (
+              <EmptyAction variant="primary" icon="plus" onClick={addProject}>
+                {t("Add project")}
+              </EmptyAction>
+            )
+          }
+        >
+          {t(
+            prs
+              ? "Add a project, and the pull requests from its repository appear here."
+              : "Add a project whose remote is on a supported tracker.",
+          )}
+        </ListEmpty>
+      );
+    if (!prs && !pending && chosen.length === 0 && trackers.length === 0)
+      return (
+        <ListEmpty kind={kind} title={t("No trackers to read")}>
+          {!whole && reason ? reason : t("Add a project whose remote is on a supported tracker.")}
+        </ListEmpty>
+      );
+    const again = (
+      <EmptyAction icon="refresh-cw" spins={list.fetching} disabled={list.fetching} onClick={refresh}>
+        {t(list.fetching ? "Checking..." : "Check again")}
+      </EmptyAction>
+    );
+    if (kept.length === 0 && pending) {
+      if (answered) return <ListGhost label={t("Searching every host for “{query}”", { query: short(search) })} />;
+      return <ListGhost label={t(prs ? "Loading pull requests…" : "Loading issues")} />;
+    }
+    if (prs && kept.length === 0 && search)
+      return (
+        <ListEmpty
+          kind={kind}
+          title={
+            failure
+              ? t("Could not finish searching for “{query}”", { query: short(search) })
+              : t("Nothing matches “{query}”", { query: short(search) })
+          }
+          actions={
+            <>
+              {loadMore}
+              {!answered && (
+                <EmptyAction icon="search" onClick={() => setAsked(search)}>
+                  {t("Search the hosts")}
+                </EmptyAction>
+              )}
+              <EmptyAction icon="close" onClick={() => change({ text: "" })}>
+                {t("Clear search")}
+              </EmptyAction>
+              {answered && again}
+            </>
+          }
+        >
+          {failure
+            ? failure.error
+            : t(
+                answered
+                  ? "The hosts were searched for it. Try fewer words, or search by number, author or branch."
+                  : "Only the pull requests loaded so far were searched. Press Enter to search the hosts.",
+              )}
+        </ListEmpty>
+      );
+    if (prs && kept.length === 0) {
+      const filtered = filterCount(filters) > 0;
+      const why = filtered
+        ? "Widen the state, involvement or project filter to see more."
+        : "Pull requests from every project in this workspace appear here.";
+      let title = filtered ? "Nothing under these filters" : "No pull requests";
+      if (failure) title = "Could not load pull requests";
+      return (
+        <ListEmpty
+          kind={kind}
+          title={t(title)}
+          actions={
+            <>
+              {loadMore}
+              {again}
+            </>
+          }
+        >
+          {failure?.error ?? (!whole && reason ? reason : t(why))}
+        </ListEmpty>
+      );
+    }
     return (
-      <section {...ground} className={cn("flex min-h-0 min-w-0 flex-1 flex-col", !prs && "p-4")}>
-        <div className="px-4 not-empty:pt-2">{starting}</div>
+      <>
+        {failure && (
+          <PartialFailure
+            text={t(
+              prs ? "{error} Showing the last pull requests loaded." : "{error} Showing the issues that loaded.",
+              { error: failure.error },
+            )}
+            retry={refresh}
+          />
+        )}
+        <RowMenu rows={list.rows} browse={browse}>
+          {prs ? (
+            <div className="flex flex-col gap-3">
+              {groups.map((group) => (
+                <section key={group.key} aria-label={t(group.label || heading)}>
+                  {group.label && (
+                    <GroupHead
+                      icon={<Icon name={group.icon} className="size-3.5 flex-none" />}
+                      label={filters.grouping === "author" ? group.label : t(group.label)}
+                      count={group.rows.length}
+                    />
+                  )}
+                  {group.rows.map((row, at) => (
+                    <Fragment key={row.key}>
+                      {at > 0 && <Line />}
+                      <PullRow
+                        row={row}
+                        actions={speed && settings.data ? quickActions(row, placeOf.get(row.place)!.repo) : []}
+                        act={(action) => quick(row, action)}
+                        busy={acting.busy}
+                        {...rowProps(row)}
+                      />
+                    </Fragment>
+                  ))}
+                </section>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-6">
+              {hosts
+                .slice(1)
+                .filter(({ value }) => chosen.some(({ repo }) => repo.remote!.host === value))
+                .map(({ value: host, label, icon }) => {
+                  const ids = new Set(chosen.filter(({ repo }) => repo.remote!.host === host).map(({ id }) => id));
+                  const own = kept.filter((row) => ids.has(row.place));
+                  const count = ids.size;
+                  return (
+                    <section key={host} aria-label={label}>
+                      <GroupHead
+                        icon={<Icon name={icon} className="size-3.5 flex-none" />}
+                        label={label}
+                        note={`· ${host} · ${count === 1 ? t("1 project") : t("{count} projects", { count })}`}
+                      />
+                      {own.length === 0 && (
+                        <p className="px-3 py-3 text-sm text-muted">
+                          {t(search ? "Nothing matches that." : "No issues under these filters.")}
+                        </p>
+                      )}
+                      {own.map((row, at) => (
+                        <Fragment key={row.key}>
+                          {at > 0 && <Line />}
+                          <IssueRow row={row} many={count > 1} {...rowProps(row)} />
+                        </Fragment>
+                      ))}
+                    </section>
+                  );
+                })}
+              {listsTrackers &&
+                trackers.map(({ tracker, projects }) => (
+                  <TrackerGroup
+                    key={trackerKey(tracker)}
+                    tracker={tracker}
+                    projects={filters.project ? [filters.project] : projects}
+                    filters={filters}
+                    asked={asked}
+                    shown={
+                      shown?.type === "tracker" && trackerKey(shown.tracker) === trackerKey(tracker)
+                        ? shown.id
+                        : undefined
+                    }
+                    open={(id) => show({ type: "tracker", tracker, id })}
+                  />
+                ))}
+            </div>
+          )}
+        </RowMenu>
+        {more && (
+          <div className="flex justify-center py-2 text-xs text-muted">
+            {loadMore ||
+              t(prs ? "Narrow your search to find more pull requests." : "Narrow your search to find more issues.")}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  const ground = { ref: page, "aria-label": t("Pull requests and issues"), "data-forge": true };
+  if (alone)
+    return (
+      <section {...ground} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {titleBar && createPortal(<h1 className="min-w-0 truncate">{heading}</h1>, titleBar)}
+        <div className="px-4 not-empty:pt-2">{preparing}</div>
         {detail}
       </section>
     );
   return (
-    <section {...ground} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-4">
-      <header className="flex flex-none flex-col gap-3">
-        <div className="flex items-center gap-1">
-          <Tabs value={source.type === "host" ? kind : sourceKey(source)} className="flex min-w-0 flex-1">
-            <TabsList aria-label={t("Kind")}>
-              <TabsTrigger value="pull_requests" onClick={() => pick("pull_requests")}>
-                {t("Pull requests")}
-              </TabsTrigger>
-              <TabsTrigger value="issues" onClick={() => pick("issues")}>
-                {t("Issues")}
-              </TabsTrigger>
-              {trackers.map((tracker) => (
-                <TabsTrigger
-                  key={sourceKey(tracker)}
-                  value={sourceKey(tracker)}
-                  onClick={() => {
-                    setSource(tracker);
-                    setShown(undefined);
-                    setPicked([]);
-                  }}
-                >
-                  {tracker.type === "linear" ? `Linear: ${tracker.account}` : `Jira: ${tracker.site}`}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-          {source.type === "host" && (
-            <>
-              {!prs && repo.data?.can.includes("issue_write") && (
-                <Button variant="ghost" size="sm" onClick={() => setFiling(!filing)}>
-                  {t("New issue")}
-                </Button>
-              )}
-              <Button variant="ghost" size="sm" onClick={() => void list.refetch()}>
-                {t("Refresh")}
-              </Button>
-            </>
-          )}
-          <Button variant="ghost" size="icon-sm" title={t("Done")} aria-label={t("Done")} onClick={close}>
-            <Icon name="close" className="size-4" />
-          </Button>
-        </div>
-        {source.type === "host" && (
-          <div className="flex flex-wrap items-center gap-2">
-            {projects.length > 0 && (
-              <Pick
-                label="Repository"
-                value={dir}
-                options={[["", "This session"], ...projects.map((path): [string, string] => [path, nameOf(path)])]}
-                onChange={(next) => {
-                  setDir(next);
-                  setShown(undefined);
-                  setPicked([]);
-                }}
-              />
-            )}
-            <Pick
-              label="State"
-              value={state}
-              options={prs ? STATES : STATES.filter(([each]) => each !== "merged")}
-              onChange={setState}
+    <section {...ground} className="relative flex min-h-0 min-w-0 flex-1">
+      {listed}
+      {detail && (
+        <Side
+          label={heading}
+          head={
+            <SideHead
+              kind={shownKind}
+              name={shown?.type === "tracker" ? shown.id : `#${number}`}
+              row={list.rows.find(isShown)}
             />
-            {prs && (
-              <Pick
-                label="Review status"
-                value={group}
-                options={[["", "All review statuses"], ...GROUPS]}
-                onChange={setGroup}
-              />
-            )}
-            <Pick label="Author" value={author} options={[["", "All authors"], ...authors]} onChange={setAuthor} />
-            {!prs && (
-              <Pick
-                label={t("Assignee")}
-                value={assignee}
-                options={[["", "All assignees"], ...assignees]}
-                onChange={setAssignee}
-              />
-            )}
-            <Pick label={t("Label")} value={label} options={[["", "All labels"], ...labels]} onChange={setLabel} />
-            {prs && (
-              <Pick
-                label="Group by"
-                value={grouping}
-                options={[
-                  ["review", "Group by review status"],
-                  ["author", "Group by author"],
-                  ["none", "No groups"],
-                ]}
-                onChange={(next) => setGrouping(next as Grouping)}
-              />
-            )}
-            <Pick
-              label="Sort by"
-              value={sorting}
-              options={[
-                ["updated", t("Recently updated")],
-                ["number", "Newest"],
-                ["title", t("Title")],
-              ]}
-              onChange={(next) => setSorting(next as Sorting)}
-            />
-            <form
-              className="min-w-48 flex-1"
-              onSubmit={(event) => {
-                event.preventDefault();
-                // A pasted link or `#number` opens that item, also one the list does not hold.
-                const named = parseItemUrl(text);
-                if (!named || dir) return;
-                if (/^#?\d+$/.test(text.trim())) named.kind = kind;
-                setKind(named.kind);
-                setShown(named.number);
-                setText("");
-              }}
-            >
-              <Input
-                label={t("Filter")}
-                hideLabel
-                placeholder={t("Filter by title, author or number, or paste a link")}
-                value={text}
-                onChange={(event) => setText(event.target.value)}
-                className="w-full"
-              />
-            </form>
-          </div>
-        )}
-      </header>
-      {source.type !== "host" ? (
-        <TrackerPage key={sourceKey(source)} session={session} tracker={source} project={project} />
-      ) : (
-        <>
-          <div className="flex flex-none flex-wrap items-center gap-2 text-sm">
-            {views.length > 0 && (
-              <Pick
-                label="Saved views"
-                value=""
-                options={[["", "Saved views"], ...views.map((view) => view.name)]}
-                onChange={(name) => {
-                  const view = views.find((each) => each.name === name);
-                  if (view) apply(view);
-                }}
-              />
-            )}
-            <Input
-              label={t("View name")}
-              hideLabel
-              className="w-45.5"
-              placeholder={t("Name this view")}
-              value={viewName}
-              onChange={(event) => setViewName(event.target.value)}
-            />
-            <Button
-              variant="ghost"
-              disabled={!viewName.trim() || !settings.data || saving || !!pendingView}
-              onClick={() => void saveView()}
-            >
-              {selectedView ? t("Update view") : t("Save view")}
-            </Button>
-            {selectedView && (
-              <Button variant="ghost" disabled={saving || !!pendingView} onClick={() => void saveView(true)}>
-                {t("Delete view")}
-              </Button>
-            )}
-            {viewNote && <span role="status">{viewNote}</span>}
-            {repo.data?.blocked && <span className="text-warning">{repo.data.blocked}</span>}
-            {picked.length > 0 && (
-              <span
-                role="group"
-                aria-label={t("Selection")}
-                data-takes-escape
-                className="ml-auto flex items-center gap-2"
-              >
-                {t("{n} selected", { n: picked.length })}
-                <Button variant="secondary" disabled={bulk.busy} onClick={() => void closePicked()}>
-                  {t("Close selected")}
-                </Button>
-                <Button variant="ghost" onClick={() => setPicked([])}>
-                  {t("Clear")}
-                </Button>
-              </span>
-            )}
-          </div>
-          <ConfirmBar state={bulk} />
-          {starting}
-          {/* The session's own links, with the watch on each pull request; another repository's rows have none. */}
-          {!dir && (
-            <ForgeLinkedItems
-              session={session}
-              open={(next, number) => {
-                setKind(next);
-                setShown(number);
-                setPicked([]);
-                setFiling(false);
-              }}
-            />
-          )}
-          {filing && (
-            <NewIssue
-              scope={scope}
-              session={session}
-              done={() => {
-                setFiling(false);
-                void list.refetch();
-              }}
-            />
-          )}
-          {list.isError && <p className="text-sm whitespace-pre-wrap text-danger">{String(list.error)}</p>}
-          {list.data?.length === 0 && shown === undefined ? (
-            <p className="text-sm text-secondary">
-              {state === "open"
-                ? prs
-                  ? `No open ${term}s.`
-                  : "No open issues."
-                : prs
-                  ? `No ${term}s in this state.`
-                  : "No issues in this state."}{" "}
-              They show here once open in this repository.
-            </p>
-          ) : (
-            <div className="flex min-h-0 flex-1 gap-4">
-              <nav aria-label={t("List")} className="flex w-[420px] flex-none flex-col gap-0.5 overflow-y-auto">
-                {groups.map((each) => (
-                  <div key={each.name} className="flex flex-col gap-0.5">
-                    {each.name && (
-                      <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted">{`${each.name} (${each.rows.length})`}</p>
-                    )}
-                    {each.rows.map((row) => (
-                      <ListRow key={row.number} {...rowProps(row)} />
-                    ))}
-                  </div>
-                ))}
-              </nav>
-              {detail}
-            </div>
-          )}
-        </>
+          }
+          width={width}
+          maximized={maximized}
+          maximize={() => setMaximized(!maximized)}
+          close={() => show(undefined)}
+        >
+          {detail}
+        </Side>
       )}
     </section>
   );
 }
 
-const sourceKey = (source: Source) =>
-  source.type === "host" ? "host" : `${source.type}-${source.type === "linear" ? source.account : source.site}`;
+/** Where an item is read and changed: through a session of its project, or through the project itself. */
+const scopeOf = ({ owner, scope }: Place): ForgeScope => (owner ? { session: owner } : scope);
 const nameOf = (path: string) =>
   path
     .replace(/[\\/]+$/, "")
     .split(/[\\/]/)
     .pop() || path;
+const short = (text: string) => (text.length > 48 ? `${text.slice(0, 48).trimEnd()}…` : text);
+const isIn = (url: string, host: string, slug: string) => url.toLowerCase().includes(`${host}/${slug}/`.toLowerCase());
+function loadMoreLabel(prs: boolean, loading: boolean) {
+  if (loading) return "Loading...";
+  return prs ? "Load more pull requests" : "Load more issues";
+}
 
-function ListRow({
-  row,
-  shown,
-  picked,
-  open,
-  down,
-  enter,
-}: {
-  row: ForgeRow;
-  shown: number | undefined;
-  picked: boolean;
-  open: (event: React.MouseEvent) => void;
-  down: (event: React.PointerEvent) => void;
-  enter: () => void;
-}) {
-  const place = row.stack.indexOf(row.number) + 1;
-  const facts = row.group
-    ? [row.author, row.checks, row.review, row.ready ? "Ready" : "Blocked", `+${row.additions} -${row.deletions}`]
-    : [row.author, row.assignees.join(", "), row.labels.join(", ")];
-  return (
-    <button
-      aria-current={shown === row.number ? "true" : undefined}
-      aria-pressed={picked || undefined}
-      onClick={open}
-      onPointerDown={down}
-      onPointerEnter={enter}
-      className="flex flex-col gap-0.5 rounded-control px-2 py-1.5 text-left transition-colors [--focus-outline-offset:-2px] hover:bg-hover aria-current:bg-selected aria-pressed:bg-selected aria-pressed:outline aria-pressed:-outline-offset-1 aria-pressed:outline-border"
-    >
-      <span className="flex items-baseline gap-2 text-sm">
-        <span className="text-xs text-secondary">#{row.number}</span>
-        <span className="flex-1 truncate">{row.title}</span>
-        {row.stack.length > 1 && <span className="text-xs text-secondary">{`${place}/${row.stack.length}`}</span>}
-      </span>
-      <span className="truncate text-xs text-secondary">{facts.filter(Boolean).join(" · ")}</span>
-    </button>
-  );
+/** Whether Shift is held by itself outside of a field: then the rows show their quick actions. */
+function useSpeed(on: boolean) {
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    const read = (event: KeyboardEvent) => {
+      const typing = event.target instanceof Element && event.target.closest(TYPING);
+      setHeld(event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !typing);
+    };
+    const drop = () => setHeld(false);
+    window.addEventListener("keydown", read);
+    window.addEventListener("keyup", read);
+    window.addEventListener("blur", drop);
+    return () => {
+      drop();
+      window.removeEventListener("keydown", read);
+      window.removeEventListener("keyup", read);
+      window.removeEventListener("blur", drop);
+    };
+  }, [on]);
+  return held;
 }

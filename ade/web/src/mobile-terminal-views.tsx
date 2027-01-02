@@ -25,8 +25,8 @@ export function standingOf(known: Me | null, secret: boolean): Problem | null {
   }
   if (secret) {
     return {
-      title: "No terminal for a private session",
-      detail: `A private session keeps nothing outside the computer, so a paired device gets no terminal in it. Open the terminal in Agent on ${host}.`,
+      title: "No terminal for a private thread",
+      detail: `A private thread keeps nothing outside the computer, so a paired device gets no terminal in it. Open the terminal in Agent on ${host}.`,
       action: "none",
     };
   }
@@ -180,7 +180,7 @@ export function OptionsBody({
           A+
         </Button>
       </div>
-      <ul className="mt-terminals" aria-label="Terminals of this session">
+      <ul className="mt-terminals" aria-label="Terminals of this thread">
         {terminals.map((each) => (
           <li key={each.terminal}>
             <button
@@ -214,7 +214,7 @@ export function OptionsBody({
         <p id="mt-open-note" className="m-hint mt-row-hint">
           {full
             ? `This device has ${running} terminals running, the most it may have. Close one to open another.`
-            : `Start another shell in ${folder || "this session's folder"}`}
+            : `Start another shell in ${folder || "this thread's folder"}`}
         </p>
       </div>
       <div className="mt-row">

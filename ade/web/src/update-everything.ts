@@ -37,9 +37,13 @@ export interface EverythingPlan {
 /** A provider CLI as `provider_maintenance` reports it. */
 export interface ProviderRelease {
   id: string;
+  name?: string;
   package: string;
   current: string;
   latest?: string;
+  /** A newer version that only the user can install, with `command`. */
+  newer?: string;
+  command?: string;
   updated?: boolean;
   error?: string;
 }
@@ -94,6 +98,13 @@ export function planEverything(found: Findings, t: Translate): EverythingPlan {
   else
     for (const row of found.providers) {
       if (row.error) skipped.push({ label: row.package, reason: row.error });
+      else if (row.newer)
+        skipped.push({
+          label: row.package,
+          reason: row.command
+            ? t("{version} is out. Update it with: {command}", { version: row.newer, command: row.command })
+            : t("{version} is out. Update it where you installed it.", { version: row.newer }),
+        });
       else if (row.latest && !row.updated)
         add({ id: `provider:${row.id}`, kind: "provider", name: row.package, from: row.current, to: row.latest });
     }
@@ -150,7 +161,7 @@ export function effects(plan: EverythingPlan, t: Translate): string[] {
   if (kinds.has("provider"))
     said.push(
       t(
-        "Provider CLIs are global npm installs. Their packages may run installation scripts with your account’s permissions.",
+        "Provider CLIs are updated by what installed them, which may run installation scripts with your account’s permissions.",
       ),
     );
   if (kinds.has("cli") || kinds.has("agent"))

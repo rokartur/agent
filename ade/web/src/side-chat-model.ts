@@ -1,6 +1,7 @@
 // The rules of forks and side chats that need no window: where one opens, what `/btw` and `/side` ask, what a fork
 // keeps, how a side chat is named in its source's next message. T3 Code's `sideThread.ts` and `useSideChat.ts`, and
 // 0.1.138's `side_question`; `ade/host/src/branches.rs` decides everything that is written.
+import { msg, translate } from "./internationalization";
 import type { Command } from "./ipc";
 import type { BranchKind, Related, Relations } from "./side-chat-bindings";
 
@@ -54,23 +55,27 @@ export function sideCommand(text: string): "btw" | "side" | null {
 const BRANCH_COMMANDS: Command[] = [
   {
     name: "btw",
-    description: "Ask in a side chat, in place of the agent's own /btw",
-    hint: "question",
+    description: msg("Ask in a side chat, in place of the agent's own /btw"),
+    hint: msg("question"),
     wait_for_turn: false,
   },
   {
     name: "side",
-    description: "Ask in a side chat while this thread keeps working",
-    hint: "question",
+    description: msg("Ask in a side chat while this thread keeps working"),
+    hint: msg("question"),
     wait_for_turn: false,
   },
-  { name: "fork", description: "Fork this thread from its last reply", hint: "", wait_for_turn: true },
+  { name: "fork", description: msg("Fork this thread from its last reply"), hint: "", wait_for_turn: true },
 ];
 
 /** The `/` menu of a thread that can branch: the window's own commands replace the agent's of the same name. */
 export function branchMenu(commands: readonly Command[], served: boolean): Command[] {
   // A session server answers /btw itself, see `sideAsk`.
-  const own = BRANCH_COMMANDS.filter(({ name }) => !served || name !== "btw");
+  const own = BRANCH_COMMANDS.filter(({ name }) => !served || name !== "btw").map((command) => ({
+    ...command,
+    description: translate(command.description),
+    hint: translate(command.hint),
+  }));
   return [...commands.filter((command) => !own.some(({ name }) => name === command.name)), ...own];
 }
 
@@ -140,14 +145,14 @@ export function withMention(draft: string, link: string): string {
   return before ? `${before}\n${link} ` : `${link} `;
 }
 
-export const SIDE_CHAT_TITLE = "Side chat";
+export const SIDE_CHAT_TITLE = msg("Side chat");
 
 /** What to call a session in a list or a link when it has no title yet. */
 export function titleOf(related: Pick<Related, "title" | "kind" | "missing">, source = false) {
   if (related.title.trim()) return related.title.trim();
-  if (related.missing) return "Deleted session";
-  if (source) return "Untitled";
-  return related.kind === "side" ? SIDE_CHAT_TITLE : "Fork";
+  if (related.missing) return translate("Deleted thread");
+  if (source) return translate("Untitled");
+  return translate(related.kind === "side" ? SIDE_CHAT_TITLE : "Fork");
 }
 
 /** The side chats a session's `@` menu offers: each that has a message of its own, by its title. */
@@ -164,56 +169,45 @@ export function isListed(session: { side?: boolean; forked_from?: string }) {
 
 /** The words of the feature, as T3 Code 0.1.18 shows them. */
 export const TEXT = {
-  fork: "Fork from this response",
-  forkSummary: "Fork from this response with a summary",
-  forkThread: "Fork thread",
-  askInSideChat: "Ask in side chat",
-  sideChat: "Side chat",
-  contextFrom: "Context from",
-  forkedFrom: "Forked from",
-  sideChats: "Side chats",
-  forks: "Forks",
-  addToChat: "Add to chat",
-  addToChatHint: "Adds this side chat to the main thread's next message.",
-  addToChatEarly: "Available after the first message.",
-  deleteSideChat: "Delete side chat",
-  closeSideChat: "Close side chat",
-  openInMain: "Open in main view",
-  deleted: "This side chat was deleted.",
-  startFailed: "Could not start a side chat.",
-  sendFailed: "Could not send the side chat message.",
-  modeFailed: "Could not set the side chat's permission mode.",
-  deleteFailed: "Could not delete the side chat",
-  forkFailed: "Could not fork the thread.",
-  nothingToFork: "There is no reply to fork from yet.",
-  earlierLoading: "Earlier messages are still loading.",
-  forkAlone: "/fork takes no attachments. Remove them and send it again.",
-  deleteDescription: "This permanently clears its conversation history.",
+  fork: msg("Fork from this response"),
+  forkSummary: msg("Fork from this response with a summary"),
+  forkThread: msg("Fork thread"),
+  askInSideChat: msg("Ask in side chat"),
+  sideChat: msg("Side chat"),
+  contextFrom: msg("Context from"),
+  forkedFrom: msg("Forked from"),
+  sideChats: msg("Side chats"),
+  forks: msg("Forks"),
+  addToChat: msg("Add to chat"),
+  addToChatHint: msg("Adds this side chat to the main thread's next message."),
+  addToChatEarly: msg("Available after the first message."),
+  deleteSideChat: msg("Delete side chat"),
+  closeSideChat: msg("Close side chat"),
+  openInMain: msg("Open in main view"),
+  deleted: msg("This side chat was deleted."),
+  startFailed: msg("Could not start a side chat."),
+  sendFailed: msg("Could not send the side chat message."),
+  modeFailed: msg("Could not set the side chat's permission mode."),
+  deleteFailed: msg("Could not delete the side chat"),
+  forkFailed: msg("Could not fork the thread."),
+  nothingToFork: msg("There is no reply to fork from yet."),
+  forkAlone: msg("/fork takes no attachments. Remove them and send it again."),
+  deleteDescription: msg("This permanently clears its conversation history."),
+  deleteTitle: msg('Delete side chat "{title}"?'),
+  earlierLoading: msg("Earlier messages are still loading."),
 } as const;
-
-export const deleteTitle = (title: string) => `Delete side chat "${title}"?`;
 
 /** What a made fork or side chat tells the user, when it has something to say. */
 export function branchNotice(kind: BranchKind, note: string, left: readonly string[] = []) {
   const parts = [note.trim()];
   if (left.length > 0)
     parts.push(
-      `${kind === "side" ? "The side chat" : "The fork"} kept its own ${left.join(", ")}: the agent did not offer the original's.`,
+      translate(
+        kind === "side"
+          ? "The side chat kept its own {settings}: the agent did not offer the original's."
+          : "The fork kept its own {settings}: the agent did not offer the original's.",
+        { settings: left.join(", ") },
+      ),
     );
   return parts.filter(Boolean).join(" ");
 }
-
-/** Settings → Chat: T3 Code's "Subagents and side chats" row. */
-export const OPEN_TARGET = {
-  id: "side-thread-open-target",
-  title: "Open subagents and side chats in",
-  options: [
-    { value: "panel", label: "Side panel" },
-    { value: "main", label: "Main view" },
-  ] as { value: SideThreadOpenTarget; label: string }[],
-  reset: "Reset where subagents and side chats open to default",
-  description(target: SideThreadOpenTarget, mac: boolean) {
-    const other = target === "panel" ? "main view" : "side panel";
-    return `Where a click opens a subagent, a side chat, or a thread on a linked environment. ${mac ? "⌘" : "Ctrl"}-click or middle-click opens it in the ${other} instead.`;
-  },
-} as const;

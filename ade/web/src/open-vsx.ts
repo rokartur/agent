@@ -1,4 +1,5 @@
 import { parseJsonc, parseThemeImport, type Theme } from "./appearance-themes";
+import { msg } from "./internationalization";
 
 const registry = "https://open-vsx.org/api/";
 const licenses = new Set([
@@ -13,8 +14,8 @@ const licenses = new Set([
   "Unlicense",
 ]);
 const fileLimit = 256 * 1024;
-const invalid = "Open VSX returned invalid extension data.";
-const noTheme = "This extension has no color theme.";
+const invalid = msg("Open VSX returned invalid extension data.");
+const noTheme = msg("This extension has no color theme.");
 type Data = Record<string, unknown>;
 export type Extension = {
   publisher: string;
@@ -38,7 +39,7 @@ async function bytes(url: string, limit: number, signal: AbortSignal) {
     referrerPolicy: "no-referrer",
     signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   });
-  if (!response.ok || !response.body) throw new Error("Open VSX did not return the requested file.");
+  if (!response.ok || !response.body) throw new Error(msg("Open VSX did not return the requested file."));
   const output = new Uint8Array(limit);
   const reader = response.body.getReader();
   let length = 0;
@@ -46,7 +47,7 @@ async function bytes(url: string, limit: number, signal: AbortSignal) {
     while (true) {
       const part = await reader.read();
       if (part.done) break;
-      if (part.value.length > limit - length) throw new Error("The Open VSX file is too large.");
+      if (part.value.length > limit - length) throw new Error(msg("The Open VSX file is too large."));
       output.set(part.value, length);
       length += part.value.length;
     }
@@ -95,7 +96,7 @@ export async function searchThemes(term: string, signal: AbortSignal) {
   );
   signal.throwIfAborted();
   if (hits.length && hits.every((hit) => hit.status === "rejected"))
-    throw new Error("Could not read the Open VSX results.");
+    throw new Error(msg("Could not read the Open VSX results."));
   return hits.flatMap((hit) => (hit.status === "fulfilled" && hit.value ? [hit.value] : []));
 }
 
@@ -221,6 +222,6 @@ export async function installThemes(extension: Extension, existing: Theme[], sig
   const data = await bytes(extension.download, 20 * 1024 * 1024, signal);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
   if (Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("") !== checksum)
-    throw new Error("The Open VSX checksum does not match.");
+    throw new Error(msg("The Open VSX checksum does not match."));
   return readThemes(data, extension, existing, signal);
 }

@@ -19,7 +19,7 @@ import {
 } from "./browser-ipc";
 import { attachToComposer } from "./composer-attachments";
 import { Icon, IconButton } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, translate, useTranslation } from "./internationalization";
 import { appVersion, openLink } from "./ipc";
 import {
   clampMcpAppHeight,
@@ -61,32 +61,35 @@ type Question = { title: string; description: string; text: string; yes: string;
 
 const wording = {
   link: (server: string, url: string): Question => ({
-    title: `Open this link from ${server}?`,
-    description: "Check the address before opening it.",
+    title: translate("Open this link from {server}?", { server }),
+    description: msg("Check the address before opening it."),
     text: url,
-    yes: "Open link",
-    no: "Don't open",
+    yes: msg("Open link"),
+    no: msg("Don't open"),
   }),
   message: (server: string, text: string, sends: boolean): Question => ({
-    title: `Send this message from ${server}?`,
-    description: "The app wrote it. It goes to the chat as your message only if you send it.",
+    title: translate("Send this message from {server}?", { server }),
+    description: msg("The app wrote it. It goes to the chat as your message only if you send it."),
     text,
-    yes: sends ? "Send" : "Attach to the message",
-    no: "Don't send",
+    yes: sends ? msg("Send") : msg("Attach to the message"),
+    no: msg("Don't send"),
   }),
   tool: (server: string, tool: string, args: unknown): Question => ({
-    title: `Allow ${server} to run ${tool}?`,
-    description: "The app asks its MCP server to run this tool, which may change something.",
+    title: translate("Allow {server} to run {tool}?", { server, tool }),
+    description: msg("The app asks its MCP server to run this tool, which may change something."),
     text: JSON.stringify(args, null, 2),
-    yes: "Run tool",
-    no: "Don't run",
+    yes: msg("Run tool"),
+    no: msg("Don't run"),
   }),
   save: (server: string, files: McpAppDownload[]): Question => ({
-    title: files.length === 1 ? `Save this file from ${server}?` : `Save these files from ${server}?`,
-    description: "Save only files you expect from this app.",
+    title:
+      files.length === 1
+        ? translate("Save this file from {server}?", { server })
+        : translate("Save these files from {server}?", { server }),
+    description: msg("Save only files you expect from this app."),
     text: files.map((file) => file.name).join("\n"),
-    yes: "Save",
-    no: "Don't save",
+    yes: msg("Save"),
+    no: msg("Don't save"),
   }),
 };
 
@@ -149,13 +152,15 @@ export function mcpAppHostContext(input: {
 }
 
 /** Why an app is not showing, in the words the frame uses. */
-const tooLarge = "This app's page is larger than 5 MB, so Agent does not show it.";
+const tooLarge = msg("This app's page is larger than 5 MB, so Agent does not show it.");
 
 export function stoppedCopy(reason: McpAppStop | "failed", detail?: string) {
-  if (reason === "missing") return "The app's page did not start.";
-  if (reason === "navigated") return "The app left its page.";
-  if (detail === tooLarge) return tooLarge;
-  return detail ? `The app could not start: ${detail}` : "The app could not start.";
+  if (reason === "missing") return translate("The app's page did not start.");
+  if (reason === "navigated") return translate("The app left its page.");
+  if (detail === tooLarge) return translate(tooLarge);
+  return detail
+    ? translate("The app could not start: {reason}", { reason: detail })
+    : translate("The app could not start.");
 }
 
 const isDark = () => document.documentElement.dataset.theme === "dark";
@@ -175,14 +180,15 @@ export function McpAppNotice({
   server: string;
   onReload: () => void;
 }) {
+  const t = useTranslation();
   if (phase.kind === "starting")
     return (
       <p role="status" className="flex items-center gap-2 p-3 text-xs text-secondary">
         <Icon name="loader-circle" className="size-3.5 animate-spin" />
-        {`Starting ${server}…`}
+        {t("Starting {server}…", { server })}
       </p>
     );
-  const text = phase.kind === "closed" ? "The app is closed." : stoppedCopy(phase.reason, phase.detail);
+  const text = phase.kind === "closed" ? t("The app is closed.") : stoppedCopy(phase.reason, phase.detail);
   return (
     <div
       role={phase.kind === "closed" ? "status" : "alert"}
@@ -191,7 +197,7 @@ export function McpAppNotice({
       <Icon name={phase.kind === "closed" ? "info" : "triangle-alert"} className="size-3.5" />
       <span className="min-w-0 flex-1">{text}</span>
       <Button variant="secondary" size="sm" onClick={onReload}>
-        {phase.kind === "closed" ? "Show app" : "Reload app"}
+        {phase.kind === "closed" ? t("Show app") : t("Reload app")}
       </Button>
     </div>
   );
@@ -460,18 +466,18 @@ export function McpAppFrame({
           {title}
         </span>
         {full ? (
-          <IconButton label="Exit full screen" icon="minimize" onClick={() => setMode("inline")} />
+          <IconButton label={t("Exit full screen")} icon="minimize" onClick={() => setMode("inline")} />
         ) : (
-          phase.kind === "running" && <IconButton label="Close app" icon="close" onClick={() => setClosed(true)} />
+          phase.kind === "running" && <IconButton label={t("Close app")} icon="close" onClick={() => setClosed(true)} />
         )}
         {phase.kind === "running" && !full && (
-          <IconButton label="Reload app" icon="rotate-cw" onClick={() => setAttempt((count) => count + 1)} />
+          <IconButton label={t("Reload app")} icon="rotate-cw" onClick={() => setAttempt((count) => count + 1)} />
         )}
       </div>
       {phase.kind === "running" ? (
         <iframe
           ref={frame}
-          title={`${app.server} app`}
+          title={t("{server} app", { server: app.server })}
           src={phase.src}
           sandbox="allow-scripts allow-forms"
           referrerPolicy="no-referrer"
@@ -495,7 +501,7 @@ export function McpAppFrame({
         }}
       >
         <DialogPopup>
-          <DialogHeader title={asking?.title ?? ""} description={asking?.description ?? ""} />
+          <DialogHeader title={asking?.title ?? ""} description={t(asking?.description ?? "")} />
           <DialogBody>
             <div className="flex flex-col gap-3">
               <pre className="max-h-60 overflow-auto rounded-md bg-surface-muted p-2 text-xs whitespace-pre-wrap">

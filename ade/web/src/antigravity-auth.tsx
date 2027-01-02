@@ -4,7 +4,7 @@ import { SelectControl, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
-import { useLocale, useTranslation } from "./internationalization";
+import { msg, useLocale, useTranslation } from "./internationalization";
 import { CliSignIn } from "./cli-sign-in";
 import type { Auth, AuthAction, ProviderEntry } from "./providers";
 import { SecretSource } from "./secret-provider";
@@ -25,7 +25,7 @@ type Props = {
 const methods = [
   { value: "oauth-personal", label: "Google" },
   { value: "oauth-business", label: "Gemini Enterprise" },
-  { value: "gemini-api-key", label: "Gemini API key" },
+  { value: "gemini-api-key", label: msg("Gemini API key") },
   { value: "agent-platform", label: "Vertex AI" },
 ];
 export function AntigravityAuth({ entry, account, auth, locked, onSignedIn, onAuth, onSaved }: Props) {
@@ -57,7 +57,7 @@ export function AntigravityAuth({ entry, account, auth, locked, onSignedIn, onAu
   const vertex = form.method === "agent-platform";
   const google = enterprise || form.method === "oauth-personal";
   return (
-    <section className="space-y-3 border-t py-3" aria-label="Antigravity connection">
+    <section className="space-y-3 border-t py-3" aria-label={t("Antigravity connection")}>
       {google && (
         <SettingsGroup>
           <CliSignIn
@@ -71,28 +71,30 @@ export function AntigravityAuth({ entry, account, auth, locked, onSignedIn, onAu
           />
         </SettingsGroup>
       )}
-      <h3 className="text-sm font-medium">Connection · {account || t("Default")}</h3>
+      <h3 className="text-sm font-medium">
+        {t("Connection")} · {account || t("Default")}
+      </h3>
       <fieldset disabled={locked || !enabled || save.isPending} className="flex flex-col gap-3">
         <SelectRoot
-          label="Sign-in method"
-          options={methods}
+          label={t("Sign-in method")}
+          options={methods.map(({ value, label }) => ({ value, label: t(label) }))}
           value={form.method}
           onValueChange={(method) => edit({ method, project: "", location: "", key: "" })}
         >
           <SelectControl>
-            <SelectTrigger className="w-auto" aria-label="Antigravity sign-in method" />
+            <SelectTrigger className="w-auto gap-1 px-2" aria-label={t("Antigravity sign-in method")} />
             <SelectPopup />
           </SelectControl>
         </SelectRoot>
         {(enterprise || vertex) && (
           <>
             <Input
-              label="GCP project"
+              label={t("GCP project")}
               value={form.project}
               onChange={(event) => edit({ project: event.target.value })}
             />
             <Input
-              label="GCP location"
+              label={t("GCP location")}
               value={form.location}
               onChange={(event) => edit({ location: event.target.value })}
             />
@@ -101,7 +103,7 @@ export function AntigravityAuth({ entry, account, auth, locked, onSignedIn, onAu
         {!google && (
           <>
             <Input
-              label="API key reference"
+              label={t("API key reference")}
               value={form.key}
               placeholder="keychain:gemini-work"
               autoComplete="off"
@@ -110,10 +112,15 @@ export function AntigravityAuth({ entry, account, auth, locked, onSignedIn, onAu
             />
             <SecretSource value={form.key} set={(key) => edit({ key })} onlyReferences />
             <p className="text-xs text-muted">
-              {vertex && "For Application Default Credentials, give a project and location and no key. "}
-              Give keychain:&lt;service&gt; or op://&lt;vault&gt;/&lt;item&gt;/&lt;field&gt;, never the key itself. An
-              empty field uses {vertex ? "GOOGLE_API_KEY" : "GEMINI_API_KEY"} from Environment. Keys are read when a
-              session starts.
+              {vertex && `${t("For Application Default Credentials, give a project and location and no key.")} `}
+              {t(
+                "Give {keychain} or {vault}, never the key itself. An empty field uses {variable} from Environment. Keys are read when a thread starts.",
+                {
+                  keychain: "keychain:<service>",
+                  vault: "op://<vault>/<item>/<field>",
+                  variable: vertex ? "GOOGLE_API_KEY" : "GEMINI_API_KEY",
+                },
+              )}
             </p>
           </>
         )}
@@ -123,11 +130,12 @@ export function AntigravityAuth({ entry, account, auth, locked, onSignedIn, onAu
             checked={form.globalMcp}
             onChange={(event) => edit({ globalMcp: event.target.checked })}
           />
-          Use global Gemini MCP servers in trusted projects
+          {t("Use global Gemini MCP servers in trusted projects")}
         </label>
         <p className="text-xs text-muted">
-          Enabled servers from ~/.gemini/config/mcp_config.json may run local commands. Private sessions and model
-          checks skip them.
+          {t(
+            "Enabled servers from ~/.gemini/config/mcp_config.json may run local commands. Private threads and model checks skip them.",
+          )}
         </p>
         <Button
           size="sm"
@@ -137,7 +145,7 @@ export function AntigravityAuth({ entry, account, auth, locked, onSignedIn, onAu
           disabled={!draft}
           onClick={() => save.mutate(form)}
         >
-          Save connection
+          {t("Save connection")}
         </Button>
       </fieldset>
       {save.error && (
@@ -147,7 +155,7 @@ export function AntigravityAuth({ entry, account, auth, locked, onSignedIn, onAu
       )}
       {save.isSuccess && (
         <p role="status" className="text-xs text-secondary">
-          Connection saved for new sessions.
+          {t("Connection saved for new threads.")}
         </p>
       )}
       {google && !draft && installed && enabled && <AntigravityLimits key={account} account={account} />}
@@ -162,10 +170,12 @@ function AntigravityLimits({ account }: { account: string }) {
     mutationFn: () => invoke<UsageWindow[]>("provider_antigravity_usage", { account, confirmed: true }),
   });
   return (
-    <section aria-label="Antigravity limits" className="space-y-2">
-      <p className="text-xs text-muted">Check this account’s limits with agy usage. The CLI will contact Google.</p>
+    <section aria-label={t("Antigravity limits")} className="space-y-2">
+      <p className="text-xs text-muted">
+        {t("Check this account’s limits with agy usage. The CLI will contact Google.")}
+      </p>
       <Button size="sm" variant="ghost" loading={limits.isPending} onClick={() => limits.mutate()}>
-        Check Antigravity limits
+        {t("Check Antigravity limits")}
       </Button>
       {limits.error && (
         <p role="alert" className="text-xs text-danger">
@@ -189,7 +199,9 @@ function AntigravityLimits({ account }: { account: string }) {
           </div>
           <span>{t("{percent}% used", { percent: Math.round(used) })}</span>
           {reset && Number.isFinite(Date.parse(reset)) && (
-            <time dateTime={reset}>Resets {new Date(reset).toLocaleString(formattingLocale)}</time>
+            <time dateTime={reset}>
+              {t("Resets {time}", { time: new Date(reset).toLocaleString(formattingLocale) })}
+            </time>
           )}
         </div>
       ))}

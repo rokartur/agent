@@ -5,60 +5,79 @@ import { Checkbox } from "@rokartur/ui/checkbox";
 import { Input } from "@rokartur/ui/input";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { Textarea } from "@rokartur/ui/textarea";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useLayoutEffect, useRef, useState } from "react";
 import { folderName, formatWhen, relativeTime } from "./automations-model";
+import { useArrivals } from "./bots-arrivals";
 import { CalendarPage } from "./bots-calendar";
 import { BotComputer } from "./bots-computer";
 import { Figure } from "./bots-figure";
 import { Links, Resume } from "./bots-inbox";
 import { botsLog, NEW_JOB, newMemory, type Bot, type Job, type Memory } from "./bots-ipc";
 import { amount, byBot, dollars, ended, JOB_LABEL, jobTone, STATUS_LABEL, statusOf, type BotTab } from "./bots-model";
+import { attend, react } from "./bots-motion";
 import { Choice, Empty, Notices, Text, type PageProps } from "./bots-parts";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
+import { ease, ms, play } from "./motion";
 
 const TABS: { value: BotTab; label: string }[] = [
-  { value: "chats", label: "Conversations" },
-  { value: "work", label: "Work" },
-  { value: "memory", label: "Memory" },
-  { value: "routines", label: "Routines" },
-  { value: "computer", label: "Computer" },
-  { value: "activity", label: "History" },
+  { value: "chats", label: msg("Conversations") },
+  { value: "work", label: msg("Work") },
+  { value: "memory", label: msg("Memory") },
+  { value: "routines", label: msg("Routines") },
+  { value: "computer", label: msg("Computer") },
+  { value: "activity", label: msg("History") },
 ];
 
 export function BotPage(props: PageProps & { id: string; tab: BotTab }) {
   const t = useTranslation();
   const { view, id, tab, go, acts, openSession } = props;
-  const client = useQueryClient();
+  const page = useRef<HTMLElement>(null);
+  const shown = useRef(tab);
+  useLayoutEffect(() => {
+    if (shown.current === tab) return;
+    shown.current = tab;
+    const content = page.current?.lastElementChild;
+    if (content)
+      play(
+        content,
+        [
+          { opacity: 0, translate: "0 4px" },
+          { opacity: 1, translate: "0 0" },
+        ],
+        {
+          duration: ms.fast,
+          ease: ease.enter,
+        },
+      );
+  }, [tab]);
   const bot = view.bots.find((one) => one.id === id);
   if (!bot)
     return (
-      <section aria-label="Bot" className="bots-page">
-        <Empty title="This bot no longer exists." />
+      <section aria-label={t("Bot")} className="bots-page">
+        <Empty title={t("This bot no longer exists.")} />
       </section>
     );
   const status = statusOf(bot, byBot(view).get(id));
   const state = (next: Bot["state"], note: string) => acts.change({ type: "state", bot: id, state: next }, note);
   const chat = async () => {
     const made = await acts.change({ type: "open", bot: id, project: "" });
-    if (!made) return;
-    await client.invalidateQueries({ queryKey: ["sessions"] });
-    openSession(made);
+    if (made) openSession(made, "new");
   };
   return (
-    <section aria-label={bot.name} className="bots-page">
+    <section ref={page} aria-label={bot.name} className="bots-page">
       <header className="bots-head">
         <Figure key={id} avatar={bot.avatar} size={36} status={status} asleep={bot.state === "paused"} />
         <div className="min-w-0 flex-1">
           <h1>{bot.name}</h1>
           <p>
             {[
-              bot.captain ? "Captain" : "Performer",
+              bot.captain ? t("Captain") : t("Performer"),
               bot.role,
               bot.group,
               bot.project ? folderName(bot.project) : t("No project"),
-              bot.state === "archived" ? "Archived" : STATUS_LABEL[status],
+              bot.state === "archived" ? t("Archived") : t(STATUS_LABEL[status]),
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -66,11 +85,11 @@ export function BotPage(props: PageProps & { id: string; tab: BotTab }) {
         </div>
         {bot.state === "active" ? (
           <Button size="sm" disabled={!!acts.busy || view.read_only} onClick={() => void chat()}>
-            New conversation
+            {t("New conversation")}
           </Button>
         ) : (
-          <Button size="sm" disabled={!!acts.busy} onClick={() => void state("active", "Back to work.")}>
-            {bot.state === "paused" ? t("Resume") : "Restore"}
+          <Button size="sm" disabled={!!acts.busy} onClick={() => void state("active", t("Back to work."))}>
+            {bot.state === "paused" ? t("Resume") : t("Restore")}
           </Button>
         )}
         {bot.state === "active" && (
@@ -78,9 +97,9 @@ export function BotPage(props: PageProps & { id: string; tab: BotTab }) {
             size="sm"
             variant="secondary"
             disabled={!!acts.busy}
-            onClick={() => void state("paused", "Paused. Its running turns were stopped.")}
+            onClick={() => void state("paused", t("Paused. Its running turns were stopped."))}
           >
-            Pause
+            {t("Pause")}
           </Button>
         )}
         <Button size="sm" variant="secondary" onClick={() => go({ page: "edit", id })}>
@@ -90,16 +109,16 @@ export function BotPage(props: PageProps & { id: string; tab: BotTab }) {
           <Button
             size="sm"
             variant="ghost"
-            title="Writes its profile to .agents/bots of the project, without its access, account or agent"
+            title={t("Writes its profile to .agents/bots of the project, without its access, account or agent")}
             disabled={!!acts.busy}
             onClick={() =>
               void acts.change(
                 { type: "share", bot: id },
-                "Written to .agents/bots. Commit it, and everyone who works in the project can add this bot.",
+                t("Written to .agents/bots. Commit it, and everyone who works in the project can add this bot."),
               )
             }
           >
-            Keep in the repository
+            {t("Keep in the repository")}
           </Button>
         )}
         {bot.state !== "archived" && (
@@ -107,23 +126,21 @@ export function BotPage(props: PageProps & { id: string; tab: BotTab }) {
             size="sm"
             variant="ghost"
             disabled={!!acts.busy}
-            onClick={() => void state("archived", "Archived. Its history and sessions stay.")}
+            onClick={() => void state("archived", t("Archived. Its history and threads stay."))}
           >
-            {t("Archive")}
+            {t("Archive|button")}
           </Button>
         )}
       </header>
       <Notices acts={acts} />
-      <div className="bots-places">
-        <SegmentedControlRoot
-          label="Show"
-          options={TABS}
-          value={tab}
-          onValueChange={(next) => go({ page: "bot", id, tab: next as BotTab })}
-        >
-          <SegmentedControlList />
-        </SegmentedControlRoot>
-      </div>
+      <SegmentedControlRoot
+        label={t("Show")}
+        options={TABS.map((one) => ({ ...one, label: t(one.label) }))}
+        value={tab}
+        onValueChange={(next) => go({ page: "bot", id, tab: next as BotTab })}
+      >
+        <SegmentedControlList />
+      </SegmentedControlRoot>
       {tab === "computer" ? (
         <BotComputer key={id} bot={bot} acts={acts} />
       ) : (
@@ -143,7 +160,7 @@ function Chats({ bot, view, now, go, openSession, acts }: PageProps & { bot: Bot
   const t = useTranslation();
   const sessions = view.sessions.filter((session) => session.bot === bot.id).sort((a, b) => b.updated - a.updated);
   const rooms = view.rooms.filter((room) => room.members.includes(bot.id));
-  if (!sessions.length && !rooms.length) return <Empty title="No conversations yet." />;
+  if (!sessions.length && !rooms.length) return <Empty title={t("No conversations yet.")} />;
   return (
     <ul className="bots-stacked">
       {rooms.map((room) => (
@@ -152,24 +169,24 @@ function Chats({ bot, view, now, go, openSession, acts }: PageProps & { bot: Bot
           <button type="button" className="bots-link" onClick={() => go({ page: "room", id: room.id })}>
             {room.name}
           </button>
-          <time className="bots-quiet">{relativeTime(room.messages.at(-1)?.at ?? room.created, now)}</time>
+          <time className="bots-quiet">{relativeTime(room.messages.at(-1)?.at ?? room.created, now, t)}</time>
         </li>
       ))}
       {sessions.map((session) => (
         <li key={session.id} className="bots-line-row">
           <Icon name={session.archived ? "archive" : "message-circle"} />
           <button type="button" className="bots-link" onClick={() => openSession(session.id)}>
-            {session.title || "New conversation"}
+            {session.title || t("New conversation")}
           </button>
-          {session.running && <Badge size="sm">Working</Badge>}
+          {session.running && <Badge size="sm">{t("Working")}</Badge>}
           {session.asks && (
             <Badge size="sm" tone="warning">
-              Needs you
+              {t("Needs you")}
             </Badge>
           )}
           {session.unread && <span role="img" aria-label={t("Unread")} className="bots-dot" />}
           <span className="bots-quiet">{folderName(session.project)}</span>
-          <time className="bots-quiet">{relativeTime(session.updated, now)}</time>
+          <time className="bots-quiet">{relativeTime(session.updated, now, t)}</time>
           <Button
             size="sm"
             variant="ghost"
@@ -177,11 +194,11 @@ function Chats({ bot, view, now, go, openSession, acts }: PageProps & { bot: Bot
             onClick={() =>
               void acts.change(
                 { type: "attach", session: session.id, bot: "" },
-                "The session is yours now. Its history stays.",
+                t("The thread is yours now. Its history stays."),
               )
             }
           >
-            Take from the bot
+            {t("Take from the bot")}
           </Button>
         </li>
       ))}
@@ -195,65 +212,82 @@ function Jobs({ bot, view, now, openSession, acts }: PageProps & { bot: Bot }) {
   const [worktree, setWorktree] = useState(false);
   const [noMerge, setNoMerge] = useState(true);
   const jobs = view.jobs.filter((job) => job.bot === bot.id).sort((a, b) => b.created - a.created);
+  const list = useRef<HTMLUListElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const head = () => form.current?.closest(".bots-page")?.querySelector(".bots-head");
+  useArrivals(
+    list,
+    jobs.slice(0, 100).map(({ id }) => id),
+    () => 6,
+  );
   return (
     <>
       {bot.state === "active" && (
         <form
+          ref={form}
           className="bots-card"
           onSubmit={(event) => {
             event.preventDefault();
             const job: Job = { ...NEW_JOB, bot: bot.id, prompt, worktree, no_merge: noMerge };
-            void acts.change({ type: "start", job, attachments: [] }, "Queued.").then((made) => made && setPrompt(""));
+            void acts.change({ type: "start", job, attachments: [] }, t("Queued.")).then((made) => {
+              react(head(), made ? "catch" : "shake");
+              if (made) setPrompt("");
+            });
           }}
         >
           <Textarea
-            label={bot.captain ? "Give the team a job" : "Give it a job"}
+            label={bot.captain ? t("Give the team a job") : t("Give it a job")}
             rows={3}
             value={prompt}
-            onChange={(event) => setPrompt(event.target.value)}
+            onChange={(event) => {
+              setPrompt(event.target.value);
+              attend(head(), event.target);
+            }}
           />
           <footer>
             <Checkbox
-              label="Work in a new worktree"
+              label={t("Work in a new worktree")}
               checked={worktree || bot.worktree}
               disabled={!bot.project || bot.worktree}
               onCheckedChange={(on) => setWorktree(on === true)}
             />
             <Checkbox
-              label="Nothing may be merged"
+              label={t("Nothing may be merged")}
               checked={noMerge}
               onCheckedChange={(on) => setNoMerge(on === true)}
             />
             <span className="flex-1" />
             <Button size="sm" type="submit" disabled={!prompt.trim() || view.read_only} loading={acts.busy === "start"}>
-              Start
+              {t("Start")}
             </Button>
           </footer>
         </form>
       )}
-      {!jobs.length && <Empty title="No jobs yet." />}
-      <ul className="bots-stacked">
+      {!jobs.length && <Empty title={t("No jobs yet.")} />}
+      <ul ref={list} className="bots-stacked">
         {jobs.slice(0, 100).map((job) => (
           <li key={job.id}>
             <article className="bots-card" aria-label={job.title}>
               <header>
                 <Badge size="sm" tone={jobTone(job.state)}>
-                  {JOB_LABEL[job.state]}
+                  {t(JOB_LABEL[job.state])}
                 </Badge>
                 {job.parent && (
-                  <span className="bots-quiet">part of {view.jobs.find((one) => one.id === job.parent)?.title}</span>
+                  <span className="bots-quiet">
+                    {t("part of {title}", { title: view.jobs.find((one) => one.id === job.parent)?.title ?? "" })}
+                  </span>
                 )}
                 <span className="flex-1" />
                 <span className="bots-quiet">
                   {amount(job.tokens)} {t("tokens")}
-                  {job.cost ? `, ${dollars(job.cost)}` : ""}
+                  {job.cost ? `, ${dollars(job.cost, t)}` : ""}
                 </span>
-                <time className="bots-quiet">{relativeTime(job.updated, now)}</time>
+                <time className="bots-quiet">{relativeTime(job.updated, now, t)}</time>
               </header>
               <h2>{job.title}</h2>
               <Links job={job.links} />
               <details>
-                <summary>{job.report ? "Report" : "Prompt"}</summary>
+                <summary>{job.report ? t("Report") : t("Prompt")}</summary>
                 <Text text={job.report || job.prompt} />
               </details>
               <footer>
@@ -265,14 +299,14 @@ function Jobs({ bot, view, now, openSession, acts }: PageProps & { bot: Bot }) {
                     size="sm"
                     variant="ghost"
                     disabled={!!acts.busy}
-                    onClick={() => void acts.change({ type: "cancel", job: job.id }, "Cancelled, with its parts.")}
+                    onClick={() => void acts.change({ type: "cancel", job: job.id }, t("Cancelled, with its parts."))}
                   >
                     {t("Cancel")}
                   </Button>
                 )}
                 {job.session && (
                   <Button size="sm" variant="ghost" onClick={() => openSession(job.session)}>
-                    {t("Open session")}
+                    {t("Open thread")}
                   </Button>
                 )}
               </footer>
@@ -287,16 +321,16 @@ function Jobs({ bot, view, now, openSession, acts }: PageProps & { bot: Bot }) {
 // ---- Memory ---------------------------------------------------------------------------------------------------------
 
 const KINDS: [Memory["kind"], string, string][] = [
-  ["rule", "Rules", "New rule"],
-  ["fact", "Facts", "New fact"],
-  ["procedure", "Procedures", "New procedure"],
-  ["open", "Open", "New open point"],
-  ["summary", "Where the work stands", ""],
+  ["rule", msg("Rules"), msg("New rule")],
+  ["fact", msg("Facts"), msg("New fact")],
+  ["procedure", msg("Procedures"), msg("New procedure")],
+  ["open", msg("Open points"), msg("New open point")],
+  ["summary", msg("Where the work stands"), ""],
 ];
 const SCOPES: [string, string][] = [
-  ["private", "Only this bot"],
-  ["team", "The captain and its team"],
-  ["project", "Every bot in the project"],
+  ["private", msg("Only this bot")],
+  ["team", msg("The captain and its team")],
+  ["project", msg("Every bot in the project")],
 ];
 
 function Memories(props: PageProps & { bot: Bot }) {
@@ -320,19 +354,19 @@ function Memories(props: PageProps & { bot: Bot }) {
       {KINDS.map(([kind, title, add]) => {
         const memories = own.filter((memory) => memory.kind === kind);
         return (
-          <section key={kind} aria-label={title}>
+          <section key={kind} aria-label={t(title)}>
             <div className="bots-subhead">
-              <h2>{title}</h2>
+              <h2>{t(title)}</h2>
               {add && (
                 <Button size="sm" variant="ghost" onClick={() => setAdding(newMemory(bot.id, kind))}>
-                  {add}
+                  {t(add)}
                 </Button>
               )}
             </div>
             {adding?.kind === kind && (
               <MemoryForm memory={adding} acts={acts} project={bot.project} onDone={() => setAdding(null)} />
             )}
-            {!memories.length && adding?.kind !== kind && <p className="bots-quiet">None.</p>}
+            {!memories.length && adding?.kind !== kind && <p className="bots-quiet">{t("None.")}</p>}
             <ul className="bots-stacked">
               {memories.map((memory) => (
                 <li key={memory.id}>
@@ -343,9 +377,9 @@ function Memories(props: PageProps & { bot: Bot }) {
           </section>
         );
       })}
-      <section aria-label="Show it how">
+      <section aria-label={t("Show it how")}>
         <div className="bots-subhead">
-          <h2>Show it how</h2>
+          <h2>{t("Show it how")}</h2>
         </div>
         <form
           className="bots-card"
@@ -354,44 +388,46 @@ function Memories(props: PageProps & { bot: Bot }) {
             void acts
               .change(
                 { type: "learn", bot: bot.id, session, what },
-                "It writes the steps down. They wait in the Inbox.",
+                t("It writes the steps down. They wait in the Inbox."),
               )
               .then((made) => made && setWhat(""));
           }}
         >
           <p className="bots-quiet">
-            Do the task once in a session, by hand or with the bot. It reads the session, writes the steps down and asks
-            you before it keeps them. You can test them first.
+            {t(
+              "Do the task once in a thread, by hand or with the bot. It reads the thread, writes the steps down and asks you before it keeps them. You can test them first.",
+            )}
           </p>
           <Choice
-            label={t("Session")}
+            label={t("Thread")}
             value={session}
             options={[
-              ["", "Choose a session"],
-              ...sessions.map((one) => [one.id, one.title || "New conversation"] as [string, string]),
+              ["", t("Choose a thread")],
+              ...sessions.map((one) => [one.id, one.title || t("New conversation")] as [string, string]),
             ]}
             onChange={setSession}
           />
-          <Input label="What to look at" value={what} onChange={(event) => setWhat(event.target.value)} />
+          <Input label={t("What to look at")} value={what} onChange={(event) => setWhat(event.target.value)} />
           <footer>
             <Button size="sm" type="submit" disabled={!session || !!acts.busy || view.read_only}>
-              Learn from it
+              {t("Learn from it")}
             </Button>
           </footer>
         </form>
       </section>
       {shared.length > 0 && (
-        <section aria-label="Shared with it">
+        <section aria-label={t("Shared with it")}>
           <div className="bots-subhead">
-            <h2>Shared with it</h2>
+            <h2>{t("Shared with it")}</h2>
           </div>
           <ul className="bots-stacked">
             {shared.map((memory) => (
               <li key={memory.id} className="bots-card">
                 <p>{memory.versions.at(-1)!.text}</p>
                 <p className="bots-quiet">
-                  {t("From")} {view.bots.find((one) => one.id === memory.bot)?.name}, for{" "}
-                  {memory.scope === "team" ? "the team" : "the project"}
+                  {t(memory.scope === "team" ? "From {name}, for the team" : "From {name}, for the project", {
+                    name: view.bots.find((one) => one.id === memory.bot)?.name ?? "",
+                  })}
                 </p>
               </li>
             ))}
@@ -423,6 +459,7 @@ function MemoryForm({
   const [text, setText] = useState(memory.versions.at(-1)?.text ?? "");
   const [title, setTitle] = useState(memory.title);
   const [scope, setScope] = useState<string>(memory.scope);
+  const scopes = SCOPES.map(([value, label]) => [value, t(label)] as [string, string]);
   return (
     <form
       className="bots-card"
@@ -430,7 +467,7 @@ function MemoryForm({
         event.preventDefault();
         const next = { ...memory, title, scope: scope as Memory["scope"], project: scope === "project" ? project : "" };
         void acts
-          .change({ type: "remember", memory: next, text }, "Saved. The next prompt follows it.")
+          .change({ type: "remember", memory: next, text }, t("Saved. The next prompt follows it."))
           .then((made) => made !== null && onDone());
       }}
     >
@@ -438,12 +475,17 @@ function MemoryForm({
         <Input label={t("Name")} value={title} onChange={(event) => setTitle(event.target.value)} />
       )}
       <Textarea
-        label={memory.kind === "procedure" ? "Steps" : "Text"}
+        label={memory.kind === "procedure" ? t("Steps") : t("Text")}
         rows={memory.kind === "procedure" ? 8 : 2}
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
-      <Choice label="Who reads it" value={scope} options={project ? SCOPES : SCOPES.slice(0, 2)} onChange={setScope} />
+      <Choice
+        label={t("Who reads it")}
+        value={scope}
+        options={project ? scopes : scopes.slice(0, 2)}
+        onChange={setScope}
+      />
       <footer>
         <Button
           size="sm"
@@ -466,34 +508,34 @@ function MemoryCard({ memory, bot, view, go, openSession, acts }: PageProps & { 
   const now = memory.versions.at(-1);
   if (editing) return <MemoryForm memory={memory} acts={acts} project={bot.project} onDone={() => setEditing(false)} />;
   return (
-    <article className="bots-card" aria-label={memory.title || now?.text || "Proposed"}>
+    <article className="bots-card" aria-label={memory.title || now?.text || t("Proposed")}>
       <header>
         {memory.title && <h2>{memory.title}</h2>}
-        {!now?.text && now && <Badge size="sm">Forgotten</Badge>}
+        {!now?.text && now && <Badge size="sm">{t("Forgotten")}</Badge>}
         {memory.proposed && (
           <Badge size="sm" tone="warning">
-            Change waits for you
+            {t("Change waits for you")}
           </Badge>
         )}
         <span className="flex-1" />
-        <span className="bots-quiet">{SCOPES.find(([scope]) => scope === memory.scope)?.[1]}</span>
+        <span className="bots-quiet">{t(SCOPES.find(([scope]) => scope === memory.scope)?.[1] ?? "")}</span>
       </header>
       {now?.text &&
         (memory.kind === "procedure" || memory.kind === "summary" ? <Text text={now.text} /> : <p>{now.text}</p>)}
       {memory.proposed && (
         <p>
-          <strong>Proposed:</strong> {memory.proposed.text || "forget it"}
+          <strong>{t("Proposed:")}</strong> {memory.proposed.text || t("forget it")}
         </p>
       )}
       <MemorySource version={now ?? memory.proposed} memory={memory} view={view} go={go} openSession={openSession} />
       {memory.versions.length > 1 && (
         <details>
-          <summary>{memory.versions.length} versions</summary>
+          <summary>{t("{count} versions", { count: memory.versions.length })}</summary>
           <ol className="bots-versions">
             {[...memory.versions].reverse().map((version, index) => (
               <li key={`${version.at}:${index}`}>
-                <time className="bots-quiet">{formatWhen(version.at)}</time> {version.by_user ? "you" : "the bot"}:{" "}
-                {version.text || "forgotten"}
+                <time className="bots-quiet">{formatWhen(version.at)}</time> {version.by_user ? t("you") : t("the bot")}
+                : {version.text || t("forgotten")}
               </li>
             ))}
           </ol>
@@ -505,7 +547,7 @@ function MemoryCard({ memory, bot, view, go, openSession, acts }: PageProps & { 
             <Button
               size="sm"
               disabled={!!acts.busy}
-              onClick={() => void acts.change({ type: "decide", memory: memory.id, accept: true }, "Saved.")}
+              onClick={() => void acts.change({ type: "decide", memory: memory.id, accept: true }, t("Saved."))}
             >
               {t("Accept")}
             </Button>
@@ -515,7 +557,7 @@ function MemoryCard({ memory, bot, view, go, openSession, acts }: PageProps & { 
               disabled={!!acts.busy}
               onClick={() => void acts.change({ type: "decide", memory: memory.id, accept: false })}
             >
-              Refuse
+              {t("Refuse")}
             </Button>
           </>
         )}
@@ -527,9 +569,9 @@ function MemoryCard({ memory, bot, view, go, openSession, acts }: PageProps & { 
             size="sm"
             variant="ghost"
             disabled={!!acts.busy}
-            onClick={() => void acts.change({ type: "undo", memory: memory.id }, "The version before holds again.")}
+            onClick={() => void acts.change({ type: "undo", memory: memory.id }, t("The version before holds again."))}
           >
-            Undo the last change
+            {t("Undo the last change")}
           </Button>
         )}
         {memory.kind === "procedure" && (
@@ -537,7 +579,7 @@ function MemoryCard({ memory, bot, view, go, openSession, acts }: PageProps & { 
             size="sm"
             variant="ghost"
             disabled={!!acts.busy || view.read_only || bot.state !== "active"}
-            onClick={() => void acts.change({ type: "test", memory: memory.id }, "The test runs in Active work.")}
+            onClick={() => void acts.change({ type: "test", memory: memory.id }, t("The test runs in Active work."))}
           >
             {t("Test")}
           </Button>
@@ -547,9 +589,11 @@ function MemoryCard({ memory, bot, view, go, openSession, acts }: PageProps & { 
             size="sm"
             variant="ghost"
             disabled={!!acts.busy}
-            onClick={() => void acts.change({ type: "remember", memory, text: "" }, "Forgotten. Undo brings it back.")}
+            onClick={() =>
+              void acts.change({ type: "remember", memory, text: "" }, t("Forgotten. Undo brings it back."))
+            }
           >
-            Forget
+            {t("Forget")}
           </Button>
         )}
       </footer>
@@ -567,6 +611,7 @@ function MemorySource({
   version: Memory["versions"][number] | null | undefined;
   memory: Memory;
 }) {
+  const t = useTranslation();
   if (!version) return null;
   const { session, conversation, quote } = version.source;
   const known = view.sessions.some((one) => one.id === session);
@@ -574,13 +619,13 @@ function MemorySource({
     <>
       {quote && <blockquote>{quote}</blockquote>}
       <p className="bots-quiet">
-        {version.by_user ? "Written by you" : memory.import ? "From an import" : "From a conversation"},{" "}
+        {version.by_user ? t("Written by you") : memory.import ? t("From an import") : t("From a conversation")},{" "}
         {formatWhen(version.at)}
         {session && known && (
           <>
             {" · "}
             <button type="button" className="bots-link" onClick={() => openSession(session)}>
-              Open its source
+              {t("Open its source")}
             </button>
           </>
         )}
@@ -588,7 +633,7 @@ function MemorySource({
           <>
             {" · "}
             <button type="button" className="bots-link" onClick={() => go({ page: "import", id: memory.import })}>
-              Open the import
+              {t("Open the import")}
             </button>
           </>
         )}
@@ -600,11 +645,16 @@ function MemorySource({
 function Log({ bot, view, now, openSession }: PageProps & { bot: string }) {
   const t = useTranslation();
   const log = useQuery({ queryKey: ["bots", "log", bot], queryFn: () => botsLog(bot) });
-  if (log.isError) return <p role="alert">The history could not be read. {String(log.error)}</p>;
+  if (log.isError)
+    return (
+      <p role="alert">
+        {t("The history could not be read.")} {String(log.error)}
+      </p>
+    );
   if (!log.data?.length)
-    return <Empty title={log.isPending ? "Reading the history…" : "It has not changed anything yet."} />;
+    return <Empty title={log.isPending ? t("Reading the history…") : t("It has not changed anything yet.")} />;
   return (
-    <ul className="bots-stacked" aria-label="History">
+    <ul className="bots-stacked" aria-label={t("History")}>
       {log.data.slice(0, 300).map((action, index) => (
         <li key={`${action.at}:${index}`} className="bots-line-row">
           <Icon name={action.ok ? "check" : "circle-alert"} className={action.ok ? undefined : "text-danger"} />
@@ -616,10 +666,10 @@ function Log({ bot, view, now, openSession }: PageProps & { bot: string }) {
           </div>
           {view.sessions.some((one) => one.id === action.session) && (
             <Button size="sm" variant="ghost" onClick={() => openSession(action.session)}>
-              {t("Session")}
+              {t("Thread")}
             </Button>
           )}
-          <time className="bots-quiet">{relativeTime(action.at, now)}</time>
+          <time className="bots-quiet">{relativeTime(action.at, now, t)}</time>
         </li>
       ))}
     </ul>

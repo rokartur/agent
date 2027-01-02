@@ -8,6 +8,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useId, useRef, useState } from "react";
 import type { ProviderRouting, RoutingEdit } from "./bindings";
+import { ChoiceSelect } from "./choice-select";
+import { choiceName } from "./cli-choices";
 import { platformContext } from "./keys-context";
 import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
 import { ConfirmDialog } from "./tool-settings-layout";
@@ -16,8 +18,8 @@ import { ManagedBy } from "./managed-policy";
 const key = ["provider-routing"];
 const preferences = (change: RoutingEdit | null) => invoke<ProviderRouting>("provider_routing", { change });
 const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
-const modes = ["ask", "accept edits", "auto", "full access"];
 const groups = ["deny", "ask", "allow"];
+const RULE_LABELS: Readonly<Record<string, string>> = { deny: msg("Deny"), ask: msg("Ask"), allow: msg("Allow") };
 type Save = (change: RoutingEdit) => Promise<boolean>;
 
 function Choice({
@@ -35,10 +37,15 @@ function Choice({
   select: (value: string) => void;
   available?: string[];
 }) {
+  const t = useTranslation();
   return (
     <SelectRoot
       label={label}
-      options={choices.map((choice) => ({ label: choice, value: choice, disabled: !available.includes(choice) }))}
+      options={choices.map((choice) => ({
+        label: choiceName(choice, t),
+        value: choice,
+        disabled: !available.includes(choice),
+      }))}
       value={value}
       onValueChange={select}
     >
@@ -94,7 +101,7 @@ function Model({
         <Button
           size="sm"
           variant="secondary"
-          aria-label={"Save " + title}
+          aria-label={`${t("Save")}: ${title}`}
           disabled={disabled || draft.trim() === value || (field === "model" && !draft.trim())}
           onClick={submit}
         >
@@ -113,20 +120,22 @@ function Rules({ data, save, disabled }: { data: ProviderRouting; save: Save; di
   return (
     <>
       <SettingsRow
-        title="Permission rules"
-        description="Deny takes priority in every mode. Ask overrides saved approvals in ask and auto modes. Allow never covers combined shell commands, substitutions or redirects."
+        title={t("Permission rules")}
+        description={t(
+          "Deny takes priority in every mode. Ask overrides saved approvals in ask and auto modes. Allow never covers combined shell commands, substitutions or redirects.",
+        )}
       >
         <div className="flex flex-col gap-2">
           {groups.flatMap((group) =>
             (data.rules[group] ?? []).map((rule, index) => (
               <div className="flex items-center gap-2" key={group + index}>
-                <span className="text-secondary">{group}</span>
+                <span className="text-muted">{t(RULE_LABELS[group]!)}</span>
                 <code className="min-w-0 flex-1 break-all">{rule}</code>
                 <Button
                   variant="ghost"
                   size="sm"
                   disabled={disabled}
-                  aria-label={"Remove " + group + " " + rule}
+                  aria-label={t("Remove {name}", { name: rule })}
                   onClick={() => confirm({ group, rule })}
                 >
                   {t("Remove")}
@@ -134,12 +143,18 @@ function Rules({ data, save, disabled }: { data: ProviderRouting; save: Save; di
               </div>
             )),
           )}
-          {data.hidden_rules && <p>Some rules contain private values. Edit those in the CLI settings file.</p>}
+          {data.hidden_rules && <p>{t("Some rules contain private values. Edit those in the CLI settings file.")}</p>}
           <div className="flex flex-wrap items-center gap-2">
-            <Choice label="Rule action" choices={groups} value={group} select={select} disabled={disabled} />
+            <ChoiceSelect
+              label={t("Rule action")}
+              options={groups.map((value) => ({ value, label: t(RULE_LABELS[value]!) }))}
+              value={group}
+              onChange={select}
+              disabled={disabled}
+            />
             <Input
               className="min-w-36 flex-1"
-              label="Tool rule"
+              label={t("Tool rule")}
               hideLabel
               placeholder="Bash(cargo test*)"
               value={rule}
@@ -154,16 +169,16 @@ function Rules({ data, save, disabled }: { data: ProviderRouting; save: Save; di
                 if (await save({ type: "rule", group, rule: rule.trim(), remove: false })) edit("");
               }}
             >
-              {t("Add")} {group} rule
+              {t("Add rule")}
             </Button>
           </div>
         </div>
       </SettingsRow>
       {remove && (
         <ConfirmDialog
-          title={"Remove " + remove.group + " rule?"}
-          description={remove.rule}
-          confirmLabel="Remove rule"
+          title={t("Remove this rule?")}
+          description={`${t(RULE_LABELS[remove.group]!)}: ${remove.rule}`}
+          confirmLabel={t("Remove rule")}
           danger
           onClose={() => confirm(undefined)}
           onConfirm={() => save({ type: "rule", ...remove, remove: true })}
@@ -296,7 +311,6 @@ export function AgentDefaults({
   const [pending, busy] = useState(false);
   const writing = useRef(false);
   const [error, warn] = useState("");
-  const [review, confirm] = useState(false);
   const data = view.data;
   if (!data || !data.efforts) return null;
   const disabled = locked || pending || data.managed;
@@ -331,7 +345,7 @@ export function AgentDefaults({
       <Model
         key={field + value}
         title={title}
-        description={pinned ? "Pinned by default_model in your CLI settings." : description}
+        description={pinned ? t("Pinned by default_model in your CLI settings.") : description}
         value={value}
         field={field}
         disabled={disabled || !!pinned}
@@ -340,13 +354,18 @@ export function AgentDefaults({
       />
     );
   };
+  const alert = error && (
+    <p role="alert" className="text-sm text-danger">
+      {error}
+    </p>
+  );
   const title = {
     appearance: null,
     general: null,
     labs: null,
-    providers: "Models and generation",
-    tools: "Agent permissions",
-    chat: "Reasoning effort",
+    providers: msg("Models and generation"),
+    tools: msg("Agent permissions"),
+    chat: msg("Reasoning effort"),
   }[area];
   const requested = data.default_thinking || data.thinking;
   const effective =
@@ -367,23 +386,25 @@ export function AgentDefaults({
           <SettingsGroup>
             {area === "providers" && (
               <>
-                {model("model", "Default model", "A trusted project can override the model for its sessions.")}
+                {model("model", t("Default model"), t("A trusted project can override the model for its sessions."))}
                 {model(
                   "small_model",
-                  "Small model",
-                  "Leave empty for the provider’s small model, used for titles, video descriptions and compaction.",
+                  t("Small model"),
+                  t("Leave empty for the provider’s small model, used for titles, video descriptions and compaction."),
                 )}
                 {model(
                   "image_model",
-                  "Image model",
-                  "ImageGenerate uses your ChatGPT login. Leave empty for gpt-image-2.",
+                  t("Image model"),
+                  t("ImageGenerate uses your ChatGPT login. Leave empty for gpt-image-2."),
                 )}
                 <SettingsRow
-                  title="Generation speed"
-                  description="Faster tiers cost more. Anthropic uses fast for both faster tiers. Unsupported models keep standard speed."
+                  title={t("Generation speed")}
+                  description={t(
+                    "Faster tiers cost more. Anthropic uses fast for both faster tiers. Unsupported models keep standard speed.",
+                  )}
                   control={
                     <Choice
-                      label="Generation speed"
+                      label={t("Generation speed")}
                       choices={["standard", "fast", "ultrafast"]}
                       value={data.speed}
                       disabled={disabled}
@@ -392,11 +413,13 @@ export function AgentDefaults({
                   }
                 />
                 <SettingsRow
-                  title="Prompt cache lifetime"
-                  description="Anthropic charges more for one-hour writes and keeps the cache through longer breaks."
+                  title={t("Prompt cache lifetime")}
+                  description={t(
+                    "Anthropic charges more for one-hour writes and keeps the cache through longer breaks.",
+                  )}
                   control={
                     <Choice
-                      label="Prompt cache lifetime"
+                      label={t("Prompt cache lifetime")}
                       choices={["5m", "1h"]}
                       value={data.cache_ttl}
                       disabled={disabled}
@@ -405,11 +428,13 @@ export function AgentDefaults({
                   }
                 />
                 <SettingsRow
-                  title="Message threads"
-                  description="Anthropic keeps the conversation and receives only new messages. Headroom and ANTHROPIC_BASE_URL disable this."
+                  title={t("Message threads")}
+                  description={t(
+                    "Anthropic keeps the conversation and receives only new messages. Headroom and ANTHROPIC_BASE_URL disable this.",
+                  )}
                   control={
                     <Switch
-                      aria-label="Message threads"
+                      aria-label={t("Message threads")}
                       disabled={disabled}
                       checked={data.message_threads}
                       onCheckedChange={(enabled) => void save({ type: "message_threads", enabled })}
@@ -420,16 +445,16 @@ export function AgentDefaults({
             )}
             {area === "chat" && (
               <SettingsRow
-                title="Thinking"
-                description={
-                  (data.default_thinking ? "Pinned by default_thinking. " : "") +
-                  "Available levels depend on " +
-                  (data.default_model || data.model) +
-                  "."
-                }
+                title={t("Thinking")}
+                description={t(
+                  data.default_thinking
+                    ? "Pinned by default_thinking. Available levels depend on {model}."
+                    : "Available levels depend on {model}.",
+                  { model: data.default_model || data.model },
+                )}
                 control={
                   <Choice
-                    label="Thinking"
+                    label={t("Thinking")}
                     choices={levels}
                     available={data.efforts}
                     value={effective}
@@ -441,30 +466,7 @@ export function AgentDefaults({
             )}
             {area === "tools" && (
               <>
-                <SettingsRow
-                  title="Permission mode"
-                  description="Ask before tool calls, accept workspace edits, use an automatic reviewer or run without approval. Projects cannot change this mode."
-                  control={
-                    <Choice
-                      label="Permission mode"
-                      choices={modes}
-                      value={data.permission_mode}
-                      disabled={disabled}
-                      select={(v) => (v === "full access" ? confirm(true) : void set("permission_mode", v))}
-                    />
-                  }
-                />
-                {review && (
-                  <ConfirmDialog
-                    title={t("Allow full access?")}
-                    description="New Agent sessions can run commands and edit files without asking. Deny rules still apply."
-                    confirmLabel={t("Allow full access")}
-                    danger
-                    onClose={() => confirm(false)}
-                    onConfirm={() => set("permission_mode", "full access")}
-                  />
-                )}
-                {model("reviewer_model", "Reviewer model", "Auto mode uses the small model when this is empty.")}
+                {model("reviewer_model", t("Reviewer model"), t("Auto mode uses the small model when this is empty."))}
                 <Rules save={save} disabled={disabled} data={data} />
                 <Sandbox save={save} disabled={disabled} data={data} />
               </>
@@ -478,11 +480,7 @@ export function AgentDefaults({
           <ManagedBy />
         </p>
       )}
-      {error && (
-        <p role="alert" className="text-sm text-danger">
-          {error}
-        </p>
-      )}
+      {alert}
     </>
   );
 }

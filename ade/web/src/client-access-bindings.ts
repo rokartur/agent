@@ -258,7 +258,7 @@ export type Scope =
 "source-control:write" | 
 /**  Usage totals and limits. */
 "diagnostics:read" | 
-/**  The names of the files in a session's folder. */
+/**  The names of the files in a session's folder, and its changes. */
 "filesystem:read" | 
 /**  A separately confirmed browser grant. Never part of ordinary pairing. */
 "terminal:operate";

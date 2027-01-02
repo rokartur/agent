@@ -1,6 +1,7 @@
 // What a date or time field holds and what its keys do, after Chromium's `<input type="date">`, `"time"` and
 // `"datetime-local"`: the segments, the calendar and the columns of times, without the page. A day is "2027-01-02", a
 // time of day its minutes since midnight.
+import { msg } from "./internationalization";
 
 export type DateKind = "date" | "time" | "datetime";
 /** `hour` is 1 to 12 where a day has two halves, else 0 to 23. In `half` AM is 0 and PM is 1. */
@@ -11,11 +12,11 @@ export type Piece = { part: Part } | { between: string };
 export type Values = Partial<Record<Part, number>>;
 
 export const PART_NAMES: Record<Part, string> = {
-  day: "Day",
-  month: "Month",
-  year: "Year",
-  hour: "Hours",
-  minute: "Minutes",
+  day: msg("Day"),
+  month: msg("Month"),
+  year: msg("Year"),
+  hour: msg("Hours"),
+  minute: msg("Minutes"),
   half: "AM/PM",
 };
 

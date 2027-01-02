@@ -14,6 +14,7 @@ export function Figure({
   size,
   status,
   asleep = false,
+  offered = false,
   className,
 }: {
   avatar: number;
@@ -22,6 +23,8 @@ export function Figure({
   status?: BotStatus;
   /** Its bot is paused. */
   asleep?: boolean;
+  /** A session is carried over it, and it may have it. */
+  offered?: boolean;
   className?: string;
 }) {
   const color = FIGURE_COLORS[figureOf(avatar).color];
@@ -48,6 +51,7 @@ export function Figure({
     if (before.avatar === avatar && before.status === status && before.asleep === asleep) return;
     if (status !== undefined) actor.current?.become(avatar, status, asleep);
   }, [avatar, status, asleep]);
+  useEffect(() => actor.current?.offer(offered), [offered]);
   return (
     <svg
       ref={svg}
@@ -60,6 +64,17 @@ export function Figure({
       data-does={status}
       style={{ flex: "none", overflow: "visible" }}
     >
+      {/* Seen only while the bot is glad (`celebrate`). */}
+      <circle
+        cx="12"
+        cy="12"
+        r="11"
+        fill="none"
+        stroke={color}
+        strokeWidth="1.4"
+        opacity="0"
+        style={{ transformBox: "fill-box", transformOrigin: "center" }}
+      />
       <g transform={frame.figure}>
         <g transform={frame.turn}>
           {frame.bars.map(({ y, opacity }, index) => (
@@ -67,6 +82,7 @@ export function Figure({
           ))}
         </g>
         <path d={frame.body} transform={frame.turn} />
+        <ellipse {...frame.mouth} fill="#fff" />
         {frame.eyes.map(({ path, width, place, shown }, index) => (
           <path
             key={index}

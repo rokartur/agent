@@ -18,7 +18,7 @@ export const SCOPES: ScopeOption[] = [
   {
     scope: "orchestration:read",
     title: "View environment",
-    description: "Read sessions.",
+    description: "Read threads.",
     required: true,
     preset: true,
   },

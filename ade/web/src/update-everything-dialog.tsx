@@ -9,6 +9,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DialogFooter } from "./dialog-footer";
 import {
   environmentJobAnswer,
   environmentJobCancel,
@@ -444,13 +445,13 @@ export function UpdateEverythingFace({
               </p>
             )}
           </div>
-          <div className="mt-4 flex items-center justify-end gap-2">
+          <DialogFooter>
             {countdown !== null ? (
               <>
                 <span aria-live="polite" className="mr-auto text-xs text-secondary">
                   {countdown > 0 ? t("Restarting in {seconds}s", { seconds: countdown }) : t("Restarting…")}
                 </span>
-                <Button variant="ghost" disabled={countdown === 0} onClick={onLater}>
+                <Button variant="secondary" disabled={countdown === 0} onClick={onLater}>
                   {t("Later")}
                 </Button>
                 <Button disabled={countdown === 0} onClick={onRestart}>
@@ -459,7 +460,7 @@ export function UpdateEverythingFace({
               </>
             ) : (
               <>
-                <Button variant="ghost" disabled={phase === "running" && asked !== null} onClick={onClose}>
+                <Button variant="secondary" disabled={phase === "running" && asked !== null} onClick={onClose}>
                   {phase === "running"
                     ? t("Hide")
                     : phase === "ended" || (phase === "ready" && total === 0)
@@ -475,7 +476,7 @@ export function UpdateEverythingFace({
                 {phase === "ready" && total > 0 && <Button onClick={onUpdate}>{t("Update")}</Button>}
               </>
             )}
-          </div>
+          </DialogFooter>
         </DialogBody>
       </DialogPopup>
     </Dialog>

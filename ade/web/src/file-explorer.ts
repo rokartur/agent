@@ -121,6 +121,23 @@ function nodesOf(folder: Folder, prefix: string): TreeNode[] {
   return nodes;
 }
 
+/** What `folder` of `paths` holds, "" for the top. */
+export function folderContents(paths: readonly string[], folder: string): TreeNode[] {
+  return fileTree(paths.filter((path) => path.startsWith(folder)).map((path) => path.slice(folder.length))).map(
+    (node) => ({ ...node, id: folder + node.id }),
+  );
+}
+
+/** The folder `folder` is in, "" for the top. */
+export const parentFolder = (folder: string) => folder.slice(0, folder.lastIndexOf("/", folder.length - 2) + 1);
+
+/** `folder` and the folders below it that are alone in theirs, which open with it. */
+export function aloneInside(paths: readonly string[], folder: string): string[] {
+  const inner = folderContents(paths, folder);
+  const only = inner[0];
+  return inner.length === 1 && only?.children ? [folder, ...aloneInside(paths, only.id)] : [folder];
+}
+
 /** Shift and drag operate in visible tree order, including folders, never hidden or filtered rows. */
 export function treeRows(nodes: readonly TreeNode[], expandedIds: readonly string[]) {
   const open = new Set(expandedIds);

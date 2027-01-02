@@ -1,458 +1,101 @@
-// The command palette, the jump palette, quick open and the two searches (#510) in a dialog over the window.
-import { restorePaletteFocus } from "./workspace-focus";
-import {
-  CommandPaletteItem,
-  CommandPaletteRoot,
-  useCommandPalette,
-  type CommandItem,
-} from "@rokartur/ui/command-palette";
+// The command palette in a dialog over the window, and the views it opens over itself: a submenu, the threads to jump
+// to, the files and the two searches (#510).
+import { CommandPaletteRoot, useCommandPalette, type CommandItem } from "@rokartur/ui/command-palette";
 import { Dialog, DialogPopup, DialogTitle } from "@rokartur/ui/dialog";
-import { quickOpenFiles } from "./quick-open";
-import { cn } from "cn";
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { projects, searchFiles, searchSessions, startCoordinator, type Row, type SessionInfo } from "./ipc";
-import { actionCommand, paletteItems, type Action } from "./worktrees";
-import { restartFor } from "./session-restart";
+import { useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { notify } from "./add-project-toasts";
-import { useCanMarkUnread, useSidebarPrefs } from "./sidebar-prefs";
-import { STATUS_LABELS } from "./sidebar";
-import { COMMANDS, labelParts, type CommandId, type Stroke } from "./keys";
-import { TRIAGE_ACTION, useStartTriage } from "./diagnostics-triage";
-import { useTranslation } from "./internationalization";
-
-import { useSessionSearch } from "./palette-search";
-import { LIST, PaletteEmpty, PaletteFooter, PaletteHeader, PaletteList, PaletteResults } from "./palette-results";
-import { usePhones } from "./phones";
-import {
-  actionGroup,
-  children,
-  commandIcon,
-  firstActions,
-  NEW_IN,
-  recentSessions,
-  sessionRow,
-  type Entry,
-} from "./palette-model";
-import { openBots } from "./bots-events";
-import { useBots } from "./bots-ipc";
-import { roomsOf } from "./bots-model";
-import { useDevicePreferences } from "./settings-store";
-import { ForwardedPorts, usePreviewPorts } from "./preview-ports";
+import { runDesktopCommand } from "./desktop-shell";
+import { useStartTriage } from "./diagnostics-triage";
+import { useSessionListing } from "./file-listing";
+import { msg, useTranslation } from "./internationalization";
+import { startCoordinator, type Row } from "./ipc";
+import { labelParts, parse, type CommandId } from "./keys";
 import type { LinkedCall } from "./linked-hosts-call";
-import { appearanceStore, useAppearance } from "./appearance";
-import { knownThemes } from "./appearance-store";
-import { supportsMode } from "./appearance-themes";
-import { builtInSections } from "./settings-sections";
-import { useServers } from "./browser-servers";
-import { isScratch } from "./navigation";
+import { usePaletteEntries, type PaletteActions, type PaletteStarts } from "./palette-entries";
+import { ContentMatching, ContentResults, useContentSearch } from "./palette-files";
+import {
+  inGroups,
+  NEW_IN,
+  phrase,
+  searchEntries,
+  splitRoot,
+  submenuOf,
+  suggestions,
+  THEME_PICKER,
+  THREADS,
+  type Entry,
+  type PaletteKind,
+} from "./palette-model";
+import { PaletteFooter, PaletteHeader, PaletteKeys, PaletteLevel, PaletteResults } from "./palette-results";
+import { useSessionSearch } from "./palette-search";
+import { ForwardedPorts } from "./preview-ports";
+import { quickOpenFiles } from "./quick-open";
+import { STATUS_LABELS } from "./sidebar";
+import { composerField } from "./workspace-focus";
+
+export type { PaletteKind };
 
 const WatchLinkedSession = lazy(async () => ({ default: (await import("./linked-hosts-watch")).WatchLinkedSession }));
+const LinkDialog = lazy(async () => ({ default: (await import("./forge-linked-panel")).LinkDialog }));
 
-export type PaletteKind = "commands" | "sessions" | "files" | "search" | "found";
-
-const PLACEHOLDERS = {
-  commands: "Search commands, projects, and threads...",
-  sessions: "Jump to a session...",
-  files: "Open a file...",
-  search: "Search the files...",
-  found: "Search the sessions...",
-};
-const TITLES = {
+const TITLES: Record<PaletteKind, string> = {
   commands: "Command palette",
-  sessions: "Jump to session",
-  files: "Open a file",
-  search: "Search the files",
-  found: "Search the sessions",
+  projects: "New thread in...",
+  themes: "Change theme",
+  sessions: "Jump to thread",
+  files: "Go to file",
+  search: "Search project contents",
+  found: "Search the threads",
 };
-const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
-/** How long typing pauses before a search runs. */
-const SEARCH_DELAY_MS = 150;
 
-export function Palette({
-  kind,
-  close,
-  keys,
-  run,
-  actions,
-  runScript,
-  openMcp,
-  openProject,
-  openProjectSettings,
-  openSettings,
-  newProjectSession,
-  openBrowser,
-  popoutTitle,
-  sessions,
-  openSession,
-  rows,
-  chat,
-  files,
-  openFile,
-}: {
+/** The views that are a submenu of the commands. */
+const MENUS: Partial<Record<PaletteKind, string>> = { projects: NEW_IN, themes: THEME_PICKER };
+
+/** These leave the focus where it was, such as in the editor of a file. */
+const FINDERS = new Set<PaletteKind>(["files", "search", "found"]);
+
+type PaletteProps = PaletteActions & {
+  /** The view it opens on; null while it is closed. */
   kind: PaletteKind | null;
   close: () => void;
-  keys: Map<CommandId, Stroke | null>;
-  run: (id: CommandId) => void;
-  actions: Action[];
-  runScript: (action: Action) => void;
-  openMcp: () => void;
-  openProject: (path: string) => void;
-  openProjectSettings: (path: string) => void;
-  openSettings: (section: string) => void;
-  newProjectSession: (path: string) => void;
-  openBrowser: (url: string) => void;
-  popoutTitle?: string;
-  sessions: SessionInfo[];
-  openSession: (id: string) => void;
-  /** Each session's status as the sidebar shows it; typing a status filters by it. */
-  rows: Map<string, Row>;
-  /** The chat's session, whose folder quick open and the file search read. */
-  chat: string | undefined;
-  /** The chat session's files, `/`-separated. */
-  files: string[];
+  /** Opens a thread with its find bar on `query`. */
+  openSessionAt: (id: string, query: string) => void;
   openFile: (path: string, line?: number) => void;
-}) {
+};
+
+/** The palette, and what one of its rows starts that outlives it. */
+export function Palette(props: PaletteProps) {
+  const { kind, sessions, openSession, chat, openBrowser } = props;
   const t = useTranslation();
-  const [sidebar, setSidebar, views] = useSidebarPrefs();
   const client = useQueryClient();
-  const source = sessions.find((session) => session.id === chat && !session.private && !session.remote_host);
-  const active = sessions.find((session) => session.id === chat);
-  const local = active && !isScratch(active) && !active.remote_host ? active : undefined;
-  const [query, setQuery] = useState("");
-  const [parent, setParent] = useState<string | null>(null);
-  const [ports, setPorts] = useState<string | null>(null);
-  const forwards = usePreviewPorts(active?.remote_host ? active.id : undefined, kind === "commands");
+  const [opened, setOpened] = useState({ kind, shown: kind ?? "commands", turn: 0 });
+  // The view stays as it was while the dialog fades out, and a new one starts from its top.
+  if (kind !== opened.kind) setOpened({ kind, shown: kind ?? opened.shown, turn: opened.turn + (kind ? 1 : 0) });
   const [watch, setWatch] = useState<LinkedCall | null>(null);
-  const searching = kind === "commands" && !parent;
-  const { matches, error } = useSessionSearch(searching ? query : "", sessions, rows, openSession);
-  const recent = useQuery({ queryKey: ["projects"], queryFn: projects, enabled: kind === "commands" });
-  const servers = useServers(local?.id, kind === "commands");
-  const appearance = useAppearance();
-  const botsOn = useDevicePreferences().showBots;
-  const { data: botsView } = useBots(botsOn && kind === "commands");
+  const [ports, setPorts] = useState<string | null>(null);
+  const [linking, setLinking] = useState<string | null>(null);
+  const active = sessions.find((session) => session.id === chat);
   const currentChat = useRef(chat);
   currentChat.current = chat;
-  const startTriage = useStartTriage({
-    command: sessions.find((session) => session.id === chat)?.command ?? [],
+  const triage = useStartTriage({
+    command: active?.command ?? [],
     openSession,
     shouldOpen: () => currentChat.current === chat,
   });
-  const [found, setFound] = useState<CommandItem[]>([]);
-  const [filters, setFilters] = useState<JumpFilters>({});
-  useEffect(() => {
-    if (kind !== "sessions") setFilters({});
-    setParent(null);
-    setQuery("");
-    latest.current = "";
-    setFound([]);
-  }, [kind]);
-  const latest = useRef("");
-  const search = async (query: string) => {
-    latest.current = query;
-    if (!query.trim()) return setFound([]);
-    const hits = kind === "search" ? fileHits(chat, query) : sessionHits(sessions, query);
-    const items = await hits.catch(() => []);
-    // A slower search for an older query must not replace the newer one's results.
-    if (latest.current === query) setFound(items);
-  };
-  const unread = views?.sessions.find((session) => session.id === chat)?.unread;
-  const canMark = useCanMarkUnread(kind === "commands" && !unread ? chat : undefined);
-  const projectReason = local
-    ? undefined
-    : active?.remote_host
-      ? "Choose a local project first."
-      : "Open a project first.";
-  const threadReason = active ? undefined : "Open a session first.";
-  const commands: Entry[] = COMMANDS.filter((command) => !command.id.startsWith("modelPicker.")).map((command) => {
-    const key = keys.get(command.id);
-    const group = actionGroup(command.id);
-    let reason = group === "Session actions" ? threadReason : group === "Project actions" ? projectReason : undefined;
-    if (command.id === "ade::ToggleThreadRead" && chat && !unread && !canMark)
-      reason = "This session has no messages to mark unread.";
-    if (command.id === "ade::PopOutTab" && chat && !popoutTitle) reason = "Enable separate thread windows in Settings.";
-    return {
-      id: command.id,
-      group,
-      label: command.id === "ade::PopOutTab" && popoutTitle ? popoutTitle : command.title,
-      icon: commandIcon(command.id),
-      keys: key ? labelParts(key) : undefined,
-      reason,
-    };
-  });
-  const jumps = sessions.flatMap((session) => {
-    const row = rows.get(session.id);
-    if (FILTERS.some((field) => filters[field] && filters[field]!.value !== row?.[field])) return [];
-    const description = row ? `${t(STATUS_LABELS[row.status])} · ${row.project_label} / ${row.agent}` : session.folder;
-    return [{ id: session.id, label: session.title, description, keywords: [session.folder] }];
-  });
-  const paths = useMemo(() => (kind === "files" ? quickOpenFiles(files, query) : []), [kind, files, query]);
-  const placed = (entry: Entry): Entry => {
-    const { session } = entry;
-    if (!session) return entry;
-    const row = rows.get(session.id);
-    if (entry.under) return { ...entry, time: row?.ago };
-    return {
-      ...entry,
-      time: row?.ago,
-      place: {
-        project: row?.project_label ?? session.folder,
-        mark: sidebar.projectIcons[session.project],
-        scratch: isScratch(session),
-        host: session.remote_host ?? "",
-        branch: session.branch ?? "",
-        worktree: !session.remote_host && session.cwd !== session.project,
-        agent: row?.agent ?? "",
-        current: session.id === chat,
-      },
-    };
-  };
-  const triage: Entry = {
-    ...TRIAGE_ACTION,
-    label: t(TRIAGE_ACTION.label),
-    icon: "flask-conical",
-    keywords: [...TRIAGE_ACTION.keywords],
-  };
-  const mcp: Entry = {
-    id: "connect-agent-mcp",
-    icon: "plug",
-    label: t("Use Agent in another app (MCP)"),
-    keywords: ["OAuth", "MCP", "endpoint"],
-  };
-  const coordinator: Entry = {
-    id: "action:new-coordinator-session",
-    icon: "users",
-    label: t("New coordinator session"),
-    keywords: ["crew", "tasks", "agents"],
-  };
-  const restart: Entry = {
-    id: "action:restart-agent-session",
-    icon: "rotate-cw",
-    label: t("Restart agent session"),
-    keywords: ["reload", "restart", "skills", "MCP", "plugins"],
-  };
-  const folders: Entry = {
-    id: "action:toggle-boring-sidebar",
-    icon: "folder-tree",
-    label: sidebar.boring ? t("Turn off boring sidebar") : t("Turn on boring sidebar"),
-    keywords: ["toggle boring sidebar", "project folders", "group by project", t("Boring sidebar (group by project)")],
-  };
-  const newIn: Entry = {
-    id: NEW_IN,
-    group: "Global commands",
-    label: t("New session in..."),
-    icon: "square-pen",
-    reason: recent.data?.length ? undefined : "Add a project first.",
-    submenu: (recent.data ?? []).map(({ name, path }) => ({
-      id: "new-in:" + path,
-      group: "Projects",
-      label: name || path,
-      description: path,
-      icon: "folder",
-      select: () => newProjectSession(path),
-    })),
-  };
-  const projectItems: Entry[] = (recent.data ?? []).map(({ name, path }) => ({
-    id: "project:" + path,
-    label: name || path,
-    description: path,
-    group: "Projects",
-    icon: "folder",
-    submenu: [
-      { id: "open", group: name, label: "Open project", icon: "folder", select: () => openProject(path) },
-      {
-        id: "new",
-        group: name,
-        label: "New session in project",
-        icon: "square-pen",
-        select: () => newProjectSession(path),
-      },
-      {
-        id: "settings",
-        group: name,
-        label: "Project settings",
-        icon: "settings",
-        select: () => openProjectSettings(path),
-      },
-    ],
-  }));
-  const phones = usePhones();
-  const sections: Entry[] = builtInSections({ project: !!local, phones }).map((section) => ({
-    id: "settings:" + section.id,
-    group: "Settings",
-    label: t(section.title),
-    icon: "settings",
-    select: () => openSettings(section.id),
-  }));
-  const themes: Entry[] = knownThemes(appearance).flatMap((theme) =>
-    (["dark", "light"] as const)
-      .filter((mode) => supportsMode(theme, mode))
-      .map((mode) => ({
-        id: "theme:" + mode + ":" + theme.id,
-        group: "Themes",
-        label: theme.name + " (" + mode + ")",
-        icon: mode === "dark" ? "moon" : "sun",
-        select: () =>
-          appearanceStore().update({
-            scheme: mode,
-            ...(mode === "dark" ? { darkTheme: theme.id } : { lightTheme: theme.id }),
-          }),
-      })),
-  );
-  const bots: Entry[] = (botsView?.bots ?? []).map((bot) => ({
-    id: "bot:" + bot.id,
-    group: "Bots",
-    label: bot.name,
-    description: bot.role,
-    icon: "bot",
-    select: () => openBots({ page: "bot", id: bot.id }),
-  }));
-  const rooms: Entry[] = (botsView ? roomsOf(botsView) : []).map((room) => ({
-    id: "bot:" + room.id,
-    group: "Group conversations",
-    label: room.name,
-    description: room.members.flatMap((id) => botsView?.bots.find((bot) => bot.id === id)?.name ?? []).join(", "),
-    icon: "users",
-    select: () => openBots({ page: "room", id: room.id }),
-  }));
-  const all: Entry[] = [
-    ...commands,
-    { ...triage, group: "Global commands" },
-    { ...mcp, group: "Global commands" },
-    {
-      ...coordinator,
-      group: "Session actions",
-      reason: source ? undefined : "Open a local, non-private session first.",
-    },
-    {
-      ...restart,
-      group: "Session actions",
-      reason: restartFor(chat) ? undefined : "Connect an Agent session first.",
-    },
-    { ...folders, group: "Global commands", reason: views ? undefined : "Wait for the sidebar to load." },
-    ...paletteItems(actions).map((item) => ({ ...item, group: "Project actions", icon: "play" as const })),
-    newIn,
-    ...projectItems,
-    {
-      id: "current-project",
-      label: "Current project",
-      group: "Project actions",
-      icon: "folder",
-      reason: projectReason,
-      submenu: [
-        {
-          id: "new",
-          group: "Current project",
-          label: "New session in project",
-          icon: "square-pen",
-          select: () => local && newProjectSession(local.project),
-        },
-        {
-          id: "settings",
-          group: "Current project",
-          label: "Project settings",
-          icon: "settings",
-          select: () => local && openProjectSettings(local.project),
-        },
-      ],
-    },
-    { id: "theme-picker", label: "Choose a theme", group: "Settings", icon: "palette", submenu: themes },
-    ...sections,
-    ...themes,
-    {
-      id: "ports",
-      group: "Forwarded ports",
-      label: t("Forwarded ports"),
-      icon: "network",
-      keywords: ["preview tunnel", "remote localhost"],
-      reason: !active?.remote_host
-        ? "Open a session on a remote computer first."
-        : (forwards.data?.reason ?? (forwards.isError ? "Forwarding is unavailable on this device." : undefined)),
-      select: () => setPorts(chat ?? null),
-    },
-    ...(forwards.data?.items ?? []).map((item) => ({
-      id: "forward:" + item.port,
-      group: "Forwarded ports",
-      label: "Open localhost:" + item.port,
-      icon: "network" as const,
-      description: active?.remote_host ?? undefined,
-      select: () => openBrowser("http://127.0.0.1:" + item.local),
-    })),
-    ...(servers.data ?? []).map((server) => ({
-      id: "local:" + server.port,
-      group: "Local servers",
-      label: "localhost:" + server.port,
-      icon: "globe" as const,
-      description: server.command,
-      select: () => openBrowser("http://localhost:" + server.port),
-    })),
-    ...bots,
-    ...rooms,
-    ...matches.map(placed),
-  ];
-  const projectName =
-    local && (recent.data?.find(({ path }) => path === local.project)?.name || baseName(local.project));
-  const first = [
-    ...firstActions(all, projectName && `${t("New session in")} ${projectName}`),
-    ...recentSessions(sessions).map((session) =>
-      placed({ ...sessionRow(session, "Recent threads"), session, select: () => openSession(session.id) }),
-    ),
-  ];
-  const byGroup = new Map<string, Entry[]>();
-  for (const entry of query.trim() ? all : first) {
-    const group = entry.group ?? "Global commands";
-    if (!byGroup.has(group)) byGroup.set(group, []);
-    byGroup.get(group)!.push(entry);
-  }
-  const menu = parent ? all.find((item) => item.id === parent) : undefined;
-  const items = {
-    commands: menu ? children(menu) : [...byGroup.values()].flat(),
-    sessions: jumps,
-    files: paths,
-    search: found,
-    found,
-  };
-  const pick = (item: Entry) => {
-    if (item.reason) return;
-    if (item.submenu) {
-      setParent(item.id);
-      setQuery("");
-      return;
-    }
-    close();
-    setFound([]);
-    if (kind === "sessions" || kind === "found") return openSession(item.id);
-    if (kind === "files") return openFile(item.id);
-    if (kind === "search") {
-      const [path, line] = item.id.split("\0");
-      return openFile(path!, Number(line));
-    }
-    if (item.linked) return setWatch(item.linked);
-    if (item.select) return item.select();
-    if (item.id === folders.id) {
-      void setSidebar("boring", !sidebar.boring).catch((error: unknown) =>
-        notify({ type: "error", title: t("Could not save sidebar settings"), description: String(error) }),
-      );
-      return;
-    }
-    if (item.id === coordinator.id && source) {
-      void startCoordinator(source.id)
+  const start: PaletteStarts = {
+    triage: () => void triage(),
+    ports: () => setPorts(chat ?? null),
+    linkPullRequest: () => setLinking(chat ?? null),
+    coordinator: (source) =>
+      void startCoordinator(source)
         .then((id) => {
-          if (currentChat.current === source.id) openSession(id);
+          if (currentChat.current === source) openSession(id);
           return Promise.all(["sidebar", "sessions"].map((key) => client.invalidateQueries({ queryKey: [key] })));
         })
         .catch((error: unknown) =>
           notify({ type: "error", title: t("Could not start coordinator"), description: String(error) }),
-        );
-      return;
-    }
-    if (item.id === restart.id) return restartFor(chat)?.();
-    if (item.id === mcp.id) return openMcp();
-    if (item.id === TRIAGE_ACTION.id) return void startTriage();
-    const action = actions.find((action) => actionCommand(action) === item.id);
-    if (action) return runScript(action);
-    const command = COMMANDS.find((command) => command.id === item.id);
-    if (command) run(command.id);
+        ),
   };
   return (
     <>
@@ -464,65 +107,195 @@ export function Palette({
       {ports && active?.remote_host && ports === active.id && (
         <ForwardedPorts id={ports} host={active.remote_host} open={openBrowser} close={() => setPorts(null)} />
       )}
-      <Dialog open={kind !== null} onOpenChange={(open) => !open && close()}>
+      {linking && (
+        <Suspense fallback={null}>
+          <LinkDialog session={linking} open onOpenChange={(open) => !open && setLinking(null)} />
+        </Suspense>
+      )}
+      <Dialog open={kind !== null} onOpenChange={(open) => !open && props.close()}>
+        {/* The page a command opened in a modal keeps the focus: it closes after the modal has taken it. */}
         <DialogPopup
-          size="lg"
-          className="border-0 p-0"
-          // The page a command opened in a modal keeps the focus: it closes after the modal has taken it.
-          finalFocus=".page-modal:not([inert])"
-          onKeyDownCapture={(event) => {
-            if (event.key === "Escape" && (kind === "commands" || kind === "sessions"))
-              requestAnimationFrame(restorePaletteFocus);
-          }}
+          className="palette-popup"
+          initialFocus={() => document.querySelector<HTMLElement>(".palette-popup input")}
+          finalFocus={() =>
+            document.querySelector<HTMLElement>(".page-modal:not([inert])") ??
+            (FINDERS.has(opened.shown) ? undefined : composerField())
+          }
         >
-          <DialogTitle className="sr-only">{t(TITLES[kind ?? "commands"])}</DialogTitle>
-          {kind && (
-            <CommandPaletteRoot
-              key={menu?.id ?? kind}
-              className="palette"
-              autoFocus
-              items={items[kind] as CommandItem[]}
-              onClose={close}
-              onSelect={(item) => pick(item as Entry)}
-            >
-              <PaletteHeader placeholder={menu?.label ?? PLACEHOLDERS[kind]} />
-              {(kind === "search" || kind === "found") && <QueryWatch onQuery={(query) => void search(query)} />}
-              {kind === "files" && <QuickOpenQuery onQuery={setQuery} />}
-              {kind === "sessions" && <JumpChips rows={rows} filters={filters} setFilters={setFilters} />}
-              {kind === "commands" ? (
-                <PaletteResults
-                  queryChanged={setQuery}
-                  back={
-                    menu
-                      ? () => {
-                          setParent(null);
-                          setQuery("");
-                        }
-                      : undefined
-                  }
-                  warning={error}
-                />
-              ) : kind === "search" ? (
-                <FileResults />
-              ) : (
-                <PaletteList />
-              )}
-              <PaletteFooter
-                nested={!!menu}
-                close={() => {
-                  close();
-                  if (kind === "commands" || kind === "sessions") requestAnimationFrame(restorePaletteFocus);
-                }}
-              />
-            </CommandPaletteRoot>
-          )}
+          <PaletteViews key={opened.turn} {...props} first={opened.shown} start={start} watch={setWatch} />
         </DialogPopup>
       </Dialog>
     </>
   );
 }
 
+/** A view opened over another, and what was typed in the one under it. */
+type Step = { kind: PaletteKind; menu?: string; under: string };
+
+function PaletteViews(
+  props: PaletteProps & { first: PaletteKind; start: PaletteStarts; watch: (call: LinkedCall) => void },
+) {
+  const { first, start, sessions, rows, chat, keys } = props;
+  const t = useTranslation();
+  const [query, setQuery] = useState("");
+  const [restored, restore] = useState({ query: "" });
+  const [steps, setSteps] = useState<Step[]>(MENUS[first] ? [{ kind: "commands", menu: MENUS[first], under: "" }] : []);
+  const [filters, setFilters] = useState<JumpFilters>({});
+  const { kind, menu: menuId }: Omit<Step, "under"> = steps.at(-1) ?? { kind: first };
+  const closing = props.kind === null;
+  const onCommands = kind === "commands";
+  const finds = kind === "files" || kind === "search";
+  const offered = usePaletteEntries(props, start, !closing);
+  const { active, project } = offered;
+  const menu = menuId ? submenuOf([...offered.actions, ...offered.found], menuId) : undefined;
+
+  const searched = (onCommands && !menuId && !query.startsWith(">")) || kind === "found";
+  const messages = useSessionSearch(searched ? query : "", sessions, offered.entryOf);
+  const { listing } = useSessionListing(active, kind === "files");
+  const paths = kind === "files" && !listing.isError ? listing.data?.paths : undefined;
+  const files = useMemo(() => quickOpenFiles(paths ?? [], query), [paths, query]);
+  const [matching, setMatching] = useState({ case: false, word: false, regex: false });
+  const contents = useContentSearch(chat, kind === "search" ? query : "", matching);
+
+  const listed = (): Entry[] => {
+    if (menu) return searchEntries(menu.submenu!, query);
+    if (kind === "search") return contents.entries;
+    if (kind === "found") return query.trim() ? messages.matches : offered.recent;
+    if (kind === "files") return files.map((file) => ({ ...file, description: file.id, group: project, file: true }));
+    if (kind === "sessions") {
+      const jumps = sessions
+        .filter((session) => {
+          const row = rows.get(session.id);
+          return FILTERS.every((field) => !filters[field] || filters[field].value === row?.[field]);
+        })
+        .map((session) => {
+          const entry = offered.entryOf(session);
+          const words = [entry.place!.project, session.folder, entry.status && t(STATUS_LABELS[entry.status])];
+          return { ...entry, group: THREADS, keywords: words.filter((word) => word !== undefined) };
+        });
+      return searchEntries(jumps, query);
+    }
+    if (!query.trim()) return [...splitRoot(offered.actions).root, ...offered.recent];
+    return searchEntries(
+      [...offered.actions, ...suggestions(offered.actions), ...messages.matches, ...offered.found],
+      query,
+    );
+  };
+  // Found above, so the kit's own filter keeps them all.
+  const entries = inGroups(listed()).map((entry) => ({ ...entry, pinned: true }));
+  // The kit copies a group for each row it adds to it: 2,000 threads in one hold each key up for 70 ms.
+  const items = entries.flatMap((entry) => (entry.disabled ? [] : [{ ...entry, group: entry.id }]));
+
+  const push = (step: Omit<Step, "under">) => {
+    setSteps([...steps, { ...step, under: query }]);
+    restore({ query: "" });
+  };
+  const last = steps.at(-1);
+  const back =
+    last &&
+    (() => {
+      setSteps(steps.slice(0, -1));
+      restore({ query: last.under });
+    });
+  const choose = (entry: Entry) => {
+    if (entry.submenu) return push({ kind: "commands", menu: entry.id });
+    if (entry.view) return push({ kind: entry.view });
+    // The rows of the search before stay until the next ones are here.
+    if (kind === "search" && contents.searching) return;
+    props.close();
+    if (kind === "files") return props.openFile(entry.id);
+    if (kind === "search") {
+      const [path, line] = entry.id.split("\0");
+      return props.openFile(path!, Number(line));
+    }
+    if (entry.linked) return props.watch(entry.linked);
+    if (entry.session)
+      return entry.hit ? props.openSessionAt(entry.session, phrase(query)) : props.openSession(entry.session);
+    entry.select!();
+  };
+
+  const placeholder = () => {
+    if (menuId) return t("Search...");
+    if (kind === "files") return t("Search files…");
+    if (kind === "search") return project ? t("Search in {project}", { project }) : t("Search project contents…");
+    if (kind === "commands") return t("Search commands, projects, and threads...");
+    return t("Search threads...");
+  };
+  const empty = () => {
+    if (kind === "files") {
+      if (!active) return t("Open a project to search its files.");
+      if (listing.error) return String(listing.error);
+      if (listing.isPending) return t(query.trim() ? "Searching workspace files…" : "Indexing workspace files…");
+      return query.trim() ? t("No matching files.") : t("No files found.");
+    }
+    if (messages.searching) return t("Searching thread messages…");
+    if (messages.error) return t("Couldn't search thread messages.");
+    if (query.startsWith(">")) return t("No matching actions.");
+    return t("No matching commands, projects, or threads.");
+  };
+  const jumpKeys = (place: number) => {
+    const key = keys.get(`ade::JumpThread${place}` as CommandId);
+    return key ? labelParts(key) : undefined;
+  };
+
+  return (
+    <>
+      <DialogTitle className="sr-only">{t(menu ? menu.label : TITLES[kind])}</DialogTitle>
+      <CommandPaletteRoot
+        className="palette"
+        autoFocus
+        items={items as CommandItem[]}
+        onClose={props.close}
+        onSelect={(item) => choose(item as Entry)}
+      >
+        <PaletteHeader placeholder={placeholder()} back={finds ? undefined : back}>
+          {kind === "search" && <ContentMatching matching={matching} setMatching={setMatching} off={!active} />}
+        </PaletteHeader>
+        <PaletteKeys
+          onQuery={closing ? ignore : setQuery}
+          restored={restored}
+          back={back}
+          close={props.close}
+          copy={(session) => {
+            runDesktopCommand("desktop::CopyReference", { session });
+            props.close();
+          }}
+        />
+        {kind === "sessions" && <JumpChips rows={rows} filters={filters} setFilters={setFilters} />}
+        {kind === "search" ? (
+          <ContentResults
+            entries={entries}
+            query={query}
+            searching={contents.searching}
+            error={contents.error}
+            project={!!active}
+          />
+        ) : (
+          <PaletteResults entries={entries} empty={empty()} query={query} jumpKeys={jumpKeys} />
+        )}
+        <PaletteLevel level={steps.length} />
+        <PaletteFooter
+          enter={finds ? t("Open file") : t("Select")}
+          back={back}
+          backspace={!finds}
+          copyKeys={COPY}
+          status={messages.searching && items.length ? t("Searching messages…") : undefined}
+          close={props.close}
+        />
+      </CommandPaletteRoot>
+    </>
+  );
+}
+
+const COPY = labelParts(parse("mod+c")!);
+const ignore = () => {};
+
 const FILTERS = ["status", "agent", "project"] as const;
+const FILTER_LABELS: Record<(typeof FILTERS)[number], string> = {
+  status: msg("Filter by status"),
+  agent: msg("Filter by agent"),
+  project: msg("Filter by project"),
+};
 type JumpFilters = Partial<Record<(typeof FILTERS)[number], { value: string; label: string }>>;
 
 function JumpChips({
@@ -551,7 +324,7 @@ function JumpChips({
     if (selected) options.set(selected.value, selected.label);
     if (!selected && options.size < 2) return null;
     return (
-      <div key={field} role="group" aria-label={`Filter by ${field}`} className="flex flex-wrap gap-1 px-3 py-1">
+      <div key={field} role="group" aria-label={t(FILTER_LABELS[field])} className="flex flex-wrap gap-1 px-3 py-1">
         {[...options]
           .sort((a, b) => a[1].localeCompare(b[1]))
           .map(([value, name]) => (
@@ -571,85 +344,4 @@ function JumpChips({
       </div>
     );
   });
-}
-
-/** Calls `onQuery` once typing pauses: the palette filters its items itself and has no query callback. */
-function QueryWatch({ onQuery }: { onQuery: (query: string) => void }) {
-  const { query } = useCommandPalette().state;
-  const call = useRef(onQuery);
-  useEffect(() => {
-    call.current = onQuery;
-  });
-  useEffect(() => {
-    const timer = setTimeout(() => call.current(query), SEARCH_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [query]);
-  return null;
-}
-
-/** Each line holding the query, its text as the description so the palette's own filter keeps it. */
-async function fileHits(chat: string | undefined, query: string) {
-  if (!chat) return [];
-  const hits = await searchFiles(chat, query);
-  return hits.map((hit) => ({
-    id: `${hit.path}\0${hit.line}`,
-    label: `${hit.path}:${hit.line}`,
-    description: hit.text,
-  }));
-}
-
-/** Each session holding the query, newest first as the jump palette lists them. */
-async function sessionHits(sessions: SessionInfo[], query: string) {
-  const hits = new Map((await searchSessions(query)).map((hit) => [hit.id, hit.line]));
-  return sessions.flatMap((session) => {
-    const line = hits.get(session.id);
-    return line === undefined ? [] : [{ id: session.id, label: session.title, description: line }];
-  });
-}
-
-function QuickOpenQuery({ onQuery }: { onQuery: (value: string) => void }) {
-  const {
-    state: { query },
-  } = useCommandPalette();
-  useLayoutEffect(() => onQuery(query), [query, onQuery]);
-  return null;
-}
-
-function FileResults() {
-  const {
-    state: { filtered, query, listRef, inputId },
-  } = useCommandPalette();
-  const needle = query.trim().toLowerCase();
-  return (
-    <div
-      ref={listRef}
-      role="listbox"
-      aria-label="File results"
-      id={inputId + "-results"}
-      className={cn("overflow-auto", LIST)}
-    >
-      {!filtered.length && <PaletteEmpty />}
-      {filtered.map((item, index) => {
-        const text = item.description ?? "";
-        const start = text.toLowerCase().indexOf(needle);
-        const end = start + needle.length;
-        return (
-          <CommandPaletteItem key={item.id} item={item} index={index}>
-            <span className="truncate text-sm">{item.label}</span>
-            <span className="min-w-0 flex-1 truncate text-sm text-secondary">
-              {start < 0 || !needle ? (
-                text
-              ) : (
-                <>
-                  {text.slice(0, start)}
-                  <mark>{text.slice(start, end)}</mark>
-                  {text.slice(end)}
-                </>
-              )}
-            </span>
-          </CommandPaletteItem>
-        );
-      })}
-    </div>
-  );
 }

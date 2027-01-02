@@ -1,4 +1,5 @@
 import { normalizeFile, parsePatch, type DiffComment, type DiffFile, type DiffStatus } from "@rokartur/ui/diff-review";
+import { translate } from "./internationalization";
 import type {
   CheckoutInfo,
   CommitMode,
@@ -233,7 +234,15 @@ export function defaultScopeForMode(mode: ReviewMode): DiffScope {
   return mode === "changes" ? { kind: "turn", turn_index: null } : { kind: "uncommitted" };
 }
 
-export const plural = (count: number, word: string) => `${count.toLocaleString()} ${word}${count === 1 ? "" : "s"}`;
+const KEPT_SCOPES = ["branch", "uncommitted", "unstaged", "staged"] as const;
+
+/** The scope a new diff opens on: the kind chosen last, or all the changes of the branch. */
+export function chosenScope(kind: string | null): DiffScope {
+  if (kind === "turn") return { kind, turn_index: null };
+  if (kind === "session") return { kind };
+  const kept = KEPT_SCOPES.find((each) => each === kind);
+  return !kept || kept === "branch" ? { kind: "branch", against: null } : { kind: kept };
+}
 
 /** Changes of the agent and those of Git are read in different ways. */
 export const modeOf = (scope: DiffScope): ReviewMode =>
@@ -244,19 +253,21 @@ export const sameScope = (a: DiffScope, b: DiffScope) => scopeKey("git", a, null
 export function scopeName(scope: DiffScope, commits: CommitSummary[]): string {
   switch (scope.kind) {
     case "turn":
-      return scope.turn_index == null ? "Latest turn" : `Turn ${scope.turn_index + 1}`;
+      return scope.turn_index == null
+        ? translate("Latest turn")
+        : translate("Turn {number}", { number: scope.turn_index + 1 });
     case "session":
-      return "This thread";
+      return translate("This thread");
     case "unstaged":
-      return "Unstaged";
+      return translate("Unstaged");
     case "staged":
-      return "Staged";
+      return translate("Staged");
     case "uncommitted":
-      return "Uncommitted";
+      return translate("Uncommitted");
     case "branch":
-      return "Changes";
+      return translate("Changes");
     case "commit":
-      return commits.find(({ sha }) => sha === scope.sha)?.subject ?? "Commit";
+      return commits.find(({ sha }) => sha === scope.sha)?.subject ?? translate("Commit");
   }
 }
 
@@ -271,10 +282,21 @@ export function checkoutName(checkout: CheckoutInfo) {
 /** What cannot be seen in the diff itself. */
 export function snapshotNotes(snapshot: Pick<ReviewSnapshot, "detached" | "conflicts" | "truncated" | "omitted">) {
   const notes: string[] = [];
-  if (snapshot.detached) notes.push("Detached HEAD.");
-  if (snapshot.conflicts.length) notes.push(`${plural(snapshot.conflicts.length, "file")} conflicted.`);
-  if (snapshot.truncated) notes.push("This preview exceeds the size limit. Changes shown are incomplete.");
-  if (snapshot.omitted > 0) notes.push(`${plural(snapshot.omitted, "untracked file")} left out.`);
+  const conflicts = snapshot.conflicts.length;
+  if (snapshot.detached) notes.push(translate("Detached HEAD."));
+  if (conflicts) {
+    notes.push(translate(conflicts === 1 ? "1 file conflicted." : "{count} files conflicted.", { count: conflicts }));
+  }
+  if (snapshot.truncated) {
+    notes.push(translate("This preview exceeds the size limit. Changes shown are incomplete."));
+  }
+  if (snapshot.omitted > 0) {
+    notes.push(
+      translate(snapshot.omitted === 1 ? "1 untracked file left out." : "{count} untracked files left out.", {
+        count: snapshot.omitted.toLocaleString(),
+      }),
+    );
+  }
   return notes.join(" ");
 }
 
@@ -363,18 +385,23 @@ export function needsCommitConfirmation(
   if (snapshot.detached) {
     return {
       reason: "detached_head",
-      title: "Commit on detached HEAD?",
-      description:
+      title: translate("Commit on detached HEAD?"),
+      description: translate(
         "You are not on a branch. This commit will not advance any branch until you create or check out one.",
-      confirmLabel: "Commit on detached HEAD",
+      ),
+      confirmLabel: translate("Commit on detached HEAD"),
     };
   }
   if (snapshot.protected_branch && snapshot.branch) {
+    const { branch } = snapshot;
     return {
       reason: "protected_branch",
-      title: `Commit directly to ${snapshot.branch}?`,
-      description: `${snapshot.branch} is a protected default branch. Confirm that you want to create this commit directly on ${snapshot.branch}.`,
-      confirmLabel: `Commit to ${snapshot.branch}`,
+      title: translate("Commit directly to {branch}?", { branch }),
+      description: translate(
+        "{branch} is a protected default branch. Confirm that you want to create this commit directly on {branch}.",
+        { branch },
+      ),
+      confirmLabel: translate("Commit to {branch}", { branch }),
     };
   }
   if (mode.kind === "all") {
@@ -382,9 +409,12 @@ export function needsCommitConfirmation(
     if (untrackedCount > 0) {
       return {
         reason: "commit_all_with_untracked",
-        title: "Commit all changes including untracked files?",
-        description: `Commit all will stage and commit ${snapshot.files.length} changed file(s), including ${untrackedCount} untracked file(s).`,
-        confirmLabel: "Stage & commit all",
+        title: translate("Commit all changes including untracked files?"),
+        description: translate(
+          "Commit all will stage and commit {count} changed file(s), including {untracked} untracked file(s).",
+          { count: snapshot.files.length, untracked: untrackedCount },
+        ),
+        confirmLabel: translate("Stage & commit all"),
       };
     }
   }

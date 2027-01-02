@@ -1,17 +1,17 @@
 // What narrows the list and what acts on a selection: T3 Code 0.1.18's project scope menu with its environment
 // filter (`SidebarProjectScopeMenu.tsx`, `SidebarEnvironmentFilter.tsx`, MIT), ADE's status, agent and project chips,
 // the bar over picked rows and the undo notice above the footer (`SidebarThreadUndoNotice.tsx`).
-import { Button } from "@rokartur/ui/button";
-import { motionTokens } from "@rokartur/ui/motion";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
-import { RowLight } from "@rokartur/ui/row-light";
 import { cn } from "cn";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { ChoiceSelect } from "./choice-select";
+import { Fold } from "./fold";
 import { Icon, IconButton, ToolbarGlyph } from "./icon";
+import { IconSwap } from "./icon-swap";
 import { useTranslation, type Translate } from "./internationalization";
 import type { Row, View } from "./ipc";
+import { arriving, leaving } from "./motion";
 import { activeSpace, LOCAL_ENVIRONMENT, saveSpace, STATUS_CHIPS, UNDO_MS, type Space } from "./sidebar-model";
 import { ProjectMark } from "./sidebar-row";
 
@@ -90,7 +90,8 @@ export function ProjectScopeMenu({
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
   const list = useRef<HTMLDivElement>(null);
-  const scoped = projects.filter((project) => scope.includes(project.path));
+  /** The trigger has room for two marks. */
+  const shownScope = projects.filter((project) => scope.includes(project.path)).slice(0, 2);
   const filtered = environments.some((environment) => hiddenEnvironments.includes(environment.id));
   const showEnvironments = environments.length > 1 || filtered;
   const needle = query.trim().normalize("NFC").toLowerCase();
@@ -155,23 +156,25 @@ export function ProjectScopeMenu({
       }}
     >
       <PopoverTrigger aria-label={label} title={label} className="window-tool sb-scope-trigger">
-        {scoped.length > 1 ? (
-          <span className="sb-scope-marks">
-            {scoped.slice(0, 2).map((project) => (
-              <ProjectMark key={project.path} label={project.label} icon={project.icon} scratch={project.scratch} />
-            ))}
-          </span>
-        ) : scoped[0] ? (
-          <ProjectMark label={scoped[0].label} icon={scoped[0].icon} scratch={scoped[0].scratch} />
-        ) : (
-          <ToolbarGlyph name="list-filter" className="size-4" />
-        )}
-        {filtered && <span aria-hidden className="sb-scope-dot" />}
+        <IconSwap at={shownScope.map((project) => project.path).join("\n")}>
+          {shownScope.length > 1 ? (
+            <span className="sb-scope-marks">
+              {shownScope.map((project) => (
+                <ProjectMark key={project.path} label={project.label} icon={project.icon} scratch={project.scratch} />
+              ))}
+            </span>
+          ) : shownScope[0] ? (
+            <ProjectMark label={shownScope[0].label} icon={shownScope[0].icon} scratch={shownScope[0].scratch} />
+          ) : (
+            <ToolbarGlyph name="list-filter" className="size-4" />
+          )}
+        </IconSwap>
+        <ScopeDot shown={filtered} />
       </PopoverTrigger>
-      <PopoverContent className="p-1">
+      <PopoverContent>
         <div className="sb-scope" aria-label={t("Projects")} role="dialog">
           <input
-            className="sb-scope-search field rounded-md border"
+            className="sb-scope-search"
             aria-label={t("Search projects")}
             placeholder={t("Search projects...")}
             value={query}
@@ -187,7 +190,6 @@ export function ProjectScopeMenu({
             <p className="sb-scope-empty">{t("No matching projects.")}</p>
           ) : (
             <div ref={list} role="listbox" aria-label={t("Projects")} aria-multiselectable className="sb-scope-list">
-              <RowLight />
               {keys.map((key, index) => {
                 const project = byPath.get(key);
                 const selected = project ? scope.includes(key) : key === ALL && scope.length === 0;
@@ -204,7 +206,7 @@ export function ProjectScopeMenu({
                     data-index={index}
                     aria-selected={key === ADD ? undefined : selected}
                     data-highlighted={index === highlight ? "true" : undefined}
-                    className="sb-scope-item row"
+                    className="sb-scope-item"
                     onMouseMove={() => setHighlight(index)}
                     onClick={pick}
                     onContextMenu={(event) => {
@@ -281,6 +283,23 @@ export function ProjectScopeMenu({
   );
 }
 
+/** The dot on a header button whose menu narrows the list. */
+export function ScopeDot({ shown }: { shown: boolean }) {
+  return (
+    <AnimatePresence initial={false}>
+      {shown && (
+        <motion.span
+          aria-hidden
+          className="sb-scope-dot"
+          initial={{ opacity: 0, scale: 0.6 }}
+          animate={{ opacity: 1, scale: 1, transition: arriving }}
+          exit={{ opacity: 0, scale: 0.6, transition: leaving }}
+        />
+      )}
+    </AnimatePresence>
+  );
+}
+
 /** Names the scope as a space, or deletes the space the scope already is. */
 export function SpaceForm({
   scope,
@@ -298,15 +317,13 @@ export function SpaceForm({
     return (
       <div className="sb-space-form">
         <span className="sb-scope-name">{active.name}</span>
-        <Button
+        <button
           type="button"
-          variant="ghost"
-          size="xs"
-          className="sb-text-button"
+          className="sb-text-button press"
           onClick={() => onChange(spaces.filter((space) => space !== active))}
         >
           {t("Delete space")}
-        </Button>
+        </button>
       </div>
     );
   return (
@@ -327,9 +344,9 @@ export function SpaceForm({
         value={name}
         onChange={(event) => setName(event.target.value)}
       />
-      <Button type="submit" variant="secondary" size="sm" className="sb-text-button" disabled={!name.trim()}>
+      <button type="submit" className="sb-text-button press" disabled={!name.trim()}>
         {t("Save")}
-      </Button>
+      </button>
     </form>
   );
 }
@@ -397,9 +414,9 @@ export function EnvironmentFilter({
       >
         <Icon name="hard-drive" className="size-4" />
         <span className="sb-scope-name">{environmentLabel(environments, hidden, t)}</span>
-        <Icon name={expanded ? "chevron-up" : "chevron-down"} className="size-3.5" />
+        <Icon name="chevron-down" className="sb-environments-chevron size-3.5" />
       </button>
-      {expanded && (
+      <Fold open={expanded}>
         <div role="group" aria-label={t("Filter environments")} className="sb-environments-list">
           <label className="sb-environment-row">
             <input
@@ -433,7 +450,7 @@ export function EnvironmentFilter({
             </label>
           ))}
         </div>
-      )}
+      </Fold>
     </div>
   );
 }
@@ -472,15 +489,13 @@ export function Chips({ view, rows, setView }: { view: View; rows: Row[]; setVie
         ]),
       )}
       {(view.status || view.agent || view.project) && (
-        <Button
+        <button
           type="button"
-          variant="ghost"
-          size="xs"
-          className="sb-text-button"
+          className="sb-text-button press"
           onClick={() => setView({ ...view, status: null, agent: null, project: null })}
         >
           {t("Clear filters")}
-        </Button>
+        </button>
       )}
     </div>
   );
@@ -511,16 +526,8 @@ export function SelectionBar({
   onClear: () => void;
 }) {
   const t = useTranslation();
-  const still = useReducedMotion();
   return (
-    <motion.div
-      initial={still ? false : { opacity: 0, y: -4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={motionTokens.spring.smooth}
-      role="toolbar"
-      aria-label={t("Selected sessions")}
-      className="sb-selection"
-    >
+    <div role="toolbar" aria-label={t("Selected threads")} className="sb-selection">
       <span className="sb-grow">{t("{n} selected", { n: count })}</span>
       {!archived && (
         <>
@@ -529,19 +536,12 @@ export function SelectionBar({
           <IconButton label={t(settled ? "Un-settle selected" : "Settle selected")} icon="check" onClick={onSettle} />
         </>
       )}
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        data-testid="archive-selected"
-        className="sb-text-button"
-        onClick={onArchive}
-      >
-        {t(archived ? "Unarchive" : "Archive")}
-      </Button>
+      <button type="button" data-testid="archive-selected" className="sb-text-button press" onClick={onArchive}>
+        {t(archived ? "Unarchive" : "Archive|button")}
+      </button>
       <IconButton label={t("Mark read")} icon="eye" onClick={onMarkRead} />
       <IconButton label={t("Clear selection")} icon="close" onClick={onClear} />
-    </motion.div>
+    </div>
   );
 }
 
@@ -550,6 +550,8 @@ export type UndoEntry = {
   key: number;
   summary: string;
   message: string;
+  /** The discarded draft that is deleted once the notice is gone. */
+  draft?: string;
   undo?: () => Promise<void>;
 };
 
@@ -557,68 +559,75 @@ export type UndoEntry = {
  * T3's undo notice, on a line above the footer: "Settled," or "Archived 3," beside Undo, for 5 s; screen readers hear
  * the whole sentence. A new action replaces the last one.
  */
-export function UndoNotice({
-  entry,
-  onDone,
-  shortcut,
-}: {
-  entry: UndoEntry | null;
+export function UndoNotice({ entry, ...props }: Omit<NoticeProps, "entry"> & { entry: UndoEntry | null }) {
+  return (
+    <Fold open={!!entry} className="flex-none">
+      {entry && <Notice key={entry.key} entry={entry} {...props} />}
+    </Fold>
+  );
+}
+
+type NoticeProps = {
+  entry: UndoEntry;
   onDone: (key: number) => void;
   /** The key that undoes it too, as the button's tooltip. */
   shortcut?: string | null;
-}) {
+};
+
+function Notice({ entry, onDone, shortcut }: NoticeProps) {
   const t = useTranslation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The pointer or the focus on it holds the time.
+  const [held, setHeld] = useState(false);
+  const left = useRef(UNDO_MS);
   useEffect(() => {
-    if (!entry) return;
-    setError(null);
-    const timer = setTimeout(() => onDone(entry.key), UNDO_MS);
-    return () => clearTimeout(timer);
-  }, [entry, onDone]);
-  const still = useReducedMotion();
-  const undo = entry?.undo;
+    if (held) return;
+    const from = performance.now();
+    const timer = setTimeout(() => onDone(entry.key), left.current);
+    return () => {
+      clearTimeout(timer);
+      left.current -= performance.now() - from;
+    };
+  }, [held, entry, onDone]);
+  const { undo } = entry;
   return (
-    <AnimatePresence>
-      {entry && (
-        <motion.div
-          initial={still ? false : { opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, transition: { duration: motionTokens.duration.exit } }}
-          transition={motionTokens.spring.smooth}
-          role="status"
-          aria-label={entry.message}
-          className="sb-undo"
+    <div
+      role="status"
+      aria-label={entry.message}
+      className="sb-undo"
+      data-held={held ? "true" : undefined}
+      onPointerEnter={() => setHeld(true)}
+      onPointerLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)}
+      onBlur={() => setHeld(false)}
+    >
+      <span aria-hidden className="sb-undo-left" style={{ animationDuration: `${UNDO_MS}ms` }} />
+      <span className="sb-undo-text" title={entry.message}>
+        {error ?? entry.summary}
+      </span>
+      {undo && (
+        <button
+          type="button"
+          className="sb-undo-button press"
+          title={shortcut ? `${t("Undo")} (${shortcut})` : undefined}
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await undo();
+              onDone(entry.key);
+            } catch (reason) {
+              setError(`${t("Undo failed")}: ${String(reason)}`);
+            } finally {
+              setBusy(false);
+            }
+          }}
         >
-          <span className="sb-undo-text" title={entry.message}>
-            {error ?? entry.summary}
-          </span>
-          {undo && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="sb-undo-button"
-              title={shortcut ? `${t("Undo")} (${shortcut})` : undefined}
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  await undo();
-                  onDone(entry.key);
-                } catch (reason) {
-                  setError(`Undo failed: ${String(reason)}`);
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              <Icon name="undo-2" className="size-3.5" />
-              {t("Undo")}
-            </Button>
-          )}
-        </motion.div>
+          <Icon name="undo-2" className="size-3.5" />
+          {t("Undo")}
+        </button>
       )}
-    </AnimatePresence>
+    </div>
   );
 }

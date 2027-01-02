@@ -1,5 +1,6 @@
 // The limits of one message, after T3 Code at 3f4e5a2: `PROVIDER_SEND_TURN_MAX_INPUT_CHARS`,
 // `PROVIDER_SEND_TURN_MAX_ATTACHMENTS`, `composerSubmission.ts` and `packages/client-runtime/src/textPaste.ts`.
+import { msg, translate } from "./internationalization";
 import { ATTACHMENT_LIMITS } from "./media";
 
 export const MAX_PROMPT_CHARS = 120_000;
@@ -12,13 +13,20 @@ export const PASTE_ATTACHMENT_BYTES = 32 * 1024;
 export function lengthProblem(text: string): string | null {
   const excess = text.trim().length - MAX_PROMPT_CHARS;
   if (excess <= 0) return null;
-  const characters = excess === 1 ? "character" : "characters";
-  return `Prompt is ${excess.toLocaleString("en-US")} ${characters} over the ${MAX_PROMPT_CHARS.toLocaleString("en-US")}-character limit. Shorten or split it before sending.`;
+  const limit = MAX_PROMPT_CHARS.toLocaleString("en-US");
+  return excess === 1
+    ? translate("Prompt is 1 character over the {limit}-character limit. Shorten or split it before sending.", {
+        limit,
+      })
+    : translate("Prompt is {count} characters over the {limit}-character limit. Shorten or split it before sending.", {
+        count: excess.toLocaleString("en-US"),
+        limit,
+      });
 }
 
 export const PASTE_REJECTED = {
-  title: "Pasted text is too large for this message",
-  description: "Remove some text or an attachment, then paste again.",
+  title: msg("Pasted text is too large for this message"),
+  description: msg("Remove some text or an attachment, then paste again."),
 };
 
 /**

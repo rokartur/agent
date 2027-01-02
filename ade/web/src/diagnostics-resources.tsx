@@ -53,7 +53,7 @@ function MonitorBadge({ label, status }: { label?: string; status: MonitorStatus
   const t = useTranslation();
   const word = monitorStatusLabel(status, t);
   return (
-    <Badge tone={BADGE_TONE[monitorTone(status)]} size="sm">
+    <Badge size="sm" tone={BADGE_TONE[monitorTone(status)]}>
       {label ? `${label} ${word}` : word}
     </Badge>
   );

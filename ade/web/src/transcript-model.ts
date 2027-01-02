@@ -1,9 +1,11 @@
 // What the transcript shows of a thread's rows and what each row offers, as T3 Code's MessagesTimeline decides it
 // (apps/web/src/components/chat/MessagesTimeline.logic.ts). Rows before a `/clear` keep negative ids: they stay
 // readable, copyable and findable, and offer nothing that acts on the model's history.
+import type { BackgroundUpdates } from "./background-updates";
 import { linkedSessionOfCall } from "./linked-hosts-call";
 import { pageOfCall } from "./page-view";
-import type { Call, Row } from "./thread";
+import { planOf } from "./plan-text";
+import { callsOf, toolOf, type Call, type Row, type Thought, type WorkPart } from "./thread";
 import { widgetOfCall } from "./widgets-call";
 
 /** `Settings.tool_calls`: T3 Code's `toolCallVisibility` showAll, hideSuccessful, hideAll and zen. */
@@ -25,7 +27,7 @@ export type TranscriptSettings = {
 
 export const TRANSCRIPT_DEFAULTS: Required<TranscriptSettings> = {
   toolCalls: "all",
-  streaming: "live",
+  streaming: "paragraph",
   wordWrap: true,
   math: false,
   openAtLastPrompt: false,
@@ -99,8 +101,33 @@ export function shellResult(call: Call) {
  * sight; only the call's own line hides. */
 export function isResult(call: Call) {
   return (
-    shellResult(call) || pageOfCall(call) !== null || linkedSessionOfCall(call) !== null || widgetOfCall(call) !== null
+    standsAlone(call) || pageOfCall(call) !== null || linkedSessionOfCall(call) !== null || widgetOfCall(call) !== null
   );
+}
+
+/** A result that has no line of its own: a shell escape's output and a proposed plan. */
+export function standsAlone(call: Call) {
+  return shellResult(call) || planOf(call) !== null;
+}
+
+/** The notice the agent shows while it makes its context smaller. */
+export function isCompacting(row: Row) {
+  return row.kind === "note" && row.text === "Compacting context...";
+}
+
+function subagentRuns(call: Call, current: boolean) {
+  return call.group ? call.group.status === "running" : current && isRunning(call);
+}
+
+/** How many subagents still run in the turn that row `ix` heads, or, for the running turn's row, in that turn. */
+export function activeAgents(rows: readonly Row[], ix: number, running: number) {
+  let count = 0;
+  for (let at = ix >= running ? running : ix + 1; at < rows.length; at++) {
+    const row = rows[at];
+    if (row.kind === "user" || row.kind === "footer") break;
+    if (row.kind === "subagent" && subagentRuns(row.call, at >= running)) count++;
+  }
+  return count;
 }
 
 const same = (a: readonly Call[], b: readonly Call[]) => a.length === b.length && a.every((call, ix) => call === b[ix]);
@@ -120,17 +147,23 @@ function withoutQuestionPreview(calls: readonly Call[], next?: Row): readonly Ca
   return ix < 0 ? calls : calls.filter((_, index) => index !== ix);
 }
 
-/** A tools row with only the calls the mode shows, none when `folded`, and the cards of the results it leaves out;
- * null when nothing of it shows. The same object for the same row, so a streamed chunk elsewhere does not render it
- * again. */
+/** What a tools row of a folded turn keeps in sight: no call, or after the turn's last reply those that failed. */
+type Folded = "whole" | "after reply" | false;
+
+/** A tools row with only the calls the mode shows and those its folded turn keeps, and the cards of the results it
+ * leaves out; null when nothing of it shows. The same object for the same row, so a streamed chunk elsewhere does not
+ * render it again. */
 const filtered = new WeakMap<Row, Row>();
 function withVisibleCalls(
   row: Extract<Row, { kind: "tools" }>,
   mode: ToolCallsMode,
-  folded: boolean,
+  folded: Folded,
   following?: Row,
 ): Row | null {
-  const calls = folded ? [] : withoutQuestionPreview(visibleCalls(row.calls, mode), following);
+  const visible = visibleCalls(row.calls, mode);
+  let calls: readonly Call[] = [];
+  if (!folded) calls = withoutQuestionPreview(visible, following);
+  if (folded === "after reply") calls = visible.every(hasFailed) ? visible : visible.filter(hasFailed);
   if (calls === row.calls) return row;
   const cards = row.calls.filter((call) => isResult(call) && !calls.includes(call));
   if (calls.length === 0 && cards.length === 0) return null;
@@ -142,11 +175,17 @@ function withVisibleCalls(
 }
 
 export type Shown = {
-  /** The rows the list draws, in order: a tools row may be a copy with only its shown calls. */
+  /** The rows the list draws, in order: a tools row may be a copy with only its shown calls, or with those of the rows
+   * after it. */
   rows: readonly Row[];
-  /** For each shown row, its index in the thread's rows; null when every row shows. */
-  source: readonly number[] | null;
+  /** For each shown row, its index in the thread's rows. */
+  source: readonly number[];
+  /** The row that says what the running turn does now, under the shine; null when a reply streams in its place. */
+  live: Row | null;
 };
+
+/** T3 Code's last row of a turn that runs while no work and no reply shows that it does. */
+const THINKING: Extract<Row, { kind: "thinking" }> = { kind: "thinking", id: -Infinity, subagents: 0 };
 
 /** The kinds a folded turn hides after its head: its work, and every reply but its last. */
 const FOLDED = new Set<Row["kind"]>(["thought", "tools", "plan", "subagent", "text"]);
@@ -158,14 +197,33 @@ function foldsAway(row: Row, ix: number, final: ReadonlySet<number>) {
   return FOLDED.has(row.kind) && !(row.kind === "text" && final.has(ix));
 }
 
+const isCompaction = (row: Row) => row.kind === "divider" && row.text === "Context compacted";
+
+/** Whether the turn compacted its context again after row `ix` did. Folded, only the latest still has its place. */
+function compactedAgain(rows: readonly Row[], ix: number) {
+  if (!isCompaction(rows[ix])) return false;
+  for (let at = ix + 1; at < rows.length && rows[at].kind !== "user" && rows[at].kind !== "footer"; at++)
+    if (isCompaction(rows[at])) return true;
+  return false;
+}
+
+const hasFailed = (call: Call) => call.status === "failed" && !call.declined;
+
 /** Whether row `ix` heads a finished turn with nothing to fold: T3 Code draws no head over such a turn. A turn that
  * ended other than by its answer or an error keeps its head, which says how it ended; an error says so in its row. */
-export function bareHead(rows: readonly Row[], ix: number, final: ReadonlySet<number>) {
+export function bareHead(rows: readonly Row[], ix: number, final: ReadonlySet<number>, updates?: BackgroundUpdates) {
   const row = rows[ix];
-  if (row.kind !== "footer" || row.ended === null) return false;
+  if (row.kind !== "footer" || row.ended === null || updates?.heads.has(row.id)) return false;
   if (row.ended.reason !== "end_turn" && row.ended.reason !== "error") return false;
-  for (let at = ix + 1; at < rows.length && rows[at].kind !== "user" && rows[at].kind !== "footer"; at++)
-    if (foldsAway(rows[at], at, final)) return false;
+  let replied = false;
+  const end = updates?.running ?? rows.length;
+  for (let at = ix + 1; at < end; at++) {
+    const next = rows[at];
+    if (next.kind === "user" || next.kind === "footer") break;
+    replied ||= final.has(at);
+    if (replied && next.kind === "tools" && next.calls.every(hasFailed)) continue;
+    if (foldsAway(next, at, final)) return false;
+  }
   return true;
 }
 
@@ -178,38 +236,61 @@ export function bareHead(rows: readonly Row[], ix: number, final: ReadonlySet<nu
  */
 export function shownRows(
   rows: readonly Row[],
-  options: { toolCalls: ToolCallsMode; streaming: StreamingMode; finding: boolean; folded?: ReadonlySet<number> },
+  options: {
+    toolCalls: ToolCallsMode;
+    streaming: StreamingMode;
+    finding: boolean;
+    folded?: ReadonlySet<number>;
+    /** The agent waits for the user, so nothing is under way but the call it asks about. */
+    asking?: boolean;
+    /** Never in zen. */
+    updates?: BackgroundUpdates;
+  },
 ): Shown {
-  const { toolCalls, streaming, finding, folded } = options;
+  const { toolCalls, streaming, finding, folded, asking = false, updates } = options;
   const running = runningFrom(rows);
   const zen = toolCalls === "zen";
-  const heads = !zen && rows.some((row) => row.kind === "footer");
-  if (toolCalls === "all" && (streaming !== "turn" || running === rows.length) && !folded?.size && !heads)
-    return { rows, source: null };
-  const final = finalReplies(rows, running);
+  const final = updates?.final ?? finalReplies(rows, running);
   const shown: Row[] = [];
   const source: number[] = [];
   let fold = false;
+  let replied = false;
   for (let ix = 0; ix < rows.length; ix++) {
     let row: Row | null = rows[ix];
-    if (row.kind === "user") fold = false;
-    const folds = fold && !finding && foldsAway(row, ix, final);
+    if (row.kind === "user" || ix === updates?.running) fold = replied = false;
+    const head = updates?.folded.get(ix);
+    if (!finding && head !== undefined && folded?.has(head)) continue;
+    if (updates && (row.kind === "trigger" || row.kind === "footer")) replied = false;
+    replied ||= final.has(ix);
+    const folds = fold && !finding && (foldsAway(row, ix, final) || compactedAgain(rows, ix));
     if (folds && row.kind !== "tools") continue;
     switch (row.kind) {
       case "tools":
-        row = withVisibleCalls(row, toolCalls, folds, ix >= running ? rows[ix + 1] : undefined);
+        row = withVisibleCalls(
+          row,
+          toolCalls,
+          folds && (replied ? "after reply" : "whole"),
+          ix >= running ? rows[ix + 1] : undefined,
+        );
         break;
       case "thought":
       case "plan":
         if (zen) row = null;
         break;
+      case "permission":
+        // Once it is answered, the call it asked about says how it went.
+        if (row.answer !== null && !finding && hasCall(rows, ix, toolOf(row))) row = null;
+        break;
       case "text":
         if (!finding && ((zen && !final.has(ix)) || (streaming === "turn" && ix >= running))) row = null;
         break;
-      case "footer":
-        if (row.ended !== null && folded?.has(row.id)) fold = true;
-        if (!zen && !row.timing && bareHead(rows, ix, final)) row = null;
+      case "footer": {
+        const bare = bareHead(rows, ix, final, updates);
+        if (row.ended !== null && folded?.has(row.id) && !bare) fold = true;
+        else if (updates) fold = false;
+        if (!zen && !row.timing && bare) row = null;
         break;
+      }
     }
     if (row === null) continue;
     shown.push(row);
@@ -224,12 +305,99 @@ export function shownRows(
       source.splice(at, 0, ...source.splice(head, 1));
     }
   }
-  return { rows: shown, source };
+  // Find steps to a row of the thread, so while it is open each stays its own.
+  if (!finding) stack(shown, source, running);
+  if (running === rows.length) return { rows: shown, source, live: null };
+  const tail = shown.at(-1);
+  if (asking) {
+    const held = shown.at(-2);
+    const runs = tail?.kind === "permission" && held?.kind === "tools" && source.at(-2)! >= running && hasRunning(held);
+    return { rows: shown, source, live: runs ? held : null };
+  }
+  if (tail?.kind === "text" && tail === rows.at(-2)) return { rows: shown, source, live: null };
+  if (tail && source.at(-1)! >= running && (tail.kind === "thought" || (tail.kind === "tools" && hasLines(tail))))
+    return { rows: shown, source, live: tail };
+  const waiting = tail?.kind === "subagent" ? [tail, ...(tail.more ?? [])] : [];
+  const subagents = waiting.filter((row) => subagentRuns(row.call, true)).length;
+  const live: Row = subagents > 0 ? { ...THINKING, subagents } : THINKING;
+  shown.push(live);
+  source.push(rows.length - 1);
+  return { rows: shown, source, live };
+}
+
+/** Whether the turn made call `id` before row `ix`. */
+function hasCall(rows: readonly Row[], ix: number, id: string | undefined) {
+  for (let at = ix - 1; at >= 0 && rows[at].kind !== "user" && rows[at].kind !== "footer"; at--)
+    if (callsOf(rows[at]).some((call) => call.id === id)) return true;
+  return false;
+}
+
+const hasRunning = (row: Extract<Row, { kind: "tools" }>) => row.calls.some(isRunning);
+
+const hasLines = (row: Extract<Row, { kind: "tools" }>) => row.parts !== undefined || !row.calls.every(standsAlone);
+
+/** Joins the thoughts and calls that follow each other into one group, and the subagents into one list, as T3 Code
+ * stacks them. */
+function stack(shown: Row[], source: number[], running: number) {
+  let to = 0;
+  for (let from = 0; from < shown.length;) {
+    const row = shown[from];
+    let end = from + 1;
+    // The turn that runs keeps its own rows: a finished turn's last call is not under way.
+    while (end < shown.length && joins(row, shown[end]) && source[from] >= running === source[end] >= running) end++;
+    shown[to] = end - from > 1 ? joined(shown.slice(from, end)) : row;
+    source[to] = source[from];
+    to++;
+    from = end;
+  }
+  shown.length = to;
+  source.length = to;
+}
+
+function joins(row: Row, next: Row) {
+  if (row.kind === "subagent") return next.kind === "subagent";
+  return isWork(row) && isWork(next);
+}
+
+function isWork(row: Row): row is Thought | Extract<Row, { kind: "tools" }> {
+  return row.kind === "thought" || (row.kind === "tools" && !row.calls.some(standsAlone));
+}
+
+/** The same object for the same rows, so a streamed chunk elsewhere does not render the group again. */
+const groups = new WeakMap<Row, { rows: readonly Row[]; group: Row }>();
+function joined(rows: readonly Row[]): Row {
+  const [first] = rows;
+  const cached = groups.get(first);
+  if (cached && cached.rows.length === rows.length && cached.rows.every((row, ix) => row === rows[ix]))
+    return cached.group;
+  const group = first.kind === "subagent" ? withMore(first, rows) : workOf(rows.filter(isWork), first.id);
+  groups.set(first, { rows, group });
+  return group;
+}
+
+function withMore(first: Extract<Row, { kind: "subagent" }>, rows: readonly Row[]): Row {
+  return { ...first, more: rows.slice(1).filter((row) => row.kind === "subagent") };
+}
+
+function workOf(rows: readonly (Thought | Extract<Row, { kind: "tools" }>)[], id: number): Row {
+  const calls: Call[] = [];
+  const cards: Call[] = [];
+  const parts: WorkPart[] = [];
+  for (const row of rows) {
+    if (row.kind === "thought") {
+      parts.push(row);
+      continue;
+    }
+    calls.push(...row.calls);
+    cards.push(...(row.cards ?? []));
+    parts.push(...row.calls);
+  }
+  return { kind: "tools", id, at: rows[0]!.at, calls, cards, parts };
 }
 
 /** The index in the thread's rows of shown row `ix`. */
 export function sourceOf(shown: Shown, ix: number) {
-  return shown.source === null ? ix : shown.source[ix];
+  return shown.source[ix];
 }
 
 /** The last reply of each turn that is over: a turn's replies end at the next prompt. Its actions show under it. */

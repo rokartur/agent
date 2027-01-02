@@ -2,6 +2,7 @@
 // rule in force and for every command with no key, grouped and searchable, with the commands each key would collide
 // with, and the edits behind Save, Reset to default, Unassign and Remove.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
+import { interpolate, type Translate } from "./internationalization";
 import { COMMANDS, label, RULE_CONTEXT, type CommandId } from "./keys";
 import { T3_COMMAND_ALIASES } from "./keys-aliases";
 import { ADE_CONTEXT_KEYS, platformContext, T3_CONTEXT_KEYS } from "./keys-context";
@@ -141,11 +142,11 @@ function conflictTitles(
 }
 
 /** T3 Code's words for a key's collisions, as the editor warns of them. */
-export function conflictText(titles: readonly string[]) {
+export function conflictText(titles: readonly string[], t: Translate = interpolate) {
   if (!titles.length) return "";
-  if (titles.length === 1) return `Conflicts with ${titles[0]}.`;
-  if (titles.length > 3) return `Conflicts with ${titles.slice(0, 3).join(", ")}, and more.`;
-  return `Conflicts with ${titles.join(", ")}.`;
+  const names = titles.slice(0, 3).map((title) => t(title));
+  if (titles.length > 3) return t("Conflicts with {names}, and more.", { names: names.join(", ") });
+  return t("Conflicts with {names}.", { names: names.join(", ") });
 }
 
 /** The commands a draft for `command` would collide with: its key and condition against every other row. */
@@ -172,6 +173,7 @@ const GROUPS = [
   { id: "composer", title: "Composer", prefixes: ["composer", "modelPicker"] },
   { id: "terminal", title: "Terminal", prefixes: ["terminal"] },
   { id: "preview", title: "Preview & diff", prefixes: ["preview", "diff"] },
+  { id: "appearance", title: "Appearance", prefixes: ["theme", "appearance", "themeEditor"] },
   { id: "window", title: "Window", prefixes: ["desktop"] },
 ] as const;
 const OTHER = { id: "other", title: "Other" } as const;
@@ -225,7 +227,12 @@ function keyParts(row: KeyRow, mac: boolean) {
 }
 
 /** The rows a search keeps: by command, title, key in any spelling, condition, or Custom. */
-export function filterRows(rows: readonly KeyRow[], query: string, mac = RULE_CONTEXT.mac): KeyRow[] {
+export function filterRows(
+  rows: readonly KeyRow[],
+  query: string,
+  mac = RULE_CONTEXT.mac,
+  t: Translate = interpolate,
+): KeyRow[] {
   const text = fold(query.trim());
   if (!text) return [...rows];
   if (text === "+") return rows.filter((row) => row.rule?.stroke.key === "+");
@@ -238,7 +245,7 @@ export function filterRows(rows: readonly KeyRow[], query: string, mac = RULE_CO
   if (/^\+|\+\s*\+|[⌘⌃⌥⇧]\s*\+$/.test(text)) tokens.push("+");
   const matches = (field: string) => fold(field).includes(text);
   return rows.filter((row) => {
-    if ([row.command, row.title, row.key, row.shortcut, row.when].some(matches)) return true;
+    if ([row.command, row.title, t(row.title), row.key, row.shortcut, row.when].some(matches)) return true;
     if (row.source === "Custom" && matches("Custom")) return true;
     const parts = keyParts(row, mac);
     return !!row.rule && tokens.length > 0 && tokens.every((token) => parts.includes(token));
@@ -256,9 +263,11 @@ export function unknownConditions(when: WhenNode | undefined) {
   return [...identifiersOf(when)].filter((name) => !KNOWN.has(name));
 }
 
-export function unknownConditionText(names: readonly string[]) {
+export function unknownConditionText(names: readonly string[], t: Translate = interpolate) {
   if (!names.length) return "";
-  return names.length === 1 ? `Unknown condition: ${names[0]}` : `Unknown conditions: ${names.join(", ")}`;
+  return names.length === 1
+    ? t("Unknown condition: {name}", { name: names[0]! })
+    : t("Unknown conditions: {names}", { names: names.join(", ") });
 }
 
 // --- Edits ------------------------------------------------------------------------------------------------------
@@ -285,14 +294,19 @@ export function resetRow(state: KeyState, row: KeyRow, context = RULE_CONTEXT): 
 
 /** Leaves the command without the row's key. */
 export function unassignRow(state: KeyState, row: KeyRow, context = RULE_CONTEXT): Edit {
-  if (!row.rule) return { ok: false, error: `${row.title} has no key to unassign.` };
+  if (!row.rule) return { ok: false, error: noKey(row, context) };
   return unassignRule(state, context, row.rule);
 }
 
 /** Takes the row's rule out of the file. */
 export function removeRow(state: KeyState, row: KeyRow, context = RULE_CONTEXT): Edit {
-  if (!row.rule) return { ok: false, error: `${row.title} has no key to remove.` };
+  if (!row.rule) return { ok: false, error: noKey(row, context) };
   return removeRule(state, context, row.rule);
+}
+
+function noKey(row: KeyRow, context: RuleContext) {
+  const t = context.translate ?? interpolate;
+  return t("{command} has no key to remove.", { command: t(row.title) });
 }
 
 /** Which of Reset to default, Unassign and Remove a row's menu offers, as T3 Code's KeybindingRowMenu. */

@@ -5,23 +5,25 @@
 import { Button } from "@rokartur/ui/button";
 import { Suspense, lazy, useState } from "react";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import type { LinkedCall } from "./linked-hosts-call";
 
 const Watch = lazy(async () => ({ default: (await import("./linked-hosts-watch")).WatchLinkedSession }));
 
 export function LinkedSessionCard({ started }: { started: LinkedCall }) {
+  const t = useTranslation();
   const [watching, setWatching] = useState(false);
   return (
     <section
-      aria-label={`Linked session: ${started.environment}`}
-      className="my-2 flex items-center gap-2 rounded-panel border border-border bg-surface px-3 py-2 text-sm"
+      aria-label={t("Linked thread: {environment}", { environment: started.environment })}
+      className="my-2 flex items-center gap-2 rounded-control border border-border px-3 py-2 text-sm"
     >
       <Icon name="hard-drive" className="text-secondary" />
       <span className="min-w-0 flex-1 truncate">
-        Started a session on <span className="font-medium">{started.environment}</span>
+        {t("Started a thread on")} <span className="font-medium">{started.environment}</span>
       </span>
       <Button size="sm" variant="secondary" onClick={() => setWatching(true)}>
-        Watch
+        {t("Watch")}
       </Button>
       {watching && (
         <Suspense fallback={null}>

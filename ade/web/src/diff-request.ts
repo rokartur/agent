@@ -24,6 +24,11 @@ export function reviewPath(path: string, cwd: string, root: string, files: reado
   }
 }
 
+/** A Git path as one in the checkout's own folder, which lies at `prefix` of its repository; undefined outside it. */
+export function pathInFolder(path: string, prefix: string) {
+  return path.startsWith(prefix) ? path.slice(prefix.length) : undefined;
+}
+
 /** IPC reads can't be cancelled midway. Preserve the trailing update even
  * when several tool completions and the turn end arrive during one read. */
 export function coalesceRefresh(read: () => Promise<unknown>) {

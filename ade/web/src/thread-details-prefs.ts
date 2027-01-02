@@ -10,13 +10,13 @@ import { localeStore } from "./internationalization";
 
 export const items = {
   environment: "Environment",
-  openIn: "Open in editor",
   workspace: "Local checkout or worktree",
+  openIn: "Open in editor",
+  scripts: "Project scripts",
   branch: "Branch and pull request",
   gitActions: "Git actions",
   repositories: "Repositories",
   changes: "Changes",
-  scripts: "Project actions",
   servers: "Servers",
   automations: "Automations",
   lineage: "Lineage",
@@ -24,12 +24,12 @@ export const items = {
   tasks: "Agent tasks",
   usage: "Usage limits",
   context: "Context window",
-  machineLoad: "Machine load",
   pace: "Speed and cache",
+  machineLoad: "Machine load",
 } as const;
 export type Item = keyof typeof items;
 export const defaults = Object.keys(items) as Item[];
-const hidden = new Set<Item>(["gitActions", "tasks", "machineLoad", "pace"]);
+const hidden = new Set<Item>(["gitActions", "tasks", "usage", "context", "pace", "machineLoad"]);
 const known = (key: string): key is Item => Object.hasOwn(items, key);
 
 export function readDetails(raw: Record<string, unknown>) {
@@ -41,7 +41,7 @@ export function readDetails(raw: Record<string, unknown>) {
   const flags =
     stored && typeof stored === "object" && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
   const visible = (id: Item) => {
-    const value = flags[id] ?? (id === "usage" ? raw.threadDetailsUsageEnabled : undefined);
+    const value = flags[id] ?? (id === "usage" || id === "context" ? raw.threadDetailsUsageEnabled : undefined);
     return typeof value === "boolean" ? value : !hidden.has(id);
   };
   return {
@@ -107,6 +107,7 @@ export function useDetailsItems() {
   return {
     ...prefs,
     ready: !!views.data,
+    isDefault: defaults.every((id, index) => prefs.order[index] === id && prefs.visible(id) === !hidden.has(id)),
     toggle: (id: Item) => save.mutate({ threadDetailsItems: { ...prefs.flags, [id]: !prefs.visible(id) } }),
     reorder: (next: Item[]) => save.mutate({ threadDetailsOrder: prefs.encode(next) }),
     reset: () =>

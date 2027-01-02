@@ -10,12 +10,13 @@ import { cn } from "cn";
 import { Fragment, useState, type MouseEvent, type ReactNode } from "react";
 import { notify } from "./add-project-toasts";
 import { useProbeInterval } from "./background-probe";
+import { DiffStat } from "./diff-stat";
 import { forgeAct, forgeLinks, forgeSettings, type ForgeKind, type ForgeLink } from "./forge-ipc";
 import { forgeOpensInApp, isWeb } from "./forge-model";
 import { useConfirmed } from "./forge-parts";
 import { notStarted, toggleWatch, useForgeWatches } from "./forge-watch";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { openLink } from "./ipc";
 import { Glyph, IconAction, META_LINE, MoreRow, PILL, PILL_DANGER, Tip, TITLE_ROW } from "./thread-details-section";
 import {
@@ -136,9 +137,9 @@ export function CheckIcon({ state, className }: { state: ChecksState; className?
 
 const TITLE = "line-clamp-2 min-w-0 flex-1 text-left leading-4.5 wrap-anywhere whitespace-normal";
 const LABELS = {
-  resolve: ["Resolve", "Resolve the conflicts in this thread"],
-  ready: ["Ready", "Mark this pull request as ready for review"],
-  fix: ["Fix", "Fix the failing checks in this thread"],
+  resolve: [msg("Resolve"), msg("Resolve the conflicts in this thread")],
+  ready: ["Ready", msg("Mark this pull request as ready for review")],
+  fix: [msg("Fix"), msg("Fix the failing checks in this thread")],
   merge: ["Merge", "Merge this pull request"],
 } as const;
 
@@ -189,9 +190,13 @@ function PullRow({
     const on = !link.watching;
     try {
       const why = notStarted(on, await toggleWatch(client, session, number, on));
-      if (why) notify({ type: "warning", title: `Could not watch #${number}`, description: why });
+      if (why) notify({ type: "warning", title: t("Could not watch #{number}", { number }), description: why });
     } catch (error) {
-      notify({ type: "error", title: `Could not change the watch of #${number}`, description: String(error) });
+      notify({
+        type: "error",
+        title: t("Could not change the watch of #{number}", { number }),
+        description: String(error),
+      });
     }
     await Promise.all([refresh(), client.invalidateQueries({ queryKey: ["forge-watches"] })]);
   };
@@ -203,7 +208,11 @@ function PullRow({
           type="button"
           className={TITLE_ROW}
           aria-label={
-            ["Pull request #" + number, look.label.toLowerCase()].filter(Boolean).join(", ") + ": " + link.title
+            [t("Pull request #{number}", { number }), look.label && t(look.label).toLowerCase()]
+              .filter(Boolean)
+              .join(", ") +
+            ": " +
+            link.title
           }
           onClick={open}
           onAuxClick={open}
@@ -219,8 +228,10 @@ function PullRow({
           <IconAction
             label={
               link.watching
-                ? "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts. Click to stop."
-                : "Watch: wake the agent when checks finish, someone comments, or the branch conflicts."
+                ? t(
+                    "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts. Click to stop.",
+                  )
+                : t("Watch: wake the agent when checks finish, someone comments, or the branch conflicts.")
             }
             aria-pressed={link.watching}
             className={cn(
@@ -236,7 +247,7 @@ function PullRow({
         )}
         <span className="flex-1" />
         {action && (
-          <Tip label={action === "merge" ? `Merge this pull request (${pull!.method})` : t(LABELS[action][1])}>
+          <Tip label={action === "merge" ? `${t(LABELS.merge[1])} (${pull!.method})` : t(LABELS[action][1])}>
             <button
               type="button"
               className={action === "fix" || action === "resolve" ? PILL_DANGER : PILL}
@@ -244,7 +255,7 @@ function PullRow({
               aria-label={`${t(LABELS[action][0])} #${number}`}
               onClick={choose}
             >
-              {state.busy ? (action === "merge" ? t("Merging...") : "Marking...") : t(LABELS[action][0])}
+              {state.busy ? (action === "merge" ? t("Merging...") : t("Marking...")) : t(LABELS[action][0])}
             </button>
           </Tip>
         )}
@@ -283,7 +294,7 @@ function Checks({ session, checks }: { session: string; checks: NonNullable<Forg
   return (
     <Popover>
       <PopoverTrigger
-        aria-label={`Open checks: ${checksText(checks)}`}
+        aria-label={`${t("Open checks")}: ${checksText(checks)}`}
         className={cn(
           "press flex h-6 min-w-0 items-center gap-1 rounded-md px-1.5 text-xs font-normal hover:bg-hover aria-expanded:bg-selected",
           state === "failing" ? "text-danger" : "text-muted",
@@ -338,7 +349,9 @@ function PullSummary({ link }: { link: ForgeLink }) {
         <span className="shrink-0 text-muted">#{link.number}</span>
       </span>
       <span className="grid gap-1.5 pl-0.5 text-muted">
-        {look.label && <Line icon={<Glyph name={look.icon} className={cn("size-3", look.tone)} />}>{look.label}</Line>}
+        {look.label && (
+          <Line icon={<Glyph name={look.icon} className={cn("size-3", look.tone)} />}>{t(look.label)}</Line>
+        )}
         {pull && (
           <>
             <Line icon={<Icon name="git-branch" className="size-3" />}>
@@ -350,11 +363,12 @@ function PullSummary({ link }: { link: ForgeLink }) {
             {pull.conflicting && (
               <span className="flex min-w-0 items-center gap-2 text-danger">
                 <Icon name="triangle-alert" className="size-3" />
-                Merge conflicts with {pull.base}
+                {t("Merge conflicts with {base}", { base: pull.base })}
               </span>
             )}
             <Line icon={<Icon name="file-text" className="size-3" />}>
-              {pull.changed_files} {pull.changed_files === 1 ? t("file") : t("files")} <Diff {...pull} />
+              {pull.changed_files} {pull.changed_files === 1 ? t("file") : t("files")}{" "}
+              <DiffStat added={pull.additions} removed={pull.deletions} />
             </Line>
             {pull.breakdown.some((part) => part.files > 0) && (
               <span className="grid grid-cols-[auto_auto_auto] justify-start gap-x-3 gap-y-1 pl-5 tabular-nums">
@@ -362,7 +376,7 @@ function PullSummary({ link }: { link: ForgeLink }) {
                   (part) =>
                     part.files > 0 && (
                       <Fragment key={part.kind}>
-                        <span className="text-foreground/75">{part.kind}</span>
+                        <span className="text-foreground/75">{t(part.kind)}</span>
                         <span className="text-right text-success">+{part.added}</span>
                         <span className="text-right text-danger">-{part.removed}</span>
                       </Fragment>
@@ -377,12 +391,6 @@ function PullSummary({ link }: { link: ForgeLink }) {
   );
 }
 
-const Diff = ({ additions, deletions }: { additions: number; deletions: number }) => (
-  <span className="tabular-nums">
-    <span className="text-success">+{additions}</span> <span className="text-danger">-{deletions}</span>
-  </span>
-);
-
 function IssueRow({ link, open }: { link: ForgeLink; open: (event: MouseEvent) => void }) {
   const t = useTranslation();
   const closed = link.state === "CLOSED";
@@ -393,14 +401,14 @@ function IssueRow({ link, open }: { link: ForgeLink; open: (event: MouseEvent) =
         <button
           type="button"
           className={TITLE_ROW}
-          aria-label={`Issue #${link.number}: ${link.title}`}
+          aria-label={`${t("Issue #{number}", { number: link.number })}: ${link.title}`}
           onClick={open}
           onAuxClick={open}
         >
           <Glyph
             name={closed ? "check" : "circle-dot"}
-            label={closed ? t("Closed") : t("Open")}
-            className={cn("mt-px", closed ? "text-tone-violet" : "text-muted")}
+            label={closed ? t("Closed") : t("Open|state")}
+            className={cn("mt-px", closed ? "text-[#8250df] dark:text-[#a371f7]" : "text-muted")}
           />
           <span className={TITLE}>{link.title || `#${link.number}`}</span>
         </button>
@@ -409,8 +417,12 @@ function IssueRow({ link, open }: { link: ForgeLink; open: (event: MouseEvent) =
         <span className="shrink-0 tabular-nums">#{link.number}</span>
         {link.provider === "github" && <Icon name="github" className="size-3" />}
         {people && (
-          <Tip label={`Assignees: ${people}`}>
-            <span role="img" aria-label={`Assignees: ${people}`} className="flex shrink-0 items-center -space-x-1">
+          <Tip label={t("Assignees: {people}", { people })}>
+            <span
+              role="img"
+              aria-label={t("Assignees: {people}", { people })}
+              className="flex shrink-0 items-center -space-x-1"
+            >
               {link.assignees.slice(0, 3).map((login) => (
                 <span
                   key={login}
@@ -426,7 +438,7 @@ function IssueRow({ link, open }: { link: ForgeLink; open: (event: MouseEvent) =
         {link.comments > 0 && (
           <span
             role="img"
-            aria-label={`${link.comments} comment${link.comments === 1 ? "" : "s"}`}
+            aria-label={link.comments === 1 ? t("1 comment") : t("{count} comments", { count: link.comments })}
             className="flex shrink-0 items-center gap-0.5 tabular-nums"
           >
             <Icon name="message-circle" className="size-3" />

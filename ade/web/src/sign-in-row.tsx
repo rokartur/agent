@@ -240,6 +240,37 @@ export function DeviceCode({ code }: { code: string }) {
   );
 }
 
+/** Whether a sign-in may be kept in a plain file, where the computer has no keychain. */
+export function PlainFileChoice({
+  name,
+  disabled,
+  onChoose,
+}: {
+  name: string;
+  disabled: boolean;
+  onChoose: (allow: boolean) => void;
+}) {
+  const t = useTranslation();
+  return (
+    <div className="grid gap-2 py-2 text-sm text-secondary">
+      <p>
+        {t(
+          "{name} found no system keychain on this computer. It can save your sign-in in a file there without encryption. Anyone who can read your files could use it.",
+          { name },
+        )}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={() => onChoose(true)}>
+          {t("Save without encryption")}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => onChoose(false)}>
+          {t("Don't save")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** Who is signed in. The address stays blurred until it is clicked, for a shared screen. */
 export function SignedInAs({ email }: { email: string }) {
   const t = useTranslation();

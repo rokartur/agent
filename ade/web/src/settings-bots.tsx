@@ -22,7 +22,7 @@ export function BotsSettings() {
         id="bots"
         title={t("Bots")}
         description={t(
-          "Show bots and their teams in the sidebar, with an Inbox, active work and a calendar. Turning it off keeps every bot, session and pin.",
+          "Show bots and their teams in the sidebar, with an Inbox, active work and a calendar. Turning it off keeps every bot, thread and pin.",
         )}
         control={
           <Switch

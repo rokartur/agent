@@ -1,9 +1,9 @@
-// The Account row of an agent whose own CLI signs in inside this window: Antigravity, Claude Code and Codex. The welcome
+// The Account row of an agent whose own CLI signs in inside this window, such as Claude Code or Copilot. The welcome
 // page runs the same sign-ins (`ade/host/src/onboarding/auth.rs`).
 import { Button } from "@rokartur/ui/button";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { CLAUDE_METHODS } from "./agent-accounts-model";
+import { CLAUDE_METHODS, COPILOT_METHODS, type SignInMethod } from "./agent-accounts-model";
 import { useTranslation } from "./internationalization";
 import {
   cancelSignIn,
@@ -17,7 +17,21 @@ import {
 } from "./onboarding-ipc";
 import { signInRunning } from "./onboarding-model";
 import type { Auth, ProviderEntry } from "./providers";
-import { AccountRow, ManageAccount, RunningSignIn, SignedInAs, SignInForm, StartSignIn } from "./sign-in-row";
+import {
+  AccountRow,
+  DeviceCode,
+  ManageAccount,
+  PlainFileChoice,
+  RunningSignIn,
+  SignedInAs,
+  SignInForm,
+  StartSignIn,
+} from "./sign-in-row";
+
+const METHODS: Record<string, readonly SignInMethod[] | undefined> = {
+  claudeAgent: CLAUDE_METHODS,
+  copilot: COPILOT_METHODS,
+};
 
 export function CliSignIn({
   entry,
@@ -83,7 +97,8 @@ export function CliSignIn({
   const active = start.isPending || signInRunning(flow);
   const page = flow?.interaction?.kind === "browser" ? flow.interaction : undefined;
   const fields = flow?.interaction?.kind === "credentials" ? flow.interaction.fields : undefined;
-  const methods = entry.id === "claudeAgent" ? CLAUDE_METHODS : [];
+  const asksToSave = flow?.interaction?.kind === "plain_file";
+  const methods = METHODS[entry.id] ?? [];
   const useKey = entry.id === "codex" ? (onKey ?? (() => start.mutate("apiKey"))) : undefined;
   const has = !active && auth?.state === "signed_in";
   const error =
@@ -92,6 +107,7 @@ export function CliSignIn({
     (flow?.phase === "failed" && !active ? flow.message : "");
 
   const status = () => {
+    if (active && asksToSave && !submit.isPending) return t("Save your sign-in");
     if (active && !submit.isPending && flow?.phase === "waiting")
       return fields ? t("Enter your credentials below.") : t("Waiting for you to finish in your browser…");
     if (active) return flow?.phase === "verifying" ? t("Checking your account…") : t("Starting sign-in…");
@@ -106,7 +122,7 @@ export function CliSignIn({
 
   return (
     <AccountRow
-      busy={active && !fields}
+      busy={active && !fields && !asksToSave}
       status={status()}
       error={error}
       control={
@@ -150,6 +166,14 @@ export function CliSignIn({
         )
       }
     >
+      {active && page?.user_code && <DeviceCode code={page.user_code} />}
+      {active && asksToSave && (
+        <PlainFileChoice
+          name={entry.name}
+          disabled={submit.isPending}
+          onChoose={(allow) => submit.mutate({ kind: "plain_file", allow })}
+        />
+      )}
       {active && page?.accepts_code && (
         <SignInForm
           key={flow!.id}

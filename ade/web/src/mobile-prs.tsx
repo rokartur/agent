@@ -159,7 +159,7 @@ function NoSession({ row, project, close }: { row: ForgeRow; project: string; cl
       <h2 className="m-section-title">
         #{row.number} {row.title}
       </h2>
-      <p className="m-hint">The details come through a session of this project. Start one to read them here.</p>
+      <p className="m-hint">The details come through a thread of this project. Start one to read them here.</p>
       <div className="m-form-actions">
         <Button variant="ghost" onClick={close}>
           Close
@@ -195,7 +195,7 @@ function useWorkOn(project: string) {
   const connection = useConnection();
   return useMutation({
     mutationFn: async (pr: PullRequestRef) => {
-      if (connection.state !== "online") throw new Error("Starting a session needs the connection to the computer.");
+      if (connection.state !== "online") throw new Error("Starting a thread needs the connection to the computer.");
       const id = await startSession([], project);
       await linkSession(id, "pull_requests", pr.number);
       await saveDraft(
@@ -207,10 +207,10 @@ function useWorkOn(project: string) {
     onSuccess: async (id) => {
       await client.invalidateQueries({ queryKey: ["sidebar"] });
       await client.invalidateQueries({ queryKey: ["sessions"] });
-      toast({ type: "success", title: "Session started", description: "Its first message waits in the composer." });
+      toast({ type: "success", title: "Thread started", description: "Its first message waits in the composer." });
       go({ name: "session", id });
     },
-    onError: (error) => toast({ type: "error", title: "Could not start the session", description: String(error) }),
+    onError: (error) => toast({ type: "error", title: "Could not start the thread", description: String(error) }),
   });
 }
 

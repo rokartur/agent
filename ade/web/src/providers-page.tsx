@@ -7,7 +7,6 @@ import { UsageProviders } from "./usage-quota";
 import { AlertContent, AlertDescription, AlertDismiss, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
 import { Button } from "@rokartur/ui/button";
 import { RegistryInstallation } from "./provider-registry";
-import { RowLight } from "@rokartur/ui/row-light";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { SelectControl, SelectPopup, SelectRoot, SelectTrigger, type SelectOption } from "@rokartur/ui/select";
 import { Switch } from "@rokartur/ui/switch";
@@ -31,12 +30,14 @@ import { ChatGptUsageButton } from "./chatgpt-plan";
 import { OpenCodeServer } from "./opencode-server";
 import { GrokKey } from "./grok-key";
 import { AntigravityRuntime } from "./antigravity-runtime";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { AcpLogin } from "./provider-acp-login";
 import { ProviderProfile } from "./provider-profile";
 import { ProviderDetail, ProviderMark } from "./provider-detail";
+import { SlidingFill } from "./sliding-fill";
 import { ProviderMark as AccountMark } from "./usage-mark";
 import {
+  formatChecked,
   HEALTH,
   moveIndex,
   offeredProviders,
@@ -56,6 +57,7 @@ import {
 } from "./providers";
 import {
   providerAuthCommand,
+  signOutCopilot,
   providerChange,
   providersView,
   providerStatus,
@@ -86,21 +88,21 @@ const DOT: Record<Tone, string> = {
 };
 
 const MODES: { value: FailoverMode; label: string }[] = [
-  { value: "off", label: "Off" },
-  { value: "ask", label: "Ask" },
-  { value: "auto", label: "Automatic" },
+  { value: "off", label: msg("Off") },
+  { value: "ask", label: msg("Ask") },
+  { value: "auto", label: msg("Automatic") },
 ];
 
 const MODE_TEXT: Record<FailoverMode, string> = {
-  off: "The session shows the limit; you decide what to do.",
-  ask: "The session offers the next account that no limit holds.",
-  auto: "Once its turn ends, the session moves to the next account that no limit holds.",
+  off: msg("The thread shows the limit; you decide what to do."),
+  ask: msg("The thread offers the next account that no limit holds."),
+  auto: msg("Once its turn ends, the thread moves to the next account that no limit holds."),
 };
 
 const ALL_LIMITED: { value: AllLimited; label: string }[] = [
-  { value: "wait", label: "Wait for the earliest reset" },
-  { value: "stop", label: "Stop" },
-  { value: "fallback", label: "Switch to another agent" },
+  { value: "wait", label: msg("Wait for the earliest reset") },
+  { value: "stop", label: msg("Stop") },
+  { value: "fallback", label: msg("Switch to another agent") },
 ];
 
 const isRunnable = (entry: ProviderEntry) => entry.enabled && entry.path !== null;
@@ -175,6 +177,7 @@ export function ProvidersPage({
       retry: false,
     })),
   });
+  const checkedAt = Math.max(0, ...listed.map(({ data }) => data?.checked_at ?? 0));
   const detail = useQuery({
     queryKey: statusKey(selected?.id ?? "", account),
     queryFn: () => providerStatus(selected?.id ?? "", account),
@@ -192,7 +195,7 @@ export function ProvidersPage({
   /** Checks provider `id` under `account` again; `loadModels` lets an ACP agent start to name its models. */
   const check = async (id: string, account: string, loadModels = false) => {
     if (loadModels && maintenance.data?.checks === false) {
-      setError("Enable Provider update checks to refresh models.");
+      setError(t("Enable Provider update checks to refresh models."));
       return;
     }
     try {
@@ -279,6 +282,12 @@ export function ProvidersPage({
   };
   const auth = async (id: string, account: string, action: AuthAction, method: string | null) => {
     try {
+      if (id === "copilot" && action === "logout") {
+        setError("");
+        await signOutCopilot();
+        signInChanged(id, account);
+        return;
+      }
       const command = await providerAuthCommand(id, account, action, method);
       setSignIn({ command, id, account });
       setError("");
@@ -434,10 +443,11 @@ export function ProvidersPage({
       <header className="flex min-h-7 flex-wrap items-center gap-2 px-3 sm:px-4">
         <h2 className="text-base font-semibold">{t("Providers")}</h2>
         <div className="flex-1" />
+        {checkedAt > 0 && <span className="text-xs text-secondary">{formatChecked(checkedAt, now)}</span>}
         <Button variant="ghost" size="sm" disabled={!view.data} onClick={checkAll}>
           <span className="flex items-center gap-1.5">
             <Icon name="refresh-cw" />
-            Refresh all
+            {t("Refresh all")}
           </span>
         </Button>
       </header>
@@ -447,7 +457,7 @@ export function ProvidersPage({
         <AlertRoot tone="danger" role="alert" onDismiss={() => setError("")}>
           <AlertIcon />
           <AlertContent>
-            <AlertTitle>Not done</AlertTitle>
+            <AlertTitle>{t("Not done")}</AlertTitle>
             <AlertDescription>
               <PanelText text={error} session="" />
             </AlertDescription>
@@ -459,7 +469,7 @@ export function ProvidersPage({
         <AlertRoot tone="warning" role="alert">
           <AlertIcon />
           <AlertContent>
-            <AlertTitle>Could not read the providers</AlertTitle>
+            <AlertTitle>{t("Could not read the providers")}</AlertTitle>
             <AlertDescription>{String(view.error)}</AlertDescription>
           </AlertContent>
           <Button variant="secondary" size="sm" onClick={() => void view.refetch()}>
@@ -469,7 +479,7 @@ export function ProvidersPage({
       )}
       {!ready && !view.error && (
         <p role="status" className="px-3 text-sm text-secondary sm:px-4">
-          Reading the providers…
+          {t("Reading providers…")}
         </p>
       )}
       <UsageProviders />
@@ -513,11 +523,15 @@ export function ProvidersPage({
               detail,
               <>
                 {selected.id === "codex" && connection.data && (
-                  <section aria-label="ChatGPT connection" className="space-y-2 text-sm">
+                  <section aria-label={t("ChatGPT connection")} className="space-y-2 text-sm">
                     <p className="text-muted">
                       {managed
-                        ? "ChatGPT manages usage and credits for this account. Switching back keeps the separate ChatGPT sign-in."
-                        : "Sign in with the installed Codex CLI in a separate profile. Your threads move to it, with their history, at their next message."}
+                        ? t(
+                            "ChatGPT manages usage and credits for this account. Switching back keeps the separate ChatGPT sign-in.",
+                          )
+                        : t(
+                            "Sign in with the installed Codex CLI in a separate profile. Your threads move to it, with their history, at their next message.",
+                          )}
                     </p>
                     <div className="flex flex-wrap gap-2">
                       <Button
@@ -525,7 +539,7 @@ export function ProvidersPage({
                         disabled={setupBusy || !!signIn || connection.data.locked || (!managed && !runnable)}
                         onClick={() => void chatGpt(managed ? "existing" : "connect")}
                       >
-                        {managed ? "Use existing CLI" : "Connect a ChatGPT account instead"}
+                        {managed ? t("Use existing CLI") : t("Connect a ChatGPT account instead")}
                       </Button>
                       {managed && <ChatGptUsageButton />}
                     </div>
@@ -559,9 +573,9 @@ export function ProvidersPage({
                 {selected.id === "fx" && selected.enabled && selected.path && !locked && (
                   <div className="flex flex-col gap-2 border-t py-3">
                     <p className="text-xs text-muted">
-                      Update the standalone fx CLI or the Homebrew fx-agent formula. Use the original package manager
-                      for other installations. Changing permission modes reloads the session and can also update the CLI
-                      default.
+                      {t(
+                        "Update the standalone fx CLI or the Homebrew fx-agent formula. Use the original package manager for other installations. Changing permission modes reloads the thread and can also update the CLI default.",
+                      )}
                     </p>
                     <div className="flex gap-2">
                       <Button
@@ -569,11 +583,11 @@ export function ProvidersPage({
                         disabled={setupBusy || !!signIn}
                         onClick={() => setConfirmFx(!confirmFx)}
                       >
-                        {confirmFx ? t("Cancel") : "Update fx"}
+                        {confirmFx ? t("Cancel") : t("Update {name}", { name: "fx" })}
                       </Button>
                       {confirmFx && (
                         <Button disabled={setupBusy || !!signIn} onClick={() => void setup("fx-update")}>
-                          Confirm update
+                          {t("Confirm update")}
                         </Button>
                       )}
                     </div>
@@ -585,7 +599,7 @@ export function ProvidersPage({
                     onUpdate={(command) => setSignIn({ command, id: selected.id, account })}
                   />
                 )}
-                {(selected.run === "acp" || selected.run === "codex") && (
+                {(selected.run === "acp" || selected.run === "codex" || selected.run === "copilot") && (
                   <ProviderModelOptions key={"models:" + selected.id} id={selected.id} locked={locked} />
                 )}
                 <ProviderLaunchOptions project={project} key={selected.id} id={selected.id} locked={locked} />
@@ -603,7 +617,7 @@ export function ProvidersPage({
                     locked={locked}
                   />
                 )}
-                {openSession && runnable && selected.run === "acp" && (
+                {openSession && runnable && (selected.run === "acp" || selected.run === "copilot") && (
                   <ProviderSessions
                     key={"history:" + account}
                     provider={selected.id}
@@ -716,15 +730,14 @@ export function ProviderList({ rows, selected, locked, onSelect, onToggle, onAdd
     focus(next);
   };
   return (
-    <div className="flex flex-col gap-0.5 border-b p-1.5 @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
-      <div
-        ref={list}
-        role="list"
-        aria-label={t("Providers")}
-        className="relative flex flex-col gap-0.5"
-        onKeyDown={onKeyDown}
-      >
-        <RowLight className="bg-selected" />
+    <div className="border-b border-border/60 bg-surface-muted/30 @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
+      <div ref={list} role="list" aria-label={t("Providers")} className="relative isolate" onKeyDown={onKeyDown}>
+        <SlidingFill of={selected} className="bg-foreground/[0.06]" />
+        {rows.length === 0 && (
+          <p className="border-b border-border/40 px-3 py-3 text-sm text-secondary sm:px-4">
+            {t("No providers yet. Add one to start working with an agent.")}
+          </p>
+        )}
         {rows.map((row) => (
           <div key={row.id} role="listitem">
             <ProviderRow
@@ -763,12 +776,10 @@ function ProviderRow({
   onSelect: () => void;
   onToggle: ProviderListProps["onToggle"];
 }) {
+  const t = useTranslation();
   const { entry } = row;
   return (
-    <div
-      data-active={selected || undefined}
-      className="group relative flex min-h-14 items-center gap-3 rounded-control px-2.5 py-2 not-data-active:hover:bg-hover"
-    >
+    <div data-key={row.id} className="group relative flex min-h-18 items-center gap-3 px-3 py-3 sm:px-4">
       <button
         type="button"
         data-provider={row.id}
@@ -787,7 +798,7 @@ function ProviderRow({
             <span
               aria-hidden
               title={row.problem}
-              className={cn("mt-1 size-1.5 flex-none rounded-full", DOT[row.tone])}
+              className={cn("mt-1 size-1.5 flex-none rounded-full transition-colors", DOT[row.tone])}
             />
             <span className="line-clamp-2">
               {row.text}
@@ -798,7 +809,7 @@ function ProviderRow({
       </button>
       {entry && (
         <Switch
-          aria-label={`Enable ${entry.name}`}
+          aria-label={t("Enable {name}", { name: entry.name })}
           checked={entry.enabled}
           disabled={locked}
           onCheckedChange={(enabled) => onToggle(entry, enabled)}
@@ -812,12 +823,15 @@ function Locks({ view }: { view: ProvidersView }) {
   const t = useTranslation();
   const lines: string[] = [];
   if (view.providers_locked) {
-    lines.push("The policy sets providers: which ones are on, the local agents and the failover are read-only.");
+    lines.push(t("The policy sets providers: which ones are on, the local agents and the failover are read-only."));
   }
-  if (view.agents_locked) lines.push("The policy sets agents: their accounts and variables are read-only.");
+  if (view.agents_locked) lines.push(t("The policy sets agents: their accounts and variables are read-only."));
   if (view.max_mode) {
     lines.push(
-      `The policy lets a session run in ${view.max_mode} mode at most, so program paths and launch arguments are read-only. A switch after a limit keeps the mode.`,
+      t(
+        "The policy lets a thread run in {mode} mode at most, so program paths and launch arguments are read-only. A switch after a limit keeps the mode.",
+        { mode: view.max_mode },
+      ),
     );
   }
   if (lines.length === 0) return null;
@@ -851,22 +865,24 @@ export function FailoverSettings({
       (entry) => entry.enabled && entry.run !== "terminal" && (entry.offered !== false || entry.id === policy.fallback),
     )
     .map((entry) => ({ value: entry.id, label: entry.name }));
-  const mode = MODES.find((option) => option.value === policy.mode)?.label ?? policy.mode;
-  const whenAll = ALL_LIMITED.find((option) => option.value === policy.when_all_limited)?.label ?? "";
+  const modes = MODES.map(({ value, label }) => ({ value, label: t(label) }));
+  const allLimited = ALL_LIMITED.map(({ value, label }) => ({ value, label: t(label) }));
+  const mode = modes.find((option) => option.value === policy.mode)?.label ?? policy.mode;
+  const whenAll = allLimited.find((option) => option.value === policy.when_all_limited)?.label ?? "";
   const fallback = fallbacks.find((option) => option.value === policy.fallback)?.label ?? t("None");
   return (
-    <section aria-label="When a limit is reached" className="space-y-2">
+    <section aria-label={t("When a limit is reached")} className="space-y-2">
       <div className="flex min-h-7 items-center px-3 sm:px-4">
-        <h2 className="text-base font-semibold">When a limit is reached</h2>
+        <h2 className="text-base font-semibold">{t("When a limit is reached")}</h2>
       </div>
-      <div className="rounded-surface border bg-surface shadow-resting *:not-first:border-t *:not-first:border-border/60">
-        <SettingRow title="Next account" description={MODE_TEXT[policy.mode]}>
+      <div className="rounded-panel border border-border/60 bg-surface *:not-first:border-t *:not-first:border-border/50">
+        <SettingRow title={t("Next account")} description={t(MODE_TEXT[policy.mode])}>
           {locked ? (
             <span className="text-sm">{mode}</span>
           ) : (
             <SegmentedControlRoot
-              label="Next account"
-              options={MODES}
+              label={t("Next account")}
+              options={modes}
               value={policy.mode}
               onValueChange={(next) => onChange({ ...policy, mode: next as FailoverMode })}
             >
@@ -875,15 +891,15 @@ export function FailoverSettings({
           )}
         </SettingRow>
         <SettingRow
-          title="When every account is limited"
-          description="An account whose limit holds is skipped until its window resets."
+          title={t("When every account is limited")}
+          description={t("An account whose limit holds is skipped until its window resets.")}
         >
           {locked ? (
             <span className="text-sm">{whenAll}</span>
           ) : (
             <Pick
-              label="When every account is limited"
-              options={ALL_LIMITED}
+              label={t("When every account is limited")}
+              options={allLimited}
               value={policy.when_all_limited}
               onChange={(next) =>
                 onChange({
@@ -897,14 +913,14 @@ export function FailoverSettings({
         </SettingRow>
         {policy.when_all_limited === "fallback" && (
           <SettingRow
-            title="Fall back to"
-            description="The session switches to this agent, which reads the conversation so far from its history."
+            title={t("Fall back to")}
+            description={t("The thread switches to this agent, which reads the conversation so far from its history.")}
           >
             {locked ? (
               <span className="text-sm">{fallback}</span>
             ) : (
               <Pick
-                label="Fall back to"
+                label={t("Fall back to")}
                 options={fallbacks}
                 value={policy.fallback}
                 onChange={(next) => onChange({ ...policy, fallback: next })}
@@ -913,11 +929,11 @@ export function FailoverSettings({
           </SettingRow>
         )}
         <SettingRow
-          title="Send the stopped prompt again"
-          description="After an automatic switch, the prompt the limit stopped goes once more, to the new account."
+          title={t("Send the stopped prompt again")}
+          description={t("After an automatic switch, the prompt the limit stopped goes once more, to the new account.")}
         >
           <Switch
-            aria-label="Send the stopped prompt again"
+            aria-label={t("Send the stopped prompt again")}
             checked={policy.resume}
             disabled={locked || policy.mode !== "auto"}
             onCheckedChange={(resume) => onChange({ ...policy, resume })}

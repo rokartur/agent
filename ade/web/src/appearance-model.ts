@@ -131,7 +131,9 @@ export function fontStack(custom: string, fallback: string): string {
 
 /** The font of ADE's own text and of its code, before any choice. */
 export const DEFAULT_SANS_STACK = '-apple-system, "Inter Variable", "Segoe UI", system-ui, sans-serif';
-export const DEFAULT_CODE_STACK = '"JetBrains Mono", ui-monospace, monospace';
+/** JetBrains Mono comes last, for the glyphs of a terminal that no font of the system has. */
+export const DEFAULT_CODE_STACK =
+  '"SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "JetBrains Mono", monospace';
 
 // ---- reading and writing the settings -------------------------------------------------------------------------
 
@@ -652,21 +654,21 @@ export const ROWS = {
   terminalFont: "terminal-font",
   separateFonts: "separate-fonts",
   fontSmoothing: "font-smoothing",
+  highContrast: "high-contrast",
+  reducedMotion: "reduce-motion",
 } as const;
 
-const FOLDED: Record<"layout" | "typography", readonly string[]> = {
-  layout: [ROWS.panelAnimation, ROWS.environmentIdentification, ROWS.composerContext],
-  typography: [ROWS.separateFonts, ROWS.fontSmoothing, ROWS.promptFont, ROWS.terminalFont],
-};
+/** The rows under Interface → Advanced. */
+export const INTERFACE_ADVANCED: readonly string[] = [
+  ROWS.panelAnimation,
+  ROWS.environmentIdentification,
+  ROWS.composerContext,
+  ROWS.highContrast,
+  ROWS.reducedMotion,
+];
 
-/**
- * What the page does before the row `target` names can be shown: which "Advanced" fold it opens, and whether
- * "Separate fonts" is turned on, as it is for the composer's and the terminal's rows, which are only there with it.
- */
-export function revealOf(target: string): { fold: "layout" | "typography" | null; separateFonts: boolean } {
-  const fold = FOLDED.layout.includes(target) ? "layout" : FOLDED.typography.includes(target) ? "typography" : null;
-  return { fold, separateFonts: target === ROWS.promptFont || target === ROWS.terminalFont };
-}
+/** Whether the row `target` names is there only while "Separate fonts" is on. */
+export const needsSeparateFonts = (target: string) => target === ROWS.promptFont || target === ROWS.terminalFont;
 
 /** Whether `a` and `b` hold the same settings. */
 export const sameSettings = (a: Settings, b: Settings) =>

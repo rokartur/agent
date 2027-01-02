@@ -4,6 +4,7 @@
   --sb-inset: 0.5rem;
   --sb-row-inset: 0.625rem;
   --sb-hover: var(--state-hover);
+  --sb-pressed: var(--surface-pressed);
   --sb-active: var(--state-selected);
   --sb-picked: var(--accent-subtle);
   --sb-draft: color-mix(in srgb, var(--warning) 4%, transparent);
@@ -81,7 +82,14 @@
 .sb-row:hover {
   background: var(--sb-hover);
 }
-.sb-row:is(:hover, :focus-within, [data-sweeping="true"]) {
+/* Pressed: what fills it when pointed at gets darker, at once. A press on a control inside is the control's own. */
+.sb-row:active:not(:has(button:active)),
+.sb-folder:has(> .sb-folder-toggle:active),
+:is(.sb-more, .sb-scope-item, .sb-environments-toggle, .sb-text-button, .sb-undo-button):active {
+  --sb-hover: var(--sb-pressed);
+  --sb-draft-hover: color-mix(in srgb, var(--warning) 14%, transparent);
+}
+:is(.sb-more, .sb-shelf, .sb-scope-item, .sb-environments-toggle):active {
   transition-duration: 0s;
 }
 .sb-row[aria-pressed="true"],
@@ -124,6 +132,13 @@
 }
 .sb-row[data-dim="working"]:is(:hover, :focus-within) {
   opacity: 1;
+}
+/* Never the fill: the open thread changes at once, and a new theme would fade every row. */
+.sb-row {
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-standard) var(--ease-standard),
+    scale var(--duration-fast) var(--ease-enter);
 }
 .sb-card {
   padding: 0.375rem var(--sb-row-inset);
@@ -260,6 +275,7 @@ button.sb-pin:focus-visible {
   align-items: center;
   gap: 0.25rem;
   white-space: nowrap;
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 /* Out of the flow until they show, so a title takes their room. */
 .sb-controls {
@@ -269,21 +285,22 @@ button.sb-pin:focus-visible {
   align-items: center;
   visibility: hidden;
   opacity: 0;
-  translate: 2px 0;
   transition:
-    opacity var(--duration-instant) var(--ease-enter),
-    translate var(--duration-fast) var(--ease-enter);
+    opacity var(--duration-instant) var(--ease-exit),
+    visibility 0s var(--duration-instant);
 }
 .sb-row:is(:hover, :focus-within) .sb-slot[data-controls="true"] .sb-slot-label,
 .sb-row[data-sweeping="true"] .sb-slot[data-controls="true"] .sb-slot-label {
   visibility: hidden;
+  opacity: 0;
+  transition: none;
 }
 .sb-row:is(:hover, :focus-within) .sb-controls,
 .sb-row[data-sweeping="true"] .sb-controls {
   position: static;
   visibility: visible;
   opacity: 1;
-  translate: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 .sb-control {
   display: inline-flex;
@@ -334,10 +351,11 @@ button.sb-pin:focus-visible {
 }
 
 .sb-glyph {
-  display: inline-flex;
+  position: relative;
+  display: inline-grid;
   flex: none;
-  align-items: center;
-  justify-content: center;
+  place-content: center;
+  place-items: center;
   width: 0.875rem;
   height: 0.875rem;
 }
@@ -351,18 +369,50 @@ button.sb-pin:focus-visible {
   border: 1.5px solid color-mix(in srgb, var(--accent-ink) 30%, transparent);
   border-top-color: var(--accent-ink);
   border-radius: 999px;
+  animation: spin 0.8s linear infinite;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .sb-spinner {
-    animation: sb-spin 0.8s linear infinite;
+
+.sb-look {
+  grid-area: 1 / 1;
+  display: grid;
+}
+.sb-look-in {
+  animation: sb-look-in var(--duration-standard) var(--ease-spring);
+}
+.sb-look-out {
+  animation: sb-look-out var(--duration-exit) var(--ease-exit) forwards;
+}
+@keyframes sb-look-in {
+  from {
+    scale: 0.6;
+    opacity: 0;
   }
 }
-.sb-spinner[data-offscreen] {
-  animation-play-state: paused;
-}
-@keyframes sb-spin {
+@keyframes sb-look-out {
   to {
-    transform: rotate(360deg);
+    scale: 0.6;
+    opacity: 0;
+  }
+}
+
+/* One ring as the thread starts to ask for the user. */
+.sb-ping {
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid;
+  border-radius: 999px;
+  opacity: 0;
+  pointer-events: none;
+  animation: sb-ping 520ms var(--ease-enter);
+}
+@keyframes sb-ping {
+  from {
+    scale: 0.7;
+    opacity: 0.55;
+  }
+  to {
+    scale: 1.45;
+    opacity: 0;
   }
 }
 
@@ -379,6 +429,10 @@ button.sb-pin:focus-visible {
   background: var(--surface-muted);
   color: var(--foreground);
   line-height: 1;
+}
+.sb-mark[data-color] {
+  background: none;
+  color: var(--sb-color);
 }
 .sb-mark-image {
   background: none;
@@ -398,8 +452,6 @@ button.sb-pin:focus-visible {
 /* T3's `ProjectMonogram`: the letters in the project's colour on a 14 % tile of it, 600 in light and 400 in dark. */
 .sb-monogram {
   border-radius: 0;
-  background: none;
-  color: var(--sb-color);
 }
 .sb-monogram svg {
   width: 100%;
@@ -589,10 +641,18 @@ button.sb-pin:focus-visible {
     0 9px 0 -4px color-mix(in srgb, var(--sidebar), var(--sb-color, var(--foreground)) 9%);
 }
 
-/* A dragged thread opens a gap where it lands, and a folding group's neighbors glide to their places. Both run only
-   while the list asks for them: a transition that stays on keeps the virtualizer measuring. */
+/* A dragged thread opens a gap where it lands. Only while the list asks for it: a transition that stays on keeps the
+   virtualizer measuring. */
 .sb-list[data-dragging] :is(.sb-slot-item, .sb-outline-item) {
   transition: padding-top var(--duration-standard) var(--ease-spring);
+}
+/* The pointer carries a chip, so the row itself is what is seen to come off the list. */
+.sb-slot-item[data-lifted] {
+  z-index: 1;
+}
+.sb-slot-item[data-lifted] .sb-row {
+  scale: 1.02;
+  box-shadow: var(--shadow-raised);
 }
 .sb-slot-item[data-gap]:not(:has(.sb-outline-item)) {
   padding-top: 2.875rem;
@@ -603,21 +663,6 @@ button.sb-pin:focus-visible {
 }
 .sb-slot-item[data-gap] .sb-connector::after {
   height: 3.875rem;
-}
-.sb-list[data-folding] .sb-slot-item {
-  transition:
-    transform var(--duration-layout) var(--ease-spring),
-    opacity var(--duration-standard) var(--ease-enter);
-}
-@starting-style {
-  .sb-list[data-folding] .sb-slot-item {
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sb-list:is([data-dragging], [data-folding]) :is(.sb-slot-item, .sb-outline-item) {
-    transition: none;
-  }
 }
 /* What the pointer carries while several picked threads are dragged. The bots' own chip names one thread: it waits for a
    bot, which takes only that one. */
@@ -685,6 +730,9 @@ body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
 }
 .sb-shelf:hover {
   background: var(--sb-hover);
+  color: var(--foreground);
+}
+.sb-shelf:active {
   color: var(--foreground);
 }
 .sb-shelf:focus-visible {
@@ -845,6 +893,24 @@ body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
 .sb-group:hover {
   background: color-mix(in srgb, var(--sb-group-tint, transparent), var(--foreground) 4.5%);
 }
+.sb-group:has(> .sb-group-toggle:active) {
+  background: color-mix(in srgb, var(--sb-group-tint, transparent), var(--foreground) 9%);
+}
+/* What shows only while its heading is pointed at. */
+.sb-folder-new,
+.sb-group-actions,
+.sb-group :is(.sb-count, .sb-urgency),
+.sb-scope-actions {
+  transition:
+    opacity var(--duration-instant) var(--ease-exit),
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+.sb-folder:is(:hover, :focus-within) .sb-folder-new,
+.sb-group:is(:hover, :focus-within) .sb-group-actions,
+.sb-scope-item:is(:hover, [data-highlighted="true"]) .sb-scope-actions {
+  transition-duration: var(--duration-fast);
+}
 .sb-group-toggle {
   display: flex;
   align-items: center;
@@ -907,6 +973,7 @@ body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
 .sb-outline-item[data-color] {
   --sb-group-tint: color-mix(in srgb, var(--sb-color) 12%, transparent);
   --sb-hover: color-mix(in srgb, var(--sb-color) 14%, transparent);
+  --sb-pressed: color-mix(in srgb, var(--sb-color) 24%, transparent);
   --sb-picked: color-mix(in srgb, var(--sb-color) 20%, transparent);
   --sb-active: color-mix(in srgb, var(--sb-color) 28%, transparent);
   background: var(--sb-group-tint);
@@ -919,18 +986,8 @@ body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
 
 /* Menus. */
 .sb-menu {
-  min-width: 12rem;
-  max-width: 20rem;
-}
-/* The title menu is anchored four pixels below the title by ThreadHeading. */
-.sb-thread-title-menu {
-  width: 251px;
-  max-width: min(100vw - 24px, var(--available-width));
-}
-.sb-row-menu {
-  width: 227px;
-  min-width: 0;
-  max-width: min(100vw - 8px, var(--available-width), 20rem);
+  min-width: 8rem;
+  max-width: min(100vw - 8px, var(--available-width), 24rem);
 }
 .sb-menu-check {
   display: inline-flex;
@@ -1051,6 +1108,12 @@ body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
   background: var(--sb-hover);
   color: var(--foreground);
 }
+.sb-environments-chevron {
+  transition: rotate var(--duration-standard) var(--ease-spring);
+}
+.sb-environments-toggle[aria-expanded="true"] .sb-environments-chevron {
+  rotate: 180deg;
+}
 .sb-environments-list {
   display: flex;
   flex-direction: column;
@@ -1133,6 +1196,24 @@ body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
   flex: 1 1 auto;
   min-width: 0;
 }
+.sb-text-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.5rem;
+  padding-inline: 0.375rem;
+  border-radius: var(--radius-sm, 0.25rem);
+  color: var(--foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.sb-text-button:hover {
+  background: var(--sb-hover);
+}
+.sb-text-button:focus-visible {
+  --focus-outline-offset: -2px;
+}
 .sb-notices {
   display: flex;
   flex: none;
@@ -1162,6 +1243,7 @@ body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
 }
 
 .sb-undo {
+  position: relative;
   display: flex;
   flex: none;
   align-items: center;
@@ -1170,6 +1252,27 @@ body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
   padding: 0.25rem 0.5rem 0 1rem;
   color: var(--sb-secondary);
   font-size: 0.75rem;
+}
+/* The time left to undo. `UndoNotice` sets its length and holds it together with its own timer. */
+.sb-undo-left {
+  position: absolute;
+  inset: 0 0.5rem auto 1rem;
+  height: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 18%, transparent);
+  transform-origin: left;
+  animation: sb-undo-left linear forwards;
+}
+:dir(rtl) .sb-undo-left {
+  transform-origin: right;
+}
+.sb-undo[data-held] .sb-undo-left {
+  animation-play-state: paused;
+}
+@keyframes sb-undo-left {
+  to {
+    transform: scaleX(0);
+  }
 }
 .sb-undo-text {
   min-width: 0;
@@ -1182,22 +1285,42 @@ body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
 .sb-dialog-body {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 1rem;
 }
 .sb-dialog-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 0.5rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
 }
-.sb-dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.5rem;
-  margin-top: 1rem;
+@media (width < 640px) {
+  .sb-dialog-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .sb-dialog-aside {
   margin-inline-end: auto;
+}
+.sb-toggles {
+  display: flex;
+  padding: 0.125rem;
+  border-radius: var(--radius-md, 0.5rem);
+  background: var(--surface-muted);
+}
+.sb-toggle {
+  flex: 1;
+  height: 1.75rem;
+  padding-inline: 0.75rem;
+  border-radius: calc(var(--radius-md, 0.5rem) - 0.125rem);
+  color: var(--sb-secondary);
+  font-size: 0.8125rem;
+}
+.sb-toggle[aria-pressed="true"] {
+  color: var(--foreground);
+}
+.sb-toggle-on {
+  border-radius: calc(var(--radius-md, 0.5rem) - 0.125rem);
+  background: var(--surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, black 12%, transparent);
 }
 .sb-field {
   display: flex;
@@ -1217,139 +1340,62 @@ body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
   color: var(--foreground);
   font-size: 0.875rem;
 }
-.sb-input-number {
-  width: 5rem;
+.sb-stepper {
+  display: flex;
+  padding: 0;
+  overflow: hidden;
+}
+.sb-stepper:focus-within {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.sb-stepper > input {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  background: transparent;
+  text-align: center;
   font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+.sb-stepper > input::-webkit-inner-spin-button {
+  display: none;
+}
+.sb-stepper > button {
+  display: grid;
+  width: 2rem;
+  place-items: center;
+  color: var(--sb-secondary);
+}
+.sb-stepper > button:hover {
+  background: var(--sb-hover);
+  color: var(--foreground);
+}
+.sb-stepper > button:focus-visible {
+  --focus-outline-offset: -2px;
 }
 .sb-error {
   color: var(--danger);
   font-size: 0.75rem;
 }
-.sb-pick-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-  max-height: 16rem;
-  /* Room for the focus ring, which a scroller cuts off. */
-  margin-inline: -0.25rem;
-  padding: 0.25rem;
-  overflow-y: auto;
-}
-.sb-pick {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 2rem;
-  padding: 0.25rem 0.5rem;
-  border-radius: var(--radius-md);
-  color: var(--foreground);
-  font-size: 0.875rem;
-  text-align: start;
-}
-.sb-pick:hover {
-  background: var(--sb-hover);
-}
-.sb-pick-on {
-  background: var(--sb-active);
-}
-.sb-pick-name {
-  font-weight: 500;
-}
-.sb-pick-path {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--sb-muted);
-  font-size: 0.75rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .sb-color {
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 0.875rem;
+  height: 0.875rem;
   border-radius: 999px;
   background: var(--sb-color);
 }
 .sb-color-on {
   box-shadow:
     0 0 0 2px var(--surface-raised),
-    0 0 0 3px var(--foreground);
+    0 0 0 4px color-mix(in srgb, var(--foreground) 80%, transparent);
+}
+.sb-color-any {
+  background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
 }
 
-/* Settings rows (Settings → Sidebar). */
-.sb-settings {
-  display: flex;
-  flex-direction: column;
-}
-.sb-setting {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding-block: 0.75rem;
-  border-bottom: 1px solid var(--border-subtle);
-}
-.sb-setting:last-child {
-  border-bottom: none;
-}
-.sb-setting-head {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-.sb-setting-text {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 0.125rem;
-  min-width: 0;
-}
-.sb-setting-title {
-  color: var(--foreground);
-  font-size: 0.875rem;
-  font-weight: 500;
-}
 .sb-setting-description {
   color: var(--sb-muted);
   font-size: 0.75rem;
-}
-.sb-setting-control {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 0.25rem;
-}
-.sb-presets {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-.sb-preset {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-.sb-preset-fields {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: 0.375rem;
-}
-.sb-preset-preview {
-  display: inline-flex;
-  flex: none;
-  gap: 0.375rem;
-  min-width: 8rem;
-  font-size: 0.75rem;
-}
-.sb-preset-label {
-  color: var(--foreground);
-}
-.sb-preset-when {
-  color: var(--sb-muted);
-}
-.sb-preset-add {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
 }
 
 @media (forced-colors: active) {
@@ -1361,6 +1407,21 @@ body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
     outline: 1px dashed CanvasText;
     outline-offset: -2px;
   }
+}
+
+/* The bell and the update pill stand beside words, so raw-controls.css does not press their glyph. */
+.session-actions button > [data-glyph] {
+  transition: scale var(--duration-spring) var(--ease-spring);
+}
+.session-actions button:active:not([aria-disabled="true"]) > [data-glyph] {
+  scale: 0.84;
+  transition: scale var(--duration-instant) var(--ease-press);
+}
+
+/* T3's header and footer buttons round their corners by 8px. */
+.session-search .window-tool,
+.session-list > .sidebar-tools .window-tool {
+  border-radius: 0.5rem;
 }
 
 .sb-card [data-row-line].sb-title-line {

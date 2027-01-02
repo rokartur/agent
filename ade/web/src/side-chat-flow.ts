@@ -1,6 +1,7 @@
 // The steps of a fork and of a side chat, with the window's commands passed in, so their order and their edges are
 // tested without a window: what is asked first, what a refusal leaves behind, where a question goes when it could
 // not be sent. `side-chat-actions.tsx` gives them the real commands.
+import { translate } from "./internationalization";
 import type { Branch, BranchSetup, ForkPlan, Inherited } from "./side-chat-bindings";
 import type { ForkArguments } from "./side-chat-ipc";
 import {
@@ -59,7 +60,8 @@ async function inherit(desk: Desk, branch: Branch) {
     if (notice) desk.notify({ type: "info", title: branch.title, description: notice });
   } catch (error) {
     // A fork says in its own thread why its worktree is not ready.
-    if (branch.kind === "side") desk.notify({ type: "error", title: TEXT.modeFailed, description: reasonOf(error) });
+    if (branch.kind === "side")
+      desk.notify({ type: "error", title: translate(TEXT.modeFailed), description: reasonOf(error) });
   }
 }
 
@@ -138,8 +140,8 @@ export async function sideChatFlow(desk: Desk, ask: SideAsk): Promise<Started> {
       );
       desk.notify({
         type: "error",
-        title: TEXT.sendFailed,
-        description: `${reasonOf(error)} ${kept ? "Your question is in the side chat's draft." : `Your question was: ${question}`}`,
+        title: translate(TEXT.sendFailed),
+        description: `${reasonOf(error)} ${kept ? translate("Your question is in the side chat's draft.") : translate("Your question was: {question}", { question })}`,
       });
     }
   })();

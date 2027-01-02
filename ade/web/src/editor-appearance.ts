@@ -5,9 +5,12 @@ import { tags } from "@lezer/highlight";
 import { icons } from "virtual:icons";
 import { appearanceSnapshot, subscribeAppearance } from "./appearance";
 
+/** T3 Code's file surface, a step above the page in dark. */
+const ground = "color-mix(in srgb, var(--surface-raised) 90%, var(--background))";
+
 const surface = EditorView.theme({
   "&": {
-    backgroundColor: "var(--background)",
+    backgroundColor: ground,
     color: "var(--foreground)",
     fontSize: "var(--appearance-font-size-code, 13px)",
   },
@@ -16,70 +19,45 @@ const surface = EditorView.theme({
     lineHeight: "calc(var(--appearance-font-size-code, 13px) + 7px)",
   },
   ".cm-content": { caretColor: "var(--foreground)", paddingBlock: "8px" },
-  ".cm-line": { paddingInlineStart: "2px" },
-  ".cm-lineNumbers .cm-gutterElement": { minWidth: "27px" },
+  ".cm-line": { paddingInlineStart: "4px" },
+  ".cm-lineNumbers .cm-gutterElement": { minWidth: "35px" },
   ".cm-cursor": { borderLeftColor: "var(--foreground)" },
   ".cm-gutters": {
-    backgroundColor: "var(--background)",
-    color: "var(--text-secondary)",
+    backgroundColor: ground,
+    color: "var(--text-muted)",
     borderRightColor: "transparent",
   },
   ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "transparent" },
-  "&.cm-focused .cm-activeLine, &.cm-focused .cm-activeLineGutter": { backgroundColor: "var(--surface-muted)" },
+  "&.cm-focused .cm-activeLine, &.cm-focused .cm-activeLineGutter, [data-at-line] & .cm-activeLine, [data-at-line] & .cm-activeLineGutter":
+    {
+      backgroundColor: "color-mix(in srgb, var(--system-accent) 12%, transparent)",
+    },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "var(--selection)" },
 });
 
-const glyph = (name: "chevron-up" | "chevron-down" | "close") => ({
-  flex: "none",
-  width: "28px",
-  padding: "0",
-  borderColor: "transparent",
-  backgroundColor: "transparent",
-  color: "var(--text-secondary)",
-  // The words stay for a screen reader; the glyph takes their place.
-  fontSize: "0",
-  "&::before": {
-    content: '""',
-    display: "block",
-    width: "16px",
-    height: "16px",
-    margin: "auto",
-    backgroundColor: "currentColor",
-    maskImage: `url("${icons[name]}")`,
-    maskSize: "100% 100%",
-  },
-  "&:hover": { backgroundColor: "var(--surface-muted)", color: "var(--foreground)" },
-});
-
 const control = { boxSizing: "border-box", height: "28px", margin: "0", borderRadius: "var(--radius-control)" };
-const closing = { ...control, ...glyph("close"), position: "absolute", top: "8px", right: "8px" };
-const newLine = { content: '""', flexBasis: "100%" };
 
-/** Find, replace and go to line with the fields and buttons of the app. */
+/** Go to line with the fields and buttons of the app, and the matches of a search in the colors of every find bar. */
 const panels = [
-  EditorState.phrases.of({
-    next: "Next match",
-    previous: "Previous match",
-    all: "Select all",
-    "match case": "Match case",
-    regexp: "Regex",
-    "by word": "Whole word",
-    replace: "Replace",
-    "replace all": "Replace all",
-    go: "Go",
-    close: "Close",
-  }),
+  EditorState.phrases.of({ go: "Go", close: "Close" }),
   EditorView.theme({
+    ".cm-searchMatch": { backgroundColor: "var(--find-match)", color: "var(--find-match-text)" },
+    ".cm-searchMatch *": { color: "inherit" },
+    ".cm-searchMatch.cm-searchMatch-selected": {
+      backgroundColor: "var(--find-current)",
+      color: "var(--find-current-text)",
+    },
     ".cm-panels": { backgroundColor: "var(--surface)", color: "var(--foreground)", fontSize: "12px" },
+    ".cm-panels.cm-panels-top": { border: "none", backgroundColor: "transparent" },
     ".cm-panels.cm-panels-bottom": { borderTop: "1px solid var(--border)" },
-    ".cm-panel.cm-search, .cm-panel.cm-dialog form": {
+    ".cm-panel.cm-dialog form": {
       display: "flex",
       flexWrap: "wrap",
       alignItems: "center",
       gap: "4px 8px",
     },
-    ".cm-panel.cm-search, .cm-panel.cm-dialog": { padding: "8px 44px 8px 8px" },
-    ".cm-panel label, .cm-panel.cm-search label": {
+    ".cm-panel.cm-dialog": { padding: "8px 44px 8px 8px" },
+    ".cm-panel label": {
       display: "inline-flex",
       alignItems: "center",
       gap: "6px",
@@ -110,26 +88,30 @@ const panels = [
       "&:hover": { backgroundColor: "var(--surface-muted)" },
       "&:active": { backgroundColor: "var(--surface-pressed)", backgroundImage: "none" },
     },
-    ".cm-panel.cm-search input[type=checkbox]": {
-      width: "16px",
-      height: "16px",
-      margin: "0",
-      accentColor: "var(--control-on)",
-    },
-    ".cm-panel.cm-search button.cm-button[name=prev]": glyph("chevron-up"),
-    ".cm-panel.cm-search button.cm-button[name=next]": glyph("chevron-down"),
-    ".cm-panel.cm-search button[name=close], .cm-panel button.cm-dialog-close": closing,
-    // Three lines: find, how to find, replace.
-    ".cm-panel.cm-search": {
-      "& br": { display: "none" },
-      "& [name=search]": { order: "1" },
-      "& [name=prev]": { order: "2" },
-      "& [name=next]": { order: "3" },
-      "&::before": { ...newLine, order: "4" },
-      "& label": { order: "5" },
-      "& [name=select]": { order: "6" },
-      "&::after": { ...newLine, order: "7" },
-      "& [name=replace], & [name=replaceAll]": { order: "8" },
+    ".cm-panel button.cm-dialog-close": {
+      ...control,
+      position: "absolute",
+      top: "8px",
+      right: "8px",
+      flex: "none",
+      width: "28px",
+      padding: "0",
+      borderColor: "transparent",
+      backgroundColor: "transparent",
+      color: "var(--text-secondary)",
+      // The words stay for a screen reader; the glyph takes their place.
+      fontSize: "0",
+      "&::before": {
+        content: '""',
+        display: "block",
+        width: "16px",
+        height: "16px",
+        margin: "auto",
+        backgroundColor: "currentColor",
+        maskImage: `url("${icons.close}")`,
+        maskSize: "100% 100%",
+      },
+      "&:hover": { backgroundColor: "var(--surface-muted)", color: "var(--foreground)" },
     },
   }),
 ];

@@ -3,7 +3,6 @@
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { Input } from "@rokartur/ui/input";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { cn } from "cn";
 import { composing } from "./keys";
@@ -142,8 +141,14 @@ export function EnvironmentPicker({
         } else close();
       }}
     >
-      <DialogPopup initialFocus={current ? () => list.current?.querySelector("button:enabled") ?? null : undefined}>
-        <DialogHeader title="Start a session on" description="Sessions reach your other computers over your tailnet." />
+      <DialogPopup
+        className="w-[32rem] max-w-[94vw]"
+        initialFocus={current ? () => list.current?.querySelector("button:enabled") ?? null : undefined}
+      >
+        <DialogHeader
+          title={t("Start a thread on")}
+          description={t("Threads reach your other computers over your tailnet.")}
+        />
         <DialogBody>
           {error && (
             <p role="alert" className="mb-2 text-sm text-danger">
@@ -158,14 +163,16 @@ export function EnvironmentPicker({
                 if (name.trim()) void save(name.trim(), false);
               }}
             >
-              <Input
-                label="Tailscale name"
-                autoFocus
-                className="flex-1"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                disabled={!!busy}
-              />
+              <label className="grid flex-1 gap-1 text-sm">
+                {t("Tailscale name")}
+                <input
+                  autoFocus
+                  className="rounded-md border border-border px-2 py-1"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  disabled={!!busy}
+                />
+              </label>
               <Button type="submit" disabled={!!busy || !name.trim()}>
                 {t("Save")}
               </Button>
@@ -208,7 +215,7 @@ export function EnvironmentPicker({
               >
                 <EnvironmentIcon name="" fallback="laptop" className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{t("This computer")}</span>
-                {current === LOCAL && <span className="text-xs text-secondary">This session</span>}
+                {current === LOCAL && <span className="text-xs text-secondary">{t("This thread")}</span>}
                 {!data?.remote_only && data?.default_environment === LOCAL && (
                   <Badge tone="neutral" size="sm">
                     {t("Default")}
@@ -218,7 +225,7 @@ export function EnvironmentPicker({
             </li>
             {data &&
               startable(data).map((host) => {
-                const status = hostStatus(host, data.checked !== null);
+                const status = hostStatus(host, data.checked !== null, t);
                 return (
                   <li key={host.id}>
                     <button
@@ -241,7 +248,7 @@ export function EnvironmentPicker({
                         </Badge>
                       )}
                       <span className="text-xs text-secondary">
-                        {current === host.name ? "This session" : busy === host.name ? "Working…" : status.label}
+                        {current === host.name ? t("This thread") : busy === host.name ? t("Working…") : status.label}
                       </span>
                     </button>
                   </li>
@@ -251,8 +258,8 @@ export function EnvironmentPicker({
               <li>
                 <button type="button" disabled={Boolean(busy)} onClick={() => void pick(AUTO)} className={line(false)}>
                   <EnvironmentIcon name="cloud" fallback="cloud" className="size-4 shrink-0" />
-                  <span className="min-w-0 flex-1 truncate">Least busy computer</span>
-                  <span className="text-xs text-secondary">{busy === AUTO ? "Asking…" : "Load balancing"}</span>
+                  <span className="min-w-0 flex-1 truncate">{t("Least busy computer")}</span>
+                  <span className="text-xs text-secondary">{busy === AUTO ? t("Asking…") : t("Load balancing")}</span>
                 </button>
               </li>
             )}
@@ -267,25 +274,25 @@ export function EnvironmentPicker({
                     setError("");
                   }}
                 >
-                  Add environment
+                  {t("Add environment")}
                 </button>
               </li>
             )}
           </ul>
           {armed && (
             <p role="status" className="mt-2 text-sm">
-              Press D again to forget {armed}. Any other key keeps it.
+              {t("Press D again to forget {name}. Any other key keeps it.", { name: armed })}
             </p>
           )}
           <div className="mt-3 flex items-center justify-end gap-2">
             {asking && (
               <span role="status" className="mr-auto text-xs text-secondary">
-                Asking your computers…
+                {t("Asking your computers…")}
               </span>
             )}
             {manage && (
               <Button variant="ghost" onClick={manage}>
-                Manage environments
+                {t("Manage environments")}
               </Button>
             )}
             <Button variant="ghost" onClick={close}>

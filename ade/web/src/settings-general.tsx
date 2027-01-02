@@ -1,31 +1,21 @@
-// What General and Threads keep on this device: the sidebar's optional links and confirmations, the terminal's
-// confirmation, the language and the clock, the sidebar's thread settling, and under Threads' Advanced how a reply
-// streams (settings-transcript.tsx). The sidebar's rows are its own
-// (sidebar-settings.tsx); this places them where T3 Code has them. At a project's scope they are drawn read-only,
-// because no project overrides them. The header's restore covers every device preference Settings edits, the
-// side chat's on Chat and how a thread reads among them.
+// Settings → General: alerts, the sidebar, confirmations and display, in T3 Code's order, then what only ADE has under
+// Advanced. At another scope than this device the page locks the rows itself (SettingsLockContext). The header's
+// restore covers every device preference Settings edits, the side chat's on Chat and how a thread reads among them.
 // The rows' text and order are adapted from T3 Code, apps/web/src/components/settings/SettingsPanels.tsx
 // (GeneralSettingsPanel) and apps/web/src/routes/_chat.settings.tsx (Restore device defaults) at
 // 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import "./settings-page.css";
-import { DetailsItems } from "./thread-details-items";
-import { useThreadDetailsVisibility } from "./thread-details-prefs";
 import { Button } from "@rokartur/ui/button";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
-import { SelectControl, SelectLabel, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
-import { Switch } from "@rokartur/ui/switch";
-import { useId, useState, type ReactNode } from "react";
 import { msg, useLocale, useTranslation } from "./internationalization";
 import { nativeLanguageName, SUPPORTED_LOCALES, SYSTEM_LANGUAGE } from "./locale";
+import { platformContext } from "./keys-context";
+import { KeyRow, useSettingKey } from "./settings-fields";
 import { SettingsIcon } from "./settings-icons";
-import {
-  SettingResetButton,
-  SettingsGroup,
-  SettingsInertControl,
-  SettingsRow,
-  SettingsSection,
-} from "./settings-layout";
+import { AdvancedSettings, SettingsGroup, SettingsSection } from "./settings-layout";
+import { ChoiceRow, SwitchRow } from "./settings-rows";
+import { fieldAnchor } from "./settings-sections";
 import {
   changedDevicePreferences,
   DEFAULT_DEVICE_PREFERENCES,
@@ -35,15 +25,12 @@ import {
   useDevicePreferences,
   type TimestampFormat,
 } from "./settings-store";
-import { ResponseStreamingSettings } from "./settings-transcript";
 import { DEFAULT_SIDE_THREAD_OPEN_TARGET } from "./side-chat-model";
 import { useSideThreadOpenTarget } from "./side-chat-prefs";
 import { DEFAULT_PREFS, type PrefField, type SidebarPrefs } from "./sidebar-model";
 import { useSidebarPrefs } from "./sidebar-prefs";
-import { NavigationEntries, SidebarConfirmationSettings, SidebarThreadSettings } from "./sidebar-settings";
-
-/** Why a device preference takes no input at a project's scope. */
-export const DEVICE_ONLY_REASON = msg("Saved on this device. Select This device to change it.");
+import { SidebarConfirmations, SidebarSettings, ThreadOrderRow } from "./sidebar-settings";
+import { useThreadDetailsVisibility } from "./thread-details-prefs";
 
 const TIME_FORMAT_LABELS: Readonly<Record<TimestampFormat, string>> = {
   locale: msg("System default"),
@@ -54,416 +41,197 @@ const TIME_FORMAT_LABELS: Readonly<Record<TimestampFormat, string>> = {
 /** A quarter past three in the afternoon, which reads differently in every clock. */
 const SAMPLE_TIME = new Date(2026, 0, 1, 15, 15);
 
-export function GeneralDeviceSettings({
-  readOnly,
-}: {
-  /** The page shows another scope than this device: these are its own, so they only show their values. */
-  readOnly: boolean;
-}) {
+/** The alerts only ADE has: whether a thread that needs the user alerts, the sounds and the projects that never do. */
+const MORE_NOTIFICATIONS = [
+  "notifications.needsYou",
+  "notifications.finishedSound",
+  "notifications.needsYouSound",
+  "notifications.mutedProjects",
+];
+
+export function GeneralSettings() {
   const t = useTranslation();
-  const locale = useLocale();
-  const preferences = useDevicePreferences();
-  const [sidebar, setSidebar] = useSidebarPrefs();
-  const navigationTitle = useId();
-  const diffLayoutTitle = useId();
-  const diffColorSchemeTitle = useId();
-  const diffIgnoreWhitespaceTitle = useId();
-  const diffFilesCollapsedTitle = useId();
-  const detailsShownTitle = useId();
-  const detailsTitle = useId();
-  const readerTitle = useId();
-  const speechTitle = useId();
-  const quitTitle = useId();
-  const terminalTitle = useId();
-  const usageTitle = useId();
-  const languageTitle = useId();
-  const timeTitle = useId();
-  const reason = t(DEVICE_ONLY_REASON);
-  const guard = (titleId: string, control: ReactNode) =>
-    readOnly ? (
-      <SettingsInertControl titleId={titleId} reason={reason}>
-        {control}
-      </SettingsInertControl>
-    ) : (
-      control
-    );
-
-  const language = (SUPPORTED_LOCALES as readonly string[]).includes(locale.language)
-    ? locale.language
-    : SYSTEM_LANGUAGE;
-  const chooseLanguage = (choice: string) => devicePreferences.set({ language: choice });
-  const [threadDetails, showThreadDetails, threadDetailsLocked] = useThreadDetailsVisibility();
-
+  const mode = useSettingKey("notifications.notificationMode");
   return (
     <>
-      <SettingsSection title={t("Diffs")}>
+      <SettingsSection id="notifications" title={t("Notifications")}>
         <SettingsGroup>
-          <SettingsRow
-            id="diff-layout"
-            title={t("Diff layout")}
-            titleId={diffLayoutTitle}
-            description={t("Stacked or side-by-side lines")}
-            control={guard(
-              diffLayoutTitle,
-              <SelectRoot
-                label={t("Diff layout")}
-                options={[
-                  { value: "stacked", label: t("Unified") },
-                  { value: "split", label: t("Split") },
-                ]}
-                value={preferences.diffLayout}
-                onValueChange={(choice) =>
-                  devicePreferences.set({ diffLayout: choice as typeof preferences.diffLayout })
-                }
-              >
-                <SelectLabel className="sr-only" />
-                <SelectControl>
-                  <SelectTrigger />
-                  <SelectPopup />
-                </SelectControl>
-              </SelectRoot>,
-            )}
-          />
-          <SettingsRow
-            id="diff-color-scheme"
-            title={t("Diff colors")}
-            titleId={diffColorSchemeTitle}
-            description={t("Colors for added and removed lines")}
-            control={guard(
-              diffColorSchemeTitle,
-              <SelectRoot
-                label={t("Diff colors")}
-                options={[
-                  { value: "red-green", label: t("Red and green") },
-                  { value: "blue-orange", label: t("Blue and orange") },
-                ]}
-                value={preferences.diffColorScheme}
-                onValueChange={(choice) =>
-                  devicePreferences.set({ diffColorScheme: choice as typeof preferences.diffColorScheme })
-                }
-              >
-                <SelectLabel className="sr-only" />
-                <SelectControl>
-                  <SelectTrigger />
-                  <SelectPopup />
-                </SelectControl>
-              </SelectRoot>,
-            )}
-          />
-          <SettingsRow
-            id="hide-whitespace-changes"
-            title={t("Hide whitespace changes")}
-            titleId={diffIgnoreWhitespaceTitle}
-            description={t("Ignore whitespace when comparing files.")}
-            control={guard(
-              diffIgnoreWhitespaceTitle,
-              <Switch
-                aria-label={t("Hide whitespace changes")}
-                checked={preferences.diffIgnoreWhitespace}
-                onCheckedChange={(on) => devicePreferences.set({ diffIgnoreWhitespace: !!on })}
-              />,
-            )}
-          />
-          <SettingsRow
-            id="default-diff-file-state"
-            title={t("Collapse files by default")}
-            titleId={diffFilesCollapsedTitle}
-            description={t("Start with file names and expand files as needed.")}
-            control={guard(
-              diffFilesCollapsedTitle,
-              <Switch
-                aria-label={t("Collapse files by default")}
-                checked={preferences.diffFilesCollapsed}
-                onCheckedChange={(on) => devicePreferences.set({ diffFilesCollapsed: !!on })}
-              />,
-            )}
-          />
+          <KeyRow path="notifications.notificationMode" />
+          <KeyRow path="notifications.finished" disabled={mode?.value === "off"} />
+          <KeyRow path="notifications.inAppNotificationsEnabled" />
+          <AdvancedSettings targetIds={MORE_NOTIFICATIONS.map((path) => fieldAnchor(path.split(".")))}>
+            {MORE_NOTIFICATIONS.map((path) => (
+              <KeyRow key={path} path={path} />
+            ))}
+          </AdvancedSettings>
         </SettingsGroup>
       </SettingsSection>
-      <SettingsSection title={t("Sidebar")}>
+      <SettingsSection id="sidebar" title={t("Sidebar")}>
         <SettingsGroup>
-          <SettingsRow
-            id="navigation-entries"
-            title={t("Navigation entries")}
-            titleId={navigationTitle}
-            // The sidebar's own words for its row (NAVIGATION_DESCRIPTION), written out so the catalogs carry them.
-            description={t(
-              "Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.",
-            )}
-            control={guard(
-              navigationTitle,
-              <NavigationEntries
-                hidden={sidebar.hiddenNavigation}
-                onChange={(hidden) => void setSidebar("hiddenNavigation", hidden)}
-              />,
-            )}
-          />
-          <SettingsRow
-            id="thread-details"
-            title={t("Thread details")}
-            titleId={detailsShownTitle}
-            description={t("Show a card with the thread's details beside the chat.")}
-            managed={threadDetailsLocked}
-            reset={
-              preferences.threadDetails !== null && !threadDetailsLocked && !readOnly ? (
-                <SettingResetButton
-                  label={t("Reset thread details to default")}
-                  onReset={() => devicePreferences.reset(["threadDetails"])}
-                />
-              ) : undefined
-            }
-            control={guard(
-              detailsShownTitle,
-              <Switch
-                aria-label={t("Thread details")}
-                checked={threadDetails}
-                disabled={threadDetailsLocked}
-                onCheckedChange={(on) => showThreadDetails(!!on)}
-              />,
-            )}
-          />
-          <SettingsRow
-            id="thread-details-items"
-            title={t("Thread details items")}
-            titleId={detailsTitle}
-            description={t("Choose and reorder the items shown in thread details.")}
-            control={guard(detailsTitle, <DetailsItems settings />)}
-          />
+          <SidebarSettings />
+          <AdvancedSettings targetIds={["thread-order", "thread-details"]}>
+            <ThreadOrderRow />
+            <ThreadDetailsRow />
+          </AdvancedSettings>
         </SettingsGroup>
       </SettingsSection>
-      <SettingsSection title={t("Confirmations")} description={readOnly ? reason : undefined}>
-        <SettingsGroup id="confirmations">
-          <div inert={readOnly}>
-            <SidebarConfirmationSettings prefs={sidebar} set={setSidebar} />
-          </div>
-          <SettingsRow
-            id="quit-confirmation"
-            title={t("Quit shortcut")}
-            titleId={quitTitle}
-            description={t("Choose how to quit with the keyboard. The application menu always quits immediately.")}
-            reset={
-              preferences.confirmQuit !== DEFAULT_DEVICE_PREFERENCES.confirmQuit && !readOnly ? (
-                <SettingResetButton
-                  label={t("Reset quit shortcut to default")}
-                  onReset={() => devicePreferences.reset(["confirmQuit"])}
-                />
-              ) : undefined
-            }
-            control={guard(
-              quitTitle,
-              <SelectRoot
-                label={t("Quit shortcut")}
-                options={[
-                  { value: "direct", label: t("Quit immediately") },
-                  { value: "hold", label: t("Hold or press twice") },
-                  { value: "double-click", label: t("Press twice") },
-                ]}
-                value={preferences.confirmQuit}
-                onValueChange={(confirmQuit) => {
-                  if (confirmQuit === "direct" || confirmQuit === "hold" || confirmQuit === "double-click")
-                    devicePreferences.set({ confirmQuit });
-                }}
-              >
-                <SelectLabel className="sr-only" />
-                <SelectControl>
-                  <SelectTrigger />
-                  <SelectPopup />
-                </SelectControl>
-              </SelectRoot>,
-            )}
-          />
-          {/* T3 Code's row and words. The window reads the choice when a terminal is closed. */}
-          <SettingsRow
-            id="terminal-close-confirmation"
-            title={t("Terminal close confirmation")}
-            titleId={terminalTitle}
-            description={t("Ask before closing terminals and stopping their running processes.")}
-            reset={
-              preferences.confirmTerminalClose !== DEFAULT_DEVICE_PREFERENCES.confirmTerminalClose && !readOnly ? (
-                <SettingResetButton
-                  label={t("Reset terminal close confirmation to default")}
-                  onReset={() => devicePreferences.reset(["confirmTerminalClose"])}
-                />
-              ) : undefined
-            }
-            control={guard(
-              terminalTitle,
-              <Switch
-                aria-label={t("Confirm terminal closing")}
-                checked={preferences.confirmTerminalClose}
-                onCheckedChange={(on) => devicePreferences.set({ confirmTerminalClose: !!on })}
-              />,
-            )}
-          />
+      <SettingsSection id="confirmations" title={t("Confirmations")}>
+        <SettingsGroup>
+          <SidebarConfirmations />
+          <CloseConfirmations />
         </SettingsGroup>
       </SettingsSection>
-      <SettingsSection title={t("Accessibility")} description={readOnly ? reason : undefined}>
+      <SettingsSection id="display" title={t("Display")}>
         <SettingsGroup>
-          <SettingsRow
-            id="screen-reader-announcements"
-            title="Screen reader announcements"
-            titleId={speechTitle}
-            description="Choose what to announce as a turn runs. Reasoning stays private."
-            control={guard(
-              speechTitle,
-              <SelectRoot
-                label="Screen reader announcements"
-                options={[
-                  { value: "status", label: "Status only" },
-                  { value: "messages", label: "Status and messages" },
-                  { value: "everything", label: "Status, messages and tools" },
-                ]}
-                value={preferences.screenReaderAnnouncements}
-                onValueChange={(value) => {
-                  if (value === "status" || value === "messages" || value === "everything")
-                    devicePreferences.set({ screenReaderAnnouncements: value });
-                }}
-              >
-                <SelectLabel className="sr-only" />
-                <SelectControl>
-                  <SelectTrigger />
-                  <SelectPopup />
-                </SelectControl>
-              </SelectRoot>,
-            )}
-          />
-          <SettingsRow
-            id="screen-reader-window-title"
-            title="Turn status in window title"
-            titleId={readerTitle}
-            description="Include the active session’s progress and requests in the window title."
-            control={guard(
-              readerTitle,
-              <Switch
-                aria-label="Turn status in window title"
-                checked={preferences.screenReaderWindowTitle}
-                onCheckedChange={(enabled) => devicePreferences.set({ screenReaderWindowTitle: !!enabled })}
-              />,
-            )}
-          />
-        </SettingsGroup>
-      </SettingsSection>
-      <SettingsSection title={t("Display")}>
-        <SettingsGroup>
-          <SettingsRow
-            id="usage-limits-show-used"
-            title={t("Show usage consumed")}
-            titleId={usageTitle}
-            description={t("Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.")}
-            reset={
-              preferences.usageLimitsShowUsed !== DEFAULT_DEVICE_PREFERENCES.usageLimitsShowUsed && !readOnly ? (
-                <SettingResetButton
-                  label={t("Reset usage limit bar direction to default")}
-                  onReset={() => devicePreferences.reset(["usageLimitsShowUsed"])}
-                />
-              ) : undefined
-            }
-            control={guard(
-              usageTitle,
-              <Switch
-                aria-label={t("Show usage consumed")}
-                checked={preferences.usageLimitsShowUsed}
-                onCheckedChange={(on) => devicePreferences.set({ usageLimitsShowUsed: !!on })}
-              />,
-            )}
-          />
-          <SettingsRow
-            id="language"
-            title={t("Language")}
-            titleId={languageTitle}
-            description={t("System default follows your browser or OS language.")}
-            reset={
-              preferences.language !== null && !readOnly ? (
-                <SettingResetButton
-                  label={t("Reset language to default")}
-                  onReset={() => devicePreferences.reset(["language"])}
-                />
-              ) : undefined
-            }
-            control={guard(
-              languageTitle,
-              <SelectRoot
-                label={t("Language")}
-                options={[
-                  { value: SYSTEM_LANGUAGE, label: t("System default") },
-                  ...SUPPORTED_LOCALES.map((code) => ({ value: code, label: nativeLanguageName(code) })),
-                ]}
-                value={language}
-                onValueChange={chooseLanguage}
-              >
-                <SelectLabel className="sr-only" />
-                <SelectControl>
-                  <SelectTrigger />
-                  <SelectPopup />
-                </SelectControl>
-              </SelectRoot>,
-            )}
-          />
-          <SettingsRow
-            id="time-format"
-            title={t("Time format")}
-            titleId={timeTitle}
-            description={t("System default follows your browser or OS clock preference.")}
-            status={t("Example: {time}", { time: locale.time(SAMPLE_TIME) })}
-            reset={
-              preferences.timestampFormat !== "locale" && !readOnly ? (
-                <SettingResetButton
-                  label={t("Reset time format to default")}
-                  onReset={() => devicePreferences.reset(["timestampFormat"])}
-                />
-              ) : undefined
-            }
-            control={guard(
-              timeTitle,
-              <SelectRoot
-                label={t("Time format")}
-                options={TIMESTAMP_FORMATS.map((format) => ({ value: format, label: t(TIME_FORMAT_LABELS[format]) }))}
-                value={preferences.timestampFormat}
-                onValueChange={(format) => devicePreferences.set({ timestampFormat: format as TimestampFormat })}
-              >
-                <SelectLabel className="sr-only" />
-                <SelectControl>
-                  <SelectTrigger />
-                  <SelectPopup />
-                </SelectControl>
-              </SelectRoot>,
-            )}
-          />
+          <DisplayRows />
         </SettingsGroup>
       </SettingsSection>
     </>
   );
 }
 
-/** Settings → Threads: the sidebar's Working section, auto-settle and snooze options, and how a reply streams. */
-export function ThreadsSettings() {
+function ThreadDetailsRow() {
   const t = useTranslation();
-  const [sidebar, setSidebar] = useSidebarPrefs();
-  // The snooze previews say what each option means today; the page is short-lived, so the day it opened will do.
-  const [now] = useState(() => new Date());
+  const preferences = useDevicePreferences();
+  const [shown, show, locked] = useThreadDetailsVisibility();
   return (
-    <SettingsSection title={t("Threads")} hideTitle>
-      <SettingsGroup>
-        <SidebarThreadSettings prefs={sidebar} set={setSidebar} now={now} />
-        <ResponseStreamingSettings />
-      </SettingsGroup>
-    </SettingsSection>
+    <SwitchRow
+      id="thread-details"
+      title={t("Thread details")}
+      description={t("Show a card with the thread's details beside the chat.")}
+      managed={locked}
+      disabled={locked}
+      checked={shown}
+      onChange={show}
+      reset={
+        preferences.threadDetails !== null &&
+        !locked && {
+          label: t("Reset thread details to default"),
+          run: () => devicePreferences.reset(["threadDetails"]),
+        }
+      }
+    />
+  );
+}
+
+function CloseConfirmations() {
+  const t = useTranslation();
+  const { confirmTerminalClose, confirmQuit } = useDevicePreferences();
+  return (
+    <>
+      {/* The window reads the choice when a terminal is closed. */}
+      <SwitchRow
+        id="terminal-close-confirmation"
+        title={t("Terminal close confirmation")}
+        description={t("Ask before closing terminals and stopping their running processes.")}
+        checked={confirmTerminalClose}
+        onChange={(on) => devicePreferences.set({ confirmTerminalClose: on })}
+        reset={
+          confirmTerminalClose !== DEFAULT_DEVICE_PREFERENCES.confirmTerminalClose && {
+            label: t("Reset terminal close confirmation to default"),
+            run: () => devicePreferences.reset(["confirmTerminalClose"]),
+          }
+        }
+      />
+      {platformContext().isDesktop && (
+        <ChoiceRow
+          id="quit-confirmation"
+          title={t("Quit shortcut")}
+          description={t("Hold mode also quits on two quick presses.")}
+          width="w-40"
+          value={confirmQuit}
+          options={[
+            { value: "direct", label: t("Direct") },
+            { value: "hold", label: t("Hold") },
+            { value: "double-click", label: t("Double press") },
+          ]}
+          onChange={(value) => devicePreferences.set({ confirmQuit: value })}
+          reset={
+            confirmQuit !== DEFAULT_DEVICE_PREFERENCES.confirmQuit && {
+              label: t("Reset quit shortcut to default"),
+              run: () => devicePreferences.reset(["confirmQuit"]),
+            }
+          }
+        />
+      )}
+    </>
+  );
+}
+
+function DisplayRows() {
+  const t = useTranslation();
+  const locale = useLocale();
+  const { usageLimitsShowUsed, language, timestampFormat } = useDevicePreferences();
+  const known = (SUPPORTED_LOCALES as readonly string[]).includes(locale.language);
+  return (
+    <>
+      <SwitchRow
+        id="usage-limits-show-used"
+        title={t("Show usage consumed")}
+        description={t("Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.")}
+        checked={usageLimitsShowUsed}
+        onChange={(on) => devicePreferences.set({ usageLimitsShowUsed: on })}
+        reset={
+          usageLimitsShowUsed !== DEFAULT_DEVICE_PREFERENCES.usageLimitsShowUsed && {
+            label: t("Reset usage limit bar direction to default"),
+            run: () => devicePreferences.reset(["usageLimitsShowUsed"]),
+          }
+        }
+      />
+      <ChoiceRow
+        id="language"
+        title={t("Language")}
+        description={t("System default follows your browser or OS language.")}
+        width="w-40"
+        value={known ? locale.language : SYSTEM_LANGUAGE}
+        options={[
+          { value: SYSTEM_LANGUAGE, label: t("System default") },
+          ...SUPPORTED_LOCALES.map((code) => ({ value: code, label: nativeLanguageName(code) })),
+        ]}
+        onChange={(value) => devicePreferences.set({ language: value })}
+        reset={
+          language !== null && {
+            label: t("Reset language to default"),
+            run: () => devicePreferences.reset(["language"]),
+          }
+        }
+      />
+      <ChoiceRow
+        id="time-format"
+        title={t("Time format")}
+        description={t("System default follows your browser or OS clock preference.")}
+        status={t("Example: {time}", { time: locale.time(SAMPLE_TIME) })}
+        width="w-40"
+        value={timestampFormat}
+        options={TIMESTAMP_FORMATS.map((format) => ({ value: format, label: t(TIME_FORMAT_LABELS[format]) }))}
+        onChange={(value) => devicePreferences.set({ timestampFormat: value })}
+        reset={
+          timestampFormat !== "locale" && {
+            label: t("Reset time format to default"),
+            run: () => devicePreferences.reset(["timestampFormat"]),
+          }
+        }
+      />
+    </>
   );
 }
 
 /** The sidebar preferences the settings page edits, by the name their row has. */
 const SIDEBAR_SETTINGS: readonly (readonly [PrefField, string])[] = [
   ["hiddenNavigation", msg("Navigation entries")],
+  ["grouping", msg("Project grouping")],
+  ["projectSort", msg("Project order")],
+  ["threadSort", msg("Thread order")],
+  ["workingShelf", msg("Working section")],
+  ["boring", msg("Boring sidebar (group by project)")],
+  ["multiline", msg("Two-line folder rows")],
   ["confirmUnpin", msg("Unpin confirmation")],
   ["confirmArchive", msg("Archive confirmation")],
   ["confirmDelete", msg("Delete confirmation")],
-  ["workingShelf", msg("Working section")],
+  ["autoSettleOnMerge", msg("Auto-settle merged threads")],
   ["autoSettleAfterDays", msg("Auto-settle inactive threads")],
   ["autoSettleKeepPullRequests", msg("Keep threads with a PR")],
-  ["autoSettleOnMerge", msg("Auto-settle merged threads")],
   ["snoozePresets", msg("Snooze options")],
-  ["boring", msg("Boring sidebar (group by project)")],
-  ["multiline", msg("Two-line folder rows")],
   ["groupsEnabled", msg("Thread groups")],
   ["groupTint", msg("Group color background")],
 ];

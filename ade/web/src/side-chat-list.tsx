@@ -8,8 +8,9 @@ import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import type { SurfaceIcon } from "../icons";
 import { notify } from "./add-project-toasts";
 import type { Status } from "./bindings";
+import { attentionOf, movesChildren, type Child } from "./child-model";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { cancelTurn, sessionAction, sidebar } from "./ipc";
 import { onEveryRecord } from "./live";
 import { RELATIONS_KEY, openTargetFor, type Opener } from "./side-chat-actions";
@@ -60,6 +61,7 @@ function Row({
   stop?: { disabled: boolean; onClick: () => void };
   onOpen?: (at: Opener) => void;
 }) {
+  const t = useTranslation();
   const open = (event: MouseEvent) => {
     event.preventDefault();
     onOpen?.(event);
@@ -103,7 +105,7 @@ function Row({
           )}
         </button>
       </Tip>
-      {stop && <StopAction label={`Stop subagent ${title}`} {...stop} />}
+      {stop && <StopAction label={t("Stop subagent {title}", { title })} {...stop} />}
     </li>
   );
 }
@@ -138,11 +140,11 @@ export function useNow(active: boolean) {
 }
 
 const AGENT_STATUS = {
-  queued: "Queued",
-  running: "Running",
-  completed: "Completed",
-  failed: "Failed",
-  stopped: "Stopped",
+  queued: msg("Queued"),
+  running: msg("Running"),
+  completed: msg("Completed"),
+  failed: msg("Failed"),
+  stopped: msg("Stopped"),
 } as const;
 function AgentRow({
   agent,
@@ -155,11 +157,12 @@ function AgentRow({
   open?: () => void;
   stop?: { disabled: boolean; onClick: () => void };
 }) {
+  const t = useTranslation();
   const running = agent.status === "running";
   const now = useNow(running);
   const end = running ? now : agent.ended;
   const time = agent.started !== undefined && end !== undefined ? Math.max(0, end - agent.started) : undefined;
-  const status = AGENT_STATUS[agent.status];
+  const status = t(AGENT_STATUS[agent.status]);
   return (
     <Row
       mark={provider ? <ProviderMark provider={provider} className="size-4" /> : <Icon name="bot" />}
@@ -173,7 +176,7 @@ function AgentRow({
           lines={[
             agent.model,
             time === undefined ? status : `${status} · ${workingFor(time)}`,
-            agent.steps > 0 && `${agent.steps} step${agent.steps === 1 ? "" : "s"}`,
+            agent.steps > 0 && t(agent.steps === 1 ? "{count} step" : "{count} steps", { count: agent.steps }),
             agent.step ?? agent.result?.slice(0, 200),
           ]}
         />
@@ -209,6 +212,7 @@ export function AgentTree({
   open?: (call: string) => void;
   stopOf: (agent: AgentRun) => { disabled: boolean; onClick: () => void } | undefined;
 }) {
+  const t = useTranslation();
   const [picked, setPicked] = useState<boolean>();
   const shown = picked ?? agent.status === "running";
   return (
@@ -226,7 +230,7 @@ export function AgentTree({
               name="chevron-down"
               className={cn("size-3.5 transition-transform motion-reduce:transition-none", !shown && "-rotate-90")}
             />
-            <span className="tabular-nums">{doneOf(agent.members)} agents</span>
+            <span className="tabular-nums">{t("{count} agents", { count: doneOf(agent.members) })}</span>
           </button>
           {shown && (
             <div className="max-h-80 overflow-y-auto">
@@ -256,7 +260,7 @@ export function AgentTree({
       )}
       {agent.children.length > 0 && (
         <li>
-          <ul className="ps-4" aria-label={`Subagents of ${agent.title}`}>
+          <ul className="ps-4" aria-label={t("Subagents of {title}", { title: agent.title })}>
             {agent.children.map((child) => (
               <AgentTree key={child.call} agent={child} provider={provider} open={open} stopOf={stopOf} />
             ))}
@@ -267,7 +271,6 @@ export function AgentTree({
   );
 }
 
-type Child = [id: string, title: string, working: boolean];
 function useChildren(id: string) {
   const query = useQuery({
     queryKey: ["child-sessions", id],
@@ -279,7 +282,7 @@ function useChildren(id: string) {
   useEffect(
     () =>
       onEveryRecord((batch) => {
-        if (batch.some(({ event }) => event.type === "turn_start" || event.type === "turn_end")) void refetch();
+        if (movesChildren(batch)) void refetch();
       }),
     [refetch],
   );
@@ -339,7 +342,7 @@ export function RelatedRows({
             title={title}
             branch={related.id}
             failed={status === "failed"}
-            trailing={related.archived ? "Archived" : status && t(STATUS_LABELS[status])}
+            trailing={related.archived ? t("Archived") : status && t(STATUS_LABELS[status])}
             tip={
               <TipLines title={title} lines={[related.kind === "side" ? t(TEXT.sideChat) : t("Fork of this thread")]} />
             }
@@ -416,28 +419,32 @@ export function Lineage({
     try {
       await end();
     } catch (error) {
-      notify({ type: "error", title: "Could not stop subagent", description: String(error) });
+      notify({ type: "error", title: t("Could not stop subagent"), description: String(error) });
     }
     setStopping(undefined);
     void client.invalidateQueries({ queryKey: ["child-sessions", session] });
   };
-  const child = ([id, title, working]: Child) => (
-    <Row
-      key={id}
-      mark={<Icon name="bot" />}
-      dot={working ? "running" : "completed"}
-      title={title || "Subagent"}
-      branch={id}
-      trailing={working ? t("Running") : t("Done")}
-      tip={
-        <TipLines title={title || "Subagent"} lines={["Subagent in a session of its own", working && t("Running")]} />
-      }
-      stop={
-        working ? { disabled: stopping !== undefined, onClick: () => void stop(id, () => cancelTurn(id)) } : undefined
-      }
-      onOpen={(at) => onOpen(id, openTargetFor(at, panelAvailable))}
-    />
-  );
+  const child = (row: Child) => {
+    const [id, title, working] = row;
+    const state = t(attentionOf(row) ?? (working ? "Running" : "Done"));
+    return (
+      <Row
+        key={id}
+        mark={<Icon name="bot" />}
+        dot={working ? "running" : "completed"}
+        title={title || t("Subagent")}
+        branch={id}
+        trailing={state}
+        tip={
+          <TipLines title={title || t("Subagent")} lines={[t("Subagent in a thread of its own"), working && state]} />
+        }
+        stop={
+          working ? { disabled: stopping !== undefined, onClick: () => void stop(id, () => cancelTurn(id)) } : undefined
+        }
+        onOpen={(at) => onOpen(id, openTargetFor(at, panelAvailable))}
+      />
+    );
+  };
   const stopOf = ({ call, status, stop: command }: AgentRun) =>
     command && status === "running"
       ? {
@@ -450,14 +457,14 @@ export function Lineage({
   );
   return (
     <TitledSection
-      title={running ? `Lineage · ${running} running` : "Lineage"}
-      label="Lineage"
+      title={running ? t("Lineage · {count} running", { count: running }) : t("Lineage")}
+      label={t("Lineage")}
       showHeading={running > 0 || !!context || forks.length > 0}
       data-details-list
       actions={
         openPanel &&
         running + previous > 0 && (
-          <IconAction label="Open subagents in panel" onClick={openPanel}>
+          <IconAction label={t("Open subagents in panel")} onClick={openPanel}>
             <Icon name="panel-right" className="size-3.5" />
           </IconAction>
         )
@@ -481,7 +488,7 @@ export function Lineage({
           onClick={() => setPreviousOpen(!previousOpen)}
         >
           <Icon name="bot" className="text-muted" />
-          <span className="min-w-0 flex-1 truncate">Previous agents</span>
+          <span className="min-w-0 flex-1 truncate">{t("Previous agents")}</span>
           {failed > 0 && (
             <span className={cn("shrink-0 font-normal", SMALL_TEXT, "text-danger")}>
               {t("{count} failed", { count: failed })}
@@ -498,7 +505,7 @@ export function Lineage({
         </button>
       )}
       {previousOpen && (
-        <ul aria-label="Previous agents">
+        <ul aria-label={t("Previous agents")}>
           {finishedAgents.map(agent)}
           {finishedChildren.map(child)}
         </ul>

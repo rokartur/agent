@@ -14,6 +14,13 @@ export function preferences(raw: string | null): Preference {
   }
 }
 
+/** A model the user added to the agent's own, as `apply` in `ade/host/src/providers/models.rs` marks it. */
+export const isCustom = (choice: ConfigOption["choices"][number]) => choice.description === "Custom model";
+
+/** Left out of the model picker. As on the provider's page, a custom model always shows. */
+export const isHidden = (choice: ConfigOption["choices"][number], pref: Preference) =>
+  !isCustom(choice) && pref.hidden.includes(choice.value);
+
 export function orderedModels(option: ConfigOption, pref: Preference, starred: ReadonlySet<string>) {
   const positions = new Map(pref.order.map((value, i) => [value, i]));
   const sorted = [...option.choices].sort(
@@ -22,7 +29,7 @@ export function orderedModels(option: ConfigOption, pref: Preference, starred: R
       (positions.get(a.value) ?? Infinity) - (positions.get(b.value) ?? Infinity),
   );
   // Hiding affects suggestions only. Keep the active model in each thread that uses it.
-  return sorted.filter((choice) => choice.value === option.current || !pref.hidden.includes(choice.value));
+  return sorted.filter((choice) => choice.value === option.current || !isHidden(choice, pref));
 }
 
 const RECENT = 5;

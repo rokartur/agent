@@ -7,10 +7,13 @@ import { Button, buttonClass } from "@rokartur/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { environmentsView } from "./environment-ipc";
 import { Icon } from "./icon";
+import { DrawnCheck, IconSwap } from "./icon-swap";
 import { useTranslation } from "./internationalization";
+import { pauseOffscreen, rise } from "./motion";
 import { knownElsewhere, type ProviderRelease } from "./update-everything";
 import { openUpdateEverything } from "./update-everything-dialog";
 import {
@@ -119,19 +122,27 @@ export function UpdatePill({ prepareRestart }: { prepareRestart: () => Promise<v
         percent: null,
       }
     : null;
-  const view = pillView(state, dismissed) ?? elsewhere;
-  if (!view || !state) return null;
+  const view = pillView(state, dismissed, t) ?? elsewhere;
   return (
-    <UpdatePillFace
-      state={state}
-      view={view}
-      countdown={countdown}
-      failure={failure}
-      pending={pending}
-      onAction={act}
-    />
+    <AnimatePresence initial={false}>
+      {view && state && (
+        <motion.div key="pill" className="flex" {...rise}>
+          <UpdatePillFace
+            state={state}
+            view={view}
+            countdown={countdown}
+            failure={failure}
+            pending={pending}
+            onAction={act}
+          />
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
+
+/** How long the check of a finished download stays before the arrow is back. */
+const DONE_MS = 1500;
 
 type FaceProps = {
   state: UpdateState;
@@ -146,20 +157,36 @@ type FaceProps = {
 /** The pill and its popover for one state, without the app around it. */
 export function UpdatePillFace(props: FaceProps) {
   const { view, countdown } = props;
+  const t = useTranslation();
   const [open, setOpen] = useState(false);
   const label = countdown === null ? view.label : `${Math.max(countdown, 0)}s`;
+  const [seen, setSeen] = useState({ tone: view.tone, done: false });
+  if (seen.tone !== view.tone)
+    setSeen({ tone: view.tone, done: seen.tone === "progress" && view.primary === "restart" });
+  useEffect(() => {
+    if (!seen.done) return;
+    const timer = setTimeout(() => setSeen((now) => ({ ...now, done: false })), DONE_MS);
+    return () => clearTimeout(timer);
+  }, [seen.done]);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        aria-label={`${view.title}${countdown === null ? "" : `, ${countdownLabel(countdown)}`}`}
+        aria-label={`${view.title}${countdown === null ? "" : `, ${countdownLabel(countdown, t)}`}`}
         title={view.title}
         data-testid="update-pill"
         className={cn(buttonClass({ variant: "ghost", size: "sm" }), "gap-1 px-1.5 text-xs", TONE[view.tone])}
       >
-        <Icon
-          name={TONE_ICON[view.tone]}
-          className={cn(view.tone === "progress" && "animate-spin motion-reduce:animate-none")}
-        />
+        <IconSwap at={seen.done ? "done" : view.tone}>
+          {seen.done ? (
+            <DrawnCheck className="size-4" />
+          ) : (
+            <Icon
+              ref={view.tone === "progress" ? pauseOffscreen : undefined}
+              name={TONE_ICON[view.tone]}
+              className={cn(view.tone === "progress" && "animate-spin motion-reduce:animate-none")}
+            />
+          )}
+        </IconSwap>
         <span>{label}</span>
       </PopoverTrigger>
       <PopoverContent>
@@ -206,8 +233,8 @@ export function UpdatePanel({
           className="h-1 overflow-hidden rounded-full bg-control-track"
         >
           <div
-            className="h-full rounded-full bg-accent transition-[width] motion-reduce:transition-none"
-            style={{ width: `${view.percent}%` }}
+            className="h-full origin-left bg-foreground transition-transform duration-(--duration-considered) ease-spring rtl:origin-right"
+            style={{ transform: `scaleX(${view.percent / 100})` }}
           />
         </div>
       )}
@@ -216,7 +243,7 @@ export function UpdatePanel({
         {countdown !== null ? (
           <>
             <span aria-live="polite" className="mr-auto self-center text-xs text-secondary">
-              {countdownLabel(countdown)}
+              {countdownLabel(countdown, t)}
             </span>
             <Button size="sm" variant="ghost" disabled={pending} onClick={() => onAction("later")}>
               {t("Later")}
@@ -239,7 +266,7 @@ export function UpdatePanel({
                 disabled={pending}
                 onClick={() => onAction(view.primary!)}
               >
-                {ACTION_LABELS[view.primary]}
+                {t(ACTION_LABELS[view.primary])}
               </Button>
             )}
           </>
@@ -268,7 +295,9 @@ function ReleaseNotes({ state }: { state: UpdateState }) {
       ))}
       {state.omitted_release_count > 0 && (
         <p className="text-xs text-secondary">
-          And {state.omitted_release_count} earlier {state.omitted_release_count === 1 ? "release" : "releases"}.
+          {state.omitted_release_count === 1
+            ? t("And 1 earlier release.")
+            : t("And {count} earlier releases.", { count: state.omitted_release_count })}
         </p>
       )}
     </div>

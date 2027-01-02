@@ -28,6 +28,9 @@ export const providerChange = (change: ProviderChange) => invoke<ProvidersView>(
 export const providerAuthCommand = (id: string, account: string, action: AuthAction, method: string | null = null) =>
   invoke<TerminalCommand>("provider_auth_command", { id, account, action, method });
 
+/** Removes the login Copilot keeps. */
+export const signOutCopilot = () => invoke("provider_copilot_sign_out");
+
 /** Session `id`'s usage limits, its agent's accounts and what the failover would do now. */
 export const sessionLimits = (id: string) => invoke<SessionLimits>("session_limits", { id });
 

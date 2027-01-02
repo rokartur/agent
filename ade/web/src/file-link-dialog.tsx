@@ -58,14 +58,14 @@ export default function FileLinkDialog({
         onKeyDown={findInFile}
         className="flex h-[min(85dvh,896px)] w-[min(100%-2rem,1024px)] flex-col overflow-hidden"
       >
-        <div className="flex shrink-0 items-center justify-end gap-1 p-2">
-          <Button variant="ghost" size="sm" onClick={() => leaveFor(fileForPanel(file, rendered))}>
+        <div className="flex h-10 shrink-0 items-center justify-end pe-10">
+          <Button variant="ghost" size="sm" className="text-xs" onClick={() => leaveFor(fileForPanel(file, rendered))}>
             <span className="flex items-center gap-1.5">
               <ToolbarGlyph name="panel-right" className="size-3.5" />
               {t("Open in panel")}
             </span>
           </Button>
-          <DialogDismiss className="m-0" />
+          <DialogDismiss className="end-1.5 top-1.5 size-7" />
         </div>
         <div className="min-h-0 flex-1">
           <FilesTab

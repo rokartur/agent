@@ -26,7 +26,7 @@ export function ThreadLoad() {
   const cpu = data.cpu === null ? null : Math.round(data.cpu);
   const { memory, disk } = data;
   return (
-    <DetailsSection label="Machine load">
+    <DetailsSection label={t("Machine load")}>
       <UsageRows>
         {cpu !== null && (
           <UsageRow
@@ -34,11 +34,13 @@ export function ThreadLoad() {
             percent={cpu}
             tone={tone("cpu")}
             value={`${cpu}%`}
-            title={`CPU: ${cpu}% used`}
+            title={t("{name}: {percent}% used", { name: "CPU", percent: cpu })}
             details={[
               tone("cpu")
-                ? "Some tasks are waiting for a free CPU."
-                : `${data.cores} CPU${data.cores === 1 ? "" : "s"}`,
+                ? t("Some tasks are waiting for a free CPU.")
+                : data.cores === 1
+                  ? t("1 CPU")
+                  : t("{count} CPUs", { count: data.cores }),
             ]}
           />
         )}
@@ -48,24 +50,27 @@ export function ThreadLoad() {
             percent={spacePercent(memory)}
             tone={tone("memory")}
             value={`${machineBytes(memory.used)} / ${machineBytes(memory.total)}`}
-            title={`Memory: ${spacePercent(memory)}% used`}
+            title={t("{name}: {percent}% used", { name: t("Memory"), percent: spacePercent(memory) })}
             details={[
               tone("memory")
-                ? "Agents keep waiting while the system frees up memory."
-                : `${machineBytes(memory.total - memory.used)} available`,
+                ? t("Agents keep waiting while the system frees up memory.")
+                : t("{size} available", { size: machineBytes(memory.total - memory.used) }),
             ]}
           />
         )}
         {disk && (
           <UsageRow
-            label="Disk"
+            label={t("Disk")}
             percent={spacePercent(disk)}
             tone={tone("disk")}
             value={`${machineBytes(disk.used)} / ${machineBytes(disk.total)}`}
-            title={`Disk: ${spacePercent(disk)}% used`}
+            title={t("{name}: {percent}% used", { name: t("Disk"), percent: spacePercent(disk) })}
             details={[
-              ...(tone("disk") ? ["Running low on disk space."] : []),
-              `${machineBytes(disk.total - disk.used)} free of ${machineBytes(disk.total)}`,
+              ...(tone("disk") ? [t("Running low on disk space.")] : []),
+              t("{free} free of {total}", {
+                free: machineBytes(disk.total - disk.used),
+                total: machineBytes(disk.total),
+              }),
             ]}
           />
         )}

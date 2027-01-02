@@ -1,7 +1,8 @@
-import { Button } from "@rokartur/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
+import { BannerButton, ComposerBanner } from "./composer-banner";
+import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 import { sendPrompt, type SessionRecord } from "./ipc";
 import { sessionLimits } from "./providers-ipc";
@@ -66,27 +67,27 @@ function Choice({ id, ended }: { id: string; ended: number }) {
     }
   }
   return (
-    <div
-      role="group"
-      aria-label="Compact idle thread"
-      className="mx-auto flex flex-wrap items-center gap-2 rounded-panel border bg-surface px-3 py-1 text-sm"
-    >
-      <span>This long thread was idle for over an hour. Compact its context?</span>
-      <Button size="sm" variant="secondary" disabled={busy} onClick={() => void compact()}>
-        {t("Compact")}
-      </Button>
-      <Button
-        size="sm"
-        variant="ghost"
-        disabled={busy}
-        onClick={() => {
-          sessionStorage.setItem(key, String(ended));
-          dismiss(true);
-        }}
-      >
-        Keep
-      </Button>
-      {error && <span role="alert">{error}</span>}
-    </div>
+    <ComposerBanner
+      variant={error ? "error" : undefined}
+      icon={<Icon name={error ? "circle-alert" : "clock"} className="size-3" />}
+      title={t("Compact idle thread")}
+      description={error || t("This long thread was idle for over an hour. Compact its context?")}
+      actions={
+        <>
+          <BannerButton disabled={busy} onClick={() => void compact()}>
+            {t("Compact now")}
+          </BannerButton>
+          <BannerButton
+            disabled={busy}
+            onClick={() => {
+              sessionStorage.setItem(key, String(ended));
+              dismiss(true);
+            }}
+          >
+            {t("Keep")}
+          </BannerButton>
+        </>
+      }
+    />
   );
 }

@@ -1,11 +1,11 @@
-// The pieces Settings → Tools is laid out with, in T3's settings geometry: a readable column, a section title of 16px
-// over a rounded group of rows, each row its title and description beside its control.
+// The parts Settings → Tools and Maintenance draw their rows with, over the settings page's own section and row.
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { cn } from "cn";
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { DialogFooter } from "./dialog-footer";
 import { useTranslation } from "./internationalization";
+import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
 import type { Tone } from "./tool-settings-model";
 
 export function ToolSection({
@@ -21,16 +21,10 @@ export function ToolSection({
   action?: ReactNode;
   children: ReactNode;
 }) {
-  const headingId = useId();
   return (
-    <section id={id} aria-labelledby={headingId} className="tool-settings-section">
-      <div className="tool-settings-section-head">
-        <h2 id={headingId}>{title}</h2>
-        {action && <div className="tool-settings-section-action">{action}</div>}
-        {description && <p className="tool-settings-section-description">{description}</p>}
-      </div>
-      <div className="tool-settings-group">{children}</div>
-    </section>
+    <SettingsSection id={id} title={title} description={description} headerAction={action}>
+      <SettingsGroup>{children}</SettingsGroup>
+    </SettingsSection>
   );
 }
 
@@ -40,7 +34,6 @@ export function ToolRow({
   status,
   control,
   children,
-  className,
   label,
 }: {
   title: ReactNode;
@@ -48,27 +41,19 @@ export function ToolRow({
   status?: ReactNode;
   control?: ReactNode;
   children?: ReactNode;
-  className?: string;
   /** The row's accessible name when the title is not plain text. */
   label?: string;
 }) {
-  const titleId = useId();
   return (
-    <div
-      role="group"
-      aria-labelledby={label ? undefined : titleId}
-      aria-label={label}
-      className={cn("tool-settings-row", className)}
-    >
-      <div className="tool-settings-row-main">
-        <div className="tool-settings-row-text">
-          <h3 id={titleId}>{title}</h3>
-          {description && <p>{description}</p>}
-          {status && <div className="tool-settings-row-status">{status}</div>}
-        </div>
-        {control && <div className="tool-settings-row-control">{control}</div>}
-      </div>
-      {children}
+    <div role={label ? "group" : undefined} aria-label={label}>
+      <SettingsRow
+        title={<span className="flex flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">{title}</span>}
+        description={description}
+        status={status}
+        control={control}
+      >
+        {children}
+      </SettingsRow>
     </div>
   );
 }
@@ -127,8 +112,8 @@ export function ConfirmDialog({
         <DialogBody>
           <div className="flex flex-col gap-3">
             {children}
-            <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="ghost" onClick={onClose} disabled={working}>
+            <DialogFooter>
+              <Button type="button" variant="secondary" onClick={onClose} disabled={working}>
                 {t("Cancel")}
               </Button>
               <Button
@@ -139,7 +124,7 @@ export function ConfirmDialog({
               >
                 {confirmLabel}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         </DialogBody>
       </DialogPopup>

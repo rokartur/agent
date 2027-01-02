@@ -84,7 +84,7 @@ export function useStartTriage({ command, openSession, shouldOpen }: StartTriage
         client.invalidateQueries({ queryKey: ["sessions"] }),
       ]);
       clearTimeout(pending);
-      if (shown) notify({ id, type: "success", title: t("Triage session ready"), duration: 1_500 });
+      if (shown) notify({ id, type: "success", title: t("Triage thread ready"), duration: 1_500 });
       if (shouldOpen?.() !== false) openSession(made.id);
     } catch (error) {
       clearTimeout(pending);

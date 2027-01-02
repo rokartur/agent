@@ -1,6 +1,7 @@
 // Voice input for the composer: one recording at a time, from the mic button to text in the draft or a WAV file
 // beside it. The engines live in ade/host/src/speech.rs; this is the state the composer shows, with the phases, error
 // labels and limits of T3 Code's voice input. No DOM and no IPC imports here, so every path runs in a test.
+import { msg } from "./internationalization";
 import type { DictationEvent, DictationMode, DictationOptions, VoiceEngine } from "./media-ipc";
 
 export type VoiceMode = DictationMode;
@@ -8,17 +9,17 @@ export type VoicePhase = "idle" | "preparing" | "recording" | "transcribing" | "
 
 /** The codes speech.rs reports, with T3 Code's short labels. */
 export const VOICE_ERRORS = {
-  "microphone-blocked": "Mic blocked",
-  "microphone-missing": "No mic found",
-  "microphone-failed": "Mic failed",
-  "speech-blocked": "Speech Recognition blocked",
-  unavailable: "Voice input unavailable",
-  "start-failed": "Could not start",
-  "no-speech": "No speech heard",
-  "transcription-failed": "Transcription failed",
-  "cloud-failed": "Transcription failed",
-  "environment-failed": "Transcription failed",
-  interrupted: "Recording interrupted",
+  "microphone-blocked": msg("Mic blocked"),
+  "microphone-missing": msg("No mic found"),
+  "microphone-failed": msg("Mic failed"),
+  "speech-blocked": msg("Speech Recognition blocked"),
+  unavailable: msg("Voice input unavailable"),
+  "start-failed": msg("Could not start"),
+  "no-speech": msg("No speech heard"),
+  "transcription-failed": msg("Transcription failed"),
+  "cloud-failed": msg("Transcription failed"),
+  "environment-failed": msg("Transcription failed"),
+  interrupted: msg("Recording interrupted"),
 } as const;
 
 export type VoiceErrorCode = keyof typeof VOICE_ERRORS;
@@ -144,9 +145,9 @@ export type DictationStart =
 
 /** The sentences of the refusals no engine words. */
 export const DICTATION_REFUSALS = {
-  unavailable: "Voice input is not available on this device.",
-  disabled: "The composer cannot take voice input right now.",
-  busy: "Voice input is recording in another thread. Stop it first.",
+  unavailable: msg("Voice input is not available on this device."),
+  disabled: msg("The composer cannot take voice input right now."),
+  busy: msg("Voice input is recording in another thread. Stop it first."),
 } as const;
 
 /** Why no engine can hear the user: the reason of the engine the user chose, else of the last one of this device,

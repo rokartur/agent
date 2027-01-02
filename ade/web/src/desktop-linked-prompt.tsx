@@ -9,6 +9,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncEx
 import { notify } from "./add-project-toasts";
 import { modelChoiceFor, modelNote, pendingPrompts, type PendingPrompt } from "./desktop-links";
 import type { LinkedPrompt } from "./desktop-prompt-link";
+import { msg, translate } from "./internationalization";
 import { setOption, type ConfigOption } from "./ipc";
 
 /** What a composer holds, for the commands that copy it. */
@@ -48,21 +49,24 @@ export function hiddenCharactersNotice(prompt: LinkedPrompt) {
   const count = prompt.hiddenCharacters;
   return {
     type: "warning" as const,
-    title: "This prompt had hidden characters, it may be malicious",
-    description: `Agent removed ${count} hidden ${count === 1 ? "character" : "characters"}. Read the prompt before you send it.`,
+    title: translate("This prompt had hidden characters, it may be malicious"),
+    description:
+      count === 1
+        ? translate("Agent removed 1 hidden character. Read the prompt before you send it.")
+        : translate("Agent removed {count} hidden characters. Read the prompt before you send it.", { count }),
     duration: Infinity,
   };
 }
 
 export const placedNotice = (notes: readonly string[]) => ({
   type: "info" as const,
-  title: "Prompt added from a link",
-  description: ["Read it before you send.", ...notes].join(" "),
+  title: translate("Prompt added from a link"),
+  description: [translate("Read it before you send."), ...notes].join(" "),
 });
 
-export const REPLACE_TITLE = "Linked prompt ready";
-export const REPLACE_QUESTION = "This session already has a draft. Replace it with the linked prompt?";
-export const REPLACE_ACTION = "Replace draft";
+export const REPLACE_TITLE = msg("Linked prompt ready");
+export const REPLACE_QUESTION = msg("This thread already has a draft. Replace it with the linked prompt?");
+export const REPLACE_ACTION = msg("Replace draft");
 
 type Props = {
   /** The session this composer writes to. */
@@ -106,8 +110,8 @@ export function LinkedPromptInbox({ id, agent, agents, config, stored }: Props) 
     if (placesAtOnce({ text: input.text, attachments }, prompt.text)) return put();
     notify({
       type: "info",
-      title: REPLACE_TITLE,
-      description: REPLACE_QUESTION,
+      title: translate(REPLACE_TITLE),
+      description: translate(REPLACE_QUESTION),
       duration: Infinity,
       action: {
         label: REPLACE_ACTION,
@@ -135,7 +139,7 @@ export function LinkedPromptInbox({ id, agent, agents, config, stored }: Props) 
     if (!picker || !choice) {
       notify({
         type: "info",
-        title: "The link's model is not used",
+        title: translate("The link's model is not used"),
         description: modelNote(asked.model, asked.provider),
       });
       return;
@@ -144,8 +148,8 @@ export function LinkedPromptInbox({ id, agent, agents, config, stored }: Props) 
     setOption(id, picker, choice.value).catch((error: unknown) =>
       notify({
         type: "error",
-        title: "Could not pick the link's model",
-        description: `${String(error)} The session keeps the model it had.`,
+        title: translate("Could not pick the link's model"),
+        description: `${String(error)} ${translate("The thread keeps the model it had.")}`,
       }),
     );
   });

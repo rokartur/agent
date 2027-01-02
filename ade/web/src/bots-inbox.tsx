@@ -7,6 +7,7 @@ import { Textarea } from "@rokartur/ui/textarea";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { AnimatePresence, motion } from "motion/react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { folderName, relativeTime } from "./automations-model";
 import {
@@ -18,6 +19,7 @@ import {
   inbox,
   JOB_LABEL,
   jobTone,
+  withAnswered,
   type InboxEntry,
   type InboxKind,
   type WorkEntry,
@@ -26,7 +28,10 @@ import {
 import { BotName, botOptions, Choice, Empty, Notices, PageHead, Text, type PageProps } from "./bots-parts";
 import { setBotPrefs, useBotPrefs } from "./bots-prefs";
 import { useTranslation } from "./internationalization";
+import { DrawnCheck } from "./icon-swap";
 import { answer, sessionRecords, setUnread } from "./ipc";
+import { useListMotion } from "./list-motion";
+import { arriving, ms, rise } from "./motion";
 import { openRequest, storedThread } from "./thread";
 
 const QuestionForm = lazy(async () => ({ default: (await import("./question-form")).QuestionForm }));
@@ -46,55 +51,106 @@ export function InboxPage(props: PageProps) {
   const { view, acts } = props;
   const [kind, setKind] = useState("");
   const [bot, setBot] = useState("");
-  const all = useMemo(() => inbox(view), [view]);
-  const shown = all.filter((entry) => (!kind || entry.kind === kind) && (!bot || entry.bot === bot));
-  const readable = shown.filter(
+  const answers = useAnswers();
+  const all = useMemo(() => inbox(view, t), [view, t]);
+  const open = all.filter((entry) => (!kind || entry.kind === kind) && (!bot || entry.bot === bot));
+  const shown = withAnswered(
+    open,
+    answers.all.map(({ entry }) => entry),
+  );
+  const readable = open.filter(
     (entry) => entry.kind === "result" || entry.kind === "error" || entry.kind === "message",
   );
   return (
-    <section aria-label="Inbox" className="bots-page">
-      <PageHead title="Inbox" note="Questions, approvals, errors and results of every bot.">
+    <section aria-label={t("Inbox")} className="bots-page">
+      <PageHead title={t("Inbox")} note={t("Questions, approvals, errors and results of every bot.")}>
         <span role="status" className="bots-quiet">
-          {shown.length === all.length ? t("{count} open", { count: all.length }) : `${shown.length} of ${all.length}`}
+          {open.length === all.length
+            ? t("{count} open", { count: all.length })
+            : t("{count} of {total}", { count: open.length, total: all.length })}
         </span>
         <Choice
           hideLabel
           label={t("Kind")}
           value={kind}
-          options={[["", "Everything"], ...(Object.entries(INBOX_LABEL) as [string, string][])]}
+          options={[
+            ["", t("Everything")],
+            ...Object.entries(INBOX_LABEL).map(([one, label]) => [one, t(label)] as [string, string]),
+          ]}
           onChange={setKind}
         />
-        <Choice hideLabel label="Bot" value={bot} options={botOptions(view, ["", "Every bot"])} onChange={setBot} />
+        <Choice
+          hideLabel
+          label={t("Bot")}
+          value={bot}
+          options={botOptions(view, ["", t("Every bot")])}
+          onChange={setBot}
+        />
         <MarkRead entries={readable} {...props} />
       </PageHead>
       <Places {...props} here="inbox" />
       <Notices acts={acts} />
-      {shown.length === 0 ? (
-        <Empty title={all.length ? "Nothing matches the filter." : "Nothing waits for you."} />
-      ) : (
+      <AnimatePresence initial={false}>
+        {shown.length === 0 && (
+          <motion.div {...rise} exit={undefined}>
+            <Empty title={all.length ? t("Nothing matches the filter.") : t("Nothing waits for you.")} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+      {shown.length > 0 && (
         <List
-          label="Inbox entries"
+          label={t("Inbox entries")}
           count={shown.length}
           keyOf={(index) => shown[index]!.key}
           size={132}
-          render={(index) => <Entry entry={shown[index]!} {...props} />}
+          scope={`${kind} ${bot}`}
+          render={(index) => <Entry entry={shown[index]!} answers={answers} {...props} />}
         />
       )}
     </section>
   );
 }
 
+/** An entry and what became of it, once that is known. */
+type Answered = { entry: InboxEntry; result: string };
+type Answers = ReturnType<typeof useAnswers>;
+
+/** The entries an answer is on its way for, and for a moment those that have it. */
+function useAnswers() {
+  const [all, setAll] = useState<Answered[]>([]);
+  const drop = (key: string) => setAll((now) => now.filter(({ entry }) => entry.key !== key));
+  const put = (one: Answered) => setAll((now) => [...now.filter(({ entry }) => entry.key !== one.entry.key), one]);
+  return {
+    all,
+    /** Keeps the entry while `work` answers it, then has it say `result` and go. Null, as an error, leaves it open. */
+    give: async <T,>(entry: InboxEntry, result: string, work: Promise<T>): Promise<T> => {
+      put({ entry, result: "" });
+      const made = await work.catch((failure: unknown) => {
+        drop(entry.key);
+        throw failure;
+      });
+      if (made === null) drop(entry.key);
+      else {
+        put({ entry, result });
+        setTimeout(() => drop(entry.key), ms.standard + 500);
+      }
+      return made;
+    },
+  };
+}
+
 /** The Inbox and the active work, which open from one button of the sidebar. */
 function Places({ view, go, here }: PageProps & { here: "inbox" | "work" }) {
+  const t = useTranslation();
   const waiting = inbox(view).length;
   const working = activeWork(view).length;
   return (
     <div className="bots-places">
       <SegmentedControlRoot
-        label="What to show"
+        label={t("What to show")}
         options={[
-          { value: "inbox", label: waiting ? `Inbox (${waiting})` : "Inbox" },
-          { value: "work", label: working ? `Active work (${working})` : "Active work" },
+          { value: "inbox", label: waiting ? `${t("Inbox")} (${waiting})` : t("Inbox") },
+          { value: "work", label: working ? `${t("Active work")} (${working})` : t("Active work") },
         ]}
         value={here}
         onValueChange={(page) => go({ page: page === "work" ? "work" : "inbox" })}
@@ -111,29 +167,44 @@ export function List({
   count,
   keyOf,
   size,
+  scope,
   render,
 }: {
   label: string;
   count: number;
   keyOf: (index: number) => string;
   size: number;
+  /** What the list is narrowed to. */
+  scope: string;
   render: (index: number) => React.ReactNode;
 }) {
-  const scroll = useRef<HTMLDivElement>(null);
+  const [scroll, setScroll] = useState<HTMLDivElement | null>(null);
+  const [opened] = useState(() => performance.now());
   const virtual = useVirtualizer({
     count,
-    getScrollElement: () => scroll.current,
+    getScrollElement: () => scroll,
     getItemKey: keyOf,
     estimateSize: () => size,
     overscan: 4,
     initialRect: { width: 800, height: 900 },
   });
+  const height = virtual.getTotalSize();
+  const slots = virtual.getVirtualItems();
+  useListMotion(scroll, virtual.measurementsCache, {
+    key: (slot) => String(slot.key),
+    start: (slot) => slot.start,
+    size: (slot) => slot.size,
+    scope,
+    // The questions are read once the list is open, and their cards grow then.
+    when: () => performance.now() - opened > 600,
+  });
   return (
-    <div ref={scroll} className="bots-scroll">
-      <ul aria-label={label} className="bots-list" style={{ height: virtual.getTotalSize() }}>
-        {virtual.getVirtualItems().map((slot) => (
+    <div ref={setScroll} className="bots-scroll">
+      <ul aria-label={label} className="bots-list" style={{ height }}>
+        {slots.map((slot) => (
           <li
             key={slot.key}
+            data-item-key={slot.key}
             data-index={slot.index}
             ref={virtual.measureElement}
             style={{ transform: `translateY(${slot.start}px)` }}
@@ -147,52 +218,103 @@ export function List({
 }
 
 function MarkRead({ entries, acts }: PageProps & { entries: InboxEntry[] }) {
+  const t = useTranslation();
   return (
-    <Button variant="secondary" disabled={!entries.length || !!acts.busy} onClick={() => void read(entries, acts)}>
-      Mark shown as read
+    <Button
+      variant="secondary"
+      size="sm"
+      disabled={!entries.length || !!acts.busy}
+      onClick={() => void read(entries, acts)}
+    >
+      {t("Mark shown as read")}
     </Button>
   );
 }
 
+/** Null when it failed. */
 async function read(entries: InboxEntry[], acts: PageProps["acts"]) {
   const jobs = entries.flatMap((entry) => (entry.job && entry.key.startsWith("job:") ? [entry.job.id] : []));
   const sessions = entries.flatMap((entry) => (entry.session ? [entry.session] : []));
-  if (jobs.length) await acts.change({ type: "read", jobs });
-  if (sessions.length) await acts.run(() => setUnread(sessions, false));
+  if (jobs.length && (await acts.change({ type: "read", jobs })) === null) return null;
+  if (sessions.length && (await acts.run(() => setUnread(sessions, false))) === null) return null;
 }
 
-function Entry({ entry, view, now, go, openSession, acts }: PageProps & { entry: InboxEntry }) {
+function Entry({
+  entry,
+  answers,
+  view,
+  now,
+  go,
+  openSession,
+  acts,
+}: PageProps & { entry: InboxEntry; answers: Answers }) {
   const t = useTranslation();
+  const card = useRef<HTMLElement>(null);
+  const result = answers.all.find((one) => one.entry.key === entry.key)?.result;
+  const give = async <T,>(said: string, work: Promise<T>) => {
+    const next = card.current!.contains(document.activeElement) && nextCard(card.current!);
+    const made = await answers.give(entry, said, work);
+    // On the card and not on its first button: Enter pressed twice must not approve what was not read.
+    if (made !== null && next) next.focus({ preventScroll: true });
+    return made;
+  };
+  /** The page's changes, said on the card in place of the notice over the list. */
+  const here: PageProps["acts"] = {
+    ...acts,
+    change: (change, said = t("Done."), key) => give(said, acts.change(change, "", key)),
+  };
   const bot = view.bots.find((one) => one.id === entry.bot);
   const { job, approval, memory } = entry;
   const locked = !!acts.busy;
   const captain = job?.parent ? view.jobs.find((one) => one.id === job.parent) : undefined;
   return (
-    <article className="bots-card" data-kind={entry.kind} aria-label={`${INBOX_LABEL[entry.kind]}: ${entry.title}`}>
+    <article
+      ref={card}
+      tabIndex={-1}
+      className="bots-card"
+      data-kind={entry.kind}
+      data-answered={!!result || undefined}
+      aria-label={`${t(INBOX_LABEL[entry.kind])}: ${entry.title}`}
+    >
+      {result && (
+        <motion.p
+          role="status"
+          className="bots-result"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1, transition: arriving }}
+        >
+          <DrawnCheck className="size-4" />
+          {result}
+        </motion.p>
+      )}
       <header>
         <Badge size="sm" tone={TONE[entry.kind]}>
-          {INBOX_LABEL[entry.kind]}
+          {t(INBOX_LABEL[entry.kind])}
         </Badge>
         <BotName bot={bot} onOpen={bot && (() => go({ page: "bot", id: bot.id }))} />
-        {captain && <span className="bots-quiet">part of {captain.title}</span>}
+        {captain && <span className="bots-quiet">{t("part of {title}", { title: captain.title })}</span>}
         <span className="flex-1" />
-        {entry.at > 0 && <time className="bots-quiet">{relativeTime(entry.at, now)}</time>}
+        {entry.at > 0 && <time className="bots-quiet">{relativeTime(entry.at, now, t)}</time>}
       </header>
-      <h2>{entry.title || "Untitled"}</h2>
+      <h2>{entry.title || t("Untitled")}</h2>
       {entry.kind === "question" && entry.session ? (
-        <SessionQuestion session={entry.session} fallback={entry.text} />
+        <SessionQuestion session={entry.session} fallback={entry.text} give={(work) => give(t("Answered."), work)} />
       ) : (
         <Text text={entry.text} />
       )}
       {approval && (
         <p className="bots-quiet">
           {approval.repo}
-          {approval.number ? ` ${approval.kind === "pr" ? "pull request" : "issue"} #${approval.number}` : ""}
-          {approval.head ? ` at ${approval.head.slice(0, 10)}. A newer commit needs a new approval.` : ""}
+          {approval.number ? ` ${approval.kind === "pr" ? t("pull request") : t("issue")} #${approval.number}` : ""}
+          {approval.head
+            ? ` ${t("at {commit}. A newer commit needs a new approval.", { commit: approval.head.slice(0, 10) })}`
+            : ""}
         </p>
       )}
       {memory?.versions.length ? (
-        <p className="bots-quiet">Now: {memory.versions.at(-1)!.text || "forgotten"}</p>
+        <p className="bots-quiet">
+          {t("Now:")} {memory.versions.at(-1)!.text || t("forgotten")}
+        </p>
       ) : null}
       {memory?.proposed?.source.quote && <blockquote>{memory.proposed.source.quote}</blockquote>}
       <footer>
@@ -201,17 +323,17 @@ function Entry({ entry, view, now, go, openSession, acts }: PageProps & { entry:
             <Button
               size="sm"
               disabled={locked || view.read_only}
-              onClick={() => void acts.change({ type: "approve", approval: approval!.id, yes: true }, "Approved.")}
+              onClick={() => void here.change({ type: "approve", approval: approval!.id, yes: true }, t("Approved."))}
             >
-              {approval!.merge ? "Approve the merge" : t("Approve")}
+              {approval!.merge ? t("Approve the merge") : t("Approve")}
             </Button>
             <Button
               size="sm"
               variant="secondary"
               disabled={locked}
-              onClick={() => void acts.change({ type: "approve", approval: approval!.id, yes: false }, "Refused.")}
+              onClick={() => void here.change({ type: "approve", approval: approval!.id, yes: false }, t("Refused."))}
             >
-              Refuse
+              {t("Refuse")}
             </Button>
           </>
         )}
@@ -220,17 +342,17 @@ function Entry({ entry, view, now, go, openSession, acts }: PageProps & { entry:
             <Button
               size="sm"
               disabled={locked}
-              onClick={() => void acts.change({ type: "accept", job: job!.id, yes: true }, "Started.")}
+              onClick={() => void here.change({ type: "accept", job: job!.id, yes: true }, t("Started."))}
             >
-              Start
+              {t("Start")}
             </Button>
             <Button
               size="sm"
               variant="secondary"
               disabled={locked}
-              onClick={() => void acts.change({ type: "accept", job: job!.id, yes: false })}
+              onClick={() => void here.change({ type: "accept", job: job!.id, yes: false }, t("Left out."))}
             >
-              Not now
+              {t("Not now")}
             </Button>
           </>
         )}
@@ -239,45 +361,52 @@ function Entry({ entry, view, now, go, openSession, acts }: PageProps & { entry:
             <Button
               size="sm"
               disabled={locked}
-              onClick={() => void acts.change({ type: "decide", memory: memory!.id, accept: true }, "Saved.")}
+              onClick={() => void here.change({ type: "decide", memory: memory!.id, accept: true }, t("Saved."))}
             >
-              Remember
+              {t("Remember")}
             </Button>
             <Button
               size="sm"
               variant="secondary"
               disabled={locked}
-              onClick={() => void acts.change({ type: "decide", memory: memory!.id, accept: false })}
+              onClick={() => void here.change({ type: "decide", memory: memory!.id, accept: false }, t("Left out."))}
             >
-              Do not
+              {t("Do not")}
             </Button>
             {memory!.kind === "procedure" && (
               <Button
                 size="sm"
                 variant="ghost"
                 disabled={locked || view.read_only}
-                onClick={() => void acts.change({ type: "test", memory: memory!.id }, "The test runs in Active work.")}
+                onClick={() =>
+                  void acts.change({ type: "test", memory: memory!.id }, t("The test runs in Active work."))
+                }
               >
-                Test it first
+                {t("Test it first")}
               </Button>
             )}
           </>
         )}
-        {entry.kind === "error" && job && <Resume job={job.id} acts={acts} disabled={view.read_only} />}
+        {entry.kind === "error" && job && <Resume job={job.id} acts={here} disabled={view.read_only} />}
         {(entry.kind === "error" || entry.kind === "result" || entry.kind === "message") &&
           (entry.job || entry.key.startsWith("session:")) && (
-            <Button size="sm" variant="secondary" disabled={locked} onClick={() => void read([entry], acts)}>
-              Mark as read
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={locked}
+              onClick={() => void give(t("Read."), read([entry], acts))}
+            >
+              {t("Mark as read")}
             </Button>
           )}
         {entry.import && (
           <Button size="sm" variant="secondary" onClick={() => go({ page: "import", id: entry.import!.id })}>
-            Open the import
+            {t("Open the import")}
           </Button>
         )}
         {entry.session && (
           <Button size="sm" variant="ghost" onClick={() => openSession(entry.session!)}>
-            {t("Open session")}
+            {t("Open thread")}
           </Button>
         )}
       </footer>
@@ -285,8 +414,24 @@ function Entry({ entry, view, now, go, openSession, acts }: PageProps & { entry:
   );
 }
 
+/** The card under this one, or over it when this is the last. */
+function nextCard(card: HTMLElement) {
+  const row = card.closest("li")!;
+  return (row.nextElementSibling ?? row.previousElementSibling)?.querySelector<HTMLElement>("article");
+}
+
 /** The question or permission a session waits on, answered here; its session goes on, and only that one. */
-export function SessionQuestion({ session, fallback }: { session: string; fallback: string }) {
+function SessionQuestion({
+  session,
+  fallback,
+  give,
+}: {
+  session: string;
+  fallback: string;
+  /** Shows on the card how `work`, which sends the answer, ends. */
+  give: (work: Promise<unknown>) => Promise<unknown>;
+}) {
+  const t = useTranslation();
   const client = useQueryClient();
   const read = useQuery({
     queryKey: ["bots-question", session],
@@ -303,15 +448,15 @@ export function SessionQuestion({ session, fallback }: { session: string; fallba
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const request = read.data;
-  if (!request) return <Text text={read.isPending ? "Reading the question…" : fallback} />;
+  if (!request) return <Text text={read.isPending ? t("Reading the question…") : fallback} />;
   const reply = async (value: unknown) => {
-    await answer(session, request.request, value);
+    await give(answer(session, request.request, value));
     await client.invalidateQueries({ queryKey: ["bots-question", session] });
     await client.invalidateQueries({ queryKey: ["bots"] });
   };
   if (request.kind === "question")
     return (
-      <Suspense fallback={<p role="status">Loading the question…</p>}>
+      <Suspense fallback={<p role="status">{t("Loading the question…")}</p>}>
         <QuestionForm
           owner={session}
           requestKey={JSON.stringify(request.request)}
@@ -358,7 +503,7 @@ export function Resume({ job, acts, disabled }: { job: string; acts: PageProps["
   if (!open)
     return (
       <Button size="sm" disabled={disabled || !!acts.busy} onClick={() => setOpen(true)}>
-        Resume…
+        {t("Resume…")}
       </Button>
     );
   return (
@@ -366,12 +511,14 @@ export function Resume({ job, acts, disabled }: { job: string; acts: PageProps["
       className="flex w-full flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        void acts.change({ type: "resume", job, text }, "It goes on.").then((done) => done !== null && setOpen(false));
+        void acts
+          .change({ type: "resume", job, text }, t("It goes on."))
+          .then((done) => done !== null && setOpen(false));
       }}
     >
       <Textarea
-        label="What should it do now?"
-        placeholder="Leave it empty to go on where it stopped."
+        label={t("What should it do now?")}
+        placeholder={t("Leave it empty to go on where it stopped.")}
         rows={2}
         value={text}
         onChange={(event) => setText(event.target.value)}
@@ -395,60 +542,63 @@ export function WorkPage(props: PageProps) {
   const { view, acts } = props;
   const { work } = useBotPrefs();
   const all = useMemo(() => activeWork(view), [view]);
-  const shown = useMemo(() => activeWork(view, work), [view, work]);
+  const shown = useMemo(() => activeWork(view, work, undefined, t), [view, work, t]);
   const set = (patch: Partial<WorkFilter>) => setBotPrefs({ work: { ...work, ...patch } });
   const projects = [...new Set(all.map((entry) => entry.project).filter(Boolean))];
   const filtered = Object.values(work).some(Boolean);
   return (
-    <section aria-label="Active work" className="bots-page">
-      <PageHead title="Active work" note="Running, queued and waiting jobs.">
+    <section aria-label={t("Active work")} className="bots-page">
+      <PageHead title={t("Active work")} note={t("Running, queued and waiting jobs.")}>
         <span role="status" className="bots-quiet">
-          {filtered ? `${shown.length} of ${all.length}` : `${all.length} active`}
+          {filtered
+            ? t("{count} of {total}", { count: shown.length, total: all.length })
+            : t("{count} active", { count: all.length })}
         </span>
         <Choice
           hideLabel
-          label="Bot"
+          label={t("Bot")}
           value={work.bot}
-          options={botOptions(view, ["", "Every bot"])}
+          options={botOptions(view, ["", t("Every bot")])}
           onChange={(bot) => set({ bot })}
         />
         <Choice
           hideLabel
-          label="State"
+          label={t("State")}
           value={work.state}
           options={[
-            ["", "Any state"],
-            ["working", "Working"],
+            ["", t("Any state")],
+            ["working", t("Working")],
             ["queued", t("Queued")],
-            ["waiting", "Needs you"],
+            ["waiting", t("Needs you")],
           ]}
           onChange={(state) => set({ state: state as WorkFilter["state"] })}
         />
         {projects.length > 0 && (
           <Choice
             hideLabel
-            label="Project"
+            label={t("Project")}
             value={work.project}
-            options={[["", "Any project"], ...projects.map((path) => [path, folderName(path)] as [string, string])]}
+            options={[["", t("Any project")], ...projects.map((path) => [path, folderName(path)] as [string, string])]}
             onChange={(project) => set({ project })}
           />
         )}
         {filtered && (
           <Button variant="ghost" size="sm" onClick={() => setBotPrefs({ work: ALL_WORK })}>
-            Show all
+            {t("Show all")}
           </Button>
         )}
       </PageHead>
       <Places {...props} here="work" />
       <Notices acts={acts} />
       {shown.length === 0 ? (
-        <Empty title={all.length ? "Nothing matches the filter." : "No bot works now."} />
+        <Empty title={all.length ? t("Nothing matches the filter.") : t("No bot works now.")} />
       ) : (
         <List
-          label="Active jobs"
+          label={t("Active jobs")}
           count={shown.length}
           keyOf={(index) => shown[index]!.key}
           size={96}
+          scope={JSON.stringify(work)}
           render={(index) => <Work entry={shown[index]!} {...props} />}
         />
       )}
@@ -461,51 +611,54 @@ function Work({ entry, view, now, go, openSession, acts }: PageProps & { entry: 
   const { job } = entry;
   const bot = view.bots.find((one) => one.id === entry.bot);
   const [giving, setGiving] = useState(false);
+  const tokens = `${amount(entry.tokens)} ${t("tokens")}`;
   return (
-    <article className="bots-card" data-depth={Math.min(entry.depth, 3)} aria-label={entry.title || "Untitled"}>
+    <article className="bots-card" data-depth={Math.min(entry.depth, 3)} aria-label={entry.title || t("Untitled")}>
       <header>
         <Badge size="sm" tone={jobTone(entry.state)}>
-          {JOB_LABEL[entry.state]}
+          {t(JOB_LABEL[entry.state])}
         </Badge>
         <BotName bot={bot} onOpen={bot && (() => go({ page: "bot", id: bot.id }))} />
         {entry.project && <span className="bots-quiet">{folderName(entry.project)}</span>}
         <span className="flex-1" />
-        <time className="bots-quiet">{relativeTime(entry.at, now)}</time>
+        <time className="bots-quiet">{relativeTime(entry.at, now, t)}</time>
       </header>
-      <h2>{entry.title || "Untitled"}</h2>
+      <h2>{entry.title || t("Untitled")}</h2>
       {entry.why && <p className="bots-quiet">{entry.why}</p>}
       <p className="bots-quiet">
         {[
-          entry.parts.all > 0 && `${entry.parts.done} of ${entry.parts.all} parts ended`,
-          job && `${amount(entry.tokens)} tokens${job.budget && !job.parent ? ` of ${amount(job.budget)}` : ""}`,
-          entry.cost > 0 && dollars(entry.cost),
-          job && job.resumed > 0 && `resumed ${job.resumed} times after a restart`,
-          job?.no_merge && "nothing may be merged",
-          !job && "a turn in a conversation",
+          entry.parts.all > 0 &&
+            t("{count} of {total} parts ended", { count: entry.parts.done, total: entry.parts.all }),
+          job &&
+            (job.budget && !job.parent ? t("{tokens} of {budget}", { tokens, budget: amount(job.budget) }) : tokens),
+          entry.cost > 0 && dollars(entry.cost, t),
+          job && job.resumed > 0 && t("resumed {count} times after a restart", { count: job.resumed }),
+          job?.no_merge && t("nothing may be merged"),
+          !job && t("a turn in a conversation"),
         ]
           .filter(Boolean)
           .join(" · ")}
       </p>
       {job && entry.parts.all > 0 && (
-        <progress aria-label="Parts that ended" value={entry.parts.done} max={entry.parts.all} />
+        <progress aria-label={t("Parts that ended")} value={entry.parts.done} max={entry.parts.all} />
       )}
       <Links job={job?.links ?? []} />
       <footer>
         {entry.session && (
           <Button size="sm" variant="secondary" onClick={() => openSession(entry.session)}>
-            {entry.state === "waiting" ? "Answer in the session" : t("Open session")}
+            {entry.state === "waiting" ? t("Answer in the thread") : t("Open thread")}
           </Button>
         )}
         {job && (
           <>
             <Button size="sm" variant="ghost" disabled={view.read_only} onClick={() => setGiving(!giving)}>
-              Give to another bot
+              {t("Give to another bot")}
             </Button>
             <Button
               size="sm"
               variant="ghost"
               disabled={!!acts.busy}
-              onClick={() => void acts.change({ type: "cancel", job: job.id }, "Cancelled, with its parts.")}
+              onClick={() => void acts.change({ type: "cancel", job: job.id }, t("Cancelled, with its parts."))}
             >
               {t("Cancel")}
             </Button>
@@ -513,10 +666,10 @@ function Work({ entry, view, now, go, openSession, acts }: PageProps & { entry: 
         )}
         {giving && job && (
           <Choice
-            label="Give it to"
+            label={t("Give it to")}
             value=""
             options={[
-              ["", "Choose a bot"],
+              ["", t("Choose a bot")],
               ...view.bots
                 .filter((one) => one.state === "active" && one.id !== job.bot)
                 .map((one) => [one.id, one.name] as [string, string]),
@@ -524,7 +677,7 @@ function Work({ entry, view, now, go, openSession, acts }: PageProps & { entry: 
             onChange={(to) => {
               if (!to) return;
               setGiving(false);
-              void acts.change({ type: "hand_over", job: job.id, bot: to }, "Handed over.");
+              void acts.change({ type: "hand_over", job: job.id, bot: to }, t("Handed over."));
             }}
           />
         )}
@@ -534,10 +687,11 @@ function Work({ entry, view, now, go, openSession, acts }: PageProps & { entry: 
 }
 
 export function Links({ job }: { job: { repo: string; kind: string; number: number }[] }) {
+  const t = useTranslation();
   if (!job.length) return null;
   return (
     <p className="bots-quiet">
-      {job.map((link) => `${link.repo} ${link.kind === "pr" ? "PR" : "issue"} #${link.number}`).join(" · ")}
+      {job.map((link) => `${link.repo} ${link.kind === "pr" ? "PR" : t("issue")} #${link.number}`).join(" · ")}
     </p>
   );
 }

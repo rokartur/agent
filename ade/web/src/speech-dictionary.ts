@@ -29,6 +29,19 @@ export function parseDictionary(entries: unknown): Term[] | null {
   return words;
 }
 
+/** `words` with each new spelling of `text`, a list separated by commas or lines; the same array when none is new. */
+export function addTerms(words: Term[], text: string) {
+  const seen = new Set(words.flatMap(({ term, aliases }) => [term, ...aliases]).map(key));
+  const added: Term[] = [];
+  for (const part of text.split(/[,\n]/)) {
+    const term = clean(part);
+    if (!term || seen.has(key(term))) continue;
+    seen.add(key(term));
+    added.push({ term, aliases: [] });
+  }
+  return added.length ? [...words, ...added] : words;
+}
+
 export function dictionary(project?: string) {
   try {
     return parseDictionary(JSON.parse(localStorage.getItem(dictionaryKey(project)) ?? "[]")) ?? [];

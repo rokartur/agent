@@ -1,15 +1,14 @@
-// The parts of "Use Agent in another app (MCP)", each drawn from what it is given: the wizard's three steps, the
-// row that copies a value, a code with its time left, a sign-in that waits for the owner, the tools an app gets and
-// the webhook receivers. `external-mcp-settings.tsx` holds their state and calls the app;
-// `external-mcp-views.test.tsx` reads them. The layout follows T3 Code's wizard and consent page,
-// apps/web/src/components/mcp/UseInAnotherAppDialog.tsx and apps/web/src/components/auth/ConnectAgentSurface.tsx at
-// 3f4e5a218213c8885d9fe10f2c4478829385e5fc. Copyright (c) 2026 T3 Tools Inc. MIT license in
-// public/licenses/t3-code-MIT.txt.
+// The parts of "Use in another app (MCP)", each drawn from what it is given: the wizard's three steps, the row that
+// copies a value, a code with its time left, a sign-in that waits for the owner, the tools an app gets and the webhook
+// receivers. `external-mcp-settings.tsx` holds their state and calls the app. The layout follows T3 Code's wizard and
+// consent page, apps/web/src/components/mcp/UseInAnotherAppDialog.tsx and
+// apps/web/src/components/auth/ConnectAgentSurface.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
+// Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import { AlertContent, AlertDescription, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
-import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { Switch } from "@rokartur/ui/switch";
+import { cn } from "cn";
 import type { ReactNode } from "react";
 import type { ClientAccessView, PairingTicket } from "./client-access-ipc";
 import type { ExternalMcpView, LevelView, PendingView } from "./external-mcp-ipc";
@@ -30,16 +29,17 @@ import {
   type Reach,
   type ToolGroup,
 } from "./external-mcp-model";
+import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
+import { SettingsRow } from "./settings-layout";
 
 /** What the wizard is set up for: one of the apps with a known way in, or any other. */
 export type Choice = McpApp | "other";
 
-export const WIZARD_STEPS = ["App", "Access", "Connect"] as const;
-
-const CARD = "rounded-panel border border-border text-left press";
-const PICKED = "not-aria-pressed:hover:bg-hover aria-pressed:border-accent-ink aria-pressed:bg-accent-subtle";
-const CHECKED = "not-aria-checked:hover:bg-hover aria-checked:border-accent-ink aria-checked:bg-accent-subtle";
+const CARD =
+  "rounded-control border border-border text-left outline-none hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent";
+const PICKED = "aria-pressed:border-accent aria-pressed:bg-accent/8";
+const CHECKED = "aria-checked:border-accent aria-checked:bg-accent/8";
 
 /** Why the wizard cannot run, and what to do about it. */
 export function GateMessage({
@@ -55,7 +55,7 @@ export function GateMessage({
     <section className="grid gap-3">
       <h3 className="text-base font-semibold">{title}</h3>
       {lines.filter(Boolean).map((line) => (
-        <p key={line} className="text-sm break-words text-secondary">
+        <p key={line} className="text-sm break-words text-muted">
           {line}
         </p>
       ))}
@@ -66,26 +66,34 @@ export function GateMessage({
 
 /** The steps of the wizard. A step past the current one opens only with Next. */
 export function WizardSteps({ current, onStep }: { current: number; onStep: (step: number) => void }) {
+  const t = useTranslation();
   return (
-    <ol aria-label="Steps" className="flex items-center gap-1 text-sm">
-      {WIZARD_STEPS.map((label, index) => (
-        <li key={label} className="flex items-center gap-1">
-          {index > 0 && (
-            <span aria-hidden className="text-secondary">
-              ›
-            </span>
-          )}
-          <Button
+    <ol
+      aria-label={t("Setup progress")}
+      className="grid grid-cols-3 gap-1 rounded-panel bg-surface-muted p-1 ring-1 ring-foreground/5"
+    >
+      {[t("App"), t("Access"), t("Connect")].map((label, index) => (
+        <li key={label} className="min-w-0">
+          <button
             type="button"
-            variant="ghost"
-            size="xs"
             aria-current={index === current ? "step" : undefined}
             disabled={index > current}
             onClick={() => onStep(index)}
-            className="aria-[current=step]:bg-selected aria-[current=step]:text-foreground"
+            className="flex w-full min-w-0 items-center gap-2 rounded-control px-2.5 py-2 text-left text-secondary outline-none hover:bg-surface focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset disabled:hover:bg-transparent aria-[current=step]:bg-surface aria-[current=step]:text-foreground aria-[current=step]:shadow-resting aria-[current=step]:ring-1 aria-[current=step]:ring-foreground/5 aria-[current=step]:ring-inset"
           >
-            {index + 1}. {label}
-          </Button>
+            <span
+              aria-hidden
+              className={cn(
+                "grid size-5 shrink-0 place-items-center rounded-full text-sm font-medium ring-1",
+                index < current && "bg-accent text-accent-foreground ring-accent",
+                index === current && "bg-accent/10 text-accent ring-accent/30",
+                index > current && "bg-surface text-secondary ring-foreground/10",
+              )}
+            >
+              {index < current ? <Icon name="check" className="size-3.5" /> : index + 1}
+            </span>
+            <span className="min-w-0 truncate text-sm font-medium">{label}</span>
+          </button>
         </li>
       ))}
     </ol>
@@ -95,14 +103,12 @@ export function WizardSteps({ current, onStep }: { current: number; onStep: (ste
 /** An app's mark, or its first letter where Agent has none. */
 function AppMark({ app, marks }: { app: McpApp; marks: Record<string, string> }) {
   const mark = app.brand ? marks[app.brand] : undefined;
-  return mark ? (
-    <img src={mark} alt="" className="size-8" />
-  ) : (
+  return (
     <span
       aria-hidden
-      className="flex size-8 items-center justify-center rounded-control bg-selected text-sm font-medium"
+      className="grid size-10 place-items-center rounded-control bg-surface-muted text-sm font-medium ring-1 ring-foreground/10"
     >
-      {app.name.slice(0, 1)}
+      {mark ? <img src={mark} alt="" className="size-6" /> : app.name.slice(0, 1)}
     </span>
   );
 }
@@ -118,9 +124,10 @@ export function AppStep({
   marks: Record<string, string>;
   onChoose: (choice: Choice) => void;
 }) {
+  const t = useTranslation();
   return (
     <section className="grid gap-3">
-      <h3 className="text-sm font-medium">Which app?</h3>
+      <h3 className="text-sm font-medium">{t("Which app?")}</h3>
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
         {MCP_APPS.map((app) => (
           <button
@@ -128,7 +135,7 @@ export function AppStep({
             type="button"
             aria-pressed={choice === app}
             onClick={() => onChoose(app)}
-            className={`flex min-w-0 flex-col items-center gap-2 px-1 py-3 ${CARD} ${PICKED}`}
+            className={cn("flex min-w-0 flex-col items-center gap-2 px-1 py-3", CARD, "border-transparent", PICKED)}
           >
             <AppMark app={app} marks={marks} />
             <span className="max-w-full truncate text-xs font-medium">{app.name}</span>
@@ -139,11 +146,52 @@ export function AppStep({
         type="button"
         aria-pressed={choice === "other"}
         onClick={() => onChoose("other")}
-        className={`w-full px-3 py-2.5 text-sm font-medium ${CARD} ${PICKED}`}
+        className={cn("w-full px-3 py-2.5 text-sm font-medium", CARD, PICKED, "text-center")}
       >
-        Something else…
+        {t("Something else…")}
       </button>
     </section>
+  );
+}
+
+function LevelOptions({
+  levels,
+  level,
+  label,
+  labelledBy,
+  disabled = false,
+  detail,
+  onLevel,
+}: {
+  levels: LevelView[];
+  level: LevelView | null;
+  label?: string;
+  labelledBy?: string;
+  disabled?: boolean;
+  detail?: (level: LevelView) => string;
+  onLevel: (level: LevelView) => void;
+}) {
+  const t = useTranslation();
+  return (
+    <div role="radiogroup" aria-label={label} aria-labelledby={labelledBy} className="grid gap-2">
+      {levels.map((option) => (
+        <button
+          key={option.level}
+          type="button"
+          role="radio"
+          aria-checked={option.level === level?.level}
+          disabled={disabled}
+          onClick={() => onLevel(option)}
+          className={cn("grid gap-0.5 px-3 py-2.5", CARD, CHECKED)}
+        >
+          <span className="text-sm font-medium">{t(option.title)}</span>
+          <span className="text-xs text-muted">
+            {t(option.description)}
+            {detail && ` ${detail(option)}`}
+          </span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -161,38 +209,43 @@ export function AccessStep({
   mcp: ExternalMcpView;
   onLevel: (level: LevelView) => void;
 }) {
+  const t = useTranslation();
   return (
     <section className="grid gap-3">
       <h3 className="text-sm font-medium">{heading}</h3>
-      <div role="radiogroup" aria-label={heading} className="grid gap-2">
-        {levels.map((option) => (
-          <button
-            key={option.level}
-            type="button"
-            role="radio"
-            aria-checked={option.level === level?.level}
-            onClick={() => onLevel(option)}
-            className={`grid gap-0.5 px-3 py-2.5 ${CARD} ${CHECKED}`}
-          >
-            <span className="text-sm font-medium">{option.title}</span>
-            <span className="text-xs text-secondary">{option.description}</span>
-            <span className="text-xs text-secondary">
-              {toolCount(mcp, option)} {toolCount(mcp, option) === 1 ? "tool" : "tools"}
-            </span>
-          </button>
-        ))}
-      </div>
-      <p className="text-xs text-secondary">
-        A thread the app starts keeps the level's permission mode as its limit, and the app acts only on threads within
-        it. No level lets an app approve an action. The level is fixed when the app signs in: to change it, revoke the
-        app and connect it again.
+      <LevelOptions
+        label={heading}
+        levels={levels}
+        level={level}
+        detail={(option) => t("Tools: {count}.", { count: toolCount(mcp, option) })}
+        onLevel={onLevel}
+      />
+      <p className="text-xs text-muted">
+        {t(
+          "Threads the app starts stay within this level, and no level lets an app approve an action. To change the level later, revoke the app and connect it again.",
+        )}
       </p>
     </section>
   );
 }
 
+function CopyButton({ label, copied, onCopy }: { label: string; copied: boolean; onCopy: () => void }) {
+  const t = useTranslation();
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="size-6 shrink-0 p-0"
+      aria-label={copied ? t("Copied") : t("Copy {line}", { line: label })}
+      onClick={onCopy}
+    >
+      <Icon name={copied ? "check" : "copy"} className="size-3.5" />
+    </Button>
+  );
+}
+
 /** A value to copy, with the button that copies it. */
-export function CopyRow({
+function CopyRow({
   label,
   value,
   copied,
@@ -203,14 +256,11 @@ export function CopyRow({
   copied: boolean;
   onCopy: () => void;
 }) {
-  const t = useTranslation();
   return (
-    <div className="flex min-w-0 items-center gap-2 rounded-panel border border-border bg-surface px-3 py-2">
-      <span className="shrink-0 text-xs text-secondary">{label}</span>
+    <div className="flex min-w-0 items-center gap-2 rounded-control border border-border bg-surface-muted/50 px-3 py-2">
+      <span className="shrink-0 text-xs text-muted">{label}</span>
       <code className="min-w-0 flex-1 text-sm break-all select-all">{value}</code>
-      <Button size="sm" variant="ghost" aria-label={t("Copy {line}", { line: label })} onClick={onCopy}>
-        {copied ? t("Copied") : t("Copy")}
-      </Button>
+      <CopyButton label={label} copied={copied} onCopy={onCopy} />
     </div>
   );
 }
@@ -245,12 +295,10 @@ export function ApprovalCode({
   return (
     <div className="grid gap-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm">
-          Code to approve <span className="font-medium">{level.title}</span>
-        </span>
+        <span className="text-sm">{t("Code to approve {level}", { level: t(level.title) })}</span>
         {!live && (
           <Button size="sm" variant="secondary" disabled={pending} onClick={onMint}>
-            {pending ? "Getting code…" : ticket === null ? "Get code" : "New code"}
+            {pending ? t("Getting code…") : ticket === null ? t("Get code") : t("New code")}
           </Button>
         )}
       </div>
@@ -258,15 +306,15 @@ export function ApprovalCode({
         (live ? (
           <>
             <CopyRow label={t("Code")} value={ticket.code} copied={copied} onCopy={onCopy} />
-            <p role="status" className="text-xs text-secondary">
-              Expires {clock(ticket.expires, now)} · one use · type it on the sign-in page the app opens
+            <p role="status" className="text-xs text-muted">
+              {t("Expires {time} · one use", { time: clock(ticket.expires, now) })}
             </p>
           </>
         ) : (
-          <p role="status" className="text-xs text-secondary">
+          <p role="status" className="text-xs text-muted">
             {expired
-              ? "The code expired."
-              : "This code no longer works: an app signed in with it, or it was cancelled."}
+              ? t("The code expired.")
+              : t("This code no longer works: an app signed in with it, or it was cancelled.")}
           </p>
         ))}
       {error && (
@@ -278,10 +326,21 @@ export function ApprovalCode({
   );
 }
 
+function TextButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="justify-self-start rounded-sm text-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+    >
+      {children}
+    </button>
+  );
+}
+
 /** Step 3: hand the app the address, and approve its sign-in. */
 export function ConnectStep({
   choice,
-  level,
   idleDays,
   reaches,
   reach,
@@ -295,7 +354,6 @@ export function ConnectStep({
   onHandOff,
 }: {
   choice: Choice;
-  level: LevelView;
   /** An OAuth grant expires this many days after sign-in, even while in use. */
   idleDays: number;
   /** Every address the endpoint answers under. */
@@ -317,17 +375,18 @@ export function ConnectStep({
 }) {
   const t = useTranslation();
   const app = choice === "other" ? null : choice;
-  const problem = reachProblem(app, reach);
-  const action = app && reach && !problem ? handoffAction(app, reach.url) : null;
+  const problem = reachProblem(app, reach, t);
+  const action = app && reach && !problem ? handoffAction(app, reach.url, t) : null;
   const commands = app && reach && !problem && app.handoff.kind === "commands" ? app.handoff.commands(reach.url) : [];
   const byHand = anotherWay || app === null;
   const message = app && reach && app.handoff.kind === "copy-message" ? app.handoff.message(reach.url) : "";
+  const note = app?.note && <p className="text-xs text-muted">{t(app.note)}</p>;
   return (
     <section className="grid gap-4">
       {reaches.length > 1 && (
         <fieldset className="grid gap-2">
-          <legend className="mb-2 text-sm font-medium">Reach this computer via</legend>
-          <div role="radiogroup" aria-label="Reach this computer via" className="grid gap-1">
+          <legend className="text-sm font-medium">{t("Reach this computer via")}</legend>
+          <div role="radiogroup" aria-label={t("Reach this computer via")} className="grid gap-1">
             {reaches.map((option) => (
               <button
                 key={option.origin}
@@ -336,10 +395,10 @@ export function ConnectStep({
                 aria-checked={option.origin === reach?.origin}
                 disabled={!option.usable}
                 onClick={() => onReach(option)}
-                className={`grid gap-0.5 px-3 py-1.5 disabled:opacity-60 ${CARD} ${CHECKED}`}
+                className={cn("grid gap-0.5 px-3 py-1.5 disabled:opacity-60", CARD, CHECKED)}
               >
                 <span className="text-sm break-all">{option.label}</span>
-                <span className="text-xs text-secondary">{option.note}</span>
+                <span className="text-xs text-muted">{t(option.note)}</span>
               </button>
             ))}
           </div>
@@ -349,7 +408,9 @@ export function ConnectStep({
         <AlertRoot tone="warning">
           <AlertIcon />
           <AlertContent>
-            <AlertTitle>{app ? `${app.name} cannot reach this address` : "No address to give the app"}</AlertTitle>
+            <AlertTitle>
+              {app ? t("{name} cannot reach this address", { name: app.name }) : t("No address to give the app")}
+            </AlertTitle>
             <AlertDescription>{problem}</AlertDescription>
           </AlertContent>
         </AlertRoot>
@@ -359,31 +420,24 @@ export function ConnectStep({
           <Button variant="primary" className="w-full" onClick={() => onHandOff(app)}>
             {action.label}
           </Button>
-          {app.note && <p className="text-xs text-secondary">{app.note}</p>}
+          {note}
         </div>
       )}
       {!byHand && app && commands.length > 0 && (
         <div className="grid gap-2">
-          <ol aria-label={`Commands for ${app.name}`} className="grid gap-1">
+          <ol aria-label={t("Commands for {name}", { name: app.name })} className="grid gap-2">
             {commands.map((command) => (
               <li
                 key={command}
-                className="flex min-w-0 items-center gap-2 rounded-panel border border-border bg-surface px-3 py-2"
+                className="flex min-w-0 items-center gap-2 rounded-control border border-border bg-surface-muted/50 px-3 py-2"
               >
                 <code className="min-w-0 flex-1 text-xs break-all select-all">{command}</code>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t("Copy {line}", { line: command })}
-                  onClick={() => onCopy(command, command)}
-                >
-                  {copied === command ? t("Copied") : t("Copy")}
-                </Button>
+                <CopyButton label={command} copied={copied === command} onCopy={() => onCopy(command, command)} />
               </li>
             ))}
           </ol>
-          <p className="text-xs text-secondary">Run these where {app.name} runs. Agent runs none of them.</p>
-          {app.note && <p className="text-xs text-secondary">{app.note}</p>}
+          <p className="text-xs text-muted">{t("Run these where {name} runs.", { name: app.name })}</p>
+          {note}
         </div>
       )}
       {reach && (
@@ -400,37 +454,32 @@ export function ConnectStep({
       {byHand && (
         <ol className="list-decimal space-y-1 ps-5 text-sm">
           {(app?.steps ?? OTHER_MCP_APP_STEPS).map((step) => (
-            <li key={step}>{step}</li>
+            <li key={step}>{t(step)}</li>
           ))}
         </ol>
       )}
       {byHand && app === null && (
-        <p className="text-xs text-secondary">Apps that require their own client ID cannot connect.</p>
+        <p className="text-xs text-muted">{t("Apps that require their own client ID cannot connect.")}</p>
       )}
       {byHand && app?.docs && (
-        <div>
-          <Button size="sm" variant="ghost" onClick={() => onOpen(app.docs ?? "")}>
-            {app.name} help
-          </Button>
-        </div>
+        <TextButton onClick={() => onOpen(app.docs ?? "")}>{t("{name} help", { name: app.name })}</TextButton>
       )}
       {code}
-      <p className="text-xs text-secondary">
-        The app opens a sign-in page of this computer. Type the code there, or approve the sign-in in Agent, where it
-        shows as waiting. Access through {level.title} expires {idleDays} {idleDays === 1 ? "day" : "days"} after
-        sign-in. You can revoke it sooner.
-      </p>
       {app !== null && (
-        <div>
-          <Button size="sm" variant="ghost" onClick={() => onAnotherWay(!anotherWay)}>
-            {anotherWay
-              ? app.handoff.kind === "commands"
-                ? "Back to commands"
-                : "Back to one click"
-              : "Set up another way"}
-          </Button>
-        </div>
+        <TextButton onClick={() => onAnotherWay(!anotherWay)}>
+          {!anotherWay
+            ? t("Set up another way")
+            : app.handoff.kind === "commands"
+              ? t("Back to commands")
+              : t("Back to one click")}
+        </TextButton>
       )}
+      <p className="text-xs text-muted">
+        {t(
+          "Type the code on the sign-in page the app opens, or approve the sign-in in Agent. Access expires {days} days after sign-in; you can revoke it sooner.",
+          { days: idleDays },
+        )}
+      </p>
     </section>
   );
 }
@@ -466,7 +515,7 @@ export function ApprovalCard({
   const asked = askedFor(pending);
   return (
     <form
-      aria-label={`Sign-in of ${pending.app}`}
+      aria-label={t("Sign-in of {app}", { app: pending.app })}
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
@@ -474,83 +523,62 @@ export function ApprovalCard({
       }}
     >
       <div className="grid gap-1">
-        <h3 className="text-base font-semibold break-words">Connect {pending.app}</h3>
-        <p className="text-sm text-secondary">This app wants to use the threads in every project on this computer.</p>
+        <h3 className="text-base font-medium break-words">{t("Connect {app}", { app: pending.app })}</h3>
+        <p className="text-sm text-muted">
+          {t("This app wants to use the threads in every project on this computer.")}
+        </p>
       </div>
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-secondary">{t("App")}</dt>
+        <dt className="text-muted">{t("App")}</dt>
         <dd className="min-w-0 break-words">
-          {pending.app} <span className="text-secondary">· name set by the app</span>
+          {pending.app} <span className="text-muted">{t("· name set by the app")}</span>
         </dd>
-        <dt className="text-secondary">Access goes to</dt>
+        <dt className="text-muted">{t("Access goes to")}</dt>
         <dd className="min-w-0 break-words">
-          <span className="font-medium">{goes.host}</span> <span className="text-secondary">{goes.note}</span>
+          <span className="font-medium">{goes.host}</span> <span className="text-muted">{t(goes.note)}</span>
         </dd>
         {asked && (
           <>
-            <dt className="text-secondary">It asked for</dt>
+            <dt className="text-muted">{t("It asked for")}</dt>
             <dd className="min-w-0 break-words">
-              {asked} <span className="text-secondary">· you decide below</span>
+              {t(asked)} <span className="text-muted">{t("· you decide below")}</span>
             </dd>
           </>
         )}
       </dl>
-      <p className="text-xs text-secondary">Only approve a sign-in you just started. {pendingLine(pending, now)}.</p>
+      <p className="text-xs text-muted">
+        {t("Only approve a sign-in you just started.")} {pendingLine(pending, now, t)}.
+      </p>
       <div className="grid gap-2">
         <span id={`approve-${pending.id}-access`} className="text-sm font-medium">
-          What it may do
+          {t("What it may do")}
         </span>
-        <div role="radiogroup" aria-labelledby={`approve-${pending.id}-access`} className="grid gap-2">
-          {levels.map((option) => (
-            <button
-              key={option.level}
-              type="button"
-              role="radio"
-              aria-checked={option.level === level?.level}
-              disabled={busy !== null}
-              onClick={() => onLevel(option)}
-              className={`grid gap-0.5 px-3 py-2.5 ${CARD} ${CHECKED}`}
-            >
-              <span className="text-sm font-medium">{option.title}</span>
-              <span className="text-xs text-secondary">{option.description}</span>
-            </button>
-          ))}
-        </div>
+        <LevelOptions
+          labelledBy={`approve-${pending.id}-access`}
+          levels={levels}
+          level={level}
+          disabled={busy !== null}
+          onLevel={onLevel}
+        />
       </div>
       {error && (
         <p role="alert" className="text-sm break-words text-danger">
           {error}
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant="primary" disabled={!armed || level === null || busy !== null}>
-          {busy === "approve" ? "Approving…" : level === null ? "Choose what it may do" : `Approve ${level.title}`}
-        </Button>
+      <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="secondary" disabled={busy !== null} onClick={onDeny}>
-          {busy === "deny" ? "Denying…" : "Deny"}
+          {busy === "deny" ? t("Denying…") : t("Deny")}
+        </Button>
+        <Button type="submit" variant="primary" disabled={!armed || level === null || busy !== null}>
+          {busy === "approve"
+            ? t("Approving…")
+            : level === null
+              ? t("Choose what it may do")
+              : t("Approve {level}", { level: t(level.title) })}
         </Button>
       </div>
     </form>
-  );
-}
-
-/** A sign-in in the list of those that wait. */
-export function PendingRow({ pending, now, onReview }: { pending: PendingView; now: number; onReview: () => void }) {
-  const t = useTranslation();
-  const goes = accessGoesTo(pending);
-  return (
-    <li className="flex flex-wrap items-center gap-2 px-3 py-2">
-      <div className="grid min-w-0 flex-1 gap-0.5">
-        <span className="truncate text-sm font-medium">{pending.app}</span>
-        <span className="text-sm break-words text-secondary">
-          Access goes to {goes.host} {goes.note} · {pendingLine(pending, now)}
-        </span>
-      </div>
-      <Badge tone="info">{t("Waiting")}</Badge>
-      <Button size="sm" variant="secondary" aria-label={`Review ${pending.app}`} onClick={onReview}>
-        {t("Review")}
-      </Button>
-    </li>
   );
 }
 
@@ -564,33 +592,50 @@ export function PendingList({
   now: number;
   onReview: (request: string) => void;
 }) {
+  const t = useTranslation();
   return (
-    <ul
-      aria-label="Sign-ins waiting for your approval"
-      className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
-    >
-      {pending.map((waiting) => (
-        <PendingRow key={waiting.id} pending={waiting} now={now} onReview={() => onReview(waiting.id)} />
-      ))}
+    <ul aria-label={t("Sign-ins waiting for your approval")} className="divide-y divide-border/50">
+      {pending.map((waiting) => {
+        const goes = accessGoesTo(waiting);
+        return (
+          <li key={waiting.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5 sm:px-4">
+            <div className="grid min-w-0 flex-1 gap-0.5">
+              <span className="truncate text-sm font-medium">{waiting.app}</span>
+              <span className="text-xs break-words text-muted">
+                {t("Access goes to")} {goes.host} {t(goes.note)} · {pendingLine(waiting, now, t)}
+              </span>
+            </div>
+            <Button
+              size="sm"
+              variant="primary"
+              aria-label={t("Review {name}", { name: waiting.app })}
+              onClick={() => onReview(waiting.id)}
+            >
+              {t("Review|button")}
+            </Button>
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
 /** The tools an app gets, by the permission that gives them. */
 export function ToolList({ groups }: { groups: ToolGroup[] }) {
+  const t = useTranslation();
   return (
     <div className="grid gap-3">
       {groups.map((group) => (
         <div key={group.scope} className="grid gap-1">
-          <h4 className="text-sm font-medium">With {group.title}</h4>
-          <ul aria-label={`Tools with ${group.title}`} className="grid gap-0.5">
+          <h4 className="text-xs font-medium">{t(group.title)}</h4>
+          <ul aria-label={t(group.title)} className="grid gap-0.5">
             {group.tools.map((tool) => {
               const note = toolNote(tool);
               return (
-                <li key={tool.name} className="flex flex-wrap items-baseline gap-x-2 text-sm">
-                  <span className={tool.offered ? "" : "text-secondary line-through"}>{tool.title}</span>
-                  <code className="text-xs text-secondary">{tool.name}</code>
-                  {note && <span className="text-xs text-secondary">{note}</span>}
+                <li key={tool.name} className="flex flex-wrap items-baseline gap-x-2 text-xs">
+                  <span className={tool.offered ? "" : "text-muted line-through"}>{t(tool.title)}</span>
+                  <code className="text-muted">{tool.name}</code>
+                  {note && <span className="text-muted">{t(note)}</span>}
                 </li>
               );
             })}
@@ -602,7 +647,7 @@ export function ToolList({ groups }: { groups: ToolGroup[] }) {
 }
 
 /** Webhook delivery: the switch, the receivers the owner allows, and the subscriptions apps hold. */
-export function WebhooksPanel({
+export function WebhookRows({
   mcp,
   access,
   text,
@@ -630,89 +675,90 @@ export function WebhooksPanel({
   const t = useTranslation();
   const { webhooks } = mcp;
   return (
-    <div className="grid gap-2">
-      <Switch
-        label="Send events to webhooks"
-        checked={webhooks.enabled}
-        disabled={busy || locked}
-        onCheckedChange={(enabled) => onToggle(enabled)}
+    <>
+      <SettingsRow
+        id="event-webhooks"
+        title={t("Send events to webhooks")}
+        description={t(
+          "A paired app can ask Agent to call an address when a thread finishes or needs input. Only the receivers listed here are called.",
+        )}
+        control={
+          <Switch
+            aria-label={t("Send events to webhooks")}
+            checked={webhooks.enabled}
+            disabled={busy || locked}
+            onCheckedChange={(enabled) => onToggle(enabled)}
+          />
+        }
       />
-      <p className="text-sm text-secondary">
-        A paired app can ask Agent to call an address when a thread finishes or needs input. Off, Agent calls no address
-        for an app: apps still poll or stream events over their own connection. On, it calls only the receivers listed
-        here.
-      </p>
-      {webhooks.origins.length === 0 ? (
-        <p className="text-sm text-secondary">No receiver is allowed.</p>
-      ) : (
-        <ul
-          aria-label="Webhook receivers"
-          className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
-        >
-          {webhooks.origins.map((origin) => (
-            <li key={origin} className="flex flex-wrap items-center gap-2 px-3 py-2">
-              <code className="min-w-0 flex-1 text-sm break-all select-all">{origin}</code>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy || locked}
-                aria-label={t("Remove {name}", { name: origin })}
-                onClick={() => onForget(origin)}
-              >
-                {t("Remove")}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <form
-        className="flex flex-wrap items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          onAllow();
-        }}
+      <SettingsRow
+        id="webhook-receivers"
+        title={t("Webhook receivers")}
+        description={t("Enter an HTTPS origin or local HTTP origin. Omit the path, query and fragment.")}
       >
-        <Input
-          label="Receiver"
-          className="min-w-64 flex-1"
-          placeholder="https://hooks.example.com"
-          description="Enter an HTTPS origin or local HTTP origin. Omit the path, query and fragment."
-          value={text}
-          disabled={busy || locked}
-          onChange={(event) => onText(event.target.value)}
-        />
-        <Button type="submit" size="sm" variant="secondary" disabled={busy || locked || !text.trim()}>
-          Allow receiver
-        </Button>
-      </form>
-      {webhooks.subscriptions.length > 0 && (
-        <ul
-          aria-label="Webhook subscriptions"
-          className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onAllow();
+          }}
         >
-          {webhooks.subscriptions.map((subscription) => (
-            <li key={subscription.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
-              <div className="grid min-w-0 flex-1 gap-0.5">
-                <span className="text-sm break-all">
-                  <span className="font-medium">{subscriptionOwner(subscription, access)}</span> · {subscription.event}{" "}
-                  → {subscription.url}
-                </span>
-                <span className="text-sm text-secondary">{subscriptionLine(subscription, mcp.now)}</span>
-              </div>
-              {subscription.last_error && <Badge tone="warning">Failing</Badge>}
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                aria-label={`End the subscription to ${subscription.url}`}
-                onClick={() => onEnd(subscription.id)}
-              >
-                End
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+          <div className="min-w-0 flex-1">
+            <Input
+              label={t("Receiver")}
+              hideLabel
+              placeholder="https://hooks.example.com"
+              value={text}
+              disabled={busy || locked}
+              onChange={(event) => onText(event.target.value)}
+            />
+          </div>
+          <Button type="submit" size="sm" variant="secondary" disabled={busy || locked || !text.trim()}>
+            {t("Allow receiver")}
+          </Button>
+        </form>
+        {webhooks.origins.length > 0 && (
+          <ul aria-label={t("Webhook receivers")} className="mt-2 grid gap-1">
+            {webhooks.origins.map((origin) => (
+              <li key={origin} className="flex items-center gap-2">
+                <code className="min-w-0 flex-1 text-xs break-all select-all">{origin}</code>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || locked}
+                  aria-label={t("Remove {name}", { name: origin })}
+                  onClick={() => onForget(origin)}
+                >
+                  {t("Remove")}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </SettingsRow>
+      {webhooks.subscriptions.map((subscription) => (
+        <SettingsRow
+          key={subscription.id}
+          title={`${subscriptionOwner(subscription, access, t)} · ${subscription.event}`}
+          description={<span className="break-all">{subscription.url}</span>}
+          status={
+            <span className={subscription.last_error ? "text-warning" : undefined}>
+              {subscriptionLine(subscription, mcp.now, t)}
+            </span>
+          }
+          control={
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              aria-label={t("End the subscription to {url}", { url: subscription.url })}
+              onClick={() => onEnd(subscription.id)}
+            >
+              {t("End")}
+            </Button>
+          }
+        />
+      ))}
+    </>
   );
 }

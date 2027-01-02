@@ -15,7 +15,8 @@ import type {
   DeviceAccounts,
 } from "./bindings";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
+import { useRowMotion } from "./row-motion";
 import { useSessionLimits } from "./settings-session-limits";
 import { ProviderMark } from "./usage-mark";
 
@@ -25,7 +26,8 @@ const USAGE_KEY = ["account-usage"] as const;
 export const deviceAccounts = (change: DeviceAccountEdit | null) =>
   invoke<DeviceAccounts>("device_accounts", { change });
 
-const kindOf = (account: DeviceAccount) => (account.key ? "API key" : account.pool ? "UsageFleet" : "Subscription");
+const kindOf = (account: DeviceAccount) =>
+  account.key ? msg("API key") : account.pool ? "UsageFleet" : msg("Subscription");
 
 /** The saved accounts with their limits and rules, for the list of providers and the accounts of the picked one. */
 export function useAgentAccounts({
@@ -137,6 +139,7 @@ export function ProviderAccounts({
   const { usage, rules, save, busy, asked, ask, locked } = saved;
   const limits = rules.data;
   const now = Date.now();
+  const list = useRowMotion(rows, (account) => account.name);
   return (
     <div className="space-y-3 px-3 py-4 sm:px-4">
       <header className="flex items-center gap-3">
@@ -158,7 +161,8 @@ export function ProviderAccounts({
       <div
         role="group"
         aria-label={accountProvider(provider)}
-        className="overflow-hidden rounded-panel border *:not-first:border-t *:not-first:border-border/60"
+        ref={list}
+        className="relative overflow-hidden rounded-panel border border-border/60 bg-surface *:not-first:border-t *:not-first:border-border/50"
       >
         {rows.map((account, place) => {
           const id = `${account.provider}/${account.name}`;
@@ -176,6 +180,7 @@ export function ProviderAccounts({
             <div
               key={account.name}
               data-account={id}
+              data-item-key={account.name}
               className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2"
             >
               <div className="min-w-40 flex-1">
@@ -198,7 +203,7 @@ export function ProviderAccounts({
                   )}
                 </div>
                 <span className="block text-xs break-words text-secondary">
-                  {[kindOf(account), account.server, read && usageNote(read, account.key, now, t)]
+                  {[t(kindOf(account)), account.server, read && usageNote(read, account.key, now, t)]
                     .filter(Boolean)
                     .join(" · ")}
                 </span>
@@ -220,7 +225,7 @@ export function ProviderAccounts({
                 {asked === id ? (
                   <>
                     <Button size="sm" variant="ghost" onClick={() => ask("")}>
-                      Keep
+                      {t("Keep")}
                     </Button>
                     <Button
                       size="sm"
@@ -248,7 +253,7 @@ export function ProviderAccounts({
                           {t("Use the shared {percent}%", { percent: limits!.switch_at_percent })}
                         </MenuItem>
                       )}
-                      {account.pool && <MenuItem onClick={onToken}>Update token</MenuItem>}
+                      {account.pool && <MenuItem onClick={onToken}>{t("Update token")}</MenuItem>}
                       {renews && (
                         <MenuItem onClick={() => onRenew(account)}>
                           {account.key ? t("Replace key") : t("Sign in again")}
@@ -256,7 +261,7 @@ export function ProviderAccounts({
                       )}
                       {(up || down || own || account.pool || renews) && <MenuSeparator />}
                       <MenuItem variant="danger" onClick={() => ask(id)}>
-                        Remove…
+                        {t("Remove…")}
                       </MenuItem>
                     </MenuContent>
                   </Menu>

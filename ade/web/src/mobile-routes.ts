@@ -28,6 +28,7 @@ export type Kind = "pull_requests" | "issues";
 export type Screen =
   | { name: "home" }
   | { name: "session"; id: string }
+  | { name: "changes"; id: string }
   | { name: "terminal"; id: string }
   | { name: "prs"; project: string | null }
   | { name: "pr"; session: string; kind: Kind; number: number; project: string | null }
@@ -49,7 +50,7 @@ export function parseHash(hash: string): Screen {
   switch (first) {
     case "session":
       if (!second) break;
-      return third === "terminal" ? { name: "terminal", id: decode(second) } : { name: "session", id: decode(second) };
+      return { name: third === "terminal" || third === "changes" ? third : "session", id: decode(second) };
     case "prs": {
       if (!second) return { name: "prs", project: null };
       if (second === "project") return { name: "prs", project: decode(third) || null };
@@ -76,8 +77,9 @@ export function hashOf(screen: Screen): string {
       return "#/";
     case "session":
       return `#/session/${part(screen.id)}`;
+    case "changes":
     case "terminal":
-      return `#/session/${part(screen.id)}/terminal`;
+      return `#/session/${part(screen.id)}/${screen.name}`;
     case "prs":
       return screen.project ? `#/prs/project/${part(screen.project)}` : "#/prs";
     case "pr":
@@ -94,6 +96,7 @@ export function parentOf(screen: Screen): Screen | null {
   switch (screen.name) {
     case "home":
       return null;
+    case "changes":
     case "terminal":
       return { name: "session", id: screen.id };
     case "pr":

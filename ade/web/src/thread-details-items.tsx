@@ -1,14 +1,35 @@
-import { Button } from "@rokartur/ui/button";
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { Popover, PopoverTrigger, PopoverContent } from "@rokartur/ui/popover";
 import { cn } from "cn";
 import { useRef } from "react";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
+import { SettingResetButton, SettingsRow } from "./settings-layout";
 import { items, moveItem, type Item, useDetailsItems } from "./thread-details-prefs";
 
-export function DetailsItems({ settings = false }: { settings?: boolean }) {
+/** Appearance → Interface: what the thread details card shows, and in what order. */
+export function ThreadDetailsItemsRow() {
   const t = useTranslation();
   const prefs = useDetailsItems();
+  return (
+    <SettingsRow
+      id="thread-details-items"
+      title={t("Thread details")}
+      description={t("Choose what the thread details card shows.")}
+      reset={
+        !prefs.isDefault && (
+          <SettingResetButton label={t("Reset thread details to default")} onReset={() => void prefs.reset()} />
+        )
+      }
+      control={<DetailsItems />}
+    />
+  );
+}
+
+function DetailsItems() {
+  const t = useTranslation();
+  const prefs = useDetailsItems();
+  const on = { enabled: prefs.order.filter(prefs.visible).length, total: prefs.order.length };
   const dragging = useRef<Item | null>(null);
   const move = (id: Item, to: number) => {
     const from = prefs.order.indexOf(id);
@@ -18,19 +39,19 @@ export function DetailsItems({ settings = false }: { settings?: boolean }) {
   return (
     <Popover>
       <PopoverTrigger
-        aria-label={t("Customize thread details")}
-        title={t("Customize")}
+        aria-label={t("Thread details: {enabled} of {total} on", on)}
         disabled={!prefs.ready}
-        className={cn("thread-action shrink-0 text-secondary", !settings && "w-8 justify-center px-0!")}
+        className={cn(buttonClass({ variant: "secondary", size: "sm" }), "w-40 justify-between")}
       >
-        {settings ? t("Customize") : <Icon name="settings-2" className="size-4" />}
+        {t("{enabled} of {total} on", on)}
+        <Icon name="chevron-down" className="size-3.5" />
       </PopoverTrigger>
       <PopoverContent
         align="end"
         className="flex w-80 max-w-[90vw] flex-col gap-2 p-2 text-sm"
         onKeyDown={(event) => event.stopPropagation()}
       >
-        <h3 className="px-1 font-medium">{t("Customize thread details")}</h3>
+        <h3 className="px-1 font-medium">{t("Show in thread details")}</h3>
         <ol aria-label={t("Thread details items")} className="max-h-[min(60vh,32rem)] overflow-y-auto">
           {prefs.order.map((id, index) => (
             <li
@@ -66,7 +87,7 @@ export function DetailsItems({ settings = false }: { settings?: boolean }) {
                   size="icon-xs"
                   key={offset}
                   disabled={!prefs.order[index + offset]}
-                  aria-label={`Move ${t(items[id])} ${offset < 0 ? "up" : "down"}`}
+                  aria-label={t(offset < 0 ? "Move {name} up" : "Move {name} down", { name: t(items[id]) })}
                   onClick={() => move(id, index + offset)}
                 >
                   <Icon name={offset < 0 ? "chevron-up" : "chevron-down"} className="size-3.5" />
@@ -75,9 +96,6 @@ export function DetailsItems({ settings = false }: { settings?: boolean }) {
             </li>
           ))}
         </ol>
-        <Button type="button" variant="ghost" size="sm" className="self-start" onClick={prefs.reset}>
-          Reset to defaults
-        </Button>
       </PopoverContent>
     </Popover>
   );

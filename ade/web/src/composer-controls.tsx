@@ -55,6 +55,13 @@ const programOf = (command: readonly string[]) =>
     .at(-1)
     ?.replace(/\.exe$/iu, "");
 
+/** The name of the agent that runs `command`. Copilot's threads from before its own server still run over ACP. */
+function nameOf(agents: readonly Agent[], command: readonly string[]) {
+  const line = command.join(" ");
+  const same = line === "copilot --acp" ? (choice: Agent) => choice.command[0] === "copilot" : undefined;
+  return agents.find(same ?? ((choice) => choice.command.join(" ") === line))?.name;
+}
+
 /**
  * What the agent picker offers. Every thread runs on Agent, whose model list also has Antigravity's models, run by
  * Google's own CLI, so there is nothing to pick. A thread another agent began keeps it, and can move to Agent.
@@ -62,9 +69,7 @@ const programOf = (command: readonly string[]) =>
 export function harnessChoices(agents: readonly Agent[], agent: readonly string[]): readonly Agent[] {
   const program = programOf(agent);
   if (!program || program === "agent") return [];
-  const command = agent.join(" ");
-  const own = agents.find((choice) => choice.command.join(" ") === command) ?? { name: program, command: agent };
-  return [own, AGENT];
+  return [{ name: nameOf(agents, agent) ?? program, command: agent }, AGENT];
 }
 
 /** The choice after the current one, around the end: what a picker's key steps to. Null for a picker with one choice. */
@@ -95,8 +100,7 @@ export function ComposerControls({ session, compact, parallel, agents, agent, co
   const { disabled, announce } = usePromptInput("ComposerControls");
   const program = programOf(agent);
   const builtIn = !program || program === "agent";
-  const provider =
-    agents.find((each) => each.command.join(" ") === agent.join(" "))?.name ?? (builtIn ? "Agent" : program);
+  const provider = nameOf(agents, agent) ?? (builtIn ? "Agent" : program);
   const { model, effort, mode, speed, others } = sortedOptions(config);
   const pick: Props["onOption"] = (option, value) => {
     if (option.category === "model") recordModel(provider, value);
@@ -249,8 +253,8 @@ function OptionPicker({
   const drawn = bars && effortLevel(option.choices, option.current) !== null;
   const value = option.choices.some((choice) => choice.value === option.current)
     ? choiceLabel(currentOf(option))
-    : option.name;
-  const title = effort ? t("Reasoning") : option.name;
+    : t(option.name);
+  const title = effort ? t("Reasoning") : t(option.name);
   let icon: ReactNode;
   if (drawn) icon = <EffortBars option={option} value={option.current} />;
   else if (effort) icon = <SurfaceGlyph name="gauge" className="size-3.5" />;
@@ -259,7 +263,7 @@ function OptionPicker({
   return (
     <PickerMenu
       title={title}
-      name={option.name}
+      name={t(option.name)}
       value={value}
       icon={icon}
       label={drawn || compact ? undefined : value}
@@ -283,7 +287,7 @@ function OptionPicker({
         <MenuSub key={other.id}>
           <MenuSubTrigger className="h-auto py-1">
             <span className="flex min-w-0 flex-col">
-              <span className="truncate text-xs text-muted">{other.name}</span>
+              <span className="truncate text-xs text-muted">{t(other.name)}</span>
               <span className="truncate">{choiceLabel(currentOf(other))}</span>
             </span>
           </MenuSubTrigger>
@@ -314,7 +318,7 @@ function Choices({ option, bars, onOption }: { option: ConfigOption; bars?: bool
             {option.category === "mode" && <Icon name={modeIcon(choice.value)} className="size-3.5" />}
             <span className="flex min-w-0 flex-col">
               <span className="truncate">{choiceLabel(choice)}</span>
-              {description && <span className="truncate text-xs text-muted">{description}</span>}
+              {description && <span className="truncate text-xs text-muted">{t(description)}</span>}
             </span>
             {isDefault && choice.value !== option.current && (
               <span className="-mr-5 ml-auto shrink-0 text-xs text-muted">{t("Default")}</span>

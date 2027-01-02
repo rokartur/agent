@@ -21,6 +21,7 @@ import {
 } from "@rokartur/ui/combobox";
 import { Kbd } from "@rokartur/ui/kbd";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@rokartur/ui/menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { useHotkeyRecorder } from "@tanstack/react-hotkeys";
 import { useQueryClient } from "@tanstack/react-query";
@@ -40,7 +41,17 @@ import {
 } from "./keys";
 import { T3_COMMAND_ALIASES } from "./keys-aliases";
 import { editKeyFile, useKeyFile, useKeyFileReload } from "./keys-file";
-import { oldAgentReads, parseKey, parseWhen, t3Key, whenError, type Edit, type KeyState } from "./keys-rules";
+import {
+  oldAgentReads,
+  parseKey,
+  parseWhen,
+  removeIssue,
+  t3Key,
+  whenError,
+  type Edit,
+  type KeyIssue,
+  type KeyState,
+} from "./keys-rules";
 import {
   conflictText,
   draftConflicts,
@@ -57,8 +68,10 @@ import {
   type KeyRow,
 } from "./keys-settings-model";
 import { failureText, openKeyFileOrWarn } from "./keys-warning";
+import { WhenBuilder } from "./keys-when-builder";
 import { Switch } from "@rokartur/ui/switch";
-import { devicePreferences } from "./settings-store";
+import { devicePreferences, useDevicePreferences } from "./settings-store";
+import { SettingsIcon } from "./settings-icons";
 import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
 
 /** A row's key and condition as the editor has them; the row's own until changed. */
@@ -73,6 +86,7 @@ const COMMAND_OPTIONS: ComboboxOption[] = COMMANDS.map((command) => ({
   label: command.title,
   keywords: [
     command.id,
+    command.title,
     ...Object.entries(T3_COMMAND_ALIASES)
       .filter(([, id]) => id === command.id)
       .map(([name]) => name),
@@ -88,14 +102,14 @@ function recordedKey(event: globalThis.KeyboardEvent) {
 
 /** What is wrong with a draft, as the editor says it under the row; empty for nothing. */
 function draftProblem(t: ReturnType<typeof useTranslation>, rows: readonly KeyRow[], command: CommandId, draft: Draft) {
-  const invalidWhen = whenError(draft.when);
-  if (invalidWhen) return { blocking: true, text: t(invalidWhen) };
+  const invalidWhen = whenError(draft.when, t);
+  if (invalidWhen) return { blocking: true, text: invalidWhen };
   const when = draft.when.trim() ? (parseWhen(draft.when) ?? undefined) : undefined;
-  const unknown = unknownConditionText(unknownConditions(when));
+  const unknown = unknownConditionText(unknownConditions(when), t);
   if (!draft.key.trim()) return { blocking: false, text: unknown };
-  const parsed = parseKey(draft.key, RULE_CONTEXT.mac);
+  const parsed = parseKey(draft.key, RULE_CONTEXT.mac, t);
   if (!parsed.ok) return { blocking: true, text: parsed.error };
-  const conflicts = conflictText(draftConflicts(rows, command, { stroke: parsed.value, when }));
+  const conflicts = conflictText(draftConflicts(rows, command, { stroke: parsed.value, when }), t);
   return { blocking: false, text: [unknown, conflicts].filter(Boolean).join(" ") };
 }
 
@@ -105,14 +119,113 @@ function KeyCaps({ text }: { text: string }) {
   if (!parsed.ok) return null;
   const parts = labelParts(parsed.value);
   return (
-    <span aria-hidden className="inline-flex items-center gap-0.5">
+    <span aria-hidden className="inline-flex items-center gap-1">
       {parts.map((part, index) => (
-        <Kbd key={index === parts.length - 1 ? "key" : part} size="sm">
+        <Kbd key={index === parts.length - 1 ? "key" : part}>
           <span>{part}</span>
         </Kbd>
       ))}
     </span>
   );
+}
+
+/** A row's condition, "Always" without one, on a button that opens its builder, as T3 Code's WhenClauseControl. */
+function WhenControl({
+  label,
+  when,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  when: string;
+  disabled: boolean;
+  onChange: (when: string) => void;
+}) {
+  const t = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="flex h-6 min-w-0 items-center gap-1.5">
+      <span className="text-xs leading-none text-muted/70">{t("When")}</span>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          disabled={disabled}
+          aria-label={label}
+          data-set={when ? "" : undefined}
+          className="settings-when"
+        >
+          <span>{when || t("Always")}</span>
+          <SettingsIcon name="chevron-down" />
+        </PopoverTrigger>
+        <PopoverContent align="start" sideOffset={6} className="w-auto max-w-none">
+          <WhenBuilder when={when} onChange={onChange} onDone={() => setOpen(false)} />
+        </PopoverContent>
+      </Popover>
+    </span>
+  );
+}
+
+/** What of keybindings.json the window skips, each with the way to take it out of the file. */
+function IssuesSection({
+  issues,
+  busy,
+  onRemove,
+}: {
+  issues: readonly KeyIssue[];
+  busy: boolean;
+  onRemove: (issue: KeyIssue) => void;
+}) {
+  const t = useTranslation();
+  if (issues.length === 0) return null;
+  return (
+    <SettingsSection
+      id="keybinding-issues"
+      title={
+        <span className="flex items-center gap-2">
+          <SettingsIcon name="triangle-alert" className="text-warning" />
+          {t("Needs attention")}
+        </span>
+      }
+      description={
+        issues.some(ownEntry)
+          ? t("Agent ignores these entries in keybindings.json until they are fixed or removed.")
+          : undefined
+      }
+    >
+      <SettingsGroup>
+        {issues.map((issue) => {
+          const name = issueName(issue, t);
+          return (
+            <SettingsRow
+              key={`${issue.id}:${issue.index}:${issue.message}`}
+              title={<span className="font-mono break-all">{name}</span>}
+              description={issue.message}
+              control={
+                ownEntry(issue) ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy}
+                    aria-label={t("Remove {name}", { name })}
+                    onClick={() => onRemove(issue)}
+                  >
+                    {t("Remove")}
+                  </Button>
+                ) : undefined
+              }
+            />
+          );
+        })}
+      </SettingsGroup>
+    </SettingsSection>
+  );
+}
+
+/** The problem is one entry's, which can leave the file, not the whole file's. */
+const ownEntry = (issue: KeyIssue) => issue.id !== undefined || issue.index !== undefined;
+
+function issueName(issue: KeyIssue, t: ReturnType<typeof useTranslation>) {
+  if (issue.id !== undefined) return issue.id;
+  return issue.index === undefined ? "keybindings.json" : t("Entry {position}", { position: issue.index + 1 });
 }
 
 /** A key as the editor names it to assistive tech: the hint's words. */
@@ -121,17 +234,31 @@ function spoken(text: string) {
   return parsed.ok ? label(parsed.value) : "";
 }
 
-export function KeybindingsSettings() {
+/** The two groups to come, as T3 Code's KeybindingsGroupsSkeleton. */
+function KeysSkeleton() {
+  return (
+    <div aria-hidden className="settings-keys-skeleton">
+      <span />
+      <span />
+      <span />
+      <span />
+    </div>
+  );
+}
+
+/** `locked` at a project's scope: keybindings.json is this computer's own file. */
+export function KeybindingsSettings({ locked }: { locked: boolean }) {
   const t = useTranslation();
   const client = useQueryClient();
   useKeyFileReload();
-  const file = useKeyFile().data;
+  const { data: file, isPending: pending } = useKeyFile();
   const state = useKeyState();
   const context = useRuleContext();
+  const { adeNavigationKeys } = useDevicePreferences();
   const rows = useMemo(() => keyRows(state, context), [state, context]);
   const [query, setQuery] = useState("");
   // Building the rows takes a frame; the search keeps up with typing.
-  const groups = useDeferredValue(useMemo(() => groupRows(filterRows(rows, query)), [rows, query]));
+  const groups = useDeferredValue(useMemo(() => groupRows(filterRows(rows, query, undefined, t)), [rows, query, t]));
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   // As in T3 Code, a new keybinding names no command until one is picked.
   const [newCommand, setNewCommand] = useState<CommandId | "">("");
@@ -250,29 +377,22 @@ export function KeybindingsSettings() {
   };
 
   /** The command a row's controls name: the row's, or the new keybinding's once one is picked. */
-  const nameOf = (row: KeyRow | null, command: CommandId | "") =>
-    row?.title ?? COMMANDS.find((each) => each.id === command)?.title ?? null;
+  const nameOf = (row: KeyRow | null, command: CommandId | "") => {
+    const title = row?.title ?? COMMANDS.find((each) => each.id === command)?.title;
+    return title ? t(title) : null;
+  };
 
   const whenField = (row: KeyRow | null, command: CommandId | "") => {
     const id = row?.id ?? NEW;
     const draft = draftOf(row);
     const name = nameOf(row, command);
     return (
-      <label className="flex h-6 min-w-0 items-center gap-1.5">
-        <span className="text-xs leading-none text-muted">{t("When")}</span>
-        <input
-          aria-label={
-            name ? t("Edit when clause for {command}", { command: name }) : t("Edit when clause for new keybinding")
-          }
-          value={draft.when}
-          placeholder={t("Always")}
-          disabled={readOnly}
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(event) => setDraft(id, { when: event.currentTarget.value }, draft)}
-          className="field h-6 w-56 min-w-0 rounded-md border px-1.5 font-mono text-xs text-foreground placeholder:text-muted disabled:opacity-60"
-        />
-      </label>
+      <WhenControl
+        label={name ? t("Edit when clause for {command}", { command: name }) : t("Edit when clause for new keybinding")}
+        when={draft.when}
+        disabled={readOnly}
+        onChange={(when) => setDraft(id, { when }, draft)}
+      />
     );
   };
 
@@ -347,7 +467,8 @@ export function KeybindingsSettings() {
           <MenuTrigger
             render={<Button variant="ghost" size="icon-sm" />}
             disabled={busy}
-            aria-label={t("Actions for {command}", { command: row.title })}
+            aria-label={t("Actions for {command}", { command: t(row.title) })}
+            className="grid size-7 place-items-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground"
           >
             <Icon name="ellipsis" className="size-4" />
           </MenuTrigger>
@@ -392,7 +513,7 @@ export function KeybindingsSettings() {
       <div
         key={row.id}
         role="group"
-        aria-label={row.title}
+        aria-label={t(row.title)}
         data-keybinding-row={row.command}
         data-slot="settings-row"
         className="settings-row group/row"
@@ -401,7 +522,7 @@ export function KeybindingsSettings() {
           <div className="settings-row-text">
             <div className="settings-row-head">
               <h3 className="settings-row-title flex items-center gap-2" title={row.command}>
-                {row.title}
+                {t(row.title)}
                 {row.source === "Custom" && (
                   <Badge size="sm" tone="neutral">
                     {t("Custom")}
@@ -439,7 +560,7 @@ export function KeybindingsSettings() {
           <div className="settings-row-control flex-wrap">
             <ComboboxRoot
               label={t("Command")}
-              options={COMMAND_OPTIONS}
+              options={COMMAND_OPTIONS.map((option) => ({ ...option, label: t(option.label) }))}
               value={newCommand}
               onValueChange={(value) => setNewCommand(value as CommandId | "")}
               disabled={readOnly}
@@ -451,7 +572,7 @@ export function KeybindingsSettings() {
                 <ComboboxInput autoFocus placeholder={t("Search")} />
                 <ComboboxChevron />
               </ComboboxControl>
-              <ComboboxPopup>
+              <ComboboxPopup className="w-96 max-w-[80vw]">
                 <ComboboxList
                   renderItem={(option, index) => (
                     <ComboboxItem option={option} index={index}>
@@ -491,99 +612,106 @@ export function KeybindingsSettings() {
 
   return (
     <>
-      <SettingsSection
-        id="keybindings"
-        title={t("Keybindings")}
-        description={file?.path || "~/.agents/app/keybindings.json"}
-      >
+      <SettingsSection id="keybindings" title={t("Keybindings")}>
         <SettingsGroup>
-          <SettingsRow
-            id="ade-navigation-keys"
-            title={t("Use ADE navigation shortcuts")}
-            description={t(
-              "Press {keys} with J to search sessions, G to choose a workspace, or B to choose a branch. Custom shortcuts take priority.",
-              { keys: context.mac ? "⌘⇧" : "Ctrl+Shift" },
-            )}
-            control={
-              <Switch
-                aria-label={t("Use ADE navigation shortcuts")}
-                checked={context !== RULE_CONTEXT}
-                disabled={!!saving || !!recording || adding || Object.keys(drafts).length > 0}
-                onCheckedChange={(on) => devicePreferences.set({ adeNavigationKeys: !!on })}
+          <div className="settings-keys-bar">
+            <div className="group flex min-h-control-md min-w-0 basis-full items-center gap-2 field rounded-control border px-2.5 sm:flex-1 sm:basis-0">
+              <Icon name="search" className="size-3.5 flex-none text-muted opacity-80" />
+              {/* Text rather than search: a search field clears itself on Escape, even in an input method's composition. */}
+              <input
+                type="text"
+                role="searchbox"
+                enterKeyHint="search"
+                aria-label={t("Search keybindings")}
+                placeholder={t("Search keybindings")}
+                value={query}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(event) => setQuery(event.currentTarget.value)}
+                onKeyDown={searchKeys}
+                className="w-full min-w-0 border-0 bg-transparent text-sm text-foreground outline-none placeholder:text-muted"
               />
-            }
-          />
+            </div>
+            <Button variant="secondary" disabled={readOnly || locked || adding} onClick={() => setAdding(true)}>
+              <Icon name="plus" className="size-4" />
+              {t("Add keybinding")}
+            </Button>
+            <TooltipRoot>
+              <TooltipTrigger>
+                <Button
+                  variant="secondary"
+                  disabled={legacy || locked}
+                  aria-label={t("Open keybindings.json")}
+                  onClick={openKeyFileOrWarn}
+                >
+                  <Icon name="file" className="size-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {t("Open keybindings.json")}
+                {file?.path && <span className="block break-all opacity-70">{file.path}</span>}
+              </TooltipContent>
+            </TooltipRoot>
+          </div>
         </SettingsGroup>
-        {legacy && (
-          <p role="status" className="px-3 text-sm text-secondary">
-            {t("This version of Agent lists the keybindings here; update it to change them, or edit keybindings.json.")}
-          </p>
-        )}
-        {state.issues.length > 0 && (
-          <div role="alert" className="px-3 text-sm text-warning">
-            {state.issues.slice(0, 3).map((issue) => (
-              <p key={`${issue.kind}:${issue.message}`}>{issue.message}</p>
-            ))}
-            {state.issues.length > 3 && <p>{t("{count} more problems.", { count: state.issues.length - 3 })}</p>}
-          </div>
-        )}
-        {!broken && !oldAgentReads(state.document) && (
-          <p role="status" className="px-3 text-xs text-secondary">
-            {t(
-              "Agent 0.1.138 and older read only a key or null for each command: while keybindings.json holds rules with conditions, they keep their default keys.",
-            )}
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-2 px-3">
-          <div className="group field flex h-control-sm min-w-0 basis-full items-center gap-2 rounded-control border px-2.5 sm:flex-1 sm:basis-0">
-            <Icon name="search" className="size-4 flex-none text-muted group-focus-within:text-foreground" />
-            {/* Text rather than search: a search field clears itself on Escape, even in an input method's composition. */}
-            <input
-              type="text"
-              role="searchbox"
-              enterKeyHint="search"
-              aria-label={t("Search keybindings")}
-              placeholder={t("Search keybindings")}
-              value={query}
-              spellCheck={false}
-              autoComplete="off"
-              onChange={(event) => setQuery(event.currentTarget.value)}
-              onKeyDown={searchKeys}
-              className="h-full w-full min-w-0 border-0 bg-transparent text-sm text-foreground outline-none placeholder:text-muted"
-            />
-          </div>
-          <Button size="sm" variant="secondary" disabled={readOnly || adding} onClick={() => setAdding(true)}>
-            <Icon name="plus" className="size-4" />
-            {t("Add keybinding")}
-          </Button>
-          <TooltipRoot>
-            <TooltipTrigger>
-              <Button
-                size="icon-sm"
-                variant="secondary"
-                disabled={legacy}
-                aria-label={t("Open keybindings.json")}
-                onClick={openKeyFileOrWarn}
-              >
-                <Icon name="file" className="size-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t("Open keybindings.json")}</TooltipContent>
-          </TooltipRoot>
-        </div>
       </SettingsSection>
-      {adding && newRow()}
-      {groups.length === 0 ? (
-        <SettingsGroup>
-          <p className="px-4 py-12 text-center text-sm text-secondary">{t("No keybindings match your search.")}</p>
-        </SettingsGroup>
-      ) : (
-        groups.map((group) => (
-          <SettingsSection key={group.id} id={`keybindings-${group.id}`} title={t(group.title)}>
-            <SettingsGroup>{group.rows.map(keyRow)}</SettingsGroup>
-          </SettingsSection>
-        ))
+      {(legacy || locked) && (
+        <p role="status" className="px-3 text-xs text-secondary">
+          {locked
+            ? t("Environment-wide setting. Select All projects to change it.")
+            : t(
+                "This version of Agent lists the keybindings here; update it to change them, or edit keybindings.json.",
+              )}
+        </p>
       )}
+      <div inert={locked} className="flex flex-col gap-8">
+        <IssuesSection
+          issues={state.issues}
+          busy={saving !== null || readOnly}
+          onRemove={(issue) => void apply(issue.message, (current) => removeIssue(current, issue), "remove")}
+        />
+        {adding && newRow()}
+        {pending ? (
+          <KeysSkeleton />
+        ) : groups.length === 0 ? (
+          <SettingsGroup>
+            <p className="px-4 py-12 text-center text-sm text-secondary">{t("No keybindings match your search.")}</p>
+          </SettingsGroup>
+        ) : (
+          groups.map((group) => (
+            <SettingsSection key={group.id} id={`keybindings-${group.id}`} title={t(group.title)}>
+              <SettingsGroup>{group.rows.map(keyRow)}</SettingsGroup>
+            </SettingsSection>
+          ))
+        )}
+        <SettingsSection id="keybindings-compatibility" title={t("Compatibility")}>
+          <SettingsGroup>
+            <SettingsRow
+              id="ade-navigation-keys"
+              title={t("Use ADE navigation shortcuts")}
+              description={t(
+                "Press {keys} with J to search threads, G to choose a workspace, or B to choose a branch. Custom shortcuts take priority.",
+                { keys: context.mac ? "⌘⇧" : "Ctrl+Shift" },
+              )}
+              control={
+                <Switch
+                  aria-label={t("Use ADE navigation shortcuts")}
+                  checked={adeNavigationKeys}
+                  disabled={!!saving || !!recording || adding || Object.keys(drafts).length > 0}
+                  onCheckedChange={(on) => devicePreferences.set({ adeNavigationKeys: !!on })}
+                />
+              }
+            />
+          </SettingsGroup>
+          {!broken && !oldAgentReads(state.document) && (
+            <p role="status" className="px-3 text-xs text-secondary sm:px-4">
+              {t(
+                "Agent 0.1.138 and older read only a key or null for each command: while keybindings.json holds rules with conditions, they keep their default keys.",
+              )}
+            </p>
+          )}
+        </SettingsSection>
+      </div>
     </>
   );
 }

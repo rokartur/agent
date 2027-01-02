@@ -4,11 +4,16 @@ import { Button, buttonClass } from "@rokartur/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { entryLabel } from "./activity-labels";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 import { activity, setUnread } from "./ipc";
-import { StatusGlyph } from "./sidebar-row";
+import { ease, play } from "./motion";
+import { Count, StatusGlyph } from "./sidebar-row";
+
+const SWING = ["0deg", "-12deg", "9deg", "-5deg", "0deg"].map((rotate) => ({ rotate }));
+const SWING_TIME = { duration: 420, ease: ease.panel };
 
 export function Bell({ open, showActivity }: { open: (id: string) => void; showActivity: () => void }) {
   const t = useTranslation();
@@ -23,6 +28,15 @@ export function Bell({ open, showActivity }: { open: (id: string) => void; showA
   ];
   const finished = unread.filter((entry) => entry.kind !== "needs_you").map((entry) => entry.id);
   const count = waiting.length;
+  const bell = useRef<HTMLSpanElement>(null);
+  const known = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!feed.data) return;
+    const before = known.current;
+    known.current = new Set(feed.data.filter((entry) => entry.unread).map((entry) => `${entry.id} ${entry.kind}`));
+    // The first answer is what was there already.
+    if (before && [...known.current].some((each) => !before.has(each))) play(bell.current!, SWING, SWING_TIME);
+  }, [feed.data]);
   const markAllRead = async () => {
     setShown(false);
     await setUnread(finished, false);
@@ -38,13 +52,17 @@ export function Bell({ open, showActivity }: { open: (id: string) => void; showA
         title={t("Notifications")}
         className={cn(buttonClass({ variant: "ghost", size: "sm" }), "gap-0.5 px-1.5 text-xs tabular-nums")}
       >
-        <Icon name="bell" />
-        {count > 0 && <span>{count > 9 ? "9+" : count}</span>}
+        <Icon ref={bell} name="bell" className="origin-top" />
+        {count > 0 && (
+          <Count value={Math.min(count, 10)} className="">
+            {count > 9 ? "9+" : count}
+          </Count>
+        )}
       </PopoverTrigger>
       <PopoverContent>
         <div className="flex w-70 flex-col gap-1">
           {count === 0 && <p className="p-2 text-sm text-secondary">{t("Nothing waits on you.")}</p>}
-          <ul aria-label={t("Waiting sessions")} className="flex max-h-90 flex-col gap-0.5 overflow-y-auto">
+          <ul aria-label={t("Waiting threads")} className="flex max-h-90 flex-col gap-0.5 overflow-y-auto">
             {waiting.map((entry) => (
               <li key={entry.id}>
                 <button
@@ -61,13 +79,7 @@ export function Bell({ open, showActivity }: { open: (id: string) => void; showA
                         <StatusGlyph status={entry.kind === "finished" ? "done" : entry.kind} />
                       </span>
                     )}
-                    {entry.kind === "needs_you"
-                      ? t("Needs you")
-                      : entry.kind === "failed"
-                        ? t("Failed")
-                        : entry.kind === "new_worktree"
-                          ? t("New worktree")
-                          : t("Finished")}
+                    {t(entryLabel(entry))}
                   </span>
                 </button>
               </li>

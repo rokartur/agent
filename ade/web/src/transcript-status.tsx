@@ -1,20 +1,3 @@
-import { useEffect, useState } from "react";
-
-/** How long a turn has run, ticking once a second only while it shows. */
-export function TurnClock({ since }: { since: number }) {
-  const now = useSecond();
-  return workingFor(now - since);
-}
-
-function useSecond() {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
-
 /** How long a turn took, as T3 Code's `formatDuration` (packages/shared/src/orchestrationTiming.ts): "63ms", "9.2s",
  * "12s", "1m 5s", "1h 2m 3s". */
 export function duration(ms: number) {

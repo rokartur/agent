@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
 import { useMemo } from "react";
+import { useTranslation } from "./internationalization";
 
 // Keep the policy in front of every byte from the file, including malformed heads.
 const policy =
@@ -86,6 +87,7 @@ export function inertDocument(text: string, theme?: "light" | "dark", images?: R
 
 /** No scripts, forms, outgoing links or access to the application origin. */
 export default function FileHtml({ title, text }: { title: string; text: string }) {
+  const t = useTranslation();
   const html = useMemo(() => {
     try {
       return inertDocument(text);
@@ -96,7 +98,7 @@ export default function FileHtml({ title, text }: { title: string; text: string 
   if (html === null)
     return (
       <p role="alert" className="p-4 text-sm text-danger">
-        This HTML file could not be displayed safely. Open its source to inspect it.
+        {t("This HTML file could not be displayed safely. Open its source to inspect it.")}
       </p>
     );
   return (

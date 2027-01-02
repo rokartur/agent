@@ -12,6 +12,7 @@ import type {
   Answer_Deserialize,
   BatchReport,
   Change,
+  Devices,
   Forgotten,
   HostSettings,
   InvitationTicket,
@@ -67,6 +68,7 @@ export const LINKED_SESSION_EVENT = "linked-hosts-session";
 export { LINK_REQUEST_EVENT };
 
 export const LINKED_HOSTS_QUERY = ["linked-hosts"] as const;
+export const LINKED_DEVICES_QUERY = ["linked-hosts", "devices"] as const;
 export const HOST_SETTINGS_QUERY = ["host-settings"] as const;
 /** This device's settings changed: its own pages read them again, and so does what stands beside other computers'. */
 export const refreshOwnSettings = (client: QueryClient) =>
@@ -121,6 +123,11 @@ export const linkedHostsSettings = (id: string | null, project: string | null) =
 /** Changes one of them, once: what the computer refused, or that it did not answer, is the error. */
 export const linkedHostsChangeSettings = (id: string | null, change: Change) =>
   invoke<null>("linked_hosts_change_settings", { id, change });
+/** The devices that can open a linked computer, when its owner let this one change its settings. */
+export const linkedHostsDevices = (id: string) => invoke<Devices>("linked_hosts_devices", { id });
+/** Revokes one of them there, once. An error says it may still have access. */
+export const linkedHostsRevokeDevice = (id: string, client: string) =>
+  invoke<null>("linked_hosts_revoke_device", { id, client });
 export const linkedHostsCancelInvite = (id: string) => invoke<LinkedHostsView>("linked_hosts_cancel_invite", { id });
 /** Revokes a computer's link to this one, and its client access client with it. */
 export const linkedHostsRevokeInbound = (id: string) => invoke<LinkedHostsView>("linked_hosts_revoke_inbound", { id });

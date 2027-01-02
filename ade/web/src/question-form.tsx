@@ -3,6 +3,7 @@ import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { Kbd } from "@rokartur/ui/kbd";
 import { Markdown } from "@rokartur/ui/markdown";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@rokartur/ui/menu";
 import { ScrollArea } from "@rokartur/ui/scroll-area";
 import { Textarea } from "@rokartur/ui/textarea";
 import { cn } from "cn";
@@ -19,11 +20,13 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
-import "./activity-pill.css";
+import { BannerButton } from "./composer-banner";
 import { DateField } from "./date-field";
 import { useFieldHeight } from "./field-height";
 import { Icon, ToolbarGlyph } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
+import { ease, ms, play } from "./motion";
+import { OPTION_ROW, optionTone } from "./option-row";
 import "./question-form.css";
 import { questionDrafts, type Address } from "./question-drafts";
 import { answerFilePolicy, clipboardFiles, type AnswerFilePolicy } from "./question-files";
@@ -39,7 +42,6 @@ import {
   problem,
   reply,
   restore,
-  summary,
   write,
   type Asked,
   type Draft,
@@ -103,9 +105,6 @@ const ADVANCE_MS = 200;
 /** A secret question's draft holds this in place of what was typed, which stays in a ref. */
 const TYPED = "•";
 
-/** An option of a question, and of the review after the last one. */
-const OPTION =
-  "flex w-full items-start gap-2.5 rounded-md p-1.5 text-start transition-colors duration-(--duration-fast)";
 const mac = () => /mac/i.test(navigator.platform);
 
 /** `text-danger` is 4.3:1 on the answer card's tint in the light theme; a little of the foreground clears 4.5:1 in
@@ -163,8 +162,6 @@ function Form({
   const panelId = useId();
 
   const question = questions[index] as Question | undefined;
-  /** Several questions end in a review of the answers, as in the CLI: it is sent or cancelled from there. */
-  const reviewing = questions.length > 1 && index === questions.length;
   const busy = status !== "open";
   const draftOf = (asked: Question) => drafts[asked.id] ?? emptyDraft(asked);
   /** A question's draft with what was really typed, for checks and for sending. */
@@ -241,7 +238,7 @@ function Form({
         (reason: unknown) => {
           sending.current = false;
           setStatus("open");
-          setFailure(answerFailure(failed, reason, secrets.current.size > 0));
+          setFailure(answerFailure(failed, reason, secrets.current.size > 0, t));
         },
       );
   };
@@ -255,23 +252,19 @@ function Form({
       : field.current?.contains(active)
         ? "field"
         : null;
-    // The review takes Enter wherever the last answer was given from, short of a field outside the form.
-    if (to === questions.length && (active === document.body || root.current?.contains(active)))
-      focusNext.current = "options";
     edited.current = true;
     setCollapsed(false);
     setIndex(to);
   };
 
-  /** Moves to the next question, or from the last of several to the review; `submit`, and a single question, send the
-   * form. A problem stays on its question. */
+  /** Moves to the next question; the last one, and `submit`, send the form. A problem stays on its question. */
   const advance = (submit = false) => {
     if (sending.current || incomplete) return;
     clearTimer();
     const { index, drafts } = latest.current;
     const at = (asked: Question) => full(asked, drafts[asked.id] ?? emptyDraft(asked));
     const stuck = (ix: number) => {
-      const found = problem(questions[ix], at(questions[ix]));
+      const found = problem(questions[ix], at(questions[ix]), t);
       if (found === null) return false;
       setErrors((errors) => ({ ...errors, [questions[ix].id]: found }));
       edited.current = ix !== index || collapsed;
@@ -280,7 +273,7 @@ function Form({
       focusNext.current = "field";
       return true;
     };
-    if (!submit && questions.length > 1 && index < questions.length) {
+    if (!submit && index < questions.length - 1) {
       if (!stuck(index)) show(index + 1);
       return;
     }
@@ -290,13 +283,7 @@ function Form({
     }
     if (questions.some((_, ix) => stuck(ix))) return;
     const drawn = Object.fromEntries(questions.map((asked) => [asked.id, at(asked)]));
-    send(reply(questions, drawn), "Your answer was not sent.");
-  };
-
-  /** What the review offers, in the CLI's order and words. */
-  const decide = (row: number) => {
-    if (row === 0) advance(true);
-    else send(CANCEL, "The question was not dismissed.");
+    send(reply(questions, drawn), t("Your answer was not sent."));
   };
 
   const change = (asked: Question, next: Draft) => {
@@ -342,12 +329,21 @@ function Form({
     if (from === null) return;
     const pressed = options.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
     const first = options.current?.querySelector<HTMLElement>("button");
-    const to = from === "options" || reviewing ? (pressed ?? first ?? field.current) : field.current;
+    const to = from === "options" ? (pressed ?? first ?? field.current) : field.current;
     (to ?? heading.current)?.focus();
-  }, [index, error, reviewing]);
+  }, [index, error]);
 
-  const rows = reviewing ? 2 : (question?.choices.length ?? 0);
-  const shortcuts = answerable && !busy && !collapsed ? Math.min(rows, 9) : 0;
+  // The next question comes from the side it lies on. The keys and the focus are on it from the first frame.
+  const cameFrom = useRef(index);
+  useLayoutEffect(() => {
+    const by = Math.sign(index - cameFrom.current);
+    cameFrom.current = index;
+    const body = heading.current?.parentElement;
+    if (by && body)
+      play(body, [{ opacity: 0, translate: `${8 * by}px 0` }, {}], { duration: ms.standard, ease: ease.enter });
+  }, [index]);
+
+  const shortcuts = answerable && !busy && !collapsed ? Math.min(question?.choices.length ?? 0, 9) : 0;
   /** The digit after the last option is the answer of the user's own, as in the CLI. */
   const digits = shortcuts > 0 && question?.typed ? Math.min(shortcuts + 1, 9) : shortcuts;
   const inAnswerBox = useSyncExternalStore(
@@ -357,7 +353,6 @@ function Form({
   );
   const pressDigit = useRef<(digit: number) => void>(() => {});
   pressDigit.current = (digit) => {
-    if (reviewing) return decide(digit - 1);
     const choice = question?.choices[digit - 1];
     if (question && choice) choose(question, choice.value);
     else field.current?.focus();
@@ -443,28 +438,29 @@ function Form({
     step(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
   };
 
-  const header = question?.header ?? (reviewing ? t("Review") : answerable ? t("Confirm") : "Question");
+  const numbered = t("Question {number}", { number: index + 1 });
+  const header = question ? question.header || numbered : answerable ? t("Confirm") : t("Question");
   const primary = busy
     ? status === "sent"
-      ? "Sent"
-      : "Submitting..."
+      ? msg("Sent")
+      : msg("Submitting...")
     : !question
-      ? t("Accept")
+      ? msg("Accept")
       : !last
-        ? "Next question"
+        ? msg("Next question")
         : index > 0
-          ? "Submit answers"
-          : "Submit answer";
+          ? msg("Submit answers")
+          : msg("Submit answer");
   const blocked = question ? missing(question, full(question)) : false;
-  const toggle = collapsed ? "Show the question and its options" : "Hide the question and its options";
+  const toggle = collapsed ? t("Show the question and its options") : t("Hide the question and its options");
   const fieldError = question?.typed ? error : "";
   const custom = !!question?.typed && answerable && !question.secret && !question.format && question.kind !== "number";
-  const editor = custom && !following;
   useLayoutEffect(() => {
-    if (!editor || !controlsSlot) return;
-    controlsSlot(controls.current, field.current as HTMLInputElement | HTMLTextAreaElement | null);
+    if (following || !controlsSlot) return;
+    // Voice input writes to a text answer only: never to a secret, a date or a number.
+    controlsSlot(controls.current, custom ? (field.current as HTMLTextAreaElement | null) : null);
     return () => controlsSlot(null, null);
-  }, [controlsSlot, editor, index]);
+  }, [controlsSlot, following, custom, index]);
   const switchEditor = () => {
     clearTimer();
     setFollowing(!following);
@@ -474,116 +470,10 @@ function Form({
     });
   };
 
-  // Under a written answer the buttons sit in its field's frame; without a field they close the panel.
-  const typed = !!question?.typed && answerable;
-  const answer = (
-    <>
-      {custom && <AnswerFiles uploads={uploads} index={index} disabled={busy} />}
-      {question && answerable && question.typed && (
-        <Answer
-          // A field of its own per question: a secret's is uncontrolled.
-          key={question.id}
-          ref={field}
-          question={question}
-          draft={draft!}
-          secret={secrets.current.get(question.id) ?? ""}
-          error={fieldError}
-          describedBy={collapsed ? undefined : textId}
-          disabled={busy}
-          onType={(text) => type(question, text)}
-          onKeyDown={onFieldKey}
-        />
-      )}
-      {question && draft!.aside && (
-        <p className="px-3 pb-1 text-xs text-secondary">
-          Your typed text was set aside.{" "}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => change(question, restore(draft!))}
-            className="press rounded-sm font-medium text-foreground underline underline-offset-2"
-          >
-            Use it instead
-          </button>
-        </p>
-      )}
-      {failure && (
-        <p role="alert" className={cn("px-3 pb-2 text-xs", DANGER)}>
-          {failure}
-        </p>
-      )}
-      <div className="question-actions flex flex-wrap items-center justify-end gap-1.5 px-1 pt-1">
-        <div className="me-auto flex flex-wrap items-center gap-1">
-          {custom && <AnswerFileButton uploads={uploads} index={index} disabled={busy} onOpen={clearTimer} />}
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => send(DECLINE, "The question was not declined.")}
-          >
-            {t("Decline")}
-          </Button>
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Dismiss question without answering"
-            title="Dismiss question without answering"
-            disabled={busy}
-            onClick={() => send(CANCEL, "The question was not dismissed.")}
-            className="text-secondary"
-          >
-            <Icon name="close" className="size-3.5" />
-          </Button>
-          {custom && (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={switchEditor}
-              aria-label={following ? "Return to the answer" : "Write a follow-up"}
-              title={following ? "Return to the answer" : "Write a follow-up"}
-              className="text-secondary"
-            >
-              <ToolbarGlyph name={following ? "arrow-left" : "message-square-dashed"} className="size-4" />
-            </Button>
-          )}
-        </div>
-        {controlsSlot && editor && <div ref={controls} data-question-controls="" className="flex items-center gap-1" />}
-        {index > 0 && (
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => show(index - 1)}>
-            {t("Previous")}
-          </Button>
-        )}
-        {answerable && !reviewing && (
-          <Button
-            size="sm"
-            variant="primary"
-            aria-label={primary}
-            className="question-submit"
-            disabled={busy || blocked || incomplete}
-            onClick={() => advance(last)}
-          >
-            {primary.startsWith("Submit answer") ? "Submit" : primary}
-          </Button>
-        )}
-        {editor && onStop && (
-          <Button
-            size="icon-sm"
-            variant="danger"
-            type="button"
-            className="question-stop"
-            aria-label={t("Stop")}
-            title="Stop generation"
-            disabled={busy}
-            onClick={onStop}
-          >
-            <span aria-hidden className="size-2.5 rounded-[2px] bg-current" />
-          </Button>
-        )}
-      </div>
-    </>
+  const failed = failure && (
+    <p role="alert" className={cn("px-2 pb-2 text-xs", DANGER)}>
+      {failure}
+    </p>
   );
 
   return (
@@ -591,19 +481,19 @@ function Form({
       ref={root}
       onKeyDownCapture={(event) => {
         if (event.defaultPrevented || event.nativeEvent.isComposing || busy || following) return;
-        // The picker of a date has its own keys, Escape too.
-        if ((event.target as Element).closest('.date-input > [role="dialog"]')) return;
+        // The picker of a date and the menu of answer options have their own keys, Escape too.
+        if ((event.target as Element).closest('.date-input > [role="dialog"], [role="menu"]')) return;
         if (event.key === "Escape" || panelCancel(event.nativeEvent)) {
           event.preventDefault();
           event.stopPropagation();
-          if (!event.repeat) send(CANCEL, "The question was not dismissed.");
+          if (!event.repeat) send(CANCEL, t("The question was not dismissed."));
           return;
         }
         if (custom && event.ctrlKey && !event.altKey && !event.metaKey && event.key === "v" && mac()) {
           event.preventDefault();
           event.stopPropagation();
           if (event.repeat) return;
-          const failed = () => setFailure("Could not paste the image. Check clipboard access and try again.");
+          const failed = () => setFailure(t("Could not paste the image. Check clipboard access and try again."));
           void clipboardFiles().then((files) => {
             if (!files.length) failed();
             else if (root.current) uploads.add(index, files);
@@ -617,7 +507,7 @@ function Form({
         const move = (to: number) => {
           event.preventDefault();
           event.stopPropagation();
-          if (to >= 0 && to <= (questions.length > 1 ? questions.length : 0)) show(to);
+          if (to >= 0 && to < questions.length) show(to);
         };
         // The CLI's Ctrl+N and Ctrl+P. Elsewhere than on macOS they are the window's own shortcuts.
         const letter = event.ctrlKey && mac() && !event.shiftKey ? event.key.toLowerCase() : "";
@@ -629,9 +519,9 @@ function Form({
             step(event.target as Element, letter === "n" ? 1 : -1);
             return;
           }
-          // Tab goes through the questions from their options; the field and the review leave it to the window, so
-          // the buttons stay in reach. Before the first question Shift+Tab leaves the form.
-          if (event.key === "Tab" && (event.shiftKey ? index > 0 : question && questions.length > 1))
+          // Tab goes through the questions from their options; the field leaves it to the window, so the buttons stay
+          // in reach. Past the first and the last question it leaves the form.
+          if (event.key === "Tab" && (event.shiftKey ? index > 0 : index < questions.length - 1))
             return move(index + (event.shiftKey ? -1 : 1));
           // A character typed on an option starts the answer of the user's own: the focus moves before it lands.
           const digit = Number.parseInt(event.key, 10);
@@ -646,7 +536,7 @@ function Form({
         if (onField && field.current instanceof HTMLDivElement) {
           // With no question that way the arrow goes through the segments.
           const to = index + (event.key === "ArrowLeft" ? -1 : 1);
-          const jumps = questions.length > 1 && to >= 0 && to <= questions.length && !draft?.text;
+          const jumps = to >= 0 && to < questions.length && !draft?.text;
           if (jumps && (event.key === "ArrowLeft" || event.key === "ArrowRight")) move(to);
           return;
         }
@@ -671,197 +561,284 @@ function Form({
         }
       }}
       data-question-form=""
-      data-question={question?.id ?? (reviewing ? "review" : undefined)}
-      data-question-editor={editor ? "" : undefined}
+      data-question={question?.id}
+      data-question-editor={following ? undefined : ""}
       data-custom-answer={custom ? "" : undefined}
-      aria-label="Question from the agent"
+      aria-label={t("Question from the agent")}
       {...(custom ? answerDropTarget(uploads, index) : {})}
       aria-busy={busy}
-      className="flex w-full shrink-0 flex-col text-foreground"
+      className="question-form flex w-full shrink-0 flex-col text-foreground"
     >
-      <div className="activity-pill mb-2" data-wide="" data-open={collapsed ? undefined : ""}>
-        {questions.length > 1 && (
-          <span className="sr-only" aria-live="polite">
-            {reviewing ? "Review your answers" : `Question ${index + 1} of ${questions.length}`}
-          </span>
-        )}
-        <div id={panelId} hidden={collapsed} className="activity-pill-panel">
-          {/* A new question starts at the top, not at the last one's scroll offset. */}
-          <ScrollArea
-            key={question?.id ?? ""}
-            viewportRef={viewport}
-            label="Question and its options"
-            maxHeight="min(24rem, 40dvh)"
-          >
-            <div className="wrap-anywhere ps-2.5 pe-1.5">
-              {context && !reviewing && question?.text !== context && (
-                <div className={cn("pt-0.5", question ? "text-secondary" : "text-foreground/85")}>
-                  <Markdown text={context} smooth={false} />
-                </div>
-              )}
-              {question && (
-                <div
-                  ref={heading}
-                  id={textId}
-                  tabIndex={-1}
-                  dir="auto"
-                  className="question-heading pt-0.5 text-foreground/85 outline-none"
-                >
-                  <Markdown text={question.text} smooth={false} />
-                </div>
-              )}
-              {reviewing && (
-                <>
-                  <p ref={heading} id={textId} tabIndex={-1} className="pt-0.5 text-sm text-foreground/85 outline-none">
-                    Review your answers
-                  </p>
-                  <dl className="mt-1.5 flex flex-col gap-1.5 text-sm">
-                    {questions.map((asked, ix) => (
-                      <div key={asked.id}>
-                        <dt dir="auto" className="text-xs text-secondary">
-                          {asked.header}
-                        </dt>
-                        <dd dir="auto" className="whitespace-pre-wrap text-foreground/85">
-                          {[
-                            summary(asked, draftOf(asked)),
-                            ...files.filter((item) => item.question === ix).map((item) => item.file.name),
-                          ]
-                            .filter(Boolean)
-                            .join(", ") || t("Not answered")}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                  <div ref={options} role="group" aria-labelledby={textId} className="-ms-1.5 mt-1.5">
-                    {["Submit answers", t("Cancel")].map((label, ix) => (
-                      <button
-                        key={label}
-                        type="button"
-                        aria-keyshortcuts={shortcuts ? (inAnswerBox ? `Alt+${ix + 1}` : String(ix + 1)) : undefined}
-                        disabled={busy}
-                        onClick={() => decide(ix)}
-                        onKeyDown={onOptionKey}
-                        className={cn(
-                          OPTION,
-                          "text-secondary hover:bg-hover hover:text-foreground",
-                          busy ? "cursor-not-allowed opacity-50" : "cursor-pointer",
-                        )}
-                      >
-                        <span className="min-w-0 flex-1 text-sm font-medium">{label}</span>
-                        <Kbd
-                          className="question-shortcut"
-                          size="sm"
-                          keys={inAnswerBox && shortcuts > 0 ? `alt+${ix + 1}` : String(ix + 1)}
-                        />
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-              {!answerable && (
-                <p role="alert" className="pt-1.5 text-sm text-foreground/85">
-                  This question has fields Agent cannot show: {unsupported.join(", ")}. Decline it, or answer it where
-                  the agent runs.
-                </p>
-              )}
-              {question && answerable && question.choices.length > 0 && (
-                <div
-                  ref={options}
-                  role="group"
-                  aria-labelledby={textId}
-                  aria-describedby={error && !question.typed ? errorId : undefined}
-                  className="-ms-1.5 mt-1.5"
-                >
-                  {question.choices.map((choice, ix) => {
-                    const selected = draft!.picked.includes(choice.value);
-                    return (
-                      <button
-                        key={choice.value}
-                        type="button"
-                        aria-pressed={selected}
-                        aria-keyshortcuts={
-                          ix < shortcuts ? (inAnswerBox ? `Alt+${ix + 1}` : String(ix + 1)) : undefined
-                        }
-                        disabled={busy}
-                        onClick={() => choose(question, choice.value)}
-                        onKeyDown={onOptionKey}
-                        className={cn(
-                          OPTION,
-                          selected
-                            ? "bg-selected text-foreground"
-                            : "text-secondary hover:bg-hover hover:text-foreground",
-                          busy ? "cursor-not-allowed opacity-50" : "cursor-pointer",
-                        )}
-                      >
-                        {/* The 20px slots match the label's line box, so the mark and the key stay on its first line. */}
-                        <span className="pointer-events-none flex h-5 flex-none items-center">
-                          <Mark box={question.kind === "multi"} checked={selected} />
-                        </span>
-                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <span dir="auto" className="text-sm font-medium">
-                            {choice.label}
-                          </span>
-                          {choice.description && <span className="text-2xs text-secondary">{choice.description}</span>}
-                          {choice.preview && (
-                            <span
-                              dir="auto"
-                              className="max-h-32 overflow-auto rounded-sm bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
-                            >
-                              {choice.preview}
-                            </span>
-                          )}
-                        </span>
-                        {/* Fits "Alt 9": if the slot grew with the focus, the options would wrap anew and move the button
-                            being pressed. */}
-                        {ix < 9 && (
-                          <span aria-hidden className="flex h-5 min-w-10 flex-none items-center justify-end">
-                            <Kbd
-                              className="question-shortcut"
-                              size="sm"
-                              keys={inAnswerBox && shortcuts > 0 ? `alt+${ix + 1}` : String(ix + 1)}
-                            />
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              {error && !question?.typed && (
-                <p id={errorId} role="alert" className={cn("pt-1 text-xs", DANGER)}>
-                  {error}
-                </p>
-              )}
-            </div>
-          </ScrollArea>
-          {!typed && answer}
-        </div>
-        <button
-          type="button"
-          data-status-line=""
-          aria-expanded={!collapsed}
-          aria-controls={panelId}
-          title={toggle}
-          onClick={() => {
-            edited.current = true;
-            setCollapsed(!collapsed);
-          }}
-          className="activity-pill-summary"
-        >
-          <Icon name="message-circle" className="size-3.5 text-muted" />
-          <span dir="auto" className="activity-pill-label">
-            {header}
-          </span>
-          {collapsed && question && <span className="activity-pill-detail">{question.text}</span>}
-          {questions.length > 1 && !reviewing && (
-            <span className="flex-none text-muted tabular-nums">
-              {index + 1}/{questions.length}
+      <div className="composer-banners">
+        <div className="composer-banner">
+          {questions.length > 1 && (
+            <span className="sr-only" aria-live="polite">
+              {t("Question {position} of {total}", { position: index + 1, total: questions.length })}
             </span>
           )}
-          <Icon name="chevron-down" className={cn("size-3 text-muted", collapsed && "rotate-180")} />
-        </button>
+          <div className="flex items-center pe-3">
+            <button
+              type="button"
+              data-status-line=""
+              aria-expanded={!collapsed}
+              aria-controls={panelId}
+              title={toggle}
+              onClick={() => {
+                edited.current = true;
+                setCollapsed(!collapsed);
+              }}
+              className="flex min-h-8 min-w-0 flex-1 items-center gap-1 rounded-panel ps-[22px] pe-1 text-start"
+            >
+              <span dir="auto" className={cn("min-w-0 text-muted", collapsed ? "max-w-1/2 truncate" : "wrap-anywhere")}>
+                {header}
+              </span>
+              {collapsed && question && (
+                <>
+                  <span aria-hidden="true" className="text-muted">
+                    ·
+                  </span>
+                  <span dir="auto" className="min-w-0 flex-1 truncate text-secondary">
+                    {question.text}
+                  </span>
+                </>
+              )}
+              {questions.length > 1 && (
+                <span className="ms-auto flex-none font-medium text-muted tabular-nums">
+                  {index + 1}/{questions.length}
+                </span>
+              )}
+              <Icon
+                name="chevron-down"
+                className={cn(
+                  "mx-1 size-3.5 text-muted transition-[rotate] duration-(--duration-standard) ease-spring",
+                  questions.length < 2 && "ms-auto",
+                  collapsed && "rotate-180",
+                )}
+              />
+            </button>
+            {following && (
+              <BannerButton
+                icon
+                disabled={busy}
+                aria-label={t("Return to the answer")}
+                title={t("Return to the answer")}
+                onClick={switchEditor}
+              >
+                <ToolbarGlyph name="arrow-left" className="size-3.5" />
+              </BannerButton>
+            )}
+            <BannerButton
+              icon
+              disabled={busy}
+              aria-label={t("Dismiss question without answering")}
+              title={t("Dismiss question without answering")}
+              onClick={() => send(CANCEL, t("The question was not dismissed."))}
+            >
+              <ToolbarGlyph name="x" className="size-3.5" />
+            </BannerButton>
+          </div>
+          <div id={panelId} inert={collapsed} className="question-fold" data-open={collapsed ? undefined : ""}>
+            <div>
+              {/* A new question starts at the top, not at the last one's scroll offset. */}
+              <ScrollArea
+                key={question?.id ?? ""}
+                viewportRef={viewport}
+                label={t("Question and its options")}
+                maxHeight="min(24rem, 40dvh)"
+              >
+                <div className="wrap-anywhere pt-0.5 ps-[22px] pe-4 pb-2">
+                  {context && (
+                    <div className="question-heading pt-0.5 text-foreground/85">
+                      <Markdown text={context} smooth={false} />
+                    </div>
+                  )}
+                  {question && (
+                    <div
+                      ref={heading}
+                      id={textId}
+                      tabIndex={-1}
+                      dir="auto"
+                      className="question-heading pt-0.5 text-foreground/85 outline-none"
+                    >
+                      <Markdown text={question.text} smooth={false} />
+                    </div>
+                  )}
+                  {!answerable && (
+                    <p role="alert" className="pt-1.5 text-sm text-foreground/85">
+                      {t(
+                        "This question has fields Agent cannot show: {fields}. Decline it, or answer it where the agent runs.",
+                        { fields: unsupported.join(", ") },
+                      )}
+                    </p>
+                  )}
+                  {question && answerable && question.choices.length > 0 && (
+                    <div
+                      ref={options}
+                      role="group"
+                      aria-labelledby={textId}
+                      aria-describedby={error && !question.typed ? errorId : undefined}
+                      className="-ms-1.5 mt-1.5"
+                    >
+                      {question.choices.map((choice, ix) => {
+                        const selected = draft!.picked.includes(choice.value);
+                        return (
+                          <button
+                            key={choice.value}
+                            type="button"
+                            aria-pressed={selected}
+                            aria-keyshortcuts={
+                              ix < shortcuts ? (inAnswerBox ? `Alt+${ix + 1}` : String(ix + 1)) : undefined
+                            }
+                            disabled={busy}
+                            onClick={() => choose(question, choice.value)}
+                            onKeyDown={onOptionKey}
+                            className={cn(OPTION_ROW, optionTone(selected, busy))}
+                          >
+                            {/* The 20px slots match the label's line box, so the mark and the key stay on its first line. */}
+                            <span className="pointer-events-none flex h-5 flex-none items-center">
+                              <Mark box={question.kind === "multi"} checked={selected} />
+                            </span>
+                            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                              <span dir="auto" className="text-sm font-medium">
+                                {question.kind === "boolean" ? t(choice.label) : choice.label}
+                              </span>
+                              {choice.description && (
+                                <span className="text-[11px]/4 text-muted">{choice.description}</span>
+                              )}
+                              {choice.preview && (
+                                <span
+                                  dir="auto"
+                                  className="max-h-32 overflow-auto rounded-sm bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
+                                >
+                                  {choice.preview}
+                                </span>
+                              )}
+                            </span>
+                            {/* Fits "Alt 9": if the slot grew with the focus, the options would wrap anew and move the button
+                            being pressed. */}
+                            {ix < 9 && (
+                              <span aria-hidden className="flex h-5 min-w-10 flex-none items-center justify-end">
+                                <Kbd
+                                  className="question-shortcut"
+                                  size="sm"
+                                  keys={inAnswerBox && shortcuts > 0 ? `alt+${ix + 1}` : String(ix + 1)}
+                                />
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {error && !question?.typed && (
+                    <p id={errorId} role="alert" className={cn("pt-1 text-xs", DANGER)}>
+                      {error}
+                    </p>
+                  )}
+                </div>
+              </ScrollArea>
+            </div>
+          </div>
+          {following && failed}
+        </div>
       </div>
-      {typed && <div className="question-composer relative border px-1 pt-1 pb-2">{answer}</div>}
+      {!following && (
+        <div className="question-composer">
+          {custom && <AnswerFiles uploads={uploads} index={index} disabled={busy} />}
+          {question?.typed && answerable ? (
+            <Answer
+              // A field of its own per question: a secret's is uncontrolled.
+              key={question.id}
+              ref={field}
+              question={question}
+              header={header}
+              draft={draft!}
+              secret={secrets.current.get(question.id) ?? ""}
+              error={fieldError}
+              describedBy={collapsed ? undefined : textId}
+              disabled={busy}
+              onType={(text) => type(question, text)}
+              onKeyDown={onFieldKey}
+            />
+          ) : (
+            <p className="question-idle">{question && answerable && t("Choose an option above")}</p>
+          )}
+          {question && draft!.aside && (
+            <p className="px-2 pb-1 text-xs text-secondary">
+              {t("Your typed text was set aside.")}{" "}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => change(question, restore(draft!))}
+                className="press rounded-sm font-medium text-foreground underline underline-offset-2"
+              >
+                {t("Use it instead")}
+              </button>
+            </p>
+          )}
+          {failed}
+          <div className="question-actions">
+            <div className="me-auto flex items-center gap-1">
+              {custom && <AnswerFileButton uploads={uploads} index={index} disabled={busy} onOpen={clearTimer} />}
+              <Menu>
+                <MenuTrigger
+                  disabled={busy}
+                  render={
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="size-7 p-0 text-secondary"
+                      aria-label={t("More answer options")}
+                      title={t("More answer options")}
+                    />
+                  }
+                >
+                  <Icon name="ellipsis" className="size-4" />
+                </MenuTrigger>
+                <MenuContent side="top" align="start">
+                  {controlsSlot && <MenuItem onSelect={switchEditor}>{t("Write a follow-up")}</MenuItem>}
+                  <MenuItem onSelect={() => send(DECLINE, t("The question was not declined."))}>
+                    {t("Decline")}
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+            </div>
+            {controlsSlot && <div ref={controls} data-question-controls="" className="flex items-center gap-1" />}
+            {index > 0 && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => show(index - 1)}>
+                {t("Previous")}
+              </Button>
+            )}
+            {answerable && (
+              <Button
+                size="sm"
+                variant="primary"
+                aria-label={t(primary)}
+                className="question-submit"
+                disabled={busy || blocked || incomplete}
+                onClick={() => advance(last)}
+              >
+                {t(primary.startsWith("Submit answer") ? "Submit" : primary === "Next question" ? "Next" : primary)}
+              </Button>
+            )}
+            {onStop && (
+              <Button
+                size="sm"
+                variant="primary"
+                type="button"
+                className="question-stop size-7 p-0"
+                aria-label={t("Stop")}
+                title={t("Stop generation")}
+                disabled={busy}
+                onClick={onStop}
+              >
+                <span aria-hidden className="size-2.5 rounded-[2px] bg-current" />
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -870,6 +847,7 @@ function Form({
 function Answer({
   ref,
   question,
+  header,
   draft,
   secret,
   error,
@@ -880,6 +858,7 @@ function Answer({
 }: {
   ref: React.RefObject<HTMLInputElement | HTMLTextAreaElement | HTMLDivElement | null>;
   question: Question;
+  header: string;
   draft: Draft;
   /** What a secret field held before the user stepped to another question. */
   secret: string;
@@ -889,11 +868,12 @@ function Answer({
   onType: (text: string) => void;
   onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
 }) {
+  const t = useTranslation();
   const own = question.typed !== question.id;
   const shared = {
     // Keep unsent answers out of the web view's session restore data on disk.
     autoComplete: "off",
-    label: own ? "Your own answer" : question.header,
+    label: own ? t("Your own answer") : header,
     hideLabel: true,
     error: error || undefined,
     disabled,
@@ -918,8 +898,8 @@ function Answer({
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
-          placeholder="Type your answer"
-          description="Hidden as you type and never saved in the conversation."
+          placeholder={t("Type your answer")}
+          description={t("Hidden as you type and never saved in the conversation.")}
           onChange={(event) => onType(event.currentTarget.value)}
           className={line}
         />
@@ -952,7 +932,7 @@ function Answer({
           ref={ref as React.RefObject<HTMLInputElement | null>}
           type={kind === "number" ? "text" : format === "email" ? "email" : "url"}
           inputMode={kind === "number" ? (question.integer ? "numeric" : "decimal") : undefined}
-          placeholder="Type your answer"
+          placeholder={t("Type your answer")}
           value={draft.text}
           onChange={(event) => onType(event.currentTarget.value)}
           className={line}
@@ -967,10 +947,10 @@ function Answer({
         rows={1}
         placeholder={
           question.choices.length === 0
-            ? "Type your answer"
+            ? t("Type your answer")
             : kind === "multi"
-              ? "Type your own answer to add it to the checked options"
-              : "Type your own answer, or leave this blank to use the selected option"
+              ? t("Type your own answer to add it to the checked options")
+              : t("Type your own answer, or leave this blank to use the selected option")
         }
         value={draft.text}
         onChange={(event) => onType(event.currentTarget.value)}
@@ -999,8 +979,9 @@ function Mark({ box, checked }: { box: boolean; checked: boolean }) {
         checked ? "lit text-control-glyph" : "border-foreground/55 bg-background",
       )}
     >
-      {checked &&
-        (box ? <Icon name="check" className="size-3" /> : <span className="size-1.5 rounded-full bg-current" />)}
+      <span className={cn("grid transition-[scale] duration-(--duration-standard) ease-spring", !checked && "scale-0")}>
+        {box ? <Icon name="check" className="size-3" /> : <span className="block size-1.5 rounded-full bg-current" />}
+      </span>
     </span>
   );
 }

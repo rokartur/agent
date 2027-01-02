@@ -438,7 +438,7 @@ function Terminals({ id, host, canAttach }: { id: string; host: string; canAttac
     },
     onSuccess: () => {
       setAttaching(null);
-      toast({ type: "success", title: "Output added to the session's message" });
+      toast({ type: "success", title: "Output added to the thread's message" });
     },
     onError: (error) => setAttachError(String(error)),
   });

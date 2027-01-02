@@ -10,8 +10,6 @@ import { ApprovalFlow, Decided, UseInAnotherApp, WIZARD_TITLE } from "./external
 import { PendingList } from "./external-mcp-views";
 import { useTranslation } from "./internationalization";
 
-export const APPROVAL_TITLE = "Agent sign-in";
-
 function Page({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const t = useTranslation();
   return (
@@ -37,8 +35,9 @@ export function ConnectAgentPage({
   review: (request: string) => void;
   manageAccess?: () => void;
 }) {
+  const t = useTranslation();
   return (
-    <Page title={WIZARD_TITLE} close={close}>
+    <Page title={t(WIZARD_TITLE)} close={close}>
       <UseInAnotherApp onDone={close} onManageAccess={manageAccess} onReview={review} />
     </Page>
   );
@@ -57,15 +56,17 @@ export function ApproveAgentPage({
   connect?: () => void;
   close: () => void;
 }) {
+  const t = useTranslation();
   const mcp = useExternalMcp();
   // How the owner answered here. The view no longer lists an answered sign-in, so the page remembers which it was.
   const [decided, setDecided] = useState<{ request: string; answer: "approved" | "denied" } | null>(null);
+  const title = t("Agent sign-in");
   if (!mcp.data) {
     return (
-      <Page title={APPROVAL_TITLE} close={close}>
+      <Page title={title} close={close}>
         {mcp.isPending ? (
-          <p role="status" className="text-sm text-secondary">
-            Reading the sign-ins that wait…
+          <p role="status" className="text-sm text-muted">
+            {t("Reading the sign-ins that wait…")}
           </p>
         ) : (
           <p role="alert" className="text-sm break-words text-danger">
@@ -80,7 +81,7 @@ export function ApproveAgentPage({
   const state = approvalState(view, request);
   const others = view.pending.filter((waiting) => waiting.id !== request).length;
   return (
-    <Page title={APPROVAL_TITLE} close={close}>
+    <Page title={title} close={close}>
       <div className="grid gap-4">
         {answer ? (
           <Decided answer={answer} onDone={close} />
@@ -95,22 +96,27 @@ export function ApproveAgentPage({
           <Decided answer={null} onDone={close} />
         ) : state.kind === "list" ? (
           <>
-            <p className="text-sm text-secondary">
-              Each of these apps opened this computer's sign-in page and waits for your answer. Only approve a sign-in
-              you just started. A sign-in waits {view.pending_minutes} minutes.
+            <p className="text-sm text-muted">
+              {t(
+                "Each of these apps opened this computer's sign-in page and waits for your answer. Only approve a sign-in you just started. A sign-in waits {minutes} minutes.",
+                { minutes: view.pending_minutes },
+              )}
             </p>
-            <PendingList pending={state.pending} now={view.now} onReview={review} />
+            <div className="rounded-control border border-border">
+              <PendingList pending={state.pending} now={view.now} onReview={review} />
+            </div>
           </>
         ) : (
           <>
             <p role="status" className="text-sm">
-              No sign-in is waiting. One shows here when an app you gave this computer's MCP address opens its sign-in
-              page.
+              {t(
+                "No sign-in is waiting. One shows here when an app you gave this computer's MCP address opens its sign-in page.",
+              )}
             </p>
             {connect && (
               <div>
                 <Button variant="secondary" onClick={connect}>
-                  Connect an app
+                  {t("Connect an app")}
                 </Button>
               </div>
             )}
@@ -119,7 +125,7 @@ export function ApproveAgentPage({
         {(answer !== null || state.kind === "over") && others > 0 && (
           <div>
             <Button variant="ghost" onClick={() => review(undefined)}>
-              {others === 1 ? "1 other sign-in waits" : `${others} other sign-ins wait`}
+              {t("Other sign-ins that wait: {count}", { count: others })}
             </Button>
           </div>
         )}

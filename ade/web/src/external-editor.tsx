@@ -10,11 +10,13 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { useState } from "react";
-import { Brand, Icon } from "./icon";
+import { EditorMark } from "./editor-mark";
+import { Icon } from "./icon";
 import { titled } from "./key-title";
 import { useKeys } from "./keys";
 import { externalEditors, openInEditor, type EditorsInfo, type RevealKind } from "./file-preview-ipc";
-import { useTranslation } from "./internationalization";
+import { msg, translate, useTranslation } from "./internationalization";
+import { SPLIT_CHEVRON, SPLIT_PRIMARY, SplitRow } from "./thread-details-section";
 
 /** T3 Code's `EDITORS` (packages/contracts/src/editor.ts), in its order. */
 export const EDITORS = [
@@ -64,21 +66,21 @@ function storage(): Storage | null {
 
 /** The file manager's own name, like T3's `getLocalFileManagerName`. */
 function fileManagerName(platform: string) {
-  return platform === "macos" ? "Finder" : platform === "windows" ? "File Explorer" : "Files";
+  return platform === "macos" ? "Finder" : platform === "windows" ? translate("File Explorer") : translate("Files");
 }
 
 export function editorLabel(id: string, platform: string) {
   if (id === "file-manager") return fileManagerName(platform);
-  return EDITORS.find((editor) => editor.id === id)?.label ?? "Editor";
+  return EDITORS.find((editor) => editor.id === id)?.label ?? translate("Editor");
 }
 
 /** T3's `revealInFileExplorerLabelForKind`. */
 export function revealLabel(kind: RevealKind) {
   return kind === "finder"
-    ? "Reveal in Finder"
+    ? translate("Reveal in Finder")
     : kind === "file-explorer"
-      ? "Reveal in File Explorer"
-      : "Reveal in Files";
+      ? translate("Reveal in File Explorer")
+      : translate("Reveal in Files");
 }
 
 export type OpenInOption = { id: EditorId; label: string };
@@ -119,7 +121,7 @@ export type FileMenuItem = { id: FileMenuAction; label: string; disabled?: boole
 export function fileMenuItems(info: EditorsInfo, target?: { executable?: boolean }): FileMenuItem[] {
   const items: FileMenuItem[] = [];
   if (info.editors.includes("file-manager"))
-    items.push({ id: "open", label: "Open", disabled: target?.executable === true });
+    items.push({ id: "open", label: translate("Open"), disabled: target?.executable === true });
   if (info.reveal && info.editors.includes("file-manager"))
     items.push({ id: "reveal-in-folder", label: revealLabel(info.reveal) });
   for (const option of openInOptions(info))
@@ -134,21 +136,20 @@ export function editorError(error: unknown): { code: string; message: string } {
   return match ? { code: match[1]!, message: match[2]! } : { code: "spawn-failed", message: text };
 }
 
-const FAILURE_TITLES: Record<string, string> = {
-  "command-not-found": "is not installed",
-  "unsupported-target": "cannot open a path containing line breaks or double quotes",
-  "reveal-target-missing": "No file or folder exists there",
-  "refused-executable": "Opening this would run a program. Reveal it or open it in an editor instead",
+const FAILURE_TEXTS: Record<string, string> = {
+  "command-not-found": msg("Could not open in {label}: {label} is not installed."),
+  "unsupported-target": msg("Could not open in {label}: cannot open a path containing line breaks or double quotes."),
+  "reveal-target-missing": msg("Could not open in {label}: No file or folder exists there."),
+  "refused-executable": msg(
+    "Could not open in {label}: Opening this would run a program. Reveal it or open it in an editor instead.",
+  ),
 };
 
 /** What to tell the user when opening failed. */
 export function failureText(error: unknown, editor: string, platform: string) {
   const { code, message } = editorError(error);
   const label = editorLabel(editor, platform);
-  const reason = FAILURE_TITLES[code];
-  if (code === "command-not-found") return `Could not open in ${label}: ${label} ${reason}.`;
-  if (reason) return `Could not open in ${label}: ${reason}.`;
-  return `Could not open in ${label}: ${message}`;
+  return translate(FAILURE_TEXTS[code] ?? "Could not open in {label}: {message}", { label, message });
 }
 
 /** The editors on this computer; found once, again only on `refresh`. */
@@ -198,16 +199,6 @@ export async function runFileMenuAction(session: string, action: FileMenuAction,
   return openWith({ session, path, editor: action.slice("editor:".length) as EditorId });
 }
 
-function EditorGlyph({ id, className }: { id: string; className?: string }) {
-  // Only Cursor's mark ships with Agent (ade/assets/brands); the others use the generic glyph, like T3 without icons.
-  if (id === "cursor") return <Brand name="cursor" className={className} />;
-  return <Icon name={id === "file-manager" ? "folder-open" : "external-link"} className={className} />;
-}
-
-const ROW =
-  "flex h-8 min-w-0 items-center gap-2.5 rounded-control px-2.5 text-left text-sm font-medium text-foreground/80";
-const HOVER = "hover:bg-hover";
-
 /** T3's OpenInPicker. `panel` (default): the split row of the thread details panel, "Open in VS Code" and a chevron
  * that chooses the editor; `toolbar`: a compact "Open" button and chevron. Without `path` it opens the session's
  * folder. */
@@ -256,57 +247,47 @@ export function OpenInPicker({
       ? [{ label: editors.isError ? t("Could not look for editors") : t("No installed editors found"), disabled: true }]
       : options.map((option) => ({
           label: option.label,
-          icon: <EditorGlyph id={option.id} />,
+          icon: <EditorMark id={option.id} platform={platform} />,
           disabled: option.id === "file-manager" && blockDefaultApp,
           onSelect: () => open(option.id),
         }));
   const panel = displayMode === "panel";
-  const label = panel ? (primary ? `Open in ${primary.label}` : t("Open in editor")) : t("Open");
+  const openIn = primary && t("Open in {name}", { name: primary.label });
+  const label = panel ? (openIn ?? t("Open in editor")) : t("Open");
   return (
     <div className="min-w-0">
-      <div
-        role="group"
-        aria-label={t("Open in editor")}
-        className={cn(
-          "group/details-split flex items-center has-data-open:bg-selected",
-          panel ? cn("w-full rounded-control", HOVER) : "h-control-xs w-[50px] rounded-md border bevel",
-        )}
+      <SplitRow
+        label={t("Open in editor")}
+        compact={!panel}
+        end={
+          <DropdownMenuRoot>
+            <DropdownMenuTrigger
+              label={t("Choose editor")}
+              aria-label={t("Choose editor")}
+              className={cn(SPLIT_CHEVRON, !panel && "min-h-0! w-6 rounded-e-md")}
+            >
+              <Icon name="chevron-down" className="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuPanel
+              items={items}
+              className={cn("max-h-(--available-height) overflow-y-auto", panel && "w-65.5")}
+            />
+          </DropdownMenuRoot>
+        }
       >
         <button
           type="button"
           aria-label={panel ? label : t("Open in preferred editor")}
-          title={titled(primary ? "Open in " + primary.label : label, favoriteKey)}
+          title={titled(openIn ?? label, favoriteKey)}
           data-open-favorite-editor=""
           disabled={!primary || (primary.id === "file-manager" && blockDefaultApp)}
           onClick={() => primary && open(primary.id)}
-          className={cn(
-            ROW,
-            "flex-1 rounded-e-none disabled:opacity-50",
-            panel ? HOVER : "h-full justify-center rounded-md px-0",
-          )}
+          className={cn(SPLIT_PRIMARY, !panel && "h-5.5 justify-center px-0")}
         >
-          <EditorGlyph id={primary?.id ?? ""} className="size-4 shrink-0 text-secondary" />
+          <EditorMark id={primary?.id ?? ""} platform={platform} className={panel ? "size-4" : "size-3.5"} />
           {panel && <span className="min-w-0 truncate">{label}</span>}
         </button>
-        <span
-          aria-hidden
-          className="h-4 w-px shrink-0 bg-transparent group-hover/details-split:bg-border/65 group-has-data-open/details-split:bg-border/65"
-        />
-        <DropdownMenuRoot>
-          <DropdownMenuTrigger
-            label={t("Choose editor")}
-            aria-label={t("Choose editor")}
-            className={cn(
-              "flex items-center justify-center self-stretch rounded-s-none border-0 bg-transparent p-0 dark:bg-transparent",
-              panel ? "min-h-8 w-8 rounded-e-control" : "min-h-0! w-6 rounded-e-md",
-              HOVER,
-            )}
-          >
-            <Icon name="chevron-down" className="size-4 text-secondary" />
-          </DropdownMenuTrigger>
-          <DropdownMenuPanel items={items} className="max-h-(--available-height) overflow-y-auto" />
-        </DropdownMenuRoot>
-      </div>
+      </SplitRow>
       {error && (
         <p role="alert" className="px-2.5 pt-1 text-xs text-danger">
           {error}

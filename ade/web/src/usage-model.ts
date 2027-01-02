@@ -10,19 +10,20 @@ import type {
   UsageSummary_Serialize as UsageSummary,
   UsageTokens,
 } from "./bindings";
+import { interpolate, msg, translate, type Translate } from "./internationalization";
 import type { UsageAccess, UsageAgent, UsageLimits } from "./usage-ipc";
 
 export type Metric = "cost" | "tokens" | "limits";
 export const METRICS: readonly { value: Metric; label: string; key: string }[] = [
-  { value: "cost", label: "Cost", key: "1" },
-  { value: "tokens", label: "Tokens", key: "2" },
-  { value: "limits", label: "Limits", key: "3" },
+  { value: "cost", label: msg("Cost"), key: "1" },
+  { value: "tokens", label: msg("Tokens"), key: "2" },
+  { value: "limits", label: msg("Limits"), key: "3" },
 ];
 export const WINDOWS = [
-  { days: 1, label: "Past 24h" },
-  { days: 7, label: "7 days" },
-  { days: 30, label: "30 days" },
-  { days: 90, label: "90 days" },
+  { days: 1, label: msg("Past 24h") },
+  { days: 7, label: msg("7 days") },
+  { days: 30, label: msg("30 days") },
+  { days: 90, label: msg("90 days") },
 ] as const;
 export type WindowDays = (typeof WINDOWS)[number]["days"];
 
@@ -115,37 +116,28 @@ export function makeWindow(days: WindowDays, now: number, timeZone: string = bro
   return { days, resolution: "day", timeZone, edges, keys };
 }
 
-export function windowLabel(window: UsageWindow, locale?: string): string {
-  const short = new Intl.DateTimeFormat(locale, {
+const edgeFormat = (window: UsageWindow, locale?: string) =>
+  new Intl.DateTimeFormat(locale, {
     timeZone: window.timeZone,
     month: "short",
     day: "numeric",
     ...(window.resolution === "hour" ? { hour: "numeric" } : {}),
   });
-  const first = window.edges[0];
+
+export function windowRange(window: UsageWindow, locale?: string): { start: string; end: string } {
+  const { format } = edgeFormat(window, locale);
   const last = window.edges[window.edges.length - 1] - (window.resolution === "hour" ? 0 : 1);
-  return `${short.format(first)} to ${short.format(last)}`;
+  return { start: format(window.edges[0]), end: format(last) };
 }
 
-/** The label of bucket `index`: the weekday and date of a day, the hour of an hour. */
-export function bucketLabel(window: UsageWindow, index: number, locale?: string): string {
-  const at = window.edges[index];
-  return new Intl.DateTimeFormat(
-    locale,
-    window.resolution === "hour"
-      ? { timeZone: window.timeZone, month: "short", day: "numeric", hour: "numeric" }
-      : { timeZone: window.timeZone, weekday: "short", month: "short", day: "numeric" },
-  ).format(at);
-}
+/** The label of bucket `index`: the date of a day, the date and hour of an hour. */
+export const bucketLabel = (window: UsageWindow, index: number, locale?: string) =>
+  edgeFormat(window, locale).format(window.edges[index]);
 
-/** The short label under a bar. */
+/** The short label under the chart. */
 export function bucketTick(window: UsageWindow, index: number, locale?: string): string {
-  return new Intl.DateTimeFormat(
-    locale,
-    window.resolution === "hour"
-      ? { timeZone: window.timeZone, hour: "numeric" }
-      : { timeZone: window.timeZone, month: "numeric", day: "numeric" },
-  ).format(window.edges[index]);
+  if (window.resolution === "day") return bucketLabel(window, index, locale);
+  return new Intl.DateTimeFormat(locale, { timeZone: window.timeZone, hour: "numeric" }).format(window.edges[index]);
 }
 
 // --- Totals and the merge of a summary ---
@@ -210,7 +202,6 @@ export interface Merged {
   sessionsTotal: number;
   /** Rows are capped, so a count under a provider filter may be a floor. */
   sessionsExact: boolean;
-  unpricedShare: number;
 }
 
 export const sumTokens = (t: UsageTokens) => t.uncached_input + t.cached_input + t.cache_creation + t.output;
@@ -348,7 +339,6 @@ export function merge(
     sessions,
     sessionsTotal: hidden.size === 0 ? summary.sessions_total : sessions.length,
     sessionsExact: hidden.size === 0 || summary.sessions_total <= summary.sessions.length,
-    unpricedShare: totals.totalTokens > 0 ? totals.unpricedTokens / totals.totalTokens : 0,
   };
 }
 
@@ -371,14 +361,6 @@ export function modelSeries(
   return series;
 }
 
-/** The top of a chart's scale: 1, 2, 2.5 or 5 times a power of ten that holds `value`. */
-export function niceMax(value: number): number {
-  if (!(value > 0) || !Number.isFinite(value)) return 1;
-  const power = 10 ** Math.floor(Math.log10(value));
-  const step = [1, 2, 2.5, 5, 10].find((candidate) => candidate * power >= value) ?? 10;
-  return step * power;
-}
-
 export const byTokens = (models: readonly ModelTotals[]) =>
   models.toSorted((a, b) => b.totalTokens - a.totalTokens || b.costUsd - a.costUsd);
 export const byCost = (models: readonly ModelTotals[]) =>
@@ -390,6 +372,7 @@ const KNOWN: readonly [id: string, label: string][] = [
   ["anthropic", "Claude"],
   ["openai-codex", "ChatGPT"],
   ["codex", "Codex"],
+  ["openai", "OpenAI"],
   ["openrouter", "OpenRouter"],
   ["xai", "xAI"],
   ["usagefleet", "Usage fleet"],
@@ -400,11 +383,11 @@ const KNOWN: readonly [id: string, label: string][] = [
 
 /** The provider id as a person reads it. An id this build has never seen is shown as it is, never renamed. */
 export function providerLabel(id: string): string {
-  if (id === "unknown") return "Unrecorded provider";
+  if (id === "unknown") return translate("Unrecorded provider");
   const known = KNOWN.find(([key]) => key === id);
   if (known) return known[1];
   if (id.startsWith("claude")) return "Claude Code";
-  return id.length ? id[0].toUpperCase() + id.slice(1) : "Unrecorded provider";
+  return id.length ? id[0].toUpperCase() + id.slice(1) : translate("Unrecorded provider");
 }
 
 function providerRank(id: string): number {
@@ -412,10 +395,35 @@ function providerRank(id: string): number {
   return index === -1 ? KNOWN.length : index;
 }
 
-/** A provider's color slot (`--usage-c1`..`--usage-c8`) by its place in the shown list, so colors stay when the window moves. */
-export function providerSlot(id: string, all: readonly string[]): number {
-  const ordered = all.toSorted((a, b) => providerRank(a) - providerRank(b) || (a < b ? -1 : a > b ? 1 : 0));
-  return (Math.max(0, ordered.indexOf(id)) % 8) + 1;
+// T3 Code's PROVIDER_PRESENTATION colors. Its Claude and Codex are each two providers here.
+const CLAUDE = "#d97757";
+const CODEX = "var(--foreground)";
+const COLORS: Record<string, string> = {
+  anthropic: CLAUDE,
+  "openai-codex": CODEX,
+  codex: CODEX,
+  openai: CODEX,
+  xai: "color-mix(in oklab, var(--foreground) 72%, var(--background))",
+  cursor: "#8b8b8b",
+  opencode: "#5b9bbd",
+  antigravity: "#8c7bd1",
+  pi: "#4d9f8a",
+  copilot: "#be62bb",
+};
+const TONES = ["sky", "amber", "green", "rose", "teal", "violet", "orchid"].map((tone) => `var(--tone-${tone})`);
+
+/** Each provider's color: T3 Code's where it has one that no other provider here took, else a tone. */
+export function providerColors(all: readonly string[]): ReadonlyMap<string, string> {
+  const colors = new Map<string, string>();
+  const taken = new Set<string>();
+  const tones = TONES.values();
+  for (const id of all.toSorted((a, b) => providerRank(a) - providerRank(b) || (a < b ? -1 : a > b ? 1 : 0))) {
+    const own = id.startsWith("claude") ? CLAUDE : Object.hasOwn(COLORS, id) ? COLORS[id] : undefined;
+    const color = own && !taken.has(own) ? own : (tones.next().value ?? "var(--text-muted)");
+    taken.add(color);
+    colors.set(id, color);
+  }
+  return colors;
 }
 
 // --- Formatting ---
@@ -430,36 +438,43 @@ export function formatUsd(value: number, locale?: string): string {
   }).format(value);
 }
 
+/** Three digits at most, as T3 Code: 46.4M, 2.63M, 131K. */
 export function formatTokens(value: number, locale?: string): string {
-  return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: value < 1000 ? 0 : 1 }).format(
-    value,
-  );
+  return new Intl.NumberFormat(locale, { notation: "compact", maximumSignificantDigits: 3 }).format(value);
 }
 
 export function formatCount(value: number, locale?: string): string {
   return new Intl.NumberFormat(locale).format(value);
 }
 
+/** One decimal place. A share short of the whole never reads 100.0%, and one above nothing never 0.0%. */
 export function formatPercent(share: number, locale?: string): string {
-  if (share > 0 && share < 0.01) return "<1%";
-  return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(share);
+  const { format } = new Intl.NumberFormat(locale, {
+    style: "percent",
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  if (share > 0 && share < 0.001) return `<${format(0.001)}`;
+  if (share < 1 && share > 0.999) return `>${format(0.999)}`;
+  return format(share);
 }
 
 /** "in 2h 13m", "in 3d 4h", "now". */
-export function formatResetsIn(resetsAtMs: number, now: number): string {
+export function formatResetsIn(resetsAtMs: number, now: number, t: Translate = interpolate): string {
   const minutes = Math.floor((resetsAtMs - now) / 60_000);
-  if (minutes <= 0) return "now";
-  if (minutes >= 24 * 60) return `in ${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`;
-  if (minutes >= 60) return `in ${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-  return `in ${minutes}m`;
+  if (minutes <= 0) return t("now");
+  if (minutes >= 24 * 60)
+    return t("in {time}", { time: `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h` });
+  if (minutes >= 60) return t("in {time}", { time: `${Math.floor(minutes / 60)}h ${minutes % 60}m` });
+  return t("in {time}", { time: `${minutes}m` });
 }
 
-export function formatAgo(at: number, now: number): string {
+export function formatAgo(at: number, now: number, t: Translate = interpolate): string {
   const minutes = Math.max(0, Math.floor((now - at) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ago`;
-  return `${Math.floor(minutes / 1440)} d ago`;
+  if (minutes < 1) return t("just now");
+  if (minutes < 60) return t("{count}m ago", { count: minutes });
+  if (minutes < 24 * 60) return t("{count}h ago", { count: Math.floor(minutes / 60) });
+  return t("{count}d ago", { count: Math.floor(minutes / 1440) });
 }
 
 // --- Sources ---
@@ -478,19 +493,31 @@ export function sourceNotes(summary: Pick<UsageSummary, "sources" | "pricing">):
   if (off.length > 0) notes.push(offNote(off));
   if (summary.pricing.status === "unavailable") {
     notes.push(
-      "No model price catalog was found, so costs show only what providers billed. Run the Agent CLI once to download prices.",
+      translate(
+        "No model price catalog was found, so costs show only what providers billed. Run the Agent CLI once to download prices.",
+      ),
     );
   }
   return notes;
 }
 
-const SOURCE_AGENT: Record<string, string> = { claude_code: "Claude Code", codex_cli: "Codex" };
+const SOURCE_AGENT: Record<string, string> = {
+  claude_code: "Claude Code",
+  codex_cli: "Codex",
+  copilot_cli: "GitHub Copilot",
+};
 
 /** One line that names every agent whose own history was not opened, and where to change it. */
 export function offNote(off: readonly Pick<UsageSource, "kind">[]): string {
   const names = off.map((source) => SOURCE_AGENT[source.kind] ?? source.kind);
-  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
-  return `${list} ${names.length > 1 ? "are" : "is"} off, so ${names.length > 1 ? "their" : "its"} own history was not opened. Allow ${names.length > 1 ? "them" : "it"} in Usage access to include ${names.length > 1 ? "them" : "it"}.`;
+  if (names.length === 1)
+    return translate("{agent} is off, so its own history was not opened. Allow it in Usage access to include it.", {
+      agent: names[0],
+    });
+  return translate(
+    "{agents} and {last} are off, so their own history was not opened. Allow them in Usage access to include them.",
+    { agents: names.slice(0, -1).join(", "), last: names[names.length - 1] },
+  );
 }
 
 /**
@@ -507,7 +534,9 @@ export function limitNotes(limits: Pick<UsageLimits, "sources">): string[] {
   const claude = limits.sources.find((source) => source.kind === "claude_code");
   if (claude && claude.status !== "off") {
     notes.push(
-      "Claude Code does not write its limit percentages to its history, and Agent never reads its sign-in, so only what it spent here is shown.",
+      translate(
+        "Claude Code does not write its limit percentages to its history, and Agent never reads its sign-in, so only what it spent here is shown.",
+      ),
     );
   }
   return notes;
@@ -534,7 +563,7 @@ export function accessChoices(
 /** What went wrong with saving or reading the answers, and what was kept. Rust's own messages say both. */
 export function accessFailure(error: unknown): string {
   const reason = (typeof error === "string" ? error : error instanceof Error ? error.message : "").trim();
-  return reason || "Nothing was changed and no other agent's history is read. Try again.";
+  return reason || translate("Nothing was changed and no other agent's history is read. Try again.");
 }
 
 // --- Limits ---
@@ -557,36 +586,100 @@ export interface WindowState {
   pace: Pace | null;
 }
 
-/** Rust sends one snapshot per login. With no plan capacities reported, each login has equal weight. */
-export function pooledLimits(groups: UsageLimitGroup[], now: number) {
-  const pools = new Map<string, { provider: string; window: string; total: number; accounts: number }>();
-  for (const group of groups) {
-    const seen = new Set<string>();
-    for (const limit of group.windows) {
-      if (limit.used === null || seen.has(limit.window)) continue;
-      const state = windowState(limit, now);
-      if (state.kind === "reset") continue;
-      seen.add(limit.window);
-      const key = JSON.stringify([group.provider, limit.window]);
-      const pool = pools.get(key) ?? { provider: group.provider, window: limit.window, total: 0, accounts: 0 };
-      pool.total += state.used;
-      pool.accounts++;
-      pools.set(key, pool);
-    }
-  }
-  return [...pools.values()]
-    .filter((pool) => pool.accounts > 1)
-    .map(({ total, ...pool }) => ({
-      ...pool,
-      used: total / pool.accounts,
-    }));
+/** One account's part of a pool's bar. */
+export interface LimitSegment {
+  /** Unique on the page. */
+  key: string;
+  /** Its place in the bar, the same in every window of the provider. */
+  column: number;
+  group: UsageLimitGroup;
+  window: UsageLimitWindow;
+  state: WindowState;
+  /** How much of the pool its reset gives back, in percent. */
+  restores: number;
+}
+
+export interface LimitPoolWindow {
+  window: string;
+  segments: LimitSegment[];
+  used: number;
+  /** Every account's window reset after its report. */
+  outdated: boolean;
+  pace: Pace | null;
+  /** The next reset that gives something back. */
+  refill: { at: number; percent: number } | null;
+}
+
+export interface LimitPool {
+  provider: string;
+  accounts: UsageLimitGroup[];
+  windows: LimitPoolWindow[];
+}
+
+const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+function nextReset(group: UsageLimitGroup, now: number): number {
+  const resets = group.windows.map((window) => window.resets_at * 1000);
+  return Math.min(...resets.filter((at) => at > now));
+}
+
+/**
+ * The reported windows by provider, as T3 Code pools them. Rust sends one snapshot per login and no plan capacities,
+ * so each login has equal weight; a window that reset after its report counts only when no other is left.
+ */
+export function limitPools(groups: readonly UsageLimitGroup[], now: number): LimitPool[] {
+  return [...new Set(groups.map((group) => group.provider))].map((provider) => {
+    const accounts = groups
+      .filter((group) => group.provider === provider)
+      // Two accounts without a reset are infinity minus infinity, NaN: their names decide.
+      .sort((a, b) => nextReset(a, now) - nextReset(b, now) || a.account.localeCompare(b.account));
+    const names = [...new Set(accounts.flatMap((group) => group.windows.map((window) => window.window)))].toSorted(
+      (a, b) => (windowLength(a) ?? Infinity) - (windowLength(b) ?? Infinity),
+    );
+    const windows = names.flatMap((name) => poolWindow(name, accounts, now) ?? []);
+    return { provider, accounts, windows };
+  });
+}
+
+function poolWindow(name: string, accounts: readonly UsageLimitGroup[], now: number): LimitPoolWindow | null {
+  const segments = accounts.flatMap((group, index) => {
+    const window = group.windows.find((candidate) => candidate.window === name && candidate.used !== null);
+    if (!window) return [];
+    const key = JSON.stringify([group.provider, group.session, group.account, name]);
+    return { key, column: index + 1, group, window, state: windowState(window, now), restores: 0 };
+  });
+  if (!segments.length) return null;
+  const live = segments.filter(({ state }) => state.kind !== "reset");
+  const counted = live.length ? live : segments;
+  for (const segment of live)
+    if (segment.state.resetsAt) segment.restores = Math.round(segment.state.used / live.length);
+  const timed = live.flatMap(({ state }) =>
+    state.elapsed === null ? [] : { used: state.used, elapsed: state.elapsed },
+  );
+  const next = live
+    .filter((segment) => segment.restores > 0)
+    .toSorted((a, b) => a.state.resetsAt! - b.state.resetsAt!)[0];
+  return {
+    window: name,
+    segments,
+    used: mean(counted.map(({ state }) => state.used)),
+    outdated: !live.length,
+    pace: timed.length ? paceOf(mean(timed.map(({ used }) => used)), mean(timed.map(({ elapsed }) => elapsed))) : null,
+    refill: next ? { at: next.state.resetsAt!, percent: next.restores } : null,
+  };
+}
+
+function paceOf(used: number, elapsed: number): Pace {
+  const gap = used - elapsed * 100;
+  if (gap > 5) return "ahead";
+  return gap < -5 ? "under" : "on";
 }
 
 /** Keep the warning thresholds tied to consumption whichever direction the bar fills. */
 export function limitDisplay(used: number, showUsed: boolean) {
   const width = showUsed ? used : 100 - used;
   const percent = Math.round(width);
-  return { width, percent, label: `${percent}% ${showUsed ? "used" : "remaining"}` };
+  const label = showUsed ? translate("{percent}% used", { percent }) : translate("{percent}% remaining", { percent });
+  return { width, percent, label };
 }
 
 export function windowState(window: UsageLimitWindow, now: number): WindowState {
@@ -596,24 +689,17 @@ export function windowState(window: UsageLimitWindow, now: number): WindowState 
   if (resetsAt <= now) return { kind: "reset", used, resetsAt, elapsed: null, pace: null };
   const length = windowLength(window.window);
   const elapsed = length ? Math.max(0, Math.min(1, 1 - (resetsAt - now) / length)) : null;
-  const gap = elapsed === null ? 0 : used - elapsed * 100;
-  return {
-    kind: "live",
-    used,
-    resetsAt,
-    elapsed,
-    pace: elapsed === null ? null : gap > 5 ? "ahead" : gap < -5 ? "under" : "on",
-  };
+  return { kind: "live", used, resetsAt, elapsed, pace: elapsed === null ? null : paceOf(used, elapsed) };
 }
 
 /** A report older than this is shown as a past observation, not as the current state. */
 export const REPORT_STALE_MS = 30 * 60_000;
 
-export const windowTitle = (label: string) => {
+export const windowTitle = (label: string, t: Translate) => {
   const length = windowLength(label);
-  if (length === HOUR * 5) return "5-hour window";
-  if (length === 7 * DAY) return "Weekly window";
-  return label ? `${label} window` : "Window";
+  if (length === HOUR * 5) return t("5-hour window");
+  if (length === 7 * DAY) return t("Weekly window");
+  return label ? t("{label} window", { label }) : t("Window");
 };
 
 // --- Stored preferences ---
@@ -804,7 +890,7 @@ export function resolveShortcut(event: KeyLike, windowDays: WindowDays, metric: 
 /** The message under a failed read: what happened, what is kept, how to go on. Rust's own errors say all three. */
 export function failureText(error: unknown, what: "usage" | "limits"): string {
   const reason = (typeof error === "string" ? error : error instanceof Error ? error.message : "").trim();
-  return reason
-    ? `Agent could not read ${what}. ${reason}`
-    : `Agent could not read ${what}. Nothing was changed. Use Refresh to try again.`;
+  const failed =
+    what === "usage" ? translate("Agent could not read usage.") : translate("Agent could not read limits.");
+  return `${failed} ${reason || translate("Nothing was changed. Use Refresh to try again.")}`;
 }

@@ -1,15 +1,15 @@
-import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
-import type { ReviewFile } from "@rokartur/ui/diff-review";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@rokartur/ui/menu";
 import { cn } from "cn";
-import { useState, type ReactNode } from "react";
-import type { IconName } from "../icons";
+import { useState } from "react";
+import { DiffFileHeader, HOVER_TOOL } from "./diff-file-header";
+import { FolderTree } from "./diff-file-tree";
+import { DiffStat } from "./diff-stat";
 import type { DiffBlock } from "./diff-large-model";
-import { GlyphButton, SmallButton } from "./forge-panel-parts";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 import type { DiffScope, FileStatusEntry, HunkAction } from "./review-ipc";
-import { plural, type ParsedGitFile } from "./review-model";
+import type { ParsedGitFile } from "./review-model";
 
 type GitSidebarProps = {
   filtered: boolean;
@@ -19,6 +19,8 @@ type GitSidebarProps = {
   onStageFile: (path: string, staged: boolean) => void;
   onStageAll: (staged: boolean) => void;
   onDiscardFile: (path: string, untracked: boolean) => void;
+  closed: ReadonlySet<string>;
+  onClosed: (closed: ReadonlySet<string>) => void;
 };
 
 /** Staged, unstaged, untracked and conflicted files in the selected checkout. */
@@ -30,7 +32,9 @@ export function ReviewGitSidebar({
   onStageFile,
   onStageAll,
   onDiscardFile,
+  ...folds
 }: GitSidebarProps) {
+  const t = useTranslation();
   const [confirmDiscardPath, setConfirmDiscardPath] = useState<string | null>(null);
   const stagedFiles = files.filter((file) => file.staged);
   const unstagedFiles = files.filter((file) => file.unstaged || file.untracked || file.conflicted);
@@ -45,7 +49,7 @@ export function ReviewGitSidebar({
             disabled={busy || unstagedFiles.length === 0}
             onClick={() => onStageAll(true)}
           >
-            Stage all
+            {t("Stage all")}
           </Button>
           <Button
             variant="ghost"
@@ -53,21 +57,22 @@ export function ReviewGitSidebar({
             disabled={busy || stagedFiles.length === 0}
             onClick={() => onStageAll(false)}
           >
-            Unstage all
+            {t("Unstage all")}
           </Button>
         </div>
       )}
 
       {stagedFiles.length > 0 && (
-        <section aria-label="Staged files" className="flex flex-col gap-0.5">
+        <section aria-label={t("Staged files")} className="flex flex-col gap-0.5">
           <div className="flex items-center justify-between px-1 py-0.5 text-2xs font-medium text-muted">
-            <span>Staged</span>
+            <span>{t("Staged")}</span>
             <span>{stagedFiles.length}</span>
           </div>
-          <FileTree files={stagedFiles}>
-            {(file) => (
+          <FolderTree files={stagedFiles} {...folds}>
+            {(file, indent) => (
               <FileRow
                 key={`staged:${file.path}`}
+                indent={indent}
                 file={file}
                 checked
                 additions={file.staged_additions}
@@ -81,20 +86,21 @@ export function ReviewGitSidebar({
                 onCancelDiscard={null}
               />
             )}
-          </FileTree>
+          </FolderTree>
         </section>
       )}
 
       {unstagedFiles.length > 0 && (
-        <section aria-label="Unstaged files" className="flex flex-col gap-0.5">
+        <section aria-label={t("Unstaged files")} className="flex flex-col gap-0.5">
           <div className="flex items-center justify-between px-1 py-0.5 text-2xs font-medium text-muted">
-            <span>Unstaged</span>
+            <span>{t("Unstaged")}</span>
             <span>{unstagedFiles.length}</span>
           </div>
-          <FileTree files={unstagedFiles}>
-            {(file) => (
+          <FolderTree files={unstagedFiles} {...folds}>
+            {(file, indent) => (
               <FileRow
                 key={`unstaged:${file.path}`}
+                indent={indent}
                 file={file}
                 checked={false}
                 additions={file.unstaged_additions}
@@ -111,67 +117,28 @@ export function ReviewGitSidebar({
                 onCancelDiscard={() => setConfirmDiscardPath(null)}
               />
             )}
-          </FileTree>
+          </FolderTree>
         </section>
       )}
 
       {files.length === 0 && (
         <p className="px-2 py-3 text-secondary">
-          {filtered ? "All changed files are hidden." : "Working tree is clean."}
+          {t(filtered ? "All changed files are hidden." : "Working tree is clean.")}
         </p>
       )}
     </div>
   );
 }
 
-function FileTree({
-  files,
-  children,
-  depth = 0,
-}: {
-  files: FileStatusEntry[];
-  children: (file: FileStatusEntry) => ReactNode;
-  depth?: number;
-}) {
-  const folders = new Map<string, FileStatusEntry[]>();
-  const leaves: FileStatusEntry[] = [];
-  for (const file of files) {
-    const path = file.path.split("/");
-    if (path.length <= depth + 1) {
-      leaves.push(file);
-      continue;
-    }
-    const name = path[depth]!;
-    if (!folders.has(name)) folders.set(name, []);
-    folders.get(name)!.push(file);
-  }
-  return (
-    <>
-      {[...folders].map(([name, group]) => (
-        <details key={name} open>
-          <summary
-            className="flex min-w-0 list-none items-center gap-1 rounded-md px-1 py-1 text-secondary hover:bg-hover hover:text-foreground"
-            title={name}
-          >
-            <Icon
-              name="chevron-right"
-              className="size-3 flex-none transition-transform in-[details[open]>summary]:rotate-90"
-            />
-            <span className="truncate">{name}</span>
-          </summary>
-          <div className="ms-2 border-s border-border ps-1">
-            <FileTree files={group} depth={depth + 1}>
-              {children}
-            </FileTree>
-          </div>
-        </details>
-      ))}
-      {leaves.map(children)}
-    </>
-  );
-}
+const NAME: Record<string, string> = {
+  "?": "text-(--diff-add-text)",
+  A: "text-(--diff-add-text)",
+  D: "text-(--diff-remove-text)",
+  U: "font-medium text-danger",
+};
 
 function FileRow({
+  indent,
   file,
   checked,
   additions,
@@ -184,6 +151,7 @@ function FileRow({
   onConfirmDiscard,
   onCancelDiscard,
 }: {
+  indent: number;
   file: FileStatusEntry;
   checked: boolean;
   additions: number;
@@ -197,49 +165,37 @@ function FileRow({
   onCancelDiscard: (() => void) | null;
 }) {
   const t = useTranslation();
-  const badge = file.conflicted
-    ? { text: "U", cls: "text-danger font-medium" }
-    : file.untracked
-      ? { text: "?", cls: "text-secondary" }
-      : checked
-        ? { text: file.index_status.trim() || "M", cls: "text-success" }
-        : { text: file.worktree_status.trim() || "M", cls: "text-warning" };
+  const status = file.conflicted ? "U" : file.untracked ? "?" : checked ? file.index_status : file.worktree_status;
+  const name = NAME[status.trim()] ?? "text-(--diff-modified)";
 
   return (
-    <div className="group flex flex-col rounded-md px-1 py-1 hover:bg-hover">
-      <div className="flex items-center gap-1.5">
+    <div className="group flex flex-col rounded-md pe-2 hover:bg-foreground/4" style={{ paddingInlineStart: indent }}>
+      <div className="flex h-6 items-center gap-1.5">
         <input
           type="checkbox"
-          aria-label={checked ? `Unstage ${file.path}` : `Stage ${file.path}`}
+          aria-label={t(checked ? "Unstage {path}" : "Stage {path}", { path: file.path })}
           checked={checked}
           disabled={busy || file.conflicted}
           onChange={onToggleStage}
           className="shrink-0"
         />
-        <span className={`w-3 shrink-0 text-center font-mono text-2xs ${badge.cls}`}>{badge.text}</span>
         <button
           type="button"
           onClick={onSelect}
           title={file.path}
           aria-label={file.path}
-          className="min-w-0 flex-1 truncate text-left text-foreground"
+          className={cn("min-w-0 flex-1 truncate text-left", name)}
         >
           {file.path.split("/").at(-1)}
         </button>
-        {(additions > 0 || deletions > 0) && (
-          <span className="shrink-0 font-mono text-2xs text-secondary">
-            {additions > 0 ? `+${additions}` : ""}
-            {additions > 0 && deletions > 0 ? " " : ""}
-            {deletions > 0 ? `-${deletions}` : ""}
-          </span>
-        )}
+        {(additions > 0 || deletions > 0) && <DiffStat added={additions} removed={deletions} className="text-[10px]" />}
         {onRequestDiscard && !file.conflicted && !confirmingDiscard && (
           <Button
             variant="ghost"
             size="icon-2xs"
             disabled={busy}
-            aria-label={`Discard ${file.path}`}
-            title={file.untracked ? "Delete untracked file" : "Discard unstaged changes"}
+            aria-label={t("Discard {path}", { path: file.path })}
+            title={t(file.untracked ? "Delete untracked file" : "Discard unstaged changes")}
             onClick={onRequestDiscard}
             className="-my-0.5 flex-none opacity-0 group-hover:opacity-100 hover:text-danger focus:opacity-100 not-group-hover:disabled:opacity-0"
           >
@@ -248,9 +204,11 @@ function FileRow({
         )}
       </div>
       {confirmingDiscard && onConfirmDiscard && onCancelDiscard && (
-        <div className="mt-1 flex items-center justify-end gap-1 pl-1">
-          <span className="mr-auto text-2xs text-danger">{file.untracked ? "Delete file?" : "Discard changes?"}</span>
-          <Button variant="ghost" size="xs" onClick={onCancelDiscard}>
+        <div className="mt-1 flex items-center justify-end gap-1 pl-5">
+          <span className="mr-auto text-2xs text-danger">
+            {t(file.untracked ? "Delete file?" : "Discard changes?")}
+          </span>
+          <Button variant="ghost" size="sm" onClick={onCancelDiscard}>
             {t("Cancel")}
           </Button>
           <Button variant="danger-solid" size="xs" disabled={busy} onClick={onConfirmDiscard}>
@@ -262,15 +220,7 @@ function FileRow({
   );
 }
 
-const STATUS: Record<ReviewFile["status"], [IconName, string]> = {
-  added: ["file-plus", "text-success"],
-  deleted: ["file-minus", "text-danger"],
-  renamed: ["file-symlink", "text-accent-ink"],
-  modified: ["diff", "text-muted"],
-};
-
 type FileActionStripProps = {
-  path: string;
   scope: DiffScope;
   fileStatus?: FileStatusEntry;
   parsedFile?: ParsedGitFile;
@@ -279,177 +229,159 @@ type FileActionStripProps = {
   onStageFile: (path: string, staged: boolean) => void;
   onApplyHunk: (patch: string, action: HunkAction) => void;
   block: DiffBlock;
-  onToggle: () => void;
 };
 
-/** The head of a file with what is said and done of it, and over each of its changes what Git can do with that one. */
-export function ReviewFileActionsStrip({
-  path,
+/** The head of a file, with what Git can do with the whole of it in a menu. */
+export function ReviewFileHeader({
   scope,
   fileStatus,
-  parsedFile,
   agentLines,
   busy,
   onStageFile,
-  onApplyHunk,
   block,
   onToggle,
-}: FileActionStripProps) {
+}: Omit<FileActionStripProps, "parsedFile" | "onApplyHunk" | "onStageFile"> & {
+  /** Undefined where the repository is only read. */
+  onStageFile?: FileActionStripProps["onStageFile"];
+  onToggle: () => void;
+}) {
   const t = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const [confirmDiscardHunk, setConfirmDiscardHunk] = useState<number | null>(null);
-
-  const canStageWhole =
-    !fileStatus?.conflicted && (scope.kind === "unstaged" || scope.kind === "uncommitted" || scope.kind === "branch");
-  const canUnstageWhole = !fileStatus?.conflicted && (scope.kind === "staged" || scope.kind === "uncommitted");
-  const canStageHunk = scope.kind === "unstaged" && !fileStatus?.untracked && !parsedFile?.binary;
-  const canUnstageHunk = scope.kind === "staged" && !parsedFile?.binary;
-  const canDiscardHunk = scope.kind === "unstaged" && !fileStatus?.untracked && !parsedFile?.binary;
-  const allHunks = parsedFile?.hunks ?? [];
-  const hunk = block.showHunkActions && (canStageHunk || canUnstageHunk) ? allHunks[block.hunkIndex] : undefined;
-
-  const copyPath = async () => {
-    try {
-      await navigator.clipboard.writeText(path);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard may be unavailable in headless contexts.
-    }
-  };
-
   const { file, expanded } = block;
-  const slash = path.lastIndexOf("/") + 1;
+  const { path } = file;
+  const canStage =
+    !fileStatus?.conflicted &&
+    (scope.kind === "unstaged" || scope.kind === "uncommitted" || scope.kind === "branch") &&
+    (fileStatus?.unstaged || fileStatus?.untracked);
+  const canUnstage =
+    !fileStatus?.conflicted && (scope.kind === "staged" || scope.kind === "uncommitted") && fileStatus?.staged;
+  const title = [
+    path,
+    fileStatus?.staged && fileStatus.unstaged && t("Partially staged"),
+    agentLines?.length &&
+      t(agentLines.length === 1 ? "Agent: 1 line" : "Agent: {count} lines", {
+        count: agentLines.length.toLocaleString(),
+      }),
+  ];
   return (
-    <>
-      {block.first && (
-        <div
-          data-testid={`review-file-actions-${path}`}
-          className="flex h-8 items-center gap-1.5 bg-background pr-3 pl-2 text-xs"
-        >
-          <Button
-            variant="ghost"
-            size="icon-2xs"
-            aria-expanded={expanded}
-            aria-label={`${expanded ? "Collapse" : "Expand"} ${path}`}
-            onClick={onToggle}
-            className="flex-none text-muted"
-          >
-            <Icon name="chevron-right" className={cn("size-3.5 transition-transform", expanded && "rotate-90")} />
-          </Button>
-          <span className="flex min-w-0 items-center gap-2">
-            <Icon name={STATUS[file.status][0]} className={cn("size-4 flex-none", STATUS[file.status][1])} />
-            <span className="flex min-w-0" title={path}>
-              <span className="truncate">{path.slice(0, slash)}</span>
-              <span className="max-w-full flex-none truncate">{path.slice(slash)}</span>
-              {file.oldPath && <span className="ml-2 truncate text-muted">from {file.oldPath}</span>}
-            </span>
+    <DiffFileHeader
+      file={file}
+      expanded={expanded}
+      onToggle={onToggle}
+      title={title.filter(Boolean).join("\n")}
+      marks={
+        fileStatus?.conflicted && (
+          <span className="flex-none rounded bg-danger/15 px-1.5 py-0.5 text-[11px] font-medium text-danger">
+            {t("Conflicted")}
           </span>
-          <GlyphButton
-            icon={copied ? "check" : "copy"}
-            label={`Copy path ${path}`}
-            title={copied ? t("Copied") : t("Copy path")}
-            onClick={() => void copyPath()}
-            className="text-muted"
-          />
-          {fileStatus?.conflicted && (
-            <Badge tone="danger" className="flex-none">
-              Conflicted
-            </Badge>
-          )}
-          {fileStatus?.staged && fileStatus.unstaged && <Badge className="flex-none">Partially staged</Badge>}
-          {agentLines && agentLines.length > 0 && (
-            <Badge
-              data-testid={`agent-attribution-${path}`}
-              className="flex-none"
-              title={`Agent-authored lines: ${agentLines.join(", ")}`}
+        )
+      }
+      tools={
+        onStageFile &&
+        (canStage || canUnstage) && (
+          <Menu>
+            <MenuTrigger
+              aria-label={`${t("File actions")}: ${path}`}
+              title={t("File actions")}
+              className={cn("flex flex-none items-center justify-center rounded-md hover:bg-surface-muted", HOVER_TOOL)}
             >
-              {`Agent: ${plural(agentLines.length, "line")}`}
-            </Badge>
-          )}
-          <span className="flex-1" />
-          {canStageWhole && (fileStatus?.unstaged || fileStatus?.untracked) && (
-            <SmallButton icon="plus" disabled={busy} onClick={() => onStageFile(path, true)} className="flex-none">
-              Stage file
-            </SmallButton>
-          )}
-          {canUnstageWhole && fileStatus?.staged && (
-            <SmallButton icon="minus" disabled={busy} onClick={() => onStageFile(path, false)} className="flex-none">
-              Unstage file
-            </SmallButton>
-          )}
-          {file.binary ? (
-            <span className="flex-none text-muted">Binary</span>
-          ) : (
-            <span className="flex flex-none gap-1 font-mono text-2xs tabular-nums">
-              <span className="text-success">+{file.added.toLocaleString()}</span>
-              <span className="text-danger">−{file.removed.toLocaleString()}</span>
-            </span>
-          )}
-        </div>
+              <Icon name="ellipsis" className="size-3.5" />
+            </MenuTrigger>
+            <MenuContent align="end">
+              {canStage && (
+                <MenuItem disabled={busy} onSelect={() => onStageFile(path, true)}>
+                  <Icon name="plus" className="size-4" />
+                  {t("Stage file")}
+                </MenuItem>
+              )}
+              {canUnstage && (
+                <MenuItem disabled={busy} onSelect={() => onStageFile(path, false)}>
+                  <Icon name="minus" className="size-4" />
+                  {t("Unstage file")}
+                </MenuItem>
+              )}
+            </MenuContent>
+          </Menu>
+        )
+      }
+    />
+  );
+}
+
+const HUNK_ACTION = "h-5 rounded px-1.5 text-[11px] hover:bg-surface-muted disabled:opacity-50";
+
+/** What Git can do with one change of a file, at the right end of the line it starts with. */
+export function HunkActions({
+  scope,
+  fileStatus,
+  parsedFile,
+  busy,
+  onApplyHunk,
+  block,
+}: Omit<FileActionStripProps, "agentLines" | "onStageFile">) {
+  const t = useTranslation();
+  const [confirming, setConfirming] = useState(false);
+  const { path } = block.file;
+  const unstaged = scope.kind === "unstaged" && !fileStatus?.untracked;
+  if (!block.showHunkActions || parsedFile?.binary || (!unstaged && scope.kind !== "staged")) return null;
+  const hunk = parsedFile?.hunks[block.hunkIndex];
+  if (!hunk) return null;
+  const place = { number: hunk.index + 1, path };
+  const button = (action: HunkAction, label: string, title: string) => (
+    <button
+      type="button"
+      disabled={busy}
+      aria-label={title}
+      onClick={() => onApplyHunk(hunk.hunkPatch, action)}
+      className={HUNK_ACTION}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div
+      role="group"
+      aria-label={t("Hunk actions for {path}", { path })}
+      className={cn(
+        "absolute top-0.5 right-3 z-3 flex h-5 rounded bg-surface-raised text-foreground opacity-0 shadow-raised group-hover/block:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100",
+        confirming && "opacity-100",
       )}
-      {hunk && (
-        <div role="group" aria-label={`Hunk actions for ${path}`} className="flex px-3 py-1 text-xs">
-          <span className="inline-flex items-center gap-0.5 rounded-control border border-border bg-surface p-0.5">
-            <span className="px-1.5 font-mono text-2xs text-secondary">
-              H{hunk.index + 1} (L{hunk.newStart})
-            </span>
-            {canStageHunk && (
-              <Button
-                variant="ghost"
-                size="xs"
-                disabled={busy}
-                aria-label={`Stage hunk ${hunk.index + 1} in ${path}`}
-                onClick={() => onApplyHunk(hunk.hunkPatch, "stage")}
-              >
-                Stage
-              </Button>
-            )}
-            {canUnstageHunk && (
-              <Button
-                variant="ghost"
-                size="xs"
-                disabled={busy}
-                aria-label={`Unstage hunk ${hunk.index + 1} in ${path}`}
-                onClick={() => onApplyHunk(hunk.hunkPatch, "unstage")}
-              >
-                Unstage
-              </Button>
-            )}
-            {canDiscardHunk &&
-              (confirmDiscardHunk === hunk.index ? (
-                <>
-                  <Button
-                    variant="danger-solid"
-                    size="xs"
-                    disabled={busy}
-                    aria-label={`Confirm discard hunk ${hunk.index + 1} in ${path}`}
-                    onClick={() => {
-                      setConfirmDiscardHunk(null);
-                      onApplyHunk(hunk.hunkPatch, "discard");
-                    }}
-                  >
-                    {t("Confirm")}
-                  </Button>
-                  <Button variant="ghost" size="xs" onClick={() => setConfirmDiscardHunk(null)}>
-                    {t("Cancel")}
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  disabled={busy}
-                  aria-label={`Discard hunk ${hunk.index + 1} in ${path}`}
-                  onClick={() => setConfirmDiscardHunk(hunk.index)}
-                  className="text-danger hover:bg-danger/10 hover:text-danger"
-                >
-                  {t("Discard")}
-                </Button>
-              ))}
-          </span>
-        </div>
+    >
+      {confirming ? (
+        <>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={t("Confirm discard hunk {number} in {path}", place)}
+            onClick={() => {
+              setConfirming(false);
+              onApplyHunk(hunk.hunkPatch, "discard");
+            }}
+            className="h-5 rounded-sm bg-danger-fill px-1.5 text-[11px] text-white"
+          >
+            {t("Confirm")}
+          </button>
+          <button type="button" onClick={() => setConfirming(false)} className={HUNK_ACTION}>
+            {t("Cancel")}
+          </button>
+        </>
+      ) : (
+        <>
+          {unstaged
+            ? button("stage", t("Stage"), t("Stage hunk {number} in {path}", place))
+            : button("unstage", t("Unstage"), t("Unstage hunk {number} in {path}", place))}
+          {unstaged && (
+            <button
+              type="button"
+              disabled={busy}
+              aria-label={t("Discard hunk {number} in {path}", place)}
+              onClick={() => setConfirming(true)}
+              className={cn(HUNK_ACTION, "text-danger")}
+            >
+              {t("Discard")}
+            </button>
+          )}
+        </>
       )}
-    </>
+    </div>
   );
 }

@@ -1,21 +1,20 @@
-// The parts of Settings → Linked environments, each drawn from what it is given: the switch, the computers this one
-// links to with their routes, names and pull request sharing, the computers linked to it, the invitations that wait,
-// the forms that link and invite, "Link several…", load balancing and an agent's request to link a computer.
-// `linked-hosts-settings.tsx` holds their state and calls the app. What another
+// The parts of Settings → Environments that are about links, each drawn from what it is given: the switch, the
+// computers this one links to with their routes, names and pull request sharing, the computers linked to it, the
+// invitations that wait, the forms that link and invite, "Link several…", load balancing and an agent's request to
+// link a computer. `linked-hosts-settings.tsx` holds their state and calls the app. What another
 // computer sent (its name, its routes' answers) is drawn as text, never as markup.
-import { AlertContent, AlertDescription, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Checkbox } from "@rokartur/ui/checkbox";
 import { Input } from "@rokartur/ui/input";
-import { motionTokens } from "@rokartur/ui/motion";
 import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
-import { motion } from "motion/react";
-import { useId, type ReactNode } from "react";
+import { useId, useState } from "react";
 import { ChoiceSelect } from "./choice-select";
+import { since, until } from "./client-access-model";
 import { pairingLink } from "./desktop-prompt-link";
-import { EnvironmentIcon } from "./environment-icons";
+import { DialogFooter } from "./dialog-footer";
+import { DetailsButton, EnvironmentRow, RowMenu, StatusDot } from "./environment-row";
 import { useTranslation } from "./internationalization";
 import type {
   Access,
@@ -50,47 +49,12 @@ import {
   prSummary,
   requestOutcome,
   requestTitle,
-  since,
-  until,
   weightSummary,
   weightTitle,
 } from "./linked-hosts-model";
 import { PanelText } from "./panel-text";
-
-// A row makes room for a new one and glides over the place of one that left.
-const ROW = {
-  layout: "position",
-  initial: { opacity: 0, y: -4 },
-  animate: { opacity: 1, y: 0 },
-  exit: { opacity: 0, transition: { duration: motionTokens.duration.exit } },
-  transition: motionTokens.spring.smooth,
-} as const;
-
-/** A part of the page: its title, what it does, a control beside the title, and what it holds. */
-export function Part({
-  title,
-  description,
-  control,
-  children,
-}: {
-  title: string;
-  description: ReactNode;
-  control?: ReactNode;
-  children?: ReactNode;
-}) {
-  return (
-    <section aria-label={title} className="grid gap-2">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold">{title}</h2>
-          <p className="text-xs text-secondary">{description}</p>
-        </div>
-        {control}
-      </div>
-      {children}
-    </section>
-  );
-}
+import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
+import { WorkRow } from "./work-row";
 
 function Problem({ text }: { text: string }) {
   return text ? (
@@ -112,35 +76,31 @@ export function LinkedSwitch({
 }) {
   const t = useTranslation();
   return (
-    <div className="flex flex-col gap-2">
-      <Switch
-        label={t("Linked environments")}
-        checked={view.enabled}
-        disabled={busy || !!view.locked}
-        onCheckedChange={(enabled) => onToggle(enabled)}
-      />
-      <p className="text-sm text-secondary">
-        Link other computers running Agent, such as a build box, so agents here can launch, message and wait on sessions
-        there, each within the access you give the link. Off, this computer reaches no linked computer and answers none;
-        the links stay.
-      </p>
-      {view.locked && (
-        <AlertRoot tone="warning">
-          <AlertIcon />
-          <AlertContent>
-            <AlertTitle>Linked environments are managed on this computer</AlertTitle>
-            <AlertDescription>
-              <PanelText text={view.locked} session="" />
-            </AlertDescription>
-          </AlertContent>
-        </AlertRoot>
+    <SettingsRow
+      title={t("Linked environments")}
+      description={t(
+        "Lets agents here launch, message and wait on threads on other computers running Agent, each within the access you give the link. Off, this computer reaches no linked computer and answers none; the links stay.",
       )}
-      {view.enabled && !view.sharing.on && (
-        <p className="text-sm text-secondary">
-          Client access is off here, so no other computer can link to this one. This computer can still link to others.
-        </p>
-      )}
-    </div>
+      status={
+        view.locked ? (
+          <PanelText text={view.locked} session="" />
+        ) : (
+          view.enabled &&
+          !view.sharing.on &&
+          t(
+            "Client access is off here, so no other computer can link to this one. This computer can still link to others.",
+          )
+        )
+      }
+      control={
+        <Switch
+          aria-label={t("Linked environments")}
+          checked={view.enabled}
+          disabled={busy || !!view.locked}
+          onCheckedChange={(enabled) => onToggle(enabled)}
+        />
+      }
+    />
   );
 }
 
@@ -159,6 +119,7 @@ export function AccessPicker({
   busy: boolean;
   onChange: (access: Access) => void;
 }) {
+  const t = useTranslation();
   const group = useId();
   return (
     <fieldset className="grid gap-2" disabled={busy}>
@@ -174,17 +135,17 @@ export function AccessPicker({
               name={group}
               value={option.access}
               checked={value === option.access}
-              className="mt-0.5 size-4 shrink-0 appearance-none rounded-full border border-border-control bg-control-surface transition-[border-width,border-color] checked:border-[5px] checked:border-control-on checked:bg-control-glyph"
+              className="mt-0.5 size-4 shrink-0 appearance-none rounded-full border border-foreground/55 bg-background transition-[border-width,border-color] checked:border-[5px] checked:border-control-on checked:bg-control-glyph"
               onChange={() => onChange(option.access)}
             />
             <span className="flex min-w-0 flex-col">
-              <span className="text-sm font-medium">{option.title}</span>
-              <span className="text-xs text-secondary">{option.description}</span>
+              <span className="text-sm font-medium">{t(option.title)}</span>
+              <span className="text-xs text-secondary">{t(option.description)}</span>
             </span>
           </label>
         ))}
       </div>
-      <p className="text-xs text-secondary">{ACCESS_NOTE}</p>
+      <p className="text-xs text-secondary">{t(ACCESS_NOTE)}</p>
     </fieldset>
   );
 }
@@ -201,17 +162,17 @@ export function PrSelect({
   busy: boolean;
   onChange: (pr: Pr) => void;
 }) {
-  return <ChoiceSelect label={label} value={value} disabled={busy} options={PR_OPTIONS} onChange={onChange} />;
+  const t = useTranslation();
+  return (
+    <ChoiceSelect
+      label={label}
+      value={value}
+      disabled={busy}
+      options={PR_OPTIONS.map((option) => ({ value: option.value, label: t(option.label) }))}
+      onChange={onChange}
+    />
+  );
 }
-
-const STATUS_BADGES: Record<LinkView["status"], string> = {
-  reachable: "Reachable",
-  unchecked: "Not checked",
-  unreachable: "Not answering",
-  failing: "Failing",
-  expired: "Expired",
-  revoked: "Revoked",
-};
 
 /** A computer this one links to: its name and icon, how it stands, its routes, pull request sharing and what can be
  * done with it. */
@@ -221,6 +182,7 @@ export function LinkRow({
   busy,
   route,
   routeError,
+  startsOpen = false,
   onRouteText,
   onAddRoute,
   onRemoveRoute,
@@ -237,6 +199,8 @@ export function LinkRow({
   /** The address being typed for a new route. */
   route: string;
   routeError: string;
+  /** The details show at once: under the map. */
+  startsOpen?: boolean;
   onRouteText: (text: string) => void;
   onAddRoute: () => void;
   onRemoveRoute: (origin: string) => void;
@@ -248,161 +212,192 @@ export function LinkRow({
   onForget: () => void;
 }) {
   const t = useTranslation();
-  const status = linkStatus(link);
+  const [open, setOpen] = useState(startsOpen);
+  const status = linkStatus(link, t);
   const gone = ended(link);
   // A change of this computer's own settings waits only for a managed policy; what reaches the computer needs linked
   // environments on. Forgetting needs neither: a link can always be ended.
   const locked = busy || !!view.locked;
   const off = busy || !view.enabled;
   const hint = route.trim() ? addressProblem(route) : "";
-  const sharing = prSharing(link);
+  const sharing = prSharing(link, t);
+  const history = [
+    t("Linked {when}", { when: since(link.created, view.now, t) }),
+    link.reached && t("Last reached {when}", { when: since(link.reached, view.now, t) }),
+    link.started && t("Threads started there: {count}", { count: link.started }),
+    link.busy && t("{count} working", { count: link.busy }),
+    !gone && t("ends {when} unless used", { when: until(link.expires, view.now, t) }),
+  ].filter(Boolean);
   return (
-    <motion.li {...ROW} aria-label={link.label} className="flex flex-col gap-2 px-3 py-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <EnvironmentIcon name={link.icon} fallback="desktop" />
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">
-          {link.label}
-          {link.own_label && link.own_label !== link.label && (
-            <span className="ml-1 text-xs font-normal text-secondary">calls itself {link.own_label}</span>
-          )}
-        </span>
-        <Badge tone={status.tone === "neutral" ? "neutral" : status.tone} size="sm">
-          {link.status === "reachable" && link.expires_in_days !== null
-            ? `Expires in ${link.expires_in_days} ${link.expires_in_days === 1 ? "day" : "days"}`
-            : STATUS_BADGES[link.status]}
-        </Badge>
-        <Badge tone="info" size="sm" title="What agents here may do there">
-          {accessTitle(link.access)}
-        </Badge>
-        {link.often_offline && (
-          <Badge tone="neutral" size="sm" title="Picked for a new session only when no other computer can take it.">
-            Often offline
-          </Badge>
-        )}
-      </div>
-      {(link.status !== "reachable" || link.expires_in_days !== null) && (
-        <p className={`text-sm ${status.tone === "danger" ? "text-danger" : "text-secondary"}`}>{status.text}</p>
-      )}
-      <p className="text-xs text-secondary">
-        Linked {since(link.created, view.now)}
-        {link.reached ? ` · Last reached ${since(link.reached, view.now)}` : ""}
-        {link.started ? ` · ${link.started} ${link.started === 1 ? "session" : "sessions"} started there` : ""}
-        {link.busy ? ` · ${link.busy} working now` : ""}
-        {!gone ? ` · Ends ${until(link.expires, view.now)} unless used` : ""}
-      </p>
-      <div className="grid gap-1">
-        <span className="text-xs font-medium text-secondary">Routes</span>
-        <ol aria-label={`Routes to ${link.label}`} className="grid gap-1">
-          {link.routes.map((each, at) => (
-            <li key={each.origin} className="flex flex-wrap items-center gap-2">
-              <code className="min-w-0 flex-1 text-xs break-all select-all">{each.origin}</code>
-              {each.in_use && (
-                <Badge tone="success" size="sm">
-                  In use
-                </Badge>
-              )}
-              {each.refused && (
-                <Badge tone="danger" size="sm" title="That computer refused the link's key at this address.">
-                  Refused
-                </Badge>
-              )}
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={locked || at === 0}
-                aria-label={`Try ${each.origin} sooner`}
-                onClick={() => onMoveRoute(each.origin, -1)}
-              >
-                {t("Up")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={locked || at === link.routes.length - 1}
-                aria-label={`Try ${each.origin} later`}
-                onClick={() => onMoveRoute(each.origin, 1)}
-              >
-                {t("Down")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={locked || link.routes.length < 2}
-                aria-label={t("Remove {name}", { name: each.origin })}
-                onClick={() => onRemoveRoute(each.origin)}
-              >
-                {t("Remove")}
-              </Button>
-            </li>
-          ))}
-        </ol>
-        {!gone && (
-          <form
-            className="flex flex-wrap items-end gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (route.trim() && !hint) onAddRoute();
-            }}
-          >
-            <Input
-              label={`Another address of ${link.label}`}
-              hideLabel
-              className="min-w-56 flex-1"
-              placeholder="https://its-other-name.example.ts.net"
-              value={route}
-              disabled={off}
-              error={routeError || hint || undefined}
-              onChange={(event) => onRouteText(event.target.value)}
+    <EnvironmentRow
+      icon={link.icon}
+      fallback="desktop"
+      label={link.label}
+      tone={status.tone}
+      subtitle={
+        <>
+          <span className="flex items-center gap-1">
+            <span className="truncate">
+              {[t(accessTitle(link.access)), status.label, link.often_offline && t("Often offline")]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            {" · "}
+            <DetailsButton
+              open={open}
+              label={t("Details")}
+              name={t("Details of {name}", { name: link.label })}
+              onToggle={() => setOpen(!open)}
             />
-            <Button type="submit" variant="secondary" disabled={off || !route.trim() || !!hint}>
-              Add route
-            </Button>
-          </form>
-        )}
-        <p className="text-xs text-secondary">
-          Each look tries every route at once and uses the first that answers as {link.label}. A route that does not
-          answer is passed over.
-        </p>
-      </div>
-      {!gone && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-secondary">{t("Pull requests")}</span>
-          <PrSelect label={`Pull request sharing with ${link.label}`} value={link.pr} busy={locked} onChange={onPr} />
-          <span className={`text-xs ${sharing.tone === "warning" ? "text-warning" : "text-secondary"}`}>
-            {sharing.text}
           </span>
-        </div>
+          {!open && <span className="block truncate">{link.routes.map((each) => each.origin).join(", ")}</span>}
+        </>
+      }
+      detail={
+        open && (
+          <div className="grid gap-3 pt-2 text-xs">
+            <div className="grid gap-1 text-muted">
+              {status.text !== status.label && (
+                <p className={status.tone === "danger" ? "text-danger" : ""}>{status.text}</p>
+              )}
+              {link.own_label && link.own_label !== link.label && (
+                <p>{t("It calls itself {name}.", { name: link.own_label })}</p>
+              )}
+              <p>{history.join(" · ")}</p>
+            </div>
+            <div className="grid gap-1">
+              <h4 className="font-medium">{t("Routes")}</h4>
+              <ol aria-label={t("Routes to {name}", { name: link.label })} className="grid gap-1">
+                {link.routes.map((each, at) => (
+                  <li key={each.origin} className="flex items-center gap-2">
+                    <code className="min-w-0 break-all select-all">{each.origin}</code>
+                    {each.in_use && (
+                      <span className="flex items-center gap-1.5 text-muted">
+                        <StatusDot tone="success" />
+                        {t("In use")}
+                      </span>
+                    )}
+                    {each.refused && (
+                      <span
+                        className="flex items-center gap-1.5 text-danger"
+                        title={t("That computer refused the link's key at this address.")}
+                      >
+                        <StatusDot tone="danger" />
+                        {t("Refused")}
+                      </span>
+                    )}
+                    {link.routes.length > 1 && (
+                      <span className="ml-auto">
+                        <RowMenu
+                          label={t("Manage {name}", { name: each.origin })}
+                          actions={[
+                            {
+                              label: t("Move up"),
+                              run: () => onMoveRoute(each.origin, -1),
+                              disabled: locked || at === 0,
+                            },
+                            {
+                              label: t("Move down"),
+                              run: () => onMoveRoute(each.origin, 1),
+                              disabled: locked || at === link.routes.length - 1,
+                            },
+                            {
+                              label: t("Remove"),
+                              run: () => onRemoveRoute(each.origin),
+                              disabled: locked,
+                              danger: true,
+                            },
+                          ]}
+                        />
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ol>
+              {!gone && (
+                <form
+                  className="flex flex-wrap items-start gap-2 pt-1"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (route.trim() && !hint) onAddRoute();
+                  }}
+                >
+                  <Input
+                    label={t("Another address of {name}", { name: link.label })}
+                    hideLabel
+                    className="min-w-56 flex-1"
+                    placeholder="https://its-other-name.example.ts.net"
+                    value={route}
+                    disabled={off}
+                    error={routeError || (hint && t(hint)) || undefined}
+                    onChange={(event) => onRouteText(event.target.value)}
+                  />
+                  <Button type="submit" size="sm" variant="secondary" disabled={off || !route.trim() || !!hint}>
+                    {t("Add route")}
+                  </Button>
+                </form>
+              )}
+              <p className="text-muted">
+                {t(
+                  "Each look tries every route at once and uses the first that answers as {name}. A route that does not answer is passed over.",
+                  { name: link.label },
+                )}
+              </p>
+            </div>
+            {!gone && (
+              <PrRow
+                name={link.label}
+                value={link.pr}
+                busy={locked}
+                note={sharing.text}
+                warning={sharing.tone === "warning"}
+                onChange={onPr}
+              />
+            )}
+          </div>
+        )
+      }
+    >
+      {gone && (
+        <Button size="sm" variant="secondary" disabled={off} onClick={onRelink}>
+          {t("Link again")}
+        </Button>
       )}
-      <div className="flex flex-wrap gap-2">
-        {gone ? (
-          <Button size="sm" variant="secondary" disabled={off} onClick={onRelink}>
-            Link again
-          </Button>
-        ) : (
-          <Button size="sm" variant="secondary" disabled={off} onClick={onSessions}>
-            {t("Sessions")}
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={locked}
-          aria-label={t("Rename {name}", { name: link.label })}
-          onClick={onDescribe}
-        >
-          {t("Rename")}
-        </Button>
-        <Button
-          size="sm"
-          variant="danger"
-          disabled={busy}
-          aria-label={t("Forget {name}", { name: link.label })}
-          onClick={onForget}
-        >
-          Forget
-        </Button>
-      </div>
-    </motion.li>
+      <RowMenu
+        label={t("Manage {name}", { name: link.label })}
+        actions={[
+          !gone && { label: t("Threads"), run: onSessions, disabled: off },
+          { label: t("Rename"), run: onDescribe, disabled: locked },
+          { label: t("Forget"), run: onForget, disabled: busy, danger: true },
+        ]}
+      />
+    </EnvironmentRow>
+  );
+}
+
+/** Pull request sharing with one computer. */
+function PrRow({
+  name,
+  value,
+  busy,
+  note,
+  warning = false,
+  onChange,
+}: {
+  name: string;
+  value: Pr;
+  busy: boolean;
+  note?: string;
+  warning?: boolean;
+  onChange: (pr: Pr) => void;
+}) {
+  const t = useTranslation();
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="font-medium">{t("Pull requests")}</span>
+      <PrSelect label={t("Pull request sharing with {name}", { name })} value={value} busy={busy} onChange={onChange} />
+      {note && <span className={warning ? "text-warning" : "text-muted"}>{note}</span>}
+    </div>
   );
 }
 
@@ -411,6 +406,7 @@ export function InboundRow({
   inbound,
   view,
   busy,
+  startsOpen = false,
   onPr,
   onWithdraw,
   onRevoke,
@@ -418,50 +414,55 @@ export function InboundRow({
   inbound: InboundView;
   view: LinkedHostsView;
   busy: boolean;
+  startsOpen?: boolean;
   onPr: (pr: Pr) => void;
   onWithdraw: () => void;
   onRevoke: () => void;
 }) {
   const t = useTranslation();
+  const [open, setOpen] = useState(startsOpen);
   const locked = busy || !!view.locked;
   return (
-    <motion.li {...ROW} aria-label={inbound.label} className="flex flex-col gap-1 px-3 py-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <EnvironmentIcon name="" fallback="laptop" />
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{inbound.label}</span>
-        <Badge tone="info" size="sm" title="What agents there may do here">
-          {accessTitle(inbound.access)}
-        </Badge>
-        <Button size="sm" variant="danger" disabled={busy} aria-label={`Revoke ${inbound.label}`} onClick={onRevoke}>
-          Revoke
-        </Button>
-      </div>
-      <p className="text-xs text-secondary">{inboundStatus(inbound, view.now)}</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium text-secondary">{t("Pull requests")}</span>
-        <PrSelect
-          label={`Pull request sharing with ${inbound.label}`}
-          value={inbound.pr}
-          busy={locked}
-          onChange={onPr}
-        />
-      </div>
-      {inbound.settings && (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-secondary">
-          <span>May change this computer's settings</span>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={locked}
-            aria-label={`Stop ${inbound.label} from changing settings`}
-            title="It is allowed again only with a new pairing code."
-            onClick={onWithdraw}
-          >
-            {t("Stop")}
-          </Button>
-        </div>
-      )}
-    </motion.li>
+    <EnvironmentRow
+      icon=""
+      fallback="laptop"
+      label={inbound.label}
+      subtitle={
+        <span className="flex items-center gap-1">
+          <span className="truncate">
+            {t("Links to this computer")} · {inboundStatus(inbound, view.now, t)}
+          </span>
+          {" · "}
+          <DetailsButton
+            open={open}
+            label={t("Details")}
+            name={t("Details of {name}", { name: inbound.label })}
+            onToggle={() => setOpen(!open)}
+          />
+        </span>
+      }
+      detail={
+        open && (
+          <div className="grid gap-2 pt-2 text-xs">
+            <PrRow name={inbound.label} value={inbound.pr} busy={locked} onChange={onPr} />
+            {inbound.settings && <p className="text-muted">{t("May change this computer's settings")}</p>}
+          </div>
+        )
+      }
+    >
+      <RowMenu
+        label={t("Manage {name}", { name: inbound.label })}
+        actions={[
+          // It is allowed again only with a new pairing code.
+          inbound.settings && {
+            label: t("Stop it from changing settings"),
+            run: onWithdraw,
+            disabled: locked,
+          },
+          { label: t("Revoke"), run: onRevoke, disabled: busy, danger: true },
+        ]}
+      />
+    </EnvironmentRow>
   );
 }
 
@@ -478,21 +479,19 @@ export function InvitationRow({
   onCancel: () => void;
 }) {
   const t = useTranslation();
-  const name = invitation.label || "Pairing code";
+  const name = invitation.label || t("Pairing code");
   return (
-    <motion.li {...ROW} aria-label={name} className="flex flex-wrap items-center gap-2 px-3 py-2">
-      <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
-      <Badge tone="info" size="sm">
-        {t("Waiting")}
-      </Badge>
-      <Badge tone="neutral" size="sm">
-        {accessTitle(invitation.access)}
-      </Badge>
-      <span className="text-xs text-secondary">{invitationLeft(invitation, view.now)}</span>
-      <Button size="sm" variant="ghost" disabled={busy} aria-label={`Cancel ${name}`} onClick={onCancel}>
+    <EnvironmentRow
+      icon=""
+      fallback="laptop"
+      label={name}
+      tone="info"
+      subtitle={[t("Waiting"), t(accessTitle(invitation.access)), invitationLeft(invitation, view.now, t)].join(" · ")}
+    >
+      <Button size="sm" variant="ghost" disabled={busy} aria-label={t("Cancel {name}", { name })} onClick={onCancel}>
         {t("Cancel")}
       </Button>
-    </motion.li>
+    </EnvironmentRow>
   );
 }
 
@@ -527,10 +526,10 @@ export function LinkForm({
   onCancel: () => void;
 }) {
   const t = useTranslation();
-  const target = draft.name.trim() || "that computer";
-  const source = view.name || "this computer";
+  const target = draft.name.trim() || t("that computer");
+  const source = view.name || t("this computer");
   const addressHint = addressProblem(draft.address);
-  const codeHint = draft.code.trim() && !looksLikeCode(draft.code) ? "A pairing code is 12 letters and digits." : "";
+  const codeHint = draft.code.trim() && !looksLikeCode(draft.code) ? t("A pairing code is 12 letters and digits.") : "";
   const again = view.links.some((link) => !!draft.name && link.label === draft.name && !ended(link));
   const ready = !!draft.address.trim() && !!draft.code.trim() && !addressHint;
   return (
@@ -545,19 +544,24 @@ export function LinkForm({
         label={t("Address")}
         autoFocus={!draft.address}
         placeholder="https://build-box.example.ts.net"
-        description="Where that computer's client access answers: its Tailscale HTTPS name, or another address you route to it."
+        description={t(
+          "Where that computer's client access answers: its Tailscale HTTPS name, or another address you route to it.",
+        )}
         spellCheck={false}
         autoComplete="off"
         value={draft.address}
         disabled={busy}
-        error={addressHint || undefined}
+        error={(addressHint && t(addressHint)) || undefined}
         onChange={(event) => onDraft({ ...draft, address: event.target.value })}
       />
       <Input
-        label="Pairing code"
+        label={t("Pairing code")}
         autoFocus={!!draft.address}
-        placeholder="Paste the code"
-        description={`Make one on ${target}: Settings → Environments → Linked environments → Invite. It works once, for five minutes.`}
+        placeholder={t("Paste the code")}
+        description={t(
+          "Make one on {name}: Settings → Environments → Linked environments → Invite. It works once, for five minutes.",
+          { name: target },
+        )}
         spellCheck={false}
         autoComplete="off"
         value={draft.code}
@@ -566,10 +570,12 @@ export function LinkForm({
         onChange={(event) => onDraft({ ...draft, code: event.target.value })}
       />
       {again && (
-        <p className="text-sm text-secondary">Already linked. Linking again renews it with the access you pick.</p>
+        <p className="text-sm text-secondary">
+          {t("Already linked. Linking again renews it with the access you pick.")}
+        </p>
       )}
       <AccessPicker
-        legend="What agents here may do there"
+        legend={t("What agents here may do there")}
         options={view.accesses}
         value={draft.access}
         busy={busy}
@@ -578,7 +584,7 @@ export function LinkForm({
       <label className="flex flex-wrap items-center gap-2 text-sm">
         <span>{t("Pull requests")}</span>
         <PrSelect
-          label="Pull request sharing"
+          label={t("Pull request sharing")}
           value={draft.pr}
           busy={busy}
           onChange={(pr) => onDraft({ ...draft, pr })}
@@ -586,15 +592,18 @@ export function LinkForm({
       </label>
       <div className="grid gap-2">
         <Checkbox
-          label={`Also link ${target} back to ${source}`}
-          description={`Agents on ${target} can then work on ${source} too. It needs client access on here, and more than read only for this link.`}
+          label={t("Also link {target} back to {source}", { target, source })}
+          description={t(
+            "Agents on {target} can then work on {source} too. It needs client access on here, and more than read only for this link.",
+            { target, source },
+          )}
           checked={draft.back}
           disabled={busy || !view.sharing.on || draft.access === "read-only"}
           onCheckedChange={(back) => onDraft({ ...draft, back })}
         />
         {draft.back && (
           <AccessPicker
-            legend={`What agents on ${target} may do here`}
+            legend={t("What agents on {name} may do here", { name: target })}
             options={view.accesses}
             value={draft.backAccess}
             busy={busy}
@@ -603,14 +612,14 @@ export function LinkForm({
         )}
       </div>
       <Problem text={error} />
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
+      <DialogFooter>
+        <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>
           {t("Cancel")}
         </Button>
         <Button type="submit" variant="primary" disabled={busy || !ready}>
-          {busy ? "Linking…" : t("Link")}
+          {busy ? t("Linking…") : t("Link")}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }
@@ -646,8 +655,8 @@ export function InviteForm({
       }}
     >
       <Input
-        label="Computer (optional)"
-        placeholder="e.g. Laptop"
+        label={t("Computer (optional)")}
+        placeholder={t("e.g. Laptop")}
         autoFocus
         maxLength={64}
         value={draft.label}
@@ -655,7 +664,7 @@ export function InviteForm({
         onChange={(event) => onDraft({ ...draft, label: event.target.value })}
       />
       <AccessPicker
-        legend="What agents there may do here, at most"
+        legend={t("What agents there may do here, at most")}
         options={view.accesses}
         value={draft.access}
         busy={busy}
@@ -664,32 +673,35 @@ export function InviteForm({
       <label className="flex flex-wrap items-center gap-2 text-sm">
         <span>{t("Pull requests")}</span>
         <PrSelect
-          label="Pull request sharing"
+          label={t("Pull request sharing")}
           value={draft.pr}
           busy={busy}
           onChange={(pr) => onDraft({ ...draft, pr })}
         />
       </label>
       <Checkbox
-        label="May change this computer's settings"
-        description="From its own Settings, no further than the access above. Only full access may see or change scripts, and change environment variables and MCP servers. What looks like a secret is masked, but keep secrets out of scripts."
+        label={t("May change this computer's settings")}
+        description={t(
+          "From its own Settings, no further than the access above. Only full access may see or change scripts, and change environment variables and MCP servers. What looks like a secret is masked, but keep secrets out of scripts.",
+        )}
         checked={draft.settings}
         disabled={busy}
         onCheckedChange={(settings) => onDraft({ ...draft, settings })}
       />
       <p className="text-sm text-secondary">
-        The code links one computer, once, within five minutes. The link appears under Authorized clients in Client
-        access, where you can revoke it too.
+        {t(
+          "The code links one computer, once, within five minutes. The link appears under Clients in Sharing & access, where you can revoke it too.",
+        )}
       </p>
       <Problem text={error} />
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
+      <DialogFooter>
+        <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>
           {t("Cancel")}
         </Button>
         <Button type="submit" variant="primary" disabled={busy}>
-          {busy ? "Creating…" : "Create code"}
+          {busy ? t("Creating…") : t("Create code")}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }
@@ -711,40 +723,44 @@ export function InvitationCode({
 }) {
   const t = useTranslation();
   const waiting = view.invitations.some((invitation) => invitation.id === ticket.id) && view.now < ticket.expires;
+  const done = (
+    <DialogFooter>
+      <Button variant="primary" onClick={onDone}>
+        {t("Done")}
+      </Button>
+    </DialogFooter>
+  );
   if (!waiting) {
     return (
       <div className="grid gap-4">
         <p role="status" className="text-sm">
           {view.now < ticket.expires
-            ? "A computer used this code and is linked. The code no longer works."
-            : "This code has expired. Create a new one."}
+            ? t("A computer used this code and is linked. The code no longer works.")
+            : t("This code has expired. Create a new one.")}
         </p>
-        <div className="flex justify-end">
-          <Button variant="primary" onClick={onDone}>
-            {t("Done")}
-          </Button>
-        </div>
+        {done}
       </div>
     );
   }
   return (
     <div className="grid gap-4">
       <p className="text-sm text-secondary">
-        On the other computer, open Settings → Environments → Linked environments → Link, and enter this computer's
-        address and the code. It links one computer, once, and expires {until(ticket.expires, view.now)}. Anyone who has
-        it within that time can link: share it only with your own computer.
+        {t(
+          "On the other computer, open Settings → Environments → Linked environments → Link, and enter this computer's address and the code. It links one computer, once, and expires {when}. Anyone who has it within that time can link: share it only with your own computer.",
+          { when: until(ticket.expires, view.now, t) },
+        )}
       </p>
       <div className="grid gap-1">
-        <span className="text-sm font-medium">Pairing code</span>
+        <span className="text-sm font-medium">{t("Pairing code")}</span>
         <code className="text-lg tracking-widest select-all">{ticket.code}</code>
         <div>
           <Button size="sm" variant="secondary" onClick={() => onCopy(ticket.code)}>
-            {copied === ticket.code ? t("Copied") : "Copy code"}
+            {copied === ticket.code ? t("Copied") : t("Copy code")}
           </Button>
         </div>
       </div>
       <div className="grid gap-1">
-        <span className="text-sm font-medium">This computer's addresses</span>
+        <span className="text-sm font-medium">{t("This computer's addresses")}</span>
         {ticket.addresses.length ? (
           <ul className="grid gap-1">
             {ticket.addresses.map((address) => {
@@ -766,23 +782,20 @@ export function InvitationCode({
           </ul>
         ) : (
           <p className="text-sm text-secondary">
-            No address: add one under Client access, such as this computer's Tailscale HTTPS name, so another computer
-            can reach it.
+            {t(
+              "No address: add one on Sharing & access, such as this computer's Tailscale HTTPS name, so another computer can reach it.",
+            )}
           </p>
         )}
       </div>
-      <p className="flex flex-wrap gap-2 text-xs text-secondary">
-        <span>At most {accessTitle(ticket.access)}</span>
-        <span>· Pull requests: {PR_OPTIONS.find((option) => option.value === ticket.pr)?.label ?? t("Off")}</span>
-        <span>
-          · {ticket.settings ? "May change this computer's settings" : "May not change this computer's settings"}
-        </span>
+      <p className="text-xs text-secondary">
+        {[
+          t("At most {access}", { access: t(accessTitle(ticket.access)) }),
+          `${t("Pull requests")}: ${t(PR_OPTIONS.find((option) => option.value === ticket.pr)?.label ?? "Off")}`,
+          ticket.settings ? t("May change this computer's settings") : t("May not change this computer's settings"),
+        ].join(" · ")}
       </p>
-      <div className="flex justify-end">
-        <Button variant="primary" onClick={onDone}>
-          {t("Done")}
-        </Button>
-      </div>
+      {done}
     </div>
   );
 }
@@ -826,7 +839,9 @@ export function LinkSeveralForm({
     >
       <Textarea
         label={t("Computers")}
-        description="One a line: its address, a space, then a pairing code made on it. A computer already linked stays as it is."
+        description={t(
+          "One a line: its address, a space, then a pairing code made on it. A computer already linked stays as it is.",
+        )}
         rows={5}
         spellCheck={false}
         autoComplete="off"
@@ -836,7 +851,7 @@ export function LinkSeveralForm({
         onChange={(event) => onText(event.target.value)}
       />
       <AccessPicker
-        legend="What agents here may do there"
+        legend={t("What agents here may do there")}
         options={view.accesses}
         value={access}
         busy={busy}
@@ -844,20 +859,20 @@ export function LinkSeveralForm({
       />
       <label className="flex flex-wrap items-center gap-2 text-sm">
         <span>{t("Pull requests")}</span>
-        <PrSelect label="Pull request sharing" value={pr} busy={busy} onChange={onPr} />
+        <PrSelect label={t("Pull request sharing")} value={pr} busy={busy} onChange={onPr} />
       </label>
       {report && (
         <div className="grid gap-2">
           <p role="status" className="text-sm">
             {report.summary}
           </p>
-          <ul aria-label="What each line did" className="grid gap-1">
+          <ul aria-label={t("What each line did")} className="grid gap-1">
             {report.reports.map((line) => (
               <li key={line.line} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="text-xs text-secondary">{t("Line {line}", { line: line.line })}</span>
                 <code className="min-w-0 flex-1 text-xs break-all">{line.origin || "—"}</code>
                 <Badge tone={outcomeTone(line.outcome)} size="sm">
-                  {outcomeText(line.outcome)}
+                  {t(outcomeText(line.outcome))}
                 </Badge>
                 {line.message && <span className="w-full text-xs text-secondary">{line.message}</span>}
               </li>
@@ -866,14 +881,14 @@ export function LinkSeveralForm({
         </div>
       )}
       <Problem text={error} />
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
+      <DialogFooter>
+        <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>
           {report ? t("Done") : t("Cancel")}
         </Button>
         <Button type="submit" variant="primary" disabled={busy || !text.trim()}>
-          {busy ? "Linking…" : t("Link")}
+          {busy ? t("Linking…") : t("Link")}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }
@@ -906,91 +921,78 @@ export function Balancing({
         busy: link.busy,
         note:
           link.access === "read-only"
-            ? "Read only: a session never starts there."
+            ? t("Read only: a thread never starts there.")
             : link.often_offline
-              ? "Often offline: picked only when no other computer can take the session."
+              ? t("Often offline: picked only when no other computer can take the thread.")
               : "",
       })),
   ];
+  const skipped = placement?.considered.filter((each) => each.skipped) ?? [];
   return (
-    <Part
-      title="Load balancing with linked computers"
-      description="New sessions start on the computer with the least work for its weight: this one, or a linked computer whose link may start sessions."
-      control={
-        <Switch
-          aria-label="Balance load with linked computers"
-          checked={view.balancing}
-          disabled={locked || !view.enabled}
-          onCheckedChange={(enabled) => onToggle(enabled)}
-        />
-      }
-    >
-      <p className="text-xs text-secondary">{weightSummary(view)}</p>
-      {view.balancing && (
-        <ul aria-label="Weights of linked computers" className="grid gap-1">
-          {rows.map((row) => (
-            <li key={row.id} className="flex items-center gap-2 text-sm">
-              <span className="min-w-0 flex-1 truncate">
-                {row.label}
-                <span className="ml-1 text-xs text-secondary">
-                  {row.busy ? t("{count} working", { count: row.busy }) : "idle"}
-                </span>
-                {row.note && <span className="block truncate text-xs text-secondary">{row.note}</span>}
-              </span>
-              <ChoiceSelect
-                label={`${row.label} load preference`}
-                value={String(foldWeight(row.weight))}
-                disabled={locked}
-                options={WEIGHTS.map((weight) => ({ value: String(weight.value), label: weight.label }))}
-                onChange={(weight) => onWeigh(row.id, Number(weight))}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-      {view.balancing && placement && (
-        <div className="grid gap-1 text-xs text-secondary">
-          <p role="status">
-            The next session would start on{" "}
-            <span className="font-medium text-foreground">
-              {rows.find((row) => row.id === placement.id)?.label ?? "this computer"}
-            </span>
-            {placement.reason ? `: ${placement.reason}` : "."}
-          </p>
-          {placement.considered.some((each) => each.skipped) && (
-            <ul aria-label="Passed over" className="grid gap-0.5">
-              {placement.considered
-                .filter((each) => each.skipped)
-                .map((each) => (
-                  <li key={each.id}>
-                    {each.name}: {each.skipped} ({weightTitle(each.weight)})
-                  </li>
-                ))}
-            </ul>
+    <SettingsSection id="linked-load-balancing" title={t("Load balancing with linked computers")}>
+      <SettingsGroup>
+        <SettingsRow
+          title={t("Load balancing with linked computers")}
+          description={t(
+            "New threads start on the computer with the least work for its weight: this one, or a linked computer whose link may start threads.",
           )}
-        </div>
-      )}
-    </Part>
+          status={
+            view.balancing &&
+            (placement
+              ? [
+                  t("The next thread would start on {name}", {
+                    name: rows.find((row) => row.id === placement.id)?.label ?? t("This computer"),
+                  }),
+                  placement.reason,
+                ]
+                  .filter(Boolean)
+                  .join(": ")
+              : weightSummary(view, t))
+          }
+          control={
+            <Switch
+              aria-label={t("Load balancing with linked computers")}
+              checked={view.balancing}
+              disabled={locked || !view.enabled}
+              onCheckedChange={(enabled) => onToggle(enabled)}
+            />
+          }
+        />
+        {view.balancing &&
+          rows.map((row) => {
+            const passed = skipped.find((each) => each.id === row.id);
+            return (
+              <SettingsRow
+                key={row.id}
+                title={row.label}
+                description={[
+                  row.busy ? t("{count} working", { count: row.busy }) : t("idle"),
+                  row.note,
+                  passed && `${passed.skipped} (${t(weightTitle(passed.weight))})`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+                control={
+                  <ChoiceSelect
+                    label={t("Weight of {name}", { name: row.label })}
+                    value={String(foldWeight(row.weight))}
+                    disabled={locked}
+                    options={WEIGHTS.map((weight) => ({ value: String(weight.value), label: t(weight.label) }))}
+                    onChange={(weight) => onWeigh(row.id, Number(weight))}
+                  />
+                }
+              />
+            );
+          })}
+      </SettingsGroup>
+    </SettingsSection>
   );
 }
 
 /** Pull request sharing over every link, and what it allows. */
-export function PrSharingPart({ view }: { view: LinkedHostsView }) {
-  return (
-    <Part title="Pull request sharing" description={PR_NOTE}>
-      <p className="text-xs text-secondary">{prSummary(view)}</p>
-    </Part>
-  );
-}
-
-/** What forgetting a link does, for the question asked before it. */
-export function forgetNote(link: Pick<LinkView, "label">): string {
-  return `Forget ${link.label}? Agents here stop working there, and the link ends on ${link.label} too if it answers. If it does not, it ends there at its next call, or after it goes unused.`;
-}
-
-/** What revoking a computer's link to this one does. */
-export function revokeNote(inbound: Pick<InboundView, "label">): string {
-  return `Revoke ${inbound.label}? Agents there stop working here at once, and its row under Authorized clients goes too. Sessions it started here stay, as yours.`;
+export function PrSharingRow({ view }: { view: LinkedHostsView }) {
+  const t = useTranslation();
+  return <SettingsRow title={t("Pull request sharing")} description={t(PR_NOTE)} status={prSummary(view, t)} />;
 }
 
 /** An agent's request to link a computer: what it asked and why, and the owner's two answers. The agent never sees a
@@ -1012,41 +1014,48 @@ export function RequestCard({
   onDecline: () => void;
 }) {
   const t = useTranslation();
-  const outcome = requestOutcome(request);
+  if (request.state !== "pending")
+    return <WorkRow icon={request.state === "linked" ? "check" : "minus"} label={requestOutcome(request, t)} />;
+  const title = requestTitle(request, t);
   return (
     <div
       role="group"
-      aria-label={requestTitle(request)}
-      className="flex min-w-0 flex-col gap-3 rounded-panel border border-border bg-surface p-3"
+      aria-label={title}
+      className="flex min-w-0 flex-col gap-3 rounded-panel border border-border/60 bg-surface p-4"
     >
       <div className="flex min-w-0 flex-col gap-1">
-        <p className="text-sm font-medium">{requestTitle(request)}</p>
+        <p className="text-sm font-medium">{title}</p>
         {request.reason.trim() && <p className="text-sm text-secondary">{request.reason}</p>}
         <p className="text-xs text-secondary">
           {request.address && <span className="break-all">{request.address} · </span>}
-          Suggested access: {accessTitle(request.access)}
+          {t("Suggested access: {access}", { access: t(accessTitle(request.access)) })}
         </p>
       </div>
       <Problem text={error} />
-      {request.state === "pending" ? (
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-          {!reviewable && (
-            <span className="min-w-0 flex-1 text-xs text-secondary">
-              Linked environments are off here: turn them on to link a computer.
-            </span>
-          )}
-          <Button size="sm" variant="ghost" disabled={busy} onClick={onDecline}>
-            {t("Decline")}
-          </Button>
-          <Button size="sm" variant="primary" disabled={busy || !reviewable} onClick={onReview}>
-            Review link…
-          </Button>
-        </div>
-      ) : (
-        <p role="status" className="text-sm text-secondary">
-          {outcome}
-        </p>
-      )}
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+        {!reviewable && (
+          <span className="min-w-0 flex-1 text-xs text-secondary">
+            {t("Linked environments are off here: turn them on to link a computer.")}
+          </span>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="pointer-fine:min-h-6! px-2 text-xs"
+          disabled={busy}
+          onClick={onDecline}
+        >
+          {t("Decline")}
+        </Button>
+        <Button
+          size="sm"
+          className="pointer-fine:min-h-6! px-2 text-xs"
+          disabled={busy || !reviewable}
+          onClick={onReview}
+        >
+          {t("Review link…")}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -1083,14 +1092,14 @@ export function RequestForm({
       {request.reason.trim() && <p className="text-sm text-secondary">{request.reason}</p>}
       {usable.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span>Answer with</span>
+          <span>{t("Answer with")}</span>
           <ChoiceSelect
-            label="Answer with"
+            label={t("Answer with")}
             value={existing}
             disabled={busy}
             options={[
-              { value: "", label: "A new link" },
-              ...usable.map((link) => ({ value: link.id, label: `${link.label} (${accessTitle(link.access)})` })),
+              { value: "", label: t("A new link") },
+              ...usable.map((link) => ({ value: link.id, label: `${link.label} (${t(accessTitle(link.access))})` })),
             ]}
             onChange={onExisting}
           />
@@ -1099,17 +1108,17 @@ export function RequestForm({
       {existing ? (
         <div className="grid gap-4">
           <p className="text-sm text-secondary">
-            The agent gets the link as it is, with the access you gave it, and never more than its own mode.
+            {t("The agent gets the link as it is, with the access you gave it, and never more than its own mode.")}
           </p>
           <Problem text={error} />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" disabled={busy} onClick={onCancel}>
+          <DialogFooter>
+            <Button variant="secondary" disabled={busy} onClick={onCancel}>
               {t("Cancel")}
             </Button>
             <Button variant="primary" disabled={busy} onClick={onSubmit}>
-              {busy ? "Linking…" : "Use this link"}
+              {busy ? t("Linking…") : t("Use this link")}
             </Button>
-          </div>
+          </DialogFooter>
         </div>
       ) : (
         <LinkForm

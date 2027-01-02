@@ -167,8 +167,10 @@ export function ArchiveRows({
           {current}
         </span>
         <span className="shrink-0 text-secondary">
-          {entries.length.toLocaleString("en-US")} {entries.length === 1 ? "entry" : "entries"} ·{" "}
-          {previewSize(stat.size)}
+          {entries.length === 1
+            ? t("1 entry")
+            : t("{count} entries", { count: entries.length.toLocaleString("en-US") })}{" "}
+          · {previewSize(stat.size)}
         </span>
         {encrypted && <span className="sr-only">{t("Password-protected entries")}</span>}
         <Button
@@ -227,8 +229,8 @@ export function ArchiveRows({
         >
           <RowLight className="rounded-none" />
           <table
-            className="relative w-full min-w-56 border-separate border-spacing-0 text-xs"
-            aria-label={`Entries of ${stat.path}`}
+            className="w-full border-separate border-spacing-0 text-xs"
+            aria-label={t("Entries of {name}", { name: stat.path })}
             aria-rowcount={displayed.length + 1}
           >
             <thead

@@ -4,6 +4,7 @@ import {
   agentTab,
   allTabs,
   awayTabs,
+  closeSpentDrawer,
   createLayoutWriter,
   dropTab,
   fromSaved,
@@ -15,6 +16,11 @@ import {
   removeTab,
   returnTab,
   showTab,
+  showTabOf,
+  sortGroup,
+  terminalId,
+  terminalNumber,
+  terminalOwner,
   terminals,
   toSaved,
   type Workspace,
@@ -169,7 +175,57 @@ describe("the right panel of each thread", () => {
     expect(keys(frontPanel(again, "b"), "right")).toEqual([["diff"]]);
   });
 
+  test("numbers a new terminal with the lowest number its thread has free", () => {
+    const first = terminalId(plain(), "a");
+    expect(terminalOwner(first)).toBe("a");
+    expect(terminalNumber(first)).toBe(1);
+    const open = addTerminal(plain(), first, "bottom");
+    expect(terminalNumber(terminalId(open, "a"))).toBe(2);
+    expect(terminalNumber(terminalId(open, "a", [terminalId(open, "a")]))).toBe(3);
+    expect(terminalNumber(terminalId(open, "b"))).toBe(1);
+  });
+
+  test("the bottom dock closes with the last terminal of the thread in front", () => {
+    const open = addTerminal(plain(), "a-1", "bottom");
+    expect(closeSpentDrawer(open, () => true).bottom?.open).toBe(true);
+    expect(closeSpentDrawer(open, () => false).bottom?.open).toBe(false);
+  });
+
+  test("sorts tabs within their group and keeps the one in front", () => {
+    const three = showTab(showTab(showTab(plain(), { kind: "files" }), { kind: "diff" }), { kind: "overview" });
+    const { id } = groups(three.right!.node)[0]!;
+    const sorted = sortGroup(three, id, new Set(["overview"]), 0);
+    const group = groups(sorted.right!.node)[0]!;
+    expect(group.tabs.map((tab) => tab.kind)).toEqual(["overview", "files", "diff"]);
+    expect(group.tabs[group.active]).toEqual({ kind: "overview" });
+  });
+
   test("of a layout from before it was per thread goes to the thread in front", () => {
     expect(keys(frontPanel(fromSaved(saved), "a"), "right")).toEqual([["diff", "files", "overview"]]);
+  });
+
+  test("pages two threads open land in the panel of each, and the thread in front stays", () => {
+    const page = (instance: string): Tab => ({ kind: "browser", instance });
+    const has = (workspace: Workspace, tab: Tab) => allTabs(workspace).some((shown) => shown === tab);
+    const [mine, other] = [page("mine"), page("other")];
+    const both = showTabOf(showTabOf(frontPanel(fromSaved(saved), "a"), "a", mine), "b", other);
+    expect(both.thread).toBe("a");
+    expect([has(both, mine), has(both, other)]).toEqual([true, false]);
+    const then = frontPanel(both, "b");
+    expect([has(then, mine), has(then, other)]).toEqual([false, true]);
+    expect(then.right?.open).toBe(true);
+  });
+
+  test("a page a thread opens leaves the panel of a window without a thread", () => {
+    const alone = { ...fromSaved(saved), maximized: true };
+    const first = showTabOf(alone, "a", { kind: "browser", instance: "one" });
+    const second = showTabOf(first, "a", { kind: "browser", instance: "two" });
+    for (const now of [first, second]) {
+      expect([now.thread, now.maximized]).toEqual([undefined, true]);
+      expect(now.right).toBe(alone.right);
+    }
+    const then = frontPanel(second, "a");
+    expect(keys(then, "right")).toEqual([["browser", "browser"]]);
+    expect([then.right?.open, !!then.maximized]).toEqual([true, false]);
   });
 });

@@ -1,6 +1,7 @@
 import type { Action } from "./worktrees";
 import { useQuery } from "@tanstack/react-query";
-import { ContextMenuPanel, ContextMenuRoot } from "@rokartur/ui/context-menu";
+import { ContextMenuPanel, ContextMenuRoot, ContextMenuRow } from "@rokartur/ui/context-menu";
+import { ScrollArea } from "@rokartur/ui/scroll-area";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ContextTarget } from "./context-target";
 import { focusTab } from "./dock";
@@ -11,18 +12,21 @@ const SideChats = lazy(async () => ({ default: (await import("./side-chat-list")
 const ThreadLinks = lazy(async () => ({ default: (await import("./thread-links")).ThreadLinks }));
 import { isScratch } from "./navigation";
 import { OpenInPicker } from "./external-editor";
-import { DetailsItems } from "./thread-details-items";
 import { items as labels, useDetailsItems, type Item } from "./thread-details-prefs";
 import { DetailsBlocks } from "./thread-details-blocks";
+import { DetailsBranch } from "./thread-details-branch";
 import { hiddenAt, useDensity } from "./thread-details-density";
 import { DetailsServers, DetailsAutomations, DetailsTasks, DetailsContext, DetailsPace } from "./thread-details-info";
-import { Glyph } from "./thread-details-section";
+import { DetailsScripts } from "./thread-details-scripts";
+import { Glyph, ROW, SPLIT_CHEVRON, SPLIT_PRIMARY, SplitRow } from "./thread-details-section";
 import type { LinkOpener } from "./thread-links";
 import { ThreadChanges } from "./thread-changes";
 import { ThreadLoad } from "./thread-load";
 import { ThreadLimits } from "./thread-limits";
 import { Icon, ToolbarGlyph } from "./icon";
 import { useTranslation } from "./internationalization";
+import { titled } from "./key-title";
+import { useKeys } from "./keys";
 import { deviceName, type SessionInfo } from "./ipc";
 
 const GitActions = lazy(async () => ({ default: (await import("./forge-git-actions")).ForgeGitActions }));
@@ -30,14 +34,17 @@ const GitActions = lazy(async () => ({ default: (await import("./forge-git-actio
 type Props = {
   openBrowser?: (url: string) => void;
   workspaceControls?: React.ReactNode;
+  /** Starts a session on another machine. */
+  chooseHost?: () => void;
   actions?: Action[];
-  runAction?: (action: Action) => void;
+  runAction: (action: Action) => void;
   session: SessionInfo;
   inline: boolean;
   close: () => void;
   overview: () => void;
   changes: () => void;
-  editScript: () => void;
+  /** Opens the editor of one project script, or of a new one. */
+  editScript: (id?: string) => void;
   showRelated?: (session: string, target: SideThreadOpenTarget) => void;
   panelAvailable?: boolean;
   openUsage?: () => void;
@@ -55,6 +62,7 @@ type Props = {
 export function ThreadDetails({
   openBrowser,
   workspaceControls,
+  chooseHost,
   actions,
   runAction,
   session,
@@ -74,109 +82,79 @@ export function ThreadDetails({
   openAutomations,
 }: Props) {
   const t = useTranslation();
+  const keys = useKeys();
   const host = session.command.indexOf("--on");
   const remote = host >= 0;
   const name = useQuery({ queryKey: ["device-name"], queryFn: deviceName, staleTime: Infinity, enabled: !remote });
-  const first = useRef<HTMLButtonElement>(null);
+  const card = useRef<HTMLElement | null>(null);
   const manual = useRef(!inline);
   useEffect(() => {
-    if (manual.current) first.current?.focus();
+    if (manual.current) card.current?.querySelector<HTMLElement>("[data-details-block] button")?.focus();
   }, []);
   const prefs = useDetailsItems();
-  const card = useRef<HTMLElement | null>(null);
   const content = useRef<HTMLDivElement>(null);
   const density = useDensity(card, content, session.id + ":" + prefs.order.filter(prefs.visible).join(","));
-  const tools = (
-    <>
-      <DetailsItems />
-      <button
-        type="button"
-        className="thread-action w-8 justify-center px-0!"
-        aria-label="Close thread details"
-        onClick={() => {
-          close();
-          focusTab("chat");
-        }}
-      >
-        <Icon name="close" className="size-4" />
-      </button>
-    </>
-  );
-  const openIn = (displayMode: "panel" | "toolbar") =>
-    (!remote || session.remote_cwd) && <OpenInPicker session={session.id} remote={remote} displayMode={displayMode} />;
   const shown = prefs.order.filter(
     (item) => item === "gitActions" || (prefs.visible(item) && !hiddenAt(density, item)),
+  );
+  const machine = (
+    <>
+      {remote ? <ToolbarGlyph name="server" className="size-4" /> : <Glyph name="laptop" className="text-muted" />}
+      <span className="truncate">{remote ? session.command[host + 1] : name.data || t("This device")}</span>
+    </>
   );
   const render = (item: Item) => {
     switch (item) {
       case "environment":
-        return (
-          <div className="thread-location">
-            <button
-              ref={first}
-              type="button"
-              className="thread-action min-w-0 flex-1"
-              onClick={overview}
-              title={session.cwd}
-            >
-              {remote ? <ToolbarGlyph name="server" /> : <Glyph name="laptop" className="text-muted" />}
-              <span className="truncate">{remote ? session.command[host + 1] : name.data || t("This device")}</span>
+        return chooseHost ? (
+          <SplitRow
+            end={
+              <button
+                type="button"
+                className={SPLIT_CHEVRON}
+                aria-label={t("Run on")}
+                title={titled(t("Start a thread on another environment"), keys.get("ade::EnvironmentPicker"))}
+                onClick={chooseHost}
+              >
+                <Icon name="chevron-down" className="size-4" />
+              </button>
+            }
+          >
+            <button type="button" className={SPLIT_PRIMARY} onClick={overview} title={session.cwd}>
+              {machine}
             </button>
-            <div className="thread-details-tools">{tools}</div>
-            {shown.includes("openIn") && openIn("toolbar")}
-          </div>
+          </SplitRow>
+        ) : (
+          <button type="button" className={ROW} onClick={overview} title={session.cwd}>
+            {machine}
+          </button>
         );
       case "workspace":
         return !remote && workspaceControls;
       case "openIn":
-        // The machine's row has the button while it shows.
-        return !shown.includes("environment") && openIn("panel");
+        return (!remote || session.remote_cwd) && <OpenInPicker session={session.id} remote={remote} />;
       case "scripts":
         return (
-          !remote && (
-            <div className="flex flex-col">
-              {actions
-                ?.filter((action) => !action.run_on_settle && !action.run_on_worktree_create)
-                .map((action) => (
-                  <button
-                    type="button"
-                    key={action.id}
-                    className="thread-action w-full"
-                    aria-label={"Run project action " + action.name}
-                    onClick={() => runAction?.(action)}
-                  >
-                    <Icon
-                      className="size-4"
-                      name={
-                        action.icon === "debug"
-                          ? "square-terminal"
-                          : action.icon === "test"
-                            ? "circle-check"
-                            : action.icon === "configure"
-                              ? "settings-2"
-                              : action.icon === "lint"
-                                ? "search"
-                                : action.icon === "build"
-                                  ? "building-2"
-                                  : "play"
-                      }
-                    />
-                    <span className="truncate">{action.name}</span>
-                  </button>
-                ))}
-              <button className="thread-action w-full" type="button" onClick={editScript}>
-                <ToolbarGlyph name="plus" className="size-4" />
-                Add action
-              </button>
-            </div>
+          !remote &&
+          session.project && (
+            <DetailsScripts
+              key={session.project}
+              project={session.project}
+              actions={actions ?? []}
+              run={runAction}
+              edit={editScript}
+            />
           )
         );
       case "branch":
         return (
           (session.branch || !remote) && (
             <>
-              {session.branch && (
-                <button type="button" className="thread-action w-full" onClick={overview}>
+              {session.branch && !remote && session.project && (
+                <DetailsBranch key={session.id} session={session} branch={session.branch} />
+              )}
+              {session.branch && (remote || !session.project) && (
+                <button type="button" className={ROW} onClick={overview}>
                   <Icon name="git-branch" className="text-muted" />
                   <span className="truncate">
                     {session.branch}
@@ -197,7 +175,12 @@ export function ThreadDetails({
           !remote &&
           !isScratch(session) && (
             <Suspense fallback={null}>
-              <GitActions key={session.id} session={session.id} visible={prefs.visible("gitActions")} />
+              <GitActions
+                key={session.id}
+                session={session.id}
+                folder={session.cwd.split(/[\\/]/).findLast(Boolean) ?? session.cwd}
+                visible={prefs.visible("gitActions")}
+              />
             </Suspense>
           )
         );
@@ -260,15 +243,16 @@ export function ThreadDetails({
     ? [
         ...prefs.order.map((item) => ({
           id: item as string,
-          label: labels[item],
+          label: t(labels[item]),
           checked: prefs.visible(item),
+          icon: prefs.visible(item) ? <Icon name="check" className="size-4 text-foreground" /> : <></>,
           onSelect: () => prefs.toggle(item),
         })),
-        { id: "reset", label: t("Reset to default"), onSelect: prefs.reset },
+        { id: "reset", label: t("Reset to default"), icon: <></>, disabled: prefs.isDefault, onSelect: prefs.reset },
       ]
     : [];
   return (
-    <ContextMenuRoot label="Show in thread details" items={menu}>
+    <ContextMenuRoot label={t("Show in thread details")} items={menu}>
       <ContextTarget>
         {({ "aria-haspopup": _popup, "aria-expanded": _expanded, ref: target, ...menuTarget }) => (
           <section
@@ -290,41 +274,55 @@ export function ThreadDetails({
               }
             }}
           >
-            <div ref={content}>
-              {!prefs.visible("environment") && (
-                <div className="thread-location thread-location-bare justify-end">{tools}</div>
-              )}
-              <DetailsBlocks order={prefs.order} shown={shown} render={render} reorder={prefs.reorder} />
-              {empty && prefs.ready && (
-                <div className="thread-details-group">
-                  <button
-                    type="button"
-                    className="thread-action w-full"
-                    onClick={(event) => {
-                      const at = event.currentTarget.getBoundingClientRect();
-                      event.currentTarget.dispatchEvent(
-                        new MouseEvent("contextmenu", {
-                          bubbles: true,
-                          cancelable: true,
-                          clientX: at.left,
-                          clientY: at.bottom,
-                        }),
-                      );
-                    }}
-                  >
-                    <Icon name="settings-2" className="text-muted" />
-                    Choose what to show
-                  </button>
-                </div>
-              )}
-              {remote && (
-                <p className="px-4.5 pb-2 text-xs text-secondary">Open this folder on its host to edit local files.</p>
-              )}
-            </div>
+            <ScrollArea className="max-h-full" fade={24}>
+              <div ref={content}>
+                <DetailsBlocks order={prefs.order} shown={shown} render={render} reorder={prefs.reorder} />
+                {empty && prefs.ready && (
+                  <div className="thread-details-group">
+                    <button
+                      type="button"
+                      className={ROW}
+                      onClick={(event) => {
+                        const at = event.currentTarget.getBoundingClientRect();
+                        event.currentTarget.dispatchEvent(
+                          new MouseEvent("contextmenu", {
+                            bubbles: true,
+                            cancelable: true,
+                            clientX: at.left,
+                            clientY: at.bottom,
+                          }),
+                        );
+                      }}
+                    >
+                      <Icon name="settings-2" className="text-muted" />
+                      {t("Choose what to show")}
+                    </button>
+                  </div>
+                )}
+                {remote && (
+                  <p className="px-4.5 pb-2 text-xs text-secondary">
+                    {t("Open this folder on its host to edit local files.")}
+                  </p>
+                )}
+              </div>
+            </ScrollArea>
           </section>
         )}
       </ContextTarget>
-      <ContextMenuPanel className="max-h-[80vh] overflow-y-auto" />
+      <ContextMenuPanel
+        className="max-h-[80vh] overflow-y-auto"
+        renderItem={(item, index) => (
+          <>
+            {index === 0 && (
+              <p role="presentation" className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-muted">
+                {t("Show in thread details")}
+              </p>
+            )}
+            {item.id === "reset" && <hr className="-mx-1 my-1 border-t border-border-subtle" />}
+            <ContextMenuRow item={item} index={index} />
+          </>
+        )}
+      />
     </ContextMenuRoot>
   );
 }

@@ -7,9 +7,8 @@ import { Badge } from "@rokartur/ui/badge";
 import { accountLabels, useSessionPlugins } from "./plugin-status";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { SessionReply } from "./bindings";
 import { CliSignIn } from "./cli-sign-in";
 import { Brand, Icon } from "./icon";
@@ -22,28 +21,28 @@ import {
   cliAccounts,
   cliModels,
   diagnostics,
-  effortsText,
   formatChecked,
   formatReset,
   HEALTH,
   limitTone,
   methodLabel,
-  MODEL_SOURCE,
   rowStatus,
   RUN_PATH,
   sourceLabel,
   usedPercent,
-  VIRTUAL_FROM,
   windowName,
   type AuthAction,
   type Limits,
-  type Model,
   type ProviderChange,
   type ProviderEntry,
   type ProviderStatus,
   type SessionLink,
   type Tone,
 } from "./providers";
+import { ProviderActions } from "./provider-actions";
+import { ProviderModels } from "./provider-models";
+import { Group, Section } from "./provider-section";
+import { ProviderUsageAccess } from "./provider-usage-access";
 import { SettingsGroup } from "./settings-layout";
 import { AccountRow, ManageAccount, StartSignIn } from "./sign-in-row";
 
@@ -94,9 +93,6 @@ const FILL: Record<Tone, string> = {
   danger: "bg-danger",
 };
 
-/** A model row's height for the virtualizer, in pixels. */
-const MODEL_ROW = 56;
-
 export function ProviderDetail(props: ProviderDetailProps) {
   const t = useTranslation();
   const { entry, status, now } = props;
@@ -111,7 +107,7 @@ export function ProviderDetail(props: ProviderDetailProps) {
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="truncate text-base font-semibold">{entry.name}</h3>
             <Badge tone={health.tone} size="sm">
-              {health.label}
+              {t(health.label)}
             </Badge>
             {status?.version && <span className="max-w-40 truncate text-xs text-secondary">{status.version}</span>}
           </div>
@@ -121,11 +117,18 @@ export function ProviderDetail(props: ProviderDetailProps) {
           <Button variant="ghost" size="sm" loading={props.checking} disabled={!runnable} onClick={props.onRefresh}>
             <span className="flex items-center gap-1.5">
               <Icon name="refresh-cw" />
-              Refresh provider status
+              {t("Refresh provider status")}
             </span>
           </Button>
           {status && <span className="text-xs text-secondary">{formatChecked(status.checked_at, now)}</span>}
         </div>
+        {entry.id !== "agent-serve" && entry.command[0] !== "ade-acp-registry" && (
+          <ProviderActions
+            entry={entry}
+            locked={props.providersLocked || props.agentsLocked}
+            onChange={props.onChange}
+          />
+        )}
       </header>
       <About entry={entry} />
       {entry.path === null && entry.id !== "antigravity" && (
@@ -139,16 +142,23 @@ export function ProviderDetail(props: ProviderDetailProps) {
         <SignIn {...props} />
       )}
       {entry.accounts_supported && <Accounts {...props} />}
+      <ProviderUsageAccess id={entry.id} name={entry.name} />
       {props.children}
       {entry.models === "agent_cli" ? (
         <AgentCli session={props.session} onCliCommand={props.onCliCommand} />
       ) : (
-        <Models entry={entry} status={status} checking={props.checking} onLoadModels={props.onLoadModels} />
+        <ProviderModels
+          entry={entry}
+          status={status}
+          checking={props.checking}
+          locked={props.providersLocked || props.agentsLocked}
+          onLoadModels={props.onLoadModels}
+        />
       )}
       {status?.limits && (status.limits.windows.length > 0 || status.limits.credits) && (
         <Section
-          title="Limits"
-          description={status.limits.reached ? "A limit is reached: turns fail until its window resets." : undefined}
+          title={t("Limits")}
+          description={status.limits.reached ? t("A limit is reached: turns fail until its window resets.") : undefined}
         >
           <LimitBars limits={status.limits} now={now} />
         </Section>
@@ -161,23 +171,6 @@ export function ProviderDetail(props: ProviderDetailProps) {
         />
       )}
       <Diagnostics entry={entry} status={status} />
-      {entry.custom && entry.command[0] !== "ade-acp-registry" && (
-        <Section
-          title={t("Remove")}
-          description="Takes the command off this list. Sessions that ran it keep their history."
-        >
-          <div>
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={props.providersLocked}
-              onClick={() => void props.onChange({ type: "remove_custom", name: entry.id.slice("custom:".length) })}
-            >
-              {t("Remove {name}", { name: entry.name })}
-            </Button>
-          </div>
-        </Section>
-      )}
     </div>
   );
 }
@@ -202,6 +195,7 @@ export function ProviderMark({ entry, className }: { entry: ProviderEntry; class
 
 /** The allowance for each window of `limits`, as a meter with its reset, and the credits. */
 export function LimitBars({ limits, now }: { limits: Limits; now: number }) {
+  const t = useTranslation();
   const { usageLimitsShowUsed } = useDevicePreferences();
   return (
     <div className="space-y-2.5">
@@ -233,44 +227,7 @@ export function LimitBars({ limits, now }: { limits: Limits; now: number }) {
           </div>
         );
       })}
-      {limits.credits && <p className="text-xs text-secondary">Credits: {limits.credits}</p>}
-    </div>
-  );
-}
-
-function Section({
-  title,
-  description,
-  action,
-  children,
-}: {
-  title: string;
-  description?: string;
-  action?: ReactNode;
-  children?: ReactNode;
-}) {
-  return (
-    <section aria-label={title} className="space-y-2">
-      <div className="flex min-h-7 items-center gap-2">
-        <h4 className="flex-1 text-sm font-medium">{title}</h4>
-        {action}
-      </div>
-      {description && <p className="text-xs text-secondary">{description}</p>}
-      {children}
-    </section>
-  );
-}
-
-/** T3's settings group: a rounded card whose rows a hairline divides. */
-function Group({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <div
-      className={cn(
-        "overflow-hidden rounded-panel border *:not-first:border-t *:not-first:border-border/60",
-        className,
-      )}
-    >
-      {children}
+      {limits.credits && <p className="text-xs text-secondary">{`${t("Credits")}: ${limits.credits}`}</p>}
     </div>
   );
 }
@@ -280,20 +237,22 @@ function About({ entry }: { entry: ProviderEntry }) {
   return (
     <div className="space-y-2">
       <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
-        <dt className="text-secondary">Runs as</dt>
-        <dd>{RUN_PATH[entry.run]}</dd>
+        <dt className="text-secondary">{t("Runs as")}</dt>
+        <dd>{t(RUN_PATH[entry.run])}</dd>
         <dt className="text-secondary">{t("Command")}</dt>
         <dd className="font-mono text-xs break-all">{entry.runs.join(" ")}</dd>
-        <dt className="text-secondary">Program</dt>
-        <dd className="font-mono text-xs break-all">{entry.path ?? `${entry.program}, not on PATH`}</dd>
+        <dt className="text-secondary">{t("Program")}</dt>
+        <dd className="font-mono text-xs break-all">
+          {entry.path ?? t("{program}, not on PATH", { program: entry.program })}
+        </dd>
         {entry.t3 && (
           <>
-            <dt className="text-secondary">T3 driver</dt>
+            <dt className="text-secondary">{t("T3 driver")}</dt>
             <dd className="font-mono text-xs">{entry.t3}</dd>
           </>
         )}
       </dl>
-      {entry.note && <p className="text-xs text-secondary">{entry.note}</p>}
+      {entry.note && <p className="text-xs text-secondary">{t(entry.note)}</p>}
     </div>
   );
 }
@@ -302,11 +261,11 @@ function Install({ entry, onInstall, disabled }: { entry: ProviderEntry; onInsta
   const t = useTranslation();
   return (
     <Section
-      title="Install"
+      title={t("Installation")}
       description={
         entry.id === "cursor"
-          ? "Install the pinned SDK in Agent’s private directory. Node.js 22.13+ and npm must be on PATH."
-          : `${entry.program} is in no folder of PATH. Install it, then refresh.`
+          ? t("Install the pinned SDK in Agent’s private directory. Node.js 22.13+ and npm must be on PATH.")
+          : t("{program} is in no folder of PATH. Run this in a terminal, then refresh.", { program: entry.program })
       }
     >
       <Group>
@@ -314,10 +273,10 @@ function Install({ entry, onInstall, disabled }: { entry: ProviderEntry; onInsta
           <code className="min-w-0 flex-1 font-mono text-xs break-all">{entry.install}</code>
           {(entry.id === "cursor" || entry.id === "codex" || entry.id === "claudeAgent") && onInstall && (
             <Button size="sm" disabled={disabled} onClick={onInstall}>
-              Install with npm
+              {t("Install with npm")}
             </Button>
           )}
-          <CopyText text={entry.install} label={t("Copy")} />
+          <CopyText text={entry.install} label={t("Copy install command")} />
         </div>
       </Group>
     </Section>
@@ -331,7 +290,7 @@ function SignIn({ entry, account, status, onAuth, onSignedIn, onKeyLogin, setupB
       variable.name === "OPENAI_API_KEY" && (variable.source === "keychain" || variable.source === "1password"),
   );
   const disabled = !entry.enabled || entry.path === null || !!setupBusy;
-  const title = entry.accounts_supported ? `Sign-in · ${accountLabel(account)}` : "Sign-in";
+  const title = entry.accounts_supported ? `${t("Sign-in")} · ${accountLabel(account)}` : t("Sign-in");
   const terminal = (method?: string) => onAuth("login", method ?? null);
   const signOut = entry.can_logout ? () => onAuth("logout", null) : undefined;
   const methods = entry.login_methods.map((id) => ({ id, name: methodLabel(id) }));
@@ -380,7 +339,9 @@ function SignIn({ entry, account, status, onAuth, onSignedIn, onKeyLogin, setupB
         )}
       </SettingsGroup>
       {entry.can_login && !entry.can_logout && (
-        <p className="text-xs text-secondary">The CLI has no sign-out command: it signs out on its own screen.</p>
+        <p className="text-xs text-secondary">
+          {t("The CLI has no sign-out command: it signs out on its own screen.")}
+        </p>
       )}
     </Section>
   );
@@ -409,8 +370,12 @@ function Accounts({
       title={t("Accounts")}
       description={
         entry.id === "antigravity"
-          ? "Each account keeps its own login in a folder of its own. Threads use the default first and move down this list when a plan runs out."
-          : "Each account keeps its own login in a folder of its own. New sessions start on the default; when a limit is reached, a session moves down this list."
+          ? t(
+              "Each account keeps its own login in a folder of its own. Threads use the default first and move down this list when a plan runs out.",
+            )
+          : t(
+              "Each account keeps its own login in a folder of its own. New threads start on the default; when a limit is reached, a thread moves down this list.",
+            )
       }
     >
       <Group>
@@ -418,9 +383,9 @@ function Accounts({
           const place = entry.accounts.indexOf(listed);
           const known = accountStatuses[listed];
           const label = accountLabel(listed);
-          let line = "Not checked yet";
+          let line = t("Not checked yet");
           if (known) line = authText(known.auth);
-          else if (!listed) line = "The agent's own folder";
+          else if (!listed) line = t("The agent's own folder");
           return (
             <div
               key={listed || "\0default"}
@@ -443,7 +408,7 @@ function Accounts({
               )}
               {own?.account === listed && (
                 <Badge size="sm" tone="success">
-                  This session
+                  {t("This thread")}
                 </Badge>
               )}
               <div className="flex items-center gap-1">
@@ -452,10 +417,12 @@ function Accounts({
                     size="sm"
                     variant="ghost"
                     disabled={own.running && entry.id !== "cursor"}
-                    title={own.running && entry.id !== "cursor" ? "A turn is running: switch once it ends" : undefined}
+                    title={
+                      own.running && entry.id !== "cursor" ? t("A turn is running: switch once it ends") : undefined
+                    }
                     onClick={() => onSwitchAccount(listed)}
                   >
-                    {own.running && entry.id === "cursor" ? "Stop and switch account" : "Use in this session"}
+                    {own.running && entry.id === "cursor" ? t("Stop and switch account") : t("Use in this thread")}
                   </Button>
                 )}
                 {entry.default_account !== listed && (
@@ -465,7 +432,7 @@ function Accounts({
                     disabled={agentsLocked}
                     onClick={() => void onChange({ type: "default_account", id: entry.id, name: listed })}
                   >
-                    Make default
+                    {t("Make default")}
                   </Button>
                 )}
                 {place >= 0 && (
@@ -512,8 +479,8 @@ function Accounts({
       >
         <div className="min-w-0 flex-1">
           <Input
-            label="New account"
-            description="Its folder's name: up to 64 characters, no leading dot, none of / \ : * ? &quot; < > |."
+            label={t("New account")}
+            description={t("Its folder's name: up to 64 characters, no leading dot, none of / \\ : * ? \" < > |.")}
             value={name}
             disabled={agentsLocked}
             autoComplete="off"
@@ -522,105 +489,10 @@ function Accounts({
           />
         </div>
         <Button type="submit" size="sm" variant="secondary" disabled={agentsLocked || !name.trim()}>
-          Add account
+          {t("Add account")}
         </Button>
       </form>
     </Section>
-  );
-}
-
-function Models({
-  entry,
-  status,
-  checking,
-  onLoadModels,
-}: {
-  entry: ProviderEntry;
-  status: ProviderStatus | undefined;
-  checking: boolean;
-  onLoadModels: () => void;
-}) {
-  const models = status?.models ?? [];
-  const runnable = entry.enabled && entry.path !== null;
-  const load =
-    entry.models === "session" ? (
-      <Button size="sm" variant="ghost" loading={checking} disabled={!runnable} onClick={onLoadModels}>
-        Load models
-      </Button>
-    ) : undefined;
-  let empty = "";
-  if (status && models.length === 0 && (entry.models === "codex" || entry.models === "fx" || entry.models === "kiro")) {
-    empty = status.auth.state === "signed_out" ? "Sign in to list the models." : "The agent listed no models.";
-  }
-  return (
-    <Section title="Models" description={MODEL_SOURCE[entry.models]} action={load}>
-      {entry.id === "fx" &&
-        status?.steps
-          .filter((step) => step.detail.startsWith("fx login") || step.detail.endsWith("configuration in fx."))
-          .map((step) => (
-            <p key={step.name} className="text-xs text-secondary">
-              {step.name} · <code>{step.detail}</code>
-            </p>
-          ))}
-      {models.length >= VIRTUAL_FROM && <VirtualModels models={models} />}
-      {models.length > 0 && models.length < VIRTUAL_FROM && (
-        <Group>
-          {models.map((model) => (
-            <ModelRow key={model.id} model={model} />
-          ))}
-        </Group>
-      )}
-      {empty && <p className="text-xs text-secondary">{empty}</p>}
-    </Section>
-  );
-}
-
-/** A long model list, fx's with every backend's, keeps only the rows in view in the document. */
-function VirtualModels({ models }: { models: Model[] }) {
-  const scroller = useRef<HTMLDivElement>(null);
-  const rows = useVirtualizer({
-    count: models.length,
-    getScrollElement: () => scroller.current,
-    estimateSize: () => MODEL_ROW,
-    overscan: 8,
-  });
-  return (
-    <div ref={scroller} role="list" aria-label="Models" className="max-h-96 overflow-y-auto rounded-panel border">
-      <div className="relative" style={{ height: rows.getTotalSize() }}>
-        {rows.getVirtualItems().map((item) => (
-          <div
-            key={item.key}
-            role="listitem"
-            data-index={item.index}
-            ref={rows.measureElement}
-            className="absolute inset-x-0 top-0 border-b border-border/60"
-            style={{ transform: `translateY(${item.start}px)` }}
-          >
-            <ModelRow model={models[item.index]} />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function ModelRow({ model }: { model: Model }) {
-  const t = useTranslation();
-  const efforts = effortsText(model);
-  const line = [model.description, efforts].filter(Boolean).join(" · ");
-  return (
-    <div className="flex min-h-11 flex-col justify-center gap-0.5 px-3 py-2">
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate text-sm font-medium">{model.name || model.id}</span>
-        {model.default && (
-          <Badge size="sm" tone="info">
-            {t("Default")}
-          </Badge>
-        )}
-        <span className="ml-auto max-w-[50%] truncate font-mono text-xs text-secondary">{model.id}</span>
-      </div>
-      {line && <p className="truncate text-xs text-secondary">{line}</p>}
-    </div>
   );
 }
 
@@ -647,8 +519,10 @@ function Variables({
   };
   return (
     <Section
-      title={t("Environment")}
-      description="Variables the agent starts with. A secret is never written here: give keychain:<service> or op://<vault>/<item>/<field>, and the window reads it when a session starts."
+      title={t("Environment variables")}
+      description={t(
+        "Set each time this provider starts, for example an API key or a base URL. A secret is never written here: give keychain:<service> or op://<vault>/<item>/<field>, and the window reads it when a thread starts.",
+      )}
     >
       {entry.env.length > 0 && (
         <Group>
@@ -680,7 +554,7 @@ function Variables({
       >
         <div className="w-48 min-w-0">
           <Input
-            label="Variable"
+            label={t("Variable")}
             value={name}
             disabled={locked}
             autoComplete="off"
@@ -690,7 +564,7 @@ function Variables({
         </div>
         <div className="min-w-0 flex-1">
           <Input
-            label={sensitive ? "Secret reference" : "Value or reference"}
+            label={sensitive ? t("Secret reference") : t("Value or reference")}
             type={sensitive ? "password" : "text"}
             value={value}
             disabled={locked}
@@ -701,7 +575,7 @@ function Variables({
           <SecretSource value={value} set={setValue} disabled={locked} onlyReferences={sensitive} />
         </div>
         <Button type="submit" size="sm" variant="secondary" disabled={locked || !name.trim() || invalid}>
-          Set
+          {t("Set")}
         </Button>
       </form>
     </Section>
@@ -711,7 +585,10 @@ function Variables({
 function Diagnostics({ entry, status }: { entry: ProviderEntry; status: ProviderStatus | undefined }) {
   const t = useTranslation();
   return (
-    <Section title={t("Diagnostics")} action={<CopyText text={diagnostics(entry, status)} label="Copy diagnostics" />}>
+    <Section
+      title={t("Diagnostics")}
+      action={<CopyText text={diagnostics(entry, status)} label={t("Copy diagnostics")} />}
+    >
       {status && status.steps.length > 0 ? (
         <Group>
           {status.steps.map((step, index) => (
@@ -722,8 +599,8 @@ function Diagnostics({ entry, status }: { entry: ProviderEntry; status: Provider
               />
               <div className="min-w-0 flex-1">
                 <p className="text-sm">
-                  {step.name}
-                  <span className="sr-only">{step.ok ? ": passed" : ": failed"}</span>
+                  {t(step.name)}
+                  <span className="sr-only">: {step.ok ? t("passed") : t("failed")}</span>
                 </p>
                 <p className="text-xs break-words text-secondary">{step.detail}</p>
               </div>
@@ -732,7 +609,7 @@ function Diagnostics({ entry, status }: { entry: ProviderEntry; status: Provider
         </Group>
       ) : (
         <p className="text-xs text-secondary">
-          {entry.enabled ? "No check has run yet." : "Turned off: no check runs."}
+          {entry.enabled ? t("No check has run yet.") : t("Turned off: no check runs.")}
         </p>
       )}
     </Section>
@@ -756,7 +633,7 @@ function AgentCli({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   if (!session?.slashCommands) {
-    return <Section title={t("Agent")} description="Open a thread to see its models, limits and plugins here." />;
+    return <Section title={t("Agent")} description={t("Open a thread to see its models, limits and plugins here.")} />;
   }
   const ask = async (kind: CliPanel["kind"], text: string) => {
     setBusy(true);
@@ -785,13 +662,13 @@ function AgentCli({
   const accounts = panel?.kind === "accounts" ? cliAccounts(panel.reply) : [];
   const models = panel?.kind === "models" ? cliModels(panel.reply) : [];
   return (
-    <Section title={t("Agent")} description="Read from this session with /account, /model and /usage.">
+    <Section title={t("Agent")} description={t("Read from this thread with /account, /model and /usage.")}>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => void ask("accounts", "/account")}>
           {t("Accounts")}
         </Button>
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => void ask("models", "/model")}>
-          Models
+          {t("Models")}
         </Button>
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => void ask("usage", "/usage")}>
           {t("Usage")}
@@ -821,7 +698,7 @@ function AgentCli({
               </div>
               {account.current ? (
                 <Badge size="sm" tone="success">
-                  In use
+                  {t("In use")}
                 </Badge>
               ) : (
                 <Button
@@ -830,7 +707,7 @@ function AgentCli({
                   disabled={busy}
                   onClick={() => void pick(account.command, "accounts", "/account")}
                 >
-                  Use
+                  {t("Use")}
                 </Button>
               )}
             </div>
@@ -848,7 +725,7 @@ function AgentCli({
                 disabled={busy}
                 onClick={() => void pick(model.command, "models", "/model")}
               >
-                Use
+                {t("Use")}
               </Button>
             </div>
           ))}
@@ -858,8 +735,8 @@ function AgentCli({
         <p className="text-xs whitespace-pre-wrap text-secondary">{panel.reply.text}</p>
       )}
       {panel?.kind === "usage" && (
-        <pre className="max-h-64 overflow-auto rounded-control border bg-background p-3 font-mono text-xs whitespace-pre-wrap">
-          {panel.reply.text || "Agent reported no usage."}
+        <pre className="max-h-64 overflow-auto rounded-panel bg-surface-muted p-3 font-mono text-xs whitespace-pre-wrap">
+          {panel.reply.text || t("Agent reported no usage.")}
         </pre>
       )}
     </Section>

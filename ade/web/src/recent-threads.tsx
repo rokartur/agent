@@ -1,7 +1,12 @@
-import { RowLight } from "@rokartur/ui/row-light";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useLayoutEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import type { SessionInfo } from "./bindings";
+import { useTranslation } from "./internationalization";
+import { arriving, ms } from "./motion";
+
+/** The switcher comes and goes with a held key, so it is there almost at once. */
+const shown = { duration: ms.instant / 1000 };
 
 type Switcher = { order: string[]; selected: string; modifier: string };
 export function useRecentThreads(
@@ -9,6 +14,7 @@ export function useRecentThreads(
   current: string | undefined,
   open: (id: string) => void,
 ) {
+  const t = useTranslation();
   const history = useRef<string[]>([]);
   const [switcher, setSwitcher] = useState<Switcher | null>(null);
   const titles = useMemo(
@@ -72,42 +78,52 @@ export function useRecentThreads(
   }, [rows, switcher]);
   return {
     step,
-    overlay: switcher && (
-      <div className="scrim fixed inset-0 z-50 grid place-items-center" onPointerDown={() => setSwitcher(null)}>
-        <div
-          ref={scroll}
-          role="listbox"
-          aria-label="Recent sessions"
-          className="panel max-h-[60vh] w-80 max-w-full overflow-auto shadow-floating"
-        >
-          <div className="relative" style={{ height: rows.getTotalSize() }}>
-            <RowLight />
-            {rows.getVirtualItems().map((row) => {
-              const id = switcher.order[row.index]!;
-              return (
-                <button
-                  type="button"
-                  key={id}
-                  role="option"
-                  aria-selected={switcher.selected === id}
-                  data-active={switcher.selected === id || undefined}
-                  aria-setsize={switcher.order.length}
-                  aria-posinset={row.index + 1}
-                  style={{ position: "absolute", top: row.start, height: row.size }}
-                  className="block w-full truncate rounded-md px-2 text-left text-sm hover:bg-hover"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => {
-                    setSwitcher(null);
-                    open(id);
-                  }}
-                >
-                  {titles.get(id) || id}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
+    overlay: (
+      <AnimatePresence>
+        {switcher && (
+          <motion.div
+            className="fixed inset-0 z-50 grid place-items-center bg-(--scrim)"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: shown }}
+            exit={{ opacity: 0, pointerEvents: "none", transition: shown }}
+            onPointerDown={() => setSwitcher(null)}
+          >
+            <motion.div
+              ref={scroll}
+              role="listbox"
+              aria-label={t("Recent threads")}
+              className="max-h-[60vh] w-80 max-w-full overflow-auto panel"
+              initial={{ scale: 0.98 }}
+              animate={{ scale: 1, transition: arriving }}
+            >
+              <div className="relative" style={{ height: rows.getTotalSize() }}>
+                {rows.getVirtualItems().map((row) => {
+                  const id = switcher.order[row.index]!;
+                  return (
+                    <button
+                      type="button"
+                      key={id}
+                      role="option"
+                      aria-selected={switcher.selected === id}
+                      aria-setsize={switcher.order.length}
+                      aria-posinset={row.index + 1}
+                      style={{ position: "absolute", top: row.start, height: row.size }}
+                      className="block w-full truncate rounded-control px-3 py-2 text-left hover:bg-surface-muted aria-selected:bg-surface-muted"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => {
+                        setSwitcher(null);
+                        open(id);
+                      }}
+                    >
+                      {titles.get(id) || id}
+                    </button>
+                  );
+                })}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     ),
   };
 }

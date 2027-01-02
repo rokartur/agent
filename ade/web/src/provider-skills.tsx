@@ -27,7 +27,8 @@ export function ProviderSkills({ scope, project, names }: { scope?: SkillScope; 
       await client.invalidateQueries({ queryKey: ["provider-skills"] });
     },
   });
-  if (scope?.remote_host) return <GroupNote>Manage agent skills on the host that runs this session.</GroupNote>;
+  if (scope?.remote_host)
+    return <GroupNote>{t("Manage agent skills on the computer that runs this thread.")}</GroupNote>;
   const provider = scope?.command?.[0];
   const supported = provider && ["codex", "opencode", "claude-agent-acp"].includes(provider);
   const data = rules.data;
@@ -38,28 +39,35 @@ export function ProviderSkills({ scope, project, names }: { scope?: SkillScope; 
   return (
     <ToolSection
       id="tools-provider-skills"
-      title="Agent skill access"
-      description="Hide skills by exact name in new Claude Code, Codex and OpenCode sessions. A project can override the device default."
+      title={t("Agent skill access")}
+      description={t(
+        "Hide skills by exact name in new Claude Code, Codex and OpenCode threads. A project can override the device default.",
+      )}
     >
       {scope && !supported && (
-        <GroupNote>The current agent does not support hiding individual skills through these controls.</GroupNote>
+        <GroupNote>{t("The current agent does not support hiding individual skills here.")}</GroupNote>
       )}
       {data?.locked && (
         <GroupNote>
           <ManagedBy />
         </GroupNote>
       )}
-      {rules.isError && <p role="alert">Could not load agent skill access.</p>}
-      {edit.isError && <p role="alert">{String(edit.error)}</p>}
+      {rules.isError && <GroupNote tone="warning">{t("Could not load agent skill access.")}</GroupNote>}
+      {edit.isError && <GroupNote tone="warning">{String(edit.error)}</GroupNote>}
       <ToolRow
-        title="Skill name"
+        title={t("Hide a skill")}
         control={
-          <Button size="sm" disabled={busy || !search || all.has(search)} onClick={() => change(search, !!path, true)}>
-            {t("Hide")} {path ? "in project" : "on device"}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy || !search || all.has(search)}
+            onClick={() => change(search, !!path, true)}
+          >
+            {path ? t("Hide in this project") : t("Hide on this device")}
           </Button>
         }
       >
-        <Input label="Exact skill name" value={typed} onChange={(e) => setTyped(e.target.value)} />
+        <Input label={t("Exact skill name")} value={typed} onChange={(event) => setTyped(event.target.value)} />
       </ToolRow>
       {data &&
         [...all]
@@ -73,21 +81,21 @@ export function ProviderSkills({ scope, project, names }: { scope?: SkillScope; 
               <ToolRow
                 key={name}
                 title={name}
-                label={"Agent skill " + name}
-                description={hidden ? "Hidden from supported agents" : "Available to supported agents"}
+                label={t("Agent skill {name}", { name })}
+                description={hidden ? t("Hidden from supported agents") : t("Available to supported agents")}
                 control={
                   <>
                     <Button size="sm" variant="ghost" disabled={busy} onClick={() => change(name, false, !global)}>
-                      {global ? "Show" : t("Hide")} on device
+                      {global ? t("Show on this device") : t("Hide on this device")}
                     </Button>
                     {path && (
                       <Button size="sm" variant="ghost" disabled={busy} onClick={() => change(name, true, !hidden)}>
-                        {hidden ? "Show" : t("Hide")} in project
+                        {hidden ? t("Show in this project") : t("Hide in this project")}
                       </Button>
                     )}
                     {path && override !== undefined && (
                       <Button size="sm" variant="ghost" disabled={busy} onClick={() => change(name, true, null)}>
-                        Use device default
+                        {t("Use the device default")}
                       </Button>
                     )}
                   </>

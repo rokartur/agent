@@ -78,6 +78,43 @@ export function targetName(target: Target, targets: readonly Target[]): string {
   return twice && target.project ? `${target.host.name} (${target.project})` : target.host.name;
 }
 
+/** A project picked on this device that no computer's list names. */
+export const LOCAL_PROJECT = "project";
+
+/** What each menu of the scope sentence shows; empty for "all". */
+export interface ScopeAxes {
+  readonly project: string;
+  readonly host: string;
+  readonly checkout: string;
+}
+
+export function scopeAxes(scope: string, hosts: readonly Host[], projects: readonly HostProjectGroup[]): ScopeAxes {
+  if (scope === LOCAL_PROJECT) return { project: LOCAL_PROJECT, host: THIS_DEVICE, checkout: "" };
+  if (hosts.some((host) => hostScope(host.id) === scope)) return { project: "", host: scope, checkout: "" };
+  for (const group of projects) {
+    if (projectScope(group.key) === scope) return { project: group.key, host: "", checkout: "" };
+    const target = group.checkouts.find((checkout) => checkoutScope(checkout) === scope);
+    if (target) return { project: group.key, host: hostScope(target.host.id), checkout: scope };
+  }
+  return { project: "", host: "", checkout: "" };
+}
+
+/** The scope of a project and a computer picked in the two menus; a computer without the project gives way to it. */
+export function axesScope(project: string, host: string, projects: readonly HostProjectGroup[]): string {
+  if (!project) return host || ALL_HOSTS;
+  const group = projects.find((known) => known.key === project);
+  if (!group) return LOCAL_PROJECT;
+  const there = group.checkouts.find((target) => hostScope(target.host.id) === host);
+  return there ? checkoutScope(there) : projectScope(project);
+}
+
+/** The checkouts to pick between: those of the project on the computer, while some computer has more than one. */
+export function scopeCheckouts({ project, host }: ScopeAxes, projects: readonly HostProjectGroup[]): readonly Target[] {
+  const checkouts = projects.find((group) => group.key === project)?.checkouts ?? [];
+  const there = host ? checkouts.filter((target) => hostScope(target.host.id) === host) : checkouts;
+  return new Set(there.map((target) => target.host.id)).size < there.length ? there : [];
+}
+
 /** One key over the computers that have it. */
 export interface HostField extends SettingField {
   /** The computers hold different values: none of them is shown as the row's. */
@@ -102,14 +139,17 @@ function mergeField(on: HostField["on"]): HostField {
   const free = on.filter((entry) => !entry.field.locked);
   const mixed = rest.some((field) => !same(comparable(field), comparable(first)));
   const offered = (free.length ? free : on).map((entry) => entry.field.choices);
+  const models = first.path[0] === "agent";
   return {
     ...first,
     mixed,
     on,
     value: mixed ? null : first.value,
     own: mixed || rest.some((field) => field.own !== first.own) ? "" : first.own,
-    // What one computer does not take is not offered for all of them.
-    choices: offered.reduce((kept, choices) => kept.filter((choice) => choices.includes(choice))),
+    // What one computer does not take is not offered for all of them. A model is: one without it says so and keeps its own.
+    choices: models
+      ? [...new Set(offered.flat())].sort()
+      : offered.reduce((kept, choices) => kept.filter((choice) => choices.includes(choice))),
     set_here: on.some((entry) => entry.field.set_here),
     locked: free.length === 0,
   };
@@ -144,6 +184,46 @@ export function hostValues(field: HostField): { name: string; value: string; ove
     value: displayValue(own),
     overrides: target.project !== null && own.set_here,
   }));
+}
+
+/** One value of a key and the computers that hold it. */
+export interface HostGroup {
+  readonly value: unknown;
+  readonly shown: string;
+  readonly computers: readonly string[];
+  /** None of them sets it: it is what they start from. */
+  readonly isDefault: boolean;
+  /** It can be written on the others as it is. */
+  readonly applies: boolean;
+}
+
+/** No layer of the computer sets it. `marker` is the host's own English, as in `settings_page::marker`. */
+const startsFrom = ({ set_here, marker }: SettingField) =>
+  !set_here && (marker === "Not set" || /from default$/i.test(marker));
+
+/** The environment and the actions of a project go to another computer only entry by entry. */
+const WHOLE: ReadonlySet<string | undefined> = new Set(["env", "defaultProjectScripts"]);
+
+/** The values of a key over its computers, each with the button that gives it to all, except a default or a masked one. */
+export function hostGroups(field: HostField): HostGroup[] {
+  const targets = field.on.map((entry) => entry.target);
+  const groups = new Map<string, HostField["on"]>();
+  for (const entry of field.on) {
+    const key = JSON.stringify(comparable(entry.field));
+    groups.set(key, [...(groups.get(key) ?? []), entry]);
+  }
+  return [...groups.values()].map((entries) => {
+    const own = entries[0]!.field;
+    const isDefault = entries.every((entry) => startsFrom(entry.field));
+    const masked = JSON.stringify([own.value, own.own]).includes("[secret]");
+    return {
+      value: own.value,
+      shown: displayValue(own),
+      computers: entries.map((entry) => targetName(entry.target, targets)),
+      isDefault,
+      applies: field.mixed && !field.locked && !isDefault && !masked && !WHOLE.has(field.path[0]),
+    };
+  });
 }
 
 /** What became of a change on one computer; `reason` is empty where it was made. */

@@ -9,7 +9,7 @@ import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstac
 import { cn } from "cn";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, translate, useTranslation } from "./internationalization";
 import {
   cancelInstall,
   cancelSignIn,
@@ -52,6 +52,7 @@ import {
   type TerminalCommand,
 } from "./providers";
 import { providerAuthCommand, providerChange, providerStatus, providersView } from "./providers-ipc";
+import { DeviceCode, PlainFileChoice } from "./sign-in-row";
 
 const ProviderAuthTerminal = lazy(async () => ({
   default: (await import("./provider-auth-terminal")).ProviderAuthTerminal,
@@ -70,7 +71,7 @@ const POLL_MS = 400;
 const STEP_SETTLE_MS = 45_000;
 /** Agent downloads Antigravity itself, so it has no command to show. */
 const installCommand = (agent: Agent) => (agent.entry.id === "antigravity" ? "" : agent.entry.install.trim());
-const DOWNLOADS = "Downloads the official CLI from Google, which needs 1.25 GiB of free space";
+const DOWNLOADS = msg("Downloads the official CLI from Google, which needs 1.25 GiB of free space");
 
 /** Installer output shown under a failed install. */
 const OUTPUT_LINES = 12;
@@ -266,7 +267,9 @@ export function useWelcomeSetup({
       state = await startInstall(id);
     } catch (error) {
       if (!signal.aborted)
-        setInstallErrors((current) => withEntry(current, id, onboardingError(error) || "Could not install."));
+        setInstallErrors((current) =>
+          withEntry(current, id, onboardingError(error) || translate("Could not install.")),
+        );
       return false;
     }
     // Cancel stops what this start began once it answers.
@@ -324,7 +327,9 @@ export function useWelcomeSetup({
       .then(() => (controller.signal.aborted ? undefined : prepare(id, controller.signal)))
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
-          setInstallErrors((current) => withEntry(current, id, onboardingError(error) || "Could not install."));
+          setInstallErrors((current) =>
+            withEntry(current, id, onboardingError(error) || translate("Could not install.")),
+          );
       })
       .then(() => {
         if (controllers.current.get(id) === controller) controllers.current.delete(id);
@@ -354,7 +359,9 @@ export function useWelcomeSetup({
         const next = await signInState(current.id).catch(() => null);
         if (signal.aborted) return;
         if (next === null) {
-          setSignInErrors((errors) => withEntry(errors, id, "This sign-in is no longer running. Start it again."));
+          setSignInErrors((errors) =>
+            withEntry(errors, id, translate("This sign-in is no longer running. Start it again.")),
+          );
           return;
         }
         current = next;
@@ -375,7 +382,8 @@ export function useWelcomeSetup({
     } catch (error) {
       setStartingSignIn((current) => withId(current, id, false));
       if (attemptOf(id) !== attempt) return;
-      const message = onboardingError(error) || `Could not start sign-in to ${agent.entry.name}.`;
+      const message =
+        onboardingError(error) || translate("Could not start sign-in to {name}.", { name: agent.entry.name });
       setSignInErrors((current) => withEntry(current, id, message));
       return;
     }
@@ -408,7 +416,7 @@ export function useWelcomeSetup({
       if (stopped) showFlow(id, stopped);
       return null;
     } catch (error) {
-      return onboardingError(error) || "Could not stop the sign-in. Try again.";
+      return onboardingError(error) || translate("Could not stop the sign-in. Try again.");
     }
   };
 
@@ -481,7 +489,8 @@ export type WelcomeSetup = ReturnType<typeof useWelcomeSetup>;
 
 /** The headline: a bright first sentence and a muted second one, with Set up all at its end. */
 export function WelcomeHeadline({ readyCount, action }: { readonly readyCount: number; readonly action: ReactNode }) {
-  const [bright, muted] = headline(readyCount);
+  const t = useTranslation();
+  const [bright, muted] = headline(readyCount, t);
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-2xl font-semibold tracking-tight text-foreground">
@@ -543,17 +552,18 @@ export function AgentRowLayout({
 }
 
 export function ReadyMark() {
+  const t = useTranslation();
   return (
     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success">
       <Icon name="check" className="size-3.5" />
-      Ready
+      {t("Ready")}
     </span>
   );
 }
 
 /** What a row says of an agent Set up has nothing left to do for: its check, else its catalog note. */
 function doneDetail(agent: Agent): string {
-  if (agent.entry.path === null) return agent.entry.note || "Not installed";
+  if (agent.entry.path === null) return translate(agent.entry.note || "Not installed");
   return agent.status?.headline || agent.failure || "";
 }
 
@@ -587,7 +597,7 @@ export function AgentsSection({
     } catch (error) {
       notify({
         type: "error",
-        title: `Could not open a terminal for ${agent.entry.name}`,
+        title: t("Could not open a terminal for {name}", { name: agent.entry.name }),
         description: onboardingError(error),
       });
     }
@@ -603,7 +613,11 @@ export function AgentsSection({
     try {
       client.setQueryData(PROVIDERS_KEY, await providerChange({ type: "enable", id: agent.entry.id, enabled: true }));
     } catch (error) {
-      notify({ type: "error", title: `Could not turn on ${agent.entry.name}`, description: onboardingError(error) });
+      notify({
+        type: "error",
+        title: t("Could not turn on {name}", { name: agent.entry.name }),
+        description: onboardingError(error),
+      });
       return false;
     }
     void refreshAgent(client, agent.entry.id);
@@ -644,11 +658,11 @@ export function AgentsSection({
         <Button
           size="sm"
           variant="secondary"
-          aria-label={`Turn on: ${name}`}
+          aria-label={`${t("Turn on")}: ${name}`}
           disabled={!canSetUp}
           onClick={() => void turnOn(agent)}
         >
-          Turn on
+          {t("Turn on")}
         </Button>
       );
     }
@@ -657,16 +671,16 @@ export function AgentsSection({
         <Button
           size="sm"
           variant="secondary"
-          aria-label={`Sign in: ${name}`}
+          aria-label={`${t("Sign in")}: ${name}`}
           disabled={terminal?.id === agent.entry.id}
           onClick={() => void openTerminal(agent)}
         >
           <Icon name="square-terminal" className="size-3.5" />
-          Sign in
+          {t("Sign in")}
         </Button>
       );
     }
-    const label = state === "signIn" ? "Sign in" : state === "attention" ? "Details" : "Set up";
+    const label = state === "signIn" ? t("Sign in") : state === "attention" ? t("Details") : t("Set up");
     return (
       <Button size="sm" variant="secondary" aria-label={`${label}: ${name}`} onClick={() => setDetails(true)}>
         {label}
@@ -688,7 +702,7 @@ export function AgentsSection({
               disabled={!canSetUp || toSetUp.every((agent) => setup.queue.includes(agent.entry.id))}
               onClick={() => setup.start(toSetUp.map((agent) => agent.entry.id))}
             >
-              Set up all
+              {t("Set up all")}
             </Button>
           ) : null
         }
@@ -714,7 +728,7 @@ export function AgentsSection({
           ))}
           {checking && firstClass.length === 0 && found.length === 0 ? (
             <p role="status" className="text-sm leading-10 text-secondary">
-              Checking this computer…
+              {t("Checking this computer…")}
             </p>
           ) : null}
           {all ? (
@@ -733,7 +747,7 @@ export function AgentsSection({
                   listsAgents ? "text-secondary" : "text-foreground",
                 )}
               >
-                {listsAgents ? "Add more agents" : "Set up an agent"}
+                {listsAgents ? t("Add more agents") : t("Set up an agent")}
               </span>
               {showMore ? null : <AgentMarks agents={available} />}
               <Icon
@@ -763,7 +777,7 @@ export function AgentsSection({
                   <Icon name="plus" className="size-4" />
                 </RowIcon>
                 <span className="min-w-0 flex-1 text-sm text-secondary">
-                  Any agent that speaks the Agent Client Protocol
+                  {t("Any agent that speaks the Agent Client Protocol")}
                 </span>
                 <Button size="sm" variant="secondary" disabled={!canSetUp} onClick={() => setAdding(true)}>
                   {t("Add")}
@@ -797,7 +811,7 @@ function ProvidersDialog({ open, onClose }: { readonly open: boolean; readonly o
   return (
     <Dialog open={open} onOpenChange={(shown) => !shown && onClose()}>
       <DialogPopup className="flex h-[min(46rem,88vh)] w-[64rem] max-w-[94vw] flex-col">
-        <DialogHeader title={t("Providers")} description="The same page as Settings → Providers." />
+        <DialogHeader title={t("Providers")} description={t("The same page as Settings → Providers.")} />
         <DialogBody className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {open ? (
             <Suspense fallback={<p role="status">{t("Reading providers…")}</p>}>
@@ -896,7 +910,7 @@ export function SetupAgentRow({
   }, [open, phase, flow, setup, agent]);
 
   if (!open) {
-    const installedLine = phase === "signIn" || phase === "terminalSignIn" ? "Installed · up next" : "Up next";
+    const installedLine = phase === "signIn" || phase === "terminalSignIn" ? t("Installed · up next") : t("Up next");
     const detail =
       state === "ready"
         ? authText(agent.status?.auth)
@@ -908,26 +922,26 @@ export function SetupAgentRow({
               ? t("Checking…")
               : waiting
                 ? installedLine
-                : "Not set up";
+                : t("Not set up");
+    const command = installCommand(agent);
     const trailing =
       state === "ready" ? (
         <ReadyMark />
       ) : waiting ? null : phase === "done" ? (
-        <Button size="sm" variant="secondary" aria-label={`Details: ${agent.entry.name}`} onClick={onDetails}>
-          Details
+        <Button size="sm" variant="secondary" aria-label={`${t("Details")}: ${agent.entry.name}`} onClick={onDetails}>
+          {t("Details")}
         </Button>
       ) : phase === "wait" ? null : (
         <Button
           size="sm"
           variant={primary ? "primary" : "secondary"}
-          aria-label={`Set up ${agent.entry.name}`}
-          title={
-            phase === "install" ? (installCommand(agent) ? `Runs ${installCommand(agent)}` : DOWNLOADS) : undefined
-          }
+          className="pointer-fine:min-h-6! px-2 text-xs"
+          aria-label={t("Set up {name}", { name: agent.entry.name })}
+          title={phase === "install" ? (command ? t("Runs {command}", { command }) : t(DOWNLOADS)) : undefined}
           disabled={!canSetUp}
           onClick={() => setup.start([id])}
         >
-          Set up
+          {t("Set up")}
         </Button>
       );
     return <AgentRowLayout agent={agent} detail={detail} trailing={trailing} />;
@@ -983,7 +997,7 @@ function OpenAgentSetup({
         agent={agent}
         detail={
           <span className="inline-flex items-center gap-2">
-            {`Step ${shown + 1} of ${steps.length}`}
+            {t("Step {number} of {count}", { number: shown + 1, count: steps.length })}
             <span className="inline-flex gap-0.5" aria-hidden>
               {steps.map((step, index) => (
                 <span
@@ -1001,14 +1015,14 @@ function OpenAgentSetup({
           <Button
             size="sm"
             variant="secondary"
-            aria-label={`Cancel setup: ${agent.entry.name}`}
+            aria-label={`${t("Cancel setup")}: ${agent.entry.name}`}
             onClick={() => setup.cancel(agent.entry.id)}
           >
             {t("Cancel")}
           </Button>
         }
       />
-      <ol aria-label={`Set up ${agent.entry.name}`} className="mb-3 ml-8 grid gap-3 pt-1">
+      <ol aria-label={t("Set up {name}", { name: agent.entry.name })} className="mb-3 ml-8 grid gap-3 pt-1">
         {steps.map((step, index) => (
           <StepItem key={step.kind} number={index + 1} status={statusOf(index)}>
             <StepBody
@@ -1136,14 +1150,14 @@ function StepBody({
       setup.showFlow(id, await action());
       return true;
     } catch (failure) {
-      setError(onboardingError(failure) || "Could not sign in. Try again.");
+      setError(onboardingError(failure) || t("Could not sign in. Try again."));
       return false;
     } finally {
       setPending(false);
     }
   };
 
-  const unopenedMessage = "Could not open the sign-in page. Copy the link and open it in your browser.";
+  const unopenedMessage = t("Could not open the sign-in page. Copy the link and open it in your browser.");
   // Only the click opens the page, and only the link Rust holds.
   const openPage = () => {
     if (!flow) return;
@@ -1204,10 +1218,12 @@ function StepBody({
     case "install": {
       if (done) {
         return (
-          <StepTitle done>{agent.status?.version ? `Installed · ${agent.status.version}` : "Installed"}</StepTitle>
+          <StepTitle done>
+            {agent.status?.version ? `${t("Installed")} · ${agent.status.version}` : t("Installed")}
+          </StepTitle>
         );
       }
-      const title = <StepTitle done={false}>{`Install ${name}`}</StepTitle>;
+      const title = <StepTitle done={false}>{t("Install {name}", { name })}</StepTitle>;
       if (!current) return title;
       const running = installRunning(install);
       const preparing = setup.preparing.has(id);
@@ -1220,19 +1236,19 @@ function StepBody({
           {title}
           {failed ? (
             <p role="alert" className="mt-0.5 text-danger">
-              {startError ?? (install?.message || "Could not install.")}
+              {startError ?? (install?.message || t("Could not install."))}
             </p>
           ) : (
             <StepText>
               {running
                 ? t("Installing…")
                 : preparing
-                  ? "Starting the install…"
+                  ? t("Starting the install…")
                   : install?.phase === "cancelled"
-                    ? "Install stopped."
+                    ? t("Install stopped.")
                     : command
-                      ? "Installs with the official installer."
-                      : `${DOWNLOADS}.`}
+                      ? t("Installs with the official installer.")
+                      : `${t(DOWNLOADS)}.`}
             </StepText>
           )}
           {running && install && install.output.length > 0 ? (
@@ -1242,7 +1258,7 @@ function StepBody({
           ) : null}
           {output.length > 0 ? (
             <pre
-              aria-label={`${name} installer output`}
+              aria-label={t("{name} installer output", { name })}
               className="mt-2 max-h-40 overflow-auto rounded-control border bg-surface p-2 text-xs whitespace-pre-wrap"
             >
               {output.join("\n")}
@@ -1255,18 +1271,18 @@ function StepBody({
                 disabled={!canSetUp || !agent.entry.install.trim()}
                 onClick={() => setup.retryInstall(id)}
               >
-                {failed ? t("Retry") : "Install"}
+                {failed ? t("Retry") : t("Install")}
               </Button>
             ) : null}
             {command ? (
               <InlineButton expanded={showCommand} onClick={() => setShowCommand((now) => !now)}>
-                {showCommand ? "Hide command" : "Show command"}
+                {showCommand ? t("Hide command") : t("Show command")}
               </InlineButton>
             ) : null}
           </StepActions>
           {showCommand && command ? (
             <code
-              aria-label={`${name} install command`}
+              aria-label={t("{name} install command", { name })}
               className="mt-2 block rounded-control border bg-surface p-2 font-mono text-xs break-all select-text"
             >
               {command}
@@ -1276,22 +1292,22 @@ function StepBody({
       );
     }
     case "terminalSignIn": {
-      const title = <StepTitle done={done}>{`Sign in to ${name}`}</StepTitle>;
+      const title = <StepTitle done={done}>{t("Sign in to {name}", { name })}</StepTitle>;
       if (!current) return title;
       return (
         <>
           {title}
-          <StepText>Sign in from a terminal here. This page updates when you are done.</StepText>
+          <StepText>{t("Sign in from a terminal here. This page updates when you are done.")}</StepText>
           <StepActions>
             <Button size="sm" disabled={!terminalAvailable} onClick={onOpenTerminal}>
-              Open terminal
+              {t("Open terminal")}
             </Button>
           </StepActions>
         </>
       );
     }
     case "signIn": {
-      const title = <StepTitle done={done}>{`Sign in to ${name}`}</StepTitle>;
+      const title = <StepTitle done={done}>{t("Sign in to {name}", { name })}</StepTitle>;
       if (!current) return title;
       const startError = setup.signInErrors.get(id) ?? null;
       const starting = setup.startingSignIn.has(id);
@@ -1303,21 +1319,21 @@ function StepBody({
           {title}
           {failed ? (
             <p role="alert" className="mt-0.5 text-danger">
-              {startError ?? step.message ?? "Could not sign in."}
+              {startError ?? step.message ?? t("Could not sign in.")}
             </p>
           ) : (
             <StepText>
               {step.status === "verifying"
-                ? "Checking your sign-in…"
+                ? t("Checking your sign-in…")
                 : step.status === "stopped" && !starting
-                  ? "Sign-in stopped."
-                  : "Getting the sign-in page ready…"}
+                  ? t("Sign-in stopped.")
+                  : t("Getting the sign-in page ready…")}
             </StepText>
           )}
           <StepActions>
             {canRestart ? (
               <Button size="sm" disabled={disabled} onClick={() => setup.restartSignIn(agent)}>
-                Start again
+                {t("Start again")}
               </Button>
             ) : null}
             {otherWays}
@@ -1326,12 +1342,12 @@ function StepBody({
       );
     }
     case "openPage": {
-      const host = step.host || "the sign-in page";
+      const host = step.host || t("the sign-in page");
       // A copied link moves on to the code, but only the user can open it.
       if (done && unopened !== null) {
         return (
           <>
-            <StepTitle done>{`Sign in at ${host}`}</StepTitle>
+            <StepTitle done>{t("Sign in at {host}", { host })}</StepTitle>
             <StepText>{unopenedMessage}</StepText>
             <StepActions>{copyLink}</StepActions>
           </>
@@ -1340,29 +1356,27 @@ function StepBody({
       if (done) {
         return (
           <StepTitle done>
-            {`${host} opened`}{" "}
+            {t("{host} opened", { host })}{" "}
             <span className="text-secondary">
-              ·{" "}
-              <Button variant="ghost" size="xs" className="-my-1" onClick={openPage}>
-                Open again
-              </Button>
+              · <InlineButton onClick={openPage}>{t("Open again")}</InlineButton>
             </span>
           </StepTitle>
         );
       }
-      const title = <StepTitle done={false}>{`Sign in at ${host}`}</StepTitle>;
+      const title = <StepTitle done={false}>{t("Sign in at {host}", { host })}</StepTitle>;
       if (!current) return title;
       return (
         <>
           {title}
           <StepText>
             {opened
-              ? `Finish signing in at ${host}. This page updates when you are done.`
-              : `This opens ${host} in your browser. Sign in with your account, then come back here.`}
+              ? t("Finish signing in at {host}. This page updates when you are done.", { host })
+              : t("This opens {host} in your browser. Sign in with your account, then come back here.", { host })}
           </StepText>
+          {step.code && <DeviceCode code={step.code} />}
           <StepActions>
             {opened ? (
-              <InlineButton onClick={openPage}>Open again</InlineButton>
+              <InlineButton onClick={openPage}>{t("Open again")}</InlineButton>
             ) : (
               <Button size="sm" disabled={disabled} onClick={openPage}>
                 {t("Open {host}", { host })}
@@ -1376,15 +1390,15 @@ function StepBody({
       );
     }
     case "pasteCode": {
-      const host = step.host || "the sign-in page";
-      const title = <StepTitle done={done}>Paste the code</StepTitle>;
+      const host = step.host || t("the sign-in page");
+      const title = <StepTitle done={done}>{t("Paste the code")}</StepTitle>;
       if (!current || flow === null) return title;
       return (
         <>
           {title}
-          <StepText>{`${host} shows a code when you finish. Paste it here.`}</StepText>
+          <StepText>{t("{host} shows a code when you finish. Paste it here.", { host })}</StepText>
           <CodeForm
-            placeholder={`Code from ${host}`}
+            placeholder={t("Code from {host}", { host })}
             disabled={disabled || flow.phase === "verifying"}
             onSubmit={(code) => send(() => submitSignIn(flow.id, { kind: "code", code }))}
           />
@@ -1394,7 +1408,7 @@ function StepBody({
       );
     }
     case "credentials": {
-      const title = <StepTitle done={done}>{`Sign in to ${name}`}</StepTitle>;
+      const title = <StepTitle done={done}>{t("Sign in to {name}", { name })}</StepTitle>;
       if (!current || flow === null) return title;
       return (
         <>
@@ -1405,6 +1419,21 @@ function StepBody({
             onSubmit={(values) => send(() => submitSignIn(flow.id, { kind: "credentials", values }))}
           />
           <StepActions>{otherWays}</StepActions>
+          {errorLine}
+        </>
+      );
+    }
+    case "plainFile": {
+      const title = <StepTitle done={done}>{t("Save your sign-in")}</StepTitle>;
+      if (!current || flow === null) return title;
+      return (
+        <>
+          {title}
+          <PlainFileChoice
+            name={name}
+            disabled={disabled}
+            onChoose={(allow) => void send(() => submitSignIn(flow.id, { kind: "plain_file", allow }))}
+          />
           {errorLine}
         </>
       );
@@ -1524,6 +1553,7 @@ function OtherWaysToSignIn({
   readonly onPickMethod: (method: string) => void;
   readonly onUseTerminal: () => void;
 }) {
+  const t = useTranslation();
   const [open, setOpen] = useState(false);
   const methods = flow?.methods ?? [];
   const active = activeMethod ?? flow?.method ?? methods[0]?.id ?? null;
@@ -1532,7 +1562,7 @@ function OtherWaysToSignIn({
   if (!open) {
     return (
       <InlineButton expanded={false} onClick={() => setOpen(true)}>
-        Other ways to sign in
+        {t("Other ways to sign in")}
       </InlineButton>
     );
   }
@@ -1554,7 +1584,7 @@ function OtherWaysToSignIn({
       ))}
       {terminalAvailable ? (
         <Button size="sm" variant="secondary" disabled={disabled} onClick={onUseTerminal}>
-          Use a terminal
+          {t("Use a terminal")}
         </Button>
       ) : null}
     </span>

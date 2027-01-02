@@ -17,7 +17,6 @@ import { usePanelWidth } from "./panel-width";
 import { usePhones } from "./phones";
 import { newThreadIntent } from "./sidebar-model";
 import { launchInView } from "./sidebar-prefs";
-import { NewSessionProjectMenu } from "./onboarding-new-session";
 import { takeWelcomeExit } from "./onboarding-route";
 import { GitHubStarPrompt } from "./onboarding-star";
 import { useSnapshotHotkey } from "./snapshot-hotkey";
@@ -56,28 +55,32 @@ import {
   type TabRange,
 } from "./panel-tabs";
 import { OpenFilePath, CloseTerminalDialog, DockView, focusedGroup, focusTab, title } from "./dock";
+import { openTerminal, panesFull, type TerminalTab } from "./terminal-groups";
 import { useDockDragging } from "./dock-dragging";
 import { offItems } from "./panel-items";
-import { PanelLauncher, PanelMenu, type LaunchItem } from "./panel-launcher";
+import { focusLauncher, PanelLauncher, PanelMenu, type LaunchItem } from "./panel-launcher";
 import { IconButton } from "./icon";
-import { useAppearance } from "./appearance";
+import { THEME_EDITOR, useAppearance } from "./appearance";
+import { cycleAppearance } from "./appearance-cycle";
 import { threadCanvas } from "./thread-canvas";
 import { useThreadDetailsVisibility } from "./thread-details-prefs";
 import { ThreadDetails } from "./thread-details";
 import { openFavoriteEditor } from "./external-editor";
-import { useSessionListing } from "./file-listing";
-import { isScratch, useSidePanel, useVisits } from "./navigation";
+import { isScratch, lastProject, useSidePanel, useVisits } from "./navigation";
 import { HistorySwipe } from "./history-swipe";
 import { HistoryControls, ResizeRail, SidebarSurface, Tool } from "./window-controls";
 import {
   activity,
   loadLayout,
+  openTerminalLink,
   popOut,
   requestPopIn,
   revealPopOut,
   quit,
   startSessionOnBranch,
+  saveDraft,
   saveLayout,
+  sessionRecords,
   setBadge,
   sessions,
   sidebar,
@@ -107,6 +110,7 @@ import {
   returnTab,
   setDock,
   showTab,
+  showTabOf,
   shownGroups,
   stepTab,
   stepTerminal,
@@ -114,6 +118,8 @@ import {
   groupOf,
   groups,
   terminalOwner,
+  terminalId,
+  closeSpentDrawer,
   terminals,
   followTerminals,
   tabKey,
@@ -134,9 +140,12 @@ import { useKeybindingsWarning } from "./keys-warning";
 import { devicePreferences, useDevicePreferences, type DevicePreferences } from "./settings-store";
 import { useRecentThreads } from "./recent-threads";
 import { QUIT_HOLD_MS, QuitOverlay, type QuitHint } from "./quit-overlay";
+import { followHeldKey } from "./quit-release";
 import { jumpThread, runSidebarCommand } from "./sidebar-commands";
 import { CliSessionDialog } from "./cli-sessions";
 import { useWorkspaceFocus } from "./workspace-focus";
+import { windowTitle } from "./window-title";
+import { folderName } from "./welcome-model";
 import { useCommandHotkeys } from "./hotkeys";
 import { actionCommand } from "./worktrees";
 import { worktreeActions } from "./worktrees-ipc";
@@ -158,13 +167,16 @@ import { AddProjectToaster, CLONES_KEY, notify } from "./add-project-toasts";
 import { PageModal } from "./page-modal";
 import { PopOutRequests, type MainRequest } from "./pop-out-requests";
 import { RenderErrorBoundary } from "./render-error-boundary";
-import { useTranslation } from "./internationalization";
+import { localeStore, translate, useTranslation } from "./internationalization";
+import { opensInThread } from "./thread-pages";
+import { concealWindows, quitFromPopOut } from "./desktop-ipc";
 import { Desktop, runDesktopCommand } from "./desktop-shell";
 import { UpdateEverything } from "./update-everything-dialog";
 import { checkForUpdates, errorText as updateError } from "./update-ipc";
 import { environmentLaunch, environmentPlace } from "./environment-ipc";
 import { Sidebar, type HeaderActions } from "./sidebar";
 import { browserAction } from "./browser-ipc";
+import { isMac } from "./browser-keys";
 import { useAgentBrowsers, type Revealed } from "./agent-browsers";
 import type { BrowserRequest } from "./browser-tab";
 import type { DiffRequest } from "./diff-request";
@@ -175,7 +187,8 @@ import type { SideThreadOpenTarget } from "./side-chat-model";
 import { useDevicePresentation } from "./device-presentation";
 import {
   closeTerminalsBut,
-  hostThreadTerminal,
+  hostThreadTerminals,
+  prepareTypedTerminal,
   detachTerminal,
   returnTerminal,
   terminalRunning,
@@ -190,6 +203,7 @@ const ProjectSettings = lazy(async () => ({ default: (await import("./project-se
 const ProjectScriptDialog = lazy(async () => ({ default: (await import("./project-settings")).ProjectScriptDialog }));
 const ProjectActionDialog = lazy(async () => ({ default: (await import("./project-action")).ProjectActionDialog }));
 import type { PairReview } from "./client-access-settings";
+import { copyFile } from "./file-copy";
 const ReviewPair = lazy(async () => ({ default: (await import("./client-access-settings")).ClientAccessSettings }));
 const ExternalMcpNotice = lazy(async () => ({ default: (await import("./external-mcp-notice")).ExternalMcpNotice }));
 const ExternalMcpDialog = lazy(async () => ({
@@ -200,6 +214,7 @@ const HandoffWindow = lazy(async () => ({ default: (await import("./handoff-wind
 const AddProject = lazy(async () => ({ default: (await import("./add-project")).AddProject }));
 const WorkflowsPage = lazy(async () => ({ default: (await import("./automations-workflows")).WorkflowsPage }));
 const UsagePage = lazy(async () => ({ default: (await import("./usage-page")).UsagePage }));
+const WrappedPage = lazy(() => import("./wrapped/page"));
 // The pages open one at a time over the panes (NAV-19): each loads on its first visit, not with the first frame.
 const SettingsPage = lazy(async () => {
   const [{ SettingsPage: Page }, { browserSettingsSection }] = await Promise.all([
@@ -210,7 +225,6 @@ const SettingsPage = lazy(async () => {
   const sections = [browserSettingsSection(), ...(await secretSettingsSection())];
   return { default: (props: React.ComponentProps<typeof Page>) => <Page {...props} sections={sections} /> };
 });
-const ProjectsPage = lazy(async () => ({ default: (await import("./projects-page")).ProjectsPage }));
 const ActivityPage = lazy(async () => ({ default: (await import("./activity-page")).ActivityPage }));
 const BotsPages = lazy(async () => ({ default: (await import("./bots-page")).BotsPages }));
 const ForgePage = lazy(async () => ({ default: (await import("./forge-page")).ForgePage }));
@@ -266,12 +280,11 @@ export function WorkspacePage() {
     setWorkspace((old) => old && (!!old.maximized === maximized ? old : { ...old, maximized }));
   const maximized = !!workspace?.right?.open && !!workspace.maximized;
   const [details, setDetails] = useState<{ id: string; open: boolean }>();
-  const [scriptEditor, setScriptEditor] = useState<string>();
+  const [scriptEditor, setScriptEditor] = useState<{ session: string; edit?: string }>();
   const [chatBounds, setChatBounds] = useState<DOMRect>();
   const { shown: appearance } = useAppearance();
   const [panelMenu, setPanelMenu] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
-  const [choosing, setChoosing] = useState(false);
   const opening = useRef(false);
   // The id of the thread whose composer takes the focus once it is here; true for whichever thread comes next.
   const focusAfterVisit = useRef<string | boolean>(false);
@@ -282,11 +295,15 @@ export function WorkspacePage() {
     setBotPlace(null);
     setBotModal(null);
   };
-  const setCurrent = (id: string) => {
+  const setCurrent = (id: string, intent?: "new") => {
     showConversation();
     history.open(id);
     // A tab shown in the same event goes to the panel of the thread that comes.
     setWorkspace((old) => old && frontPanel(old, id));
+    if (intent === "new") {
+      setWorkspace((old) => old && showTab(old, { kind: "chat" }));
+      focusAfterVisit.current = id;
+    }
   };
   const visit = (step?: () => void) =>
     step &&
@@ -319,24 +336,32 @@ export function WorkspacePage() {
   }, []);
   const [moving, setMoving] = useState<SessionInfo | null>(null);
   const [deviceLogin, setDeviceLogin] = useState<{ mode: "/login" | "/logout" | "/usagefleet"; session: string }>();
-  const [initialSettings, setInitialSettings] = useState<string>();
-  const settings = (title?: string) => {
+  const [initialSettings, setInitialSettings] = useState<{ page?: string; project?: string; turn?: number }>({});
+  const settings = (page?: string, project?: string) => {
     panel.closeMobile();
-    setInitialSettings(title);
+    setInitialSettings({ page, project });
     setModal("settings");
   };
-  useEffect(() => {
-    const showAppearance = () => {
-      setInitialSettings("Appearance");
-      setModal("settings");
-    };
-    window.addEventListener("appearance:select-theme", showAppearance);
-    return () => window.removeEventListener("appearance:select-theme", showAppearance);
-  }, []);
-  const [adding, setAdding] = useState(false);
+  const openProjectSettings = (project: string, session?: string) => {
+    const listed = client
+      .getQueryData<Awaited<ReturnType<typeof projects>>>(["projects"])
+      ?.some(({ path }) => path === project);
+    // A session's folder that is not a project has no page in Settings.
+    if (session && !listed) setSettingsProject({ project, session });
+    else settings("/settings/projects", project);
+  };
+  /** Opens or closes the theme editor on the appearance page, or opens the page at it. */
+  const toggleThemeEditor = () => {
+    if (!window.dispatchEvent(new Event(THEME_EDITOR, { cancelable: true }))) return;
+    panel.closeMobile();
+    // `turn` opens the page again when Settings has gone on to another one since the last time.
+    setInitialSettings(({ turn = 0 }) => ({ page: "/settings/appearance#theme-editor", turn: turn + 1 }));
+    setModal("settings");
+  };
+  const [adding, setAdding] = useState<false | "sources" | "new">(false);
   const [cliDialog, setCliDialog] = useState<false | "open" | "resume" | "attach">(false);
   const [sheet, setSheet] = useState(false);
-  const [modal, setModal] = useState<"settings" | "usage" | "projects" | "activity" | "workflows" | ForgeKind | null>(
+  const [modal, setModal] = useState<"settings" | "usage" | "wrapped" | "activity" | "workflows" | ForgeKind | null>(
     null,
   );
   /** The pull request a link opened the view at; without one the view is the session's in front. */
@@ -350,7 +375,12 @@ export function WorkspacePage() {
   const botsOn = useDevicePreferences().showBots;
   useBotEvents(botsOn);
   const bots = useBots(botsOn).data;
-  const botPage = botsOn ? botPlace : null;
+  /** The pull requests or issues over the panes, beside the panel. */
+  const forgePage = modal === "pull_requests" || modal === "issues" ? modal : null;
+  const [forgeTitle, setForgeTitle] = useState<HTMLElement | null>(null);
+  const workflowsPage = modal === "workflows";
+  const botPage = botsOn && !forgePage && !workflowsPage ? botPlace : null;
+  const covered = !!botPage || !!forgePage || workflowsPage;
   const openBots = (place: BotPlace) => {
     panel.closeMobile();
     setModal(null);
@@ -358,9 +388,9 @@ export function WorkspacePage() {
     setBotModal(null);
     setBotPlace(place);
   };
-  const openBotSession = (id: string) => {
+  const openBotSession = (id: string, intent?: "new") => {
+    setCurrent(id, intent);
     void client.invalidateQueries({ queryKey: ["sessions"] });
-    setCurrent(id);
   };
   const requested = useEffectEvent((place: BotPlace) => openBots(place));
   const requestedSession = useEffectEvent((id: string) => setCurrent(id));
@@ -419,7 +449,10 @@ export function WorkspacePage() {
     [client],
   );
   useEffect(() => {
-    const unlisten = listen("session-progress", () => void client.invalidateQueries({ queryKey: ["sidebar"] }));
+    const unlisten = listen("session-progress", () => {
+      // A thread that waited on background work finishes without a new record.
+      for (const queryKey of [["sidebar"], ["activity"]]) void client.invalidateQueries({ queryKey });
+    });
     return () => void unlisten.then((stop) => stop());
   }, [client]);
   // An outside app or the command line added, renamed or removed a project (`client_access::PROJECTS_CHANGED`).
@@ -453,7 +486,7 @@ export function WorkspacePage() {
 
   const { writer, issue, setIssue, saveAndQuit, saveNow, prepareRestart } = useSave(workspace);
   const detached = useRef(new Map<string, Detached & { owner?: string }>());
-  const popupTerminals = useRef(new Map<string, ReturnType<typeof hostThreadTerminal>>());
+  const popupTerminals = useRef(new Map<string, ReturnType<typeof hostThreadTerminals>>());
   // Closing a tab ends its program. A popup keeps the terminal's native channel here.
   useEffect(() => {
     if (!workspace) return;
@@ -474,12 +507,12 @@ export function WorkspacePage() {
         });
       }
       const closed = !!owner && closingSides.current.delete(owner) && payload.kind === "lane";
-      const terminal = popupTerminals.current.get(tabKey(payload))?.();
+      const opened = popupTerminals.current.get(tabKey(payload))?.() ?? [];
       popupTerminals.current.delete(tabKey(payload));
       setWorkspace((old) => {
         if (!old) return old;
         const restored = closed ? old : returnTab(old, payload, origin);
-        return terminal ? addTerminal(restored, terminal) : restored;
+        return opened.reduce((next, terminal) => addTerminal(next, terminal), restored);
       });
     });
     return () => void unlisten.then((stop) => stop());
@@ -689,16 +722,19 @@ export function WorkspacePage() {
     [],
   );
   const dockDragging = useDockDragging();
-  const titleStatus =
-    screenReaderWindowTitle && reader && chat?.id === reader.id && reader.status !== "Idle"
-      ? ` (${reader.status})`
-      : "";
-  const windowTitle = chat ? `${chat.title}${titleStatus} - Agent` : "Agent";
+  const readerStatus = reader && chat?.id === reader.id && reader.status !== "Idle" ? t(reader.status) : "";
+  const shownTitle =
+    chat && !covered && !broadcastMode
+      ? windowTitle(
+          chat.title,
+          isScratch(chat) ? "" : folderName(chat.project),
+          screenReaderWindowTitle ? { status: readerStatus } : undefined,
+        )
+      : "Agent";
   useEffect(() => {
-    document.title = windowTitle;
-    void getCurrentWindow().setTitle(windowTitle);
-  }, [windowTitle]);
-  const { listing } = useSessionListing(chat ?? undefined, palette === "files");
+    document.title = shownTitle;
+    void getCurrentWindow().setTitle(shownTitle);
+  }, [shownTitle]);
 
   const canLoad = localProject(chat);
   const scripts = useQuery({
@@ -780,7 +816,32 @@ export function WorkspacePage() {
   }, [workspace]);
   const newTerminal = (owner = chat?.id) => {
     setExpandRight(false);
-    setWorkspace((old) => old && addTerminal(old, `${owner ?? "shell"}-${Date.now().toString(36)}`));
+    setWorkspace((old) => old && openTerminal(old, terminalId(old, owner ?? "shell"), ownsTerminal));
+  };
+  /** A shell for the thread of `beside`, shown in its place or in a pane of its own on `side`. */
+  const terminalBeside = (workspace: Workspace, beside: TerminalTab, side?: "right" | "bottom") => {
+    const terminal = terminalId(workspace, place(beside)?.id ?? chat?.id ?? "shell");
+    const key = tabKey({ kind: "terminal", terminal });
+    if (!side) return { key, next: openTerminal(workspace, terminal, ownsTerminal, tabKey(beside)) };
+    const next = insertAdjacent(workspace, tabKey(beside), { kind: "terminal", terminal });
+    return { key, next: splitTab(next, key, side) };
+  };
+  /** A terminal whose thread is gone shows in every worktree: nothing else would list it. */
+  const ownsTerminal = (tab: Tab) => {
+    const owner = tab.kind === "terminal" ? place(tab) : undefined;
+    return !owner || owner.cwd === chat?.cwd;
+  };
+  const shellEnded = (tab: Tab) => {
+    const key = tabKey(tab);
+    const at = document.activeElement?.closest<HTMLElement>("[data-tab-content]")?.dataset.tabContent;
+    if (at === key) closeTabs([tab]);
+    else
+      setWorkspace((old) => {
+        const left = old && dropTab(old, key);
+        return (
+          left && closeSpentDrawer(chat ? followTerminals(left, worktreeOwners(), recent.current) : left, ownsTerminal)
+        );
+      });
   };
   const toggleDock = (region: "right" | "bottom") => {
     setExpandRight(false);
@@ -816,7 +877,9 @@ export function WorkspacePage() {
         .catch((failure) => problem(String(failure)));
     }
     const group = groupOf(workspace, tabKey(tabs[0]!))?.group;
-    const next = closeViews(workspace, tabs, closed.current, browsers);
+    const left = closeViews(workspace, tabs, closed.current, browsers);
+    const followed = chat ? followTerminals(left, worktreeOwners(), recent.current) : left;
+    const next = tabs.some((tab) => tab.kind === "terminal") ? closeSpentDrawer(followed, ownsTerminal) : left;
     select(undefined);
     setWorkspace(next);
     if (tabs.some((tab) => tab.kind === "browser")) {
@@ -847,6 +910,18 @@ export function WorkspacePage() {
     rememberFocus(key);
     requestAnimationFrame(() => focusTab(key));
   };
+  /** Opens a thread with its find bar on `query`, once its transcript is on screen. */
+  const openSessionAt = (id: string, query: string) => {
+    setCurrent(id);
+    setWorkspace((old) => old && showTab(old, { kind: "chat" }));
+    let tries = 100;
+    const find = () => {
+      const current = threadActions.current;
+      if (current?.id === id && current.find(query)) return;
+      if (--tries) setTimeout(find, 50);
+    };
+    find();
+  };
   const focusArea = useWorkspaceFocus();
   const recentThreads = useRecentThreads(list.data, chat?.id, setCurrent);
   const run = (id: CommandId, event?: KeyboardEvent) => {
@@ -862,8 +937,7 @@ export function WorkspacePage() {
     if (id.startsWith("ade::JumpThread")) {
       const index = Number(id.slice(-1)) - 1;
       if (event && palette) {
-        const option = document.querySelectorAll<HTMLElement>('[role="dialog"] [role="option"]')[index];
-        if (option && !option.matches(":disabled,[aria-disabled=true]")) option.click();
+        document.querySelectorAll<HTMLElement>('[role="dialog"] [role="option"]:not([data-jump-skip])')[index]?.click();
         return;
       }
       if (!document.querySelector("[aria-modal=true]")) jumpThread(index);
@@ -881,7 +955,10 @@ export function WorkspacePage() {
       if (!threadActions.current?.cite()) notify({ type: "warning", title: "Select text in a response to cite it." });
       return;
     }
-    if (id === "ade::PinThread") return void runSidebarCommand("thread.pin");
+    if (id === "ade::PinThread") {
+      if (!event || !palette) return void runSidebarCommand("thread.pin");
+      return document.querySelector<HTMLElement>('[role="option"][aria-selected="true"] .palette-pin')?.click();
+    }
     if (id === "ade::SettleThread") return void runSidebarCommand("thread.settle");
     if (id === "ade::RegenerateTitle") return void runSidebarCommand("thread.regenerateTitle");
     if (id === "ade::ToggleThreadRead") return void runSidebarCommand("thread.toggleRead");
@@ -934,6 +1011,7 @@ export function WorkspacePage() {
     if (id === "ade::ShowHistory") return settings("/settings/projects#import-projects");
     if (id === "ade::OpenWorkflows") return setModal("workflows");
     if (id === "ade::ShowUsage") return setModal("usage");
+    if (id === "ade::ShowWrapped") return setModal("wrapped");
     if (id === "ade::OpenCliSession") return setCliDialog("open");
     if (id === "ade::CommandPalette") return setPalette((old) => (old === "commands" ? null : "commands"));
     if (id === "ade::JumpPalette") return setPalette("sessions");
@@ -946,6 +1024,9 @@ export function WorkspacePage() {
     }
     if (id === "ade::ThreadDetails") return toggleDetails();
     if (id === "ade::Appearance") return settings("Appearance");
+    if (id === "theme.select") return setPalette("themes");
+    if (id === "appearance.cycle") return cycleAppearance(t);
+    if (id === "themeEditor.toggle") return toggleThemeEditor();
     if (id === "ade::Tools") return settings("Tools");
     if (id === "ade::NewPanelTab") {
       if (workspace && chat) {
@@ -967,6 +1048,7 @@ export function WorkspacePage() {
     }
     if (id === "ade::ShowPullRequests") return setModal("pull_requests");
     if (id === "ade::ShowIssues") return setModal("issues");
+    if (id === "ade::CopyPullRequestNumber") return void window.dispatchEvent(new Event("ade:forge-copy-number"));
     if (id === "ade::ShowActivity") return setModal("activity");
     if (id === "ade::QuickOpen") return setPalette("files");
     if (id === "ade::SearchFiles") return setPalette("search");
@@ -974,7 +1056,7 @@ export function WorkspacePage() {
     if (id === "ade::ToggleSidebar") return panel.toggle();
     if (id === "ade::GoBack") return back?.();
     if (id === "ade::GoForward") return forward?.();
-    if (id === "ade::ShowProjects") return setModal("projects");
+    if (id === "ade::ShowProjects") return settings("/settings/projects");
     if (id === "ade::OpenBrowser") {
       const main = workspace && allTabs(workspace).find(isMainBrowser);
       const browser = main && groupOf(workspace, tabKey(main));
@@ -992,7 +1074,10 @@ export function WorkspacePage() {
       }
       return openBrowser();
     }
-    if (id === "ade::TogglePanel") return toggleDock("right");
+    if (id === "ade::TogglePanel") {
+      if (!workspace?.right?.open) focusLauncher();
+      return toggleDock("right");
+    }
     if (id === "ade::ShowFiles") return setWorkspace((old) => old && showTab(old, { kind: "files" }));
     if (id === "ade::OpenFavoriteEditor") {
       if (!workspace) return;
@@ -1041,10 +1126,7 @@ export function WorkspacePage() {
           : groups
               .map((group) => group.tabs[group.active])
               .find((tab) => tab?.kind === "terminal" && place(tab)?.id === chat?.id);
-      const terminal =
-        active?.kind === "terminal"
-          ? active.terminal
-          : (chat?.id ?? "shell") + "-" + crypto.randomUUID().replaceAll("-", "");
+      const terminal = active?.kind === "terminal" ? active.terminal : terminalId(workspace, chat?.id ?? "shell");
       setFloatId(terminal);
       setWorkspace({ ...showTab(workspace, { kind: "terminal", terminal }), maximized: false });
       return;
@@ -1060,18 +1142,21 @@ export function WorkspacePage() {
     let next = workspace;
     let focus = group;
     if (id === "terminal::Previous" || id === "terminal::Next") {
-      next = stepTerminal(workspace, group, id === "terminal::Next" ? 1 : -1);
+      const tab = stepTerminal(workspace, group, id === "terminal::Next" ? 1 : -1, ownsTerminal);
+      if (!tab) return;
+      next = showTab(workspace, tab);
+      focus = groupOf(next, tabKey(tab))!.group;
     }
     if (id === "terminal::NewTerminal" || id === "terminal::Split" || id === "terminal::SplitVertical") {
       const current = group.tabs[group.active];
       if (current?.kind !== "terminal") return newTerminal();
-      const owner = place(current)?.id ?? chat?.id ?? "shell";
-      const fresh: Tab = { kind: "terminal", terminal: owner + "-" + crypto.randomUUID().replaceAll("-", "") };
-      next = insertAdjacent(workspace, tabKey(current), fresh);
-      if (id !== "terminal::NewTerminal") {
-        next = splitTab(next, tabKey(fresh), id === "terminal::Split" ? "right" : "bottom");
-        focus = groupOf(next, tabKey(fresh))!.group;
-      }
+      const { region } = groupOf(workspace, tabKey(current))!;
+      const node = region === "center" ? workspace.center : workspace[region]!.node;
+      if (id !== "terminal::NewTerminal" && panesFull(node, ownsTerminal)) return;
+      const side = id === "terminal::Split" ? "right" : "bottom";
+      const made = terminalBeside(workspace, current, id === "terminal::NewTerminal" ? undefined : side);
+      next = made.next;
+      focus = groupOf(next, made.key)!.group;
     }
     if (id === "ade::NextTab") next = stepTab(workspace, group.id, 1);
     if (id === "ade::PreviousTab") next = stepTab(workspace, group.id, -1);
@@ -1083,9 +1168,9 @@ export function WorkspacePage() {
       next = showTab(workspace, tab);
       focus = groupOf(next, tabKey(tab))!.group;
     }
-    if (id === "ade::CloseTab" || id === "ade::CloseOtherTabs") {
+    if (id === "ade::CloseTab" || id === "ade::CloseTerminal" || id === "ade::CloseOtherTabs") {
       const tab = group.tabs[group.active];
-      if (tab) requestClose(closeTargets(group, tab, selection, id === "ade::CloseTab" ? "close" : "others"));
+      if (tab) requestClose(closeTargets(group, tab, selection, id === "ade::CloseOtherTabs" ? "others" : "close"));
       return;
     }
     if (id === "ade::ReopenClosedTab") return reopenTab(workspace);
@@ -1110,7 +1195,7 @@ export function WorkspacePage() {
   const addProject = () => {
     panel.closeMobile();
     setPalette(null);
-    setAdding(true);
+    setAdding("sources");
   };
   const openProject = async (path: string, start = (project: string) => newSession(project, true)) => {
     await Promise.all(["projects", "sessions", "sidebar"].map((key) => client.invalidateQueries({ queryKey: [key] })));
@@ -1132,6 +1217,25 @@ export function WorkspacePage() {
     setWorkspace((old) => old && showTab(old, next));
     requestAnimationFrame(() => focusTab(tabKey(next)));
   };
+  /** A page a program of `session` opened: a new tab in that thread's panel, whichever thread is in front. */
+  const openThreadPage = (session: string | undefined, url: string) => {
+    const next: Tab = { kind: "browser", instance: crypto.randomUUID() };
+    patchBrowser(tabKey(next), { location: url });
+    setWorkspace((old) => old && showTabOf(old, session, next));
+  };
+  const agentPage = useRef(openThreadPage);
+  agentPage.current = openThreadPage;
+  useEffect(() => {
+    const unlisten = listen<{ session: string; url: string }>("session-page", ({ payload }) => {
+      if (opensInThread(payload.url)) return agentPage.current(payload.session, payload.url);
+      void openTerminalLink("", payload.url).catch(() =>
+        notify({ type: "warning", title: translate("Could not open this terminal link.") }),
+      );
+    });
+    return () => {
+      void unlisten.then((remove) => remove());
+    };
+  }, []);
   /** A session that starts on its own, once the one that is starting has. A link from another app cannot be asked again. */
   const sessionForLink = async (project: string, command?: string[]) => {
     while (opening.current) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -1167,7 +1271,7 @@ export function WorkspacePage() {
   const startThread = async (here = false) => {
     try {
       const folders = await client.fetchQuery({ queryKey: ["projects"], queryFn: projects });
-      if (newThreadIntent(chat?.id, folders.length, here) === "choose") setChoosing(true);
+      if (newThreadIntent(chat?.id, folders.length, here) === "choose") setPalette("projects");
       else await newSession();
     } catch (error) {
       problem(String(error));
@@ -1180,9 +1284,10 @@ export function WorkspacePage() {
     command?: string[],
     onBranch?: SessionInfo,
     lane?: string,
+    draft = "",
   ) => {
     if (opening.current) {
-      if (report) throw new Error("Another session is opening. The project is saved. Try opening it again.");
+      if (report) throw new Error(translate("Another thread is opening. The project is saved. Try opening it again."));
       return;
     }
     opening.current = true;
@@ -1191,22 +1296,63 @@ export function WorkspacePage() {
       const id = onBranch
         ? await startSessionOnBranch(onBranch.id, onBranch.branch ?? "")
         : await startSession(command ?? (await launchInView(client, project)), project);
+      if (draft) await saveDraft(id, draft);
       // Commit the visit before either list can publish the new row. A quick
       // Back must win even if enumerating branches is still in progress.
-      if (!lane) {
-        setCurrent(id);
-        setWorkspace((old) => old && showTab(old, { kind: "chat" }));
-      }
+      if (!lane) setCurrent(id, "new");
       await Promise.all(["sidebar", "sessions"].map((key) => client.invalidateQueries({ queryKey: [key] })));
       if (lane) showLane(id, lane);
       return id;
     } catch (error) {
       if (report) throw error;
-      notify({ type: "error", id: "not-started", title: t("Could not start the session"), description: String(error) });
+      notify({ type: "error", id: "not-started", title: t("Could not start thread"), description: String(error) });
     } finally {
       opening.current = false;
     }
   };
+  /** A new thread that changes its project takes its text along. Files belong to the thread they were added to, so a
+   * draft with files stays where it is. */
+  const moveDraft = async (from: string, project: string) => {
+    try {
+      await flushDrafts();
+      const { draft, draft_attachments: files } = await sessionRecords(from);
+      const text = files.length ? "" : draft;
+      if (!(await newSession(project, false, undefined, undefined, undefined, text)) || !text) return;
+      await saveDraft(from, "", [], text, []);
+      await client.invalidateQueries({ queryKey: ["records", from] });
+    } catch (error) {
+      problem(String(error));
+    }
+  };
+  // With projects and no thread to show, a new one opens in the project used last, as T3's home does.
+  const folders = useQuery({ queryKey: ["projects"], queryFn: projects, enabled: !!list.data && !chat });
+  const [landingFailed, setLandingFailed] = useState(false);
+  const landing = !!list.data && !chat && (folders.isPending || !!folders.data?.length);
+  const land = useEffectEvent(async () => {
+    if (opening.current || !folders.data) return;
+    const project = lastProject(folders.data, list.data ?? []);
+    setLandingFailed(false);
+    await newSession(project, true).catch(() => setLandingFailed(true));
+  });
+  // The welcome page's choice, taken once: a second effect pass cannot start a second conversation.
+  const landAfterWelcome = useEffectEvent(() => {
+    const exit = takeWelcomeExit();
+    if (!exit) return false;
+    if ("page" in exit) settings("/settings/projects");
+    else if ("project" in exit)
+      void newSession(exit.project).then((id) => {
+        if (!id) setLandingFailed(true);
+        // Opening a conversation closes settings, so pairing shows after it.
+        if (exit.pairPhone) settings("access");
+      });
+    else settings("access");
+    return true;
+  });
+  const landNow = landing && !!folders.data && !!workspace && !modal && !botPlace && !botModal;
+  useEffect(() => {
+    if (workspace && landAfterWelcome()) return;
+    if (landNow) void land();
+  }, [!!workspace, landNow]);
   useSnapshotHotkey(
     async (files) => {
       // Keep an external capture local, even when the last visit was to a remote session.
@@ -1226,22 +1372,6 @@ export function WorkspacePage() {
     },
     (description) => notify({ type: "error", title: "SnapShots", description }),
   );
-  // Consume the welcome page's choice only after the saved workspace
-  // is mounted. A second effect pass cannot start a second conversation.
-  const landAfterWelcome = useEffectEvent(() => {
-    const landing = takeWelcomeExit();
-    if (!landing) return;
-    if ("page" in landing) return setModal(landing.page);
-    // Opening a conversation closes settings. Wait for the selected project before showing pairing.
-    if ("project" in landing) {
-      void newSession(landing.project).then(() => {
-        if (landing.pairPhone) settings("access");
-      });
-    } else settings("access");
-  });
-  useEffect(() => {
-    if (workspace) landAfterWelcome();
-  }, [workspace]);
   const settingsTarget = useSearch({ from: "/", select: (search) => search.settings });
   const navigate = useNavigate({ from: "/" });
   const openSettingsLink = useEffectEvent(settings);
@@ -1252,8 +1382,8 @@ export function WorkspacePage() {
   }, [settingsTarget, navigate]);
   const skip: CommandId[] = ["ade::Quit"];
   if (!chat || !(threadWindows || poppedOut.has(chat.id))) skip.push("ade::PopOutTab");
-  // The settings search owns Mod+F while the overlay is open, including after a row takes focus.
-  if (modal === "settings" || botModal) skip.push("ade::FindInThread");
+  // The thread is under a page: Settings and the pull requests have a search of their own for Mod+F.
+  if (modal || botModal) skip.push("ade::FindInThread");
   // As in T3 Code, these pages keep Mod+Z: the Appearance page undoes its own changes with it.
   if (modal || botModal) skip.push("ade::UndoThreadChange");
   useCommandHotkeys(run, { skip });
@@ -1383,6 +1513,9 @@ export function WorkspacePage() {
       case "/stats":
         setModal("usage");
         break;
+      case "/wrapped":
+        setModal("wrapped");
+        break;
       case "/voice settings":
         settings("Voice");
         break;
@@ -1404,9 +1537,15 @@ export function WorkspacePage() {
   };
   /** Runs a project script in a terminal; `started` is called once it runs. */
   const startScript = async (command: ProjectCommand, started?: () => void) => {
-    const terminal = await prepareScript(command, started);
+    const terminal = await prepareScript(command, (owner) => terminalId(shownWorkspace.current!, owner), started);
     setExpandRight(false);
-    setWorkspace((old) => old && addTerminal(old, terminal));
+    setWorkspace((old) => old && openTerminal(old, terminal, ownsTerminal));
+  };
+  const runInTerminal = (owner: SessionInfo, line: string) => {
+    const terminal = terminalId(shownWorkspace.current!, owner.id);
+    prepareTypedTerminal(terminal, owner.cwd, line);
+    setExpandRight(false);
+    setWorkspace((old) => old && openTerminal(old, terminal, ownsTerminal));
   };
   const floatDevice = () => {
     device.position(true);
@@ -1414,7 +1553,6 @@ export function WorkspacePage() {
     if (panelSheet) toggleDock("right");
     else if (maximized) setExpandRight(false);
   };
-  const showPanel = (tab: Tab) => setWorkspace((old) => old && showTab(old, tab));
   /** Does what a tab in a window of its own cannot. */
   const popIn = (id: string) => {
     const label = poppedOut.get(id);
@@ -1437,14 +1575,6 @@ export function WorkspacePage() {
         if (chat?.id === asked.session) showRelated(asked.parent, "main");
         if (poppedOut.has(asked.session)) closingSides.current.add(asked.session);
         return popIn(asked.session);
-      case "subagent":
-        showConversation();
-        if (asked.call === null) return showPanel({ kind: "subagents", session: asked.owner });
-        return openSubagent(asked.owner, asked.call, asked.automatic);
-      case "linked":
-        showConversation();
-        setLinkedRequest({ session: asked.owner, kind: asked.item, number: asked.number });
-        return showPanel({ kind: "linked_items", session: asked.owner });
       case "file":
         showConversation();
         return newFileTab(asked.owner, asked.file, asked.document);
@@ -1455,11 +1585,10 @@ export function WorkspacePage() {
         return openBrowser(asked.url, asked.remember);
       case "browser-tab":
         showConversation();
-        return openBrowserTab(asked.url);
+        if (asked.owner) setCurrent(asked.owner);
+        return asked.owner ? openThreadPage(asked.owner, asked.url) : openBrowserTab(asked.url);
       case "project":
         return void openProject(asked.path).catch((error) => problem(String(error)));
-      case "projects":
-        return setModal("projects");
       case "script": {
         if (!owner) return;
         const { action, preview } = asked;
@@ -1515,14 +1644,15 @@ export function WorkspacePage() {
         owner?.id ?? null,
       );
       if (thread && owner && detached.current.get(tabKey(tab)) === origin) {
-        popupTerminals.current.set(tabKey(tab), hostThreadTerminal(label, owner));
+        const name = (opened: readonly string[]) => terminalId(shownWorkspace.current!, owner.id, opened);
+        popupTerminals.current.set(tabKey(tab), hostThreadTerminals(label, owner, name));
         setPoppedOut((old) => new Map(old).set(owner.id, label));
       }
     } catch (error) {
       detached.current.delete(tabKey(tab));
       if (tab.kind === "terminal") returnTerminal(tab.terminal);
       setWorkspace((current) => current && restoreTab(current, tab, origin));
-      setIssue({ kind: "pop", tab, message: `Could not open a separate window. ${String(error)}` });
+      setIssue({ kind: "pop", tab, message: `${translate("Could not open a separate window.")} ${String(error)}` });
     }
   };
 
@@ -1530,7 +1660,8 @@ export function WorkspacePage() {
     <div className="panel-controls">
       {showingPanel && (
         <Tool
-          label={maximized ? "Restore panel size" : "Maximize panel"}
+          side="bottom"
+          label={t(maximized ? "Restore panel size" : "Maximize panel")}
           icon={maximized ? "minimize-2" : "maximize-2"}
           command="ade::MaximizePanel"
           onClick={maximize}
@@ -1539,7 +1670,9 @@ export function WorkspacePage() {
       )}
       {panelSheet && (
         <Tool
-          label="Toggle thread details panel"
+          side="bottom"
+          label={t("Toggle thread details panel")}
+          title={t("Toggle thread details")}
           icon="square-menu"
           command="ade::ThreadDetails"
           onClick={() => {
@@ -1550,8 +1683,8 @@ export function WorkspacePage() {
         />
       )}
       <Tool
-        label="Bottom panel"
-        title="Toggle terminal drawer"
+        side="bottom"
+        label={t("Toggle terminal drawer")}
         icon="panel-bottom"
         command="terminal::ToggleTerminal"
         pressed={!!workspace.bottom?.open}
@@ -1561,8 +1694,8 @@ export function WorkspacePage() {
         }}
       />
       <Tool
-        label="Right panel"
-        title="Toggle right panel"
+        side="bottom"
+        label={t("Toggle right panel")}
         icon="panel-right"
         command="ade::TogglePanel"
         pressed={showingPanel}
@@ -1590,8 +1723,7 @@ export function WorkspacePage() {
     };
     const off = offItems(chat, localProject(chat) && !chat.remote_host && !chat.remote_cwd);
     const session = chat.id;
-    const terminal = () =>
-      setWorkspace((old) => old && addTerminal(old, session + "-" + Date.now().toString(36), "right"));
+    const terminal = () => setWorkspace((old) => old && addTerminal(old, terminalId(old, session), "right"));
     panelItems.push(
       { label: "Browser", icon: "globe", key: "B", onSelect: () => openBrowserTab() },
       { label: "Terminal", icon: "square-terminal", key: "T", onSelect: terminal },
@@ -1629,7 +1761,7 @@ export function WorkspacePage() {
     (botsOn && (!!botPlace || !!botModal)) ||
     !!palette ||
     sheet ||
-    adding ||
+    !!adding ||
     !!cliDialog ||
     !!script ||
     !!picker ||
@@ -1638,9 +1770,9 @@ export function WorkspacePage() {
     (panel.compact && panel.shown);
   const popupLabel = chat && poppedOut.get(chat.id);
   const threadNotice = chat && popupLabel && (
-    <div className="flex flex-col items-center justify-center gap-3 p-4 text-center text-sm">
-      <h3 className="font-medium">{t("This thread is in its own window")}</h3>
-      <div className="flex flex-wrap justify-center gap-2">
+    <div className="flex flex-col items-center justify-center gap-6 p-6 text-center">
+      <h3 className="text-xl font-semibold">{t("This thread is in its own window")}</h3>
+      <div className="flex flex-wrap justify-center gap-4">
         <Button size="sm" onClick={() => toggleThreadWindow(chat.id)}>
           {t("Bring back here")}
         </Button>
@@ -1678,7 +1810,7 @@ export function WorkspacePage() {
           openProject={(path) => openProject(path, sessionForLink)}
           newSession={async (project, command) => {
             const id = await sessionForLink(project, command);
-            if (!id) throw new Error("No session opened. Try opening the link again.");
+            if (!id) throw new Error(translate("No thread opened. Try opening the link again."));
             return id;
           }}
           openWebPage={openWebPage}
@@ -1694,14 +1826,6 @@ export function WorkspacePage() {
         <PopOutRequests run={runForPopOut} />
         <UpdateEverything prepareRestart={prepareRestart} />
         <GitHubStarPrompt />
-        <NewSessionProjectMenu
-          open={choosing}
-          onPick={(path) => {
-            setChoosing(false);
-            void newSession(path);
-          }}
-          onClose={() => setChoosing(false)}
-        />
       </EachAlone>
       <SidebarSurface panel={panel}>
         <RenderErrorBoundary resetKey="">
@@ -1719,10 +1843,7 @@ export function WorkspacePage() {
             panel={panel}
             current={chat?.id}
             headerActions={headerActions}
-            openProjectSettings={(project, session) => {
-              panel.closeMobile();
-              setSettingsProject({ project, session });
-            }}
+            openProjectSettings={openProjectSettings}
             canPopOut={threadWindows}
             poppedOut={poppedOut}
             popOut={threadWindows || poppedOut.size ? toggleThreadWindow : undefined}
@@ -1761,6 +1882,7 @@ export function WorkspacePage() {
             openPage={(next) => {
               panel.closeMobile();
               if (next === "settings") settings();
+              else if (next === "projects") settings("/settings/projects");
               else if (next === "schedules") settings("Scheduled tasks");
               else if (next === "history") settings("/settings/projects#import-projects");
               else setModal(next);
@@ -1773,16 +1895,22 @@ export function WorkspacePage() {
         className="window-content flex min-h-0 min-w-0 flex-1 flex-col"
         inert={panel.compact && panel.shown}
         data-panel-mode={
-          !showingPanel || botPage ? "closed" : maximized ? "maximized" : panelSheet ? "sheet" : "inline"
+          !showingPanel || covered ? "closed" : maximized ? "maximized" : panelSheet ? "sheet" : "inline"
         }
-        style={{ "--preferred-panel-width": panelWidth.width + "px" } as React.CSSProperties}
+        style={panelWidth.style}
       >
-        <header data-tauri-drag-region="deep" inert={!botPage && (panelSheet || maximized)} className="window-titlebar">
+        <header
+          data-tauri-drag-region="deep"
+          inert={!covered && (panelSheet || maximized)}
+          data-empty={(!covered && !chat && !landing && !!list.data?.length) || undefined}
+          className="window-titlebar"
+        >
           <RenderErrorBoundary resetKey={chat?.id ?? ""}>
             {(!panel.shown || panel.compact) && (
               <Tool
-                label="Toggle main sidebar"
-                icon="panel-left-open"
+                side="bottom"
+                label={t("Toggle main sidebar")}
+                icon="panel-left"
                 command="ade::ToggleSidebar"
                 onClick={panel.toggle}
               />
@@ -1795,11 +1923,13 @@ export function WorkspacePage() {
                 onClick={() => run("ade::ToggleBroadcast")}
               />
             )}
-            {botPage && <h2 className="min-w-0 truncate">{placeName(botPage, bots)}</h2>}
-            {!botPage && !chat && !!list.data?.length && (
-              <span className="text-xs text-muted">{t("No active thread")}</span>
+            {botPage && <h2 className="min-w-0 truncate">{placeName(botPage, bots, t)}</h2>}
+            {forgePage && <div ref={setForgeTitle} className="flex min-w-0 items-center gap-2" />}
+            {workflowsPage && <div ref={setForgeTitle} className="-mr-[66px] flex min-w-0 flex-1 items-center gap-2" />}
+            {!covered && !chat && !landing && !!list.data?.length && (
+              <span className="text-xs font-normal text-muted/50">{t("No active thread")}</span>
             )}
-            {!botPage && chat && (
+            {!covered && chat && !popupLabel && (
               <ThreadHeading
                 key={chat.id}
                 session={chat}
@@ -1809,23 +1939,24 @@ export function WorkspacePage() {
                   workspace.center.tabs[0]?.kind === "chat" &&
                   !workspace.left?.open
                 }
-                menu={headerActions}
-                create={() => void startThread()}
-                actions={{
-                  find: () => run("ade::FindInThread"),
-                  fork: () => run("ade::ForkThread"),
-                  sideChat: () => run("ade::SideChat"),
-                  newThread: () => void newSession(projectOf(chat), false, [], chat),
+                menu={{
+                  actions: headerActions,
+                  extras: {
+                    find: () => run("ade::FindInThread"),
+                    fork: () => run("ade::ForkThread"),
+                    sideChat: () => run("ade::SideChat"),
+                    newThread: () => void newSession(projectOf(chat), false, [], chat),
+                  },
                 }}
+                create={() => void newSession(projectOf(chat))}
+                open={setCurrent}
               >
                 <SessionBot session={chat.id} project={projectOf(chat)} />
                 <ThreadPluginStatus session={chat.id} />
-                {!isScratch(chat) && (
-                  <Tool label="Open browser" icon="globe" command="ade::OpenBrowser" onClick={() => openBrowser()} />
-                )}
-                <Tool label="New terminal" icon="square-terminal" onClick={() => newTerminal()} />
                 <Tool
-                  label="Toggle thread details panel"
+                  side="bottom"
+                  label={t("Toggle thread details panel")}
+                  title={t("Toggle thread details")}
                   icon="square-menu"
                   command="ade::ThreadDetails"
                   onClick={toggleDetails}
@@ -1833,7 +1964,7 @@ export function WorkspacePage() {
                 />
               </ThreadHeading>
             )}
-            {!botPage && chat && !showingPanel && panelControls}
+            {!covered && chat && !popupLabel && !showingPanel && panelControls}
           </RenderErrorBoundary>
         </header>
         <Suspense fallback={null}>
@@ -1844,7 +1975,7 @@ export function WorkspacePage() {
             <DockView
               threadNotice={threadNotice}
               onChatBounds={setChatBounds}
-              maximized={maximized && !botPage}
+              maximized={maximized && !covered}
               panelWidth={panelWidth}
               panelControls={panelControls}
               closeSheet={() => {
@@ -1872,11 +2003,19 @@ export function WorkspacePage() {
                   />
                 )
               }
-              // The bots' page covers the right panel, whose header would stay in sight over it.
-              workspace={botPage ? setDock(workspace, "right", { open: false }) : workspace}
+              // A page beside the panel covers the right dock, whose header would stay in sight over it.
+              workspace={covered ? setDock(workspace, "right", { open: false }) : workspace}
               change={setWorkspace}
               place={place}
+              owns={ownsTerminal}
               commands={{
+                newTerminal: (beside, side) => {
+                  if (!beside) return newTerminal();
+                  const { key, next } = terminalBeside(workspace, beside, side);
+                  setWorkspace(next);
+                  requestAnimationFrame(() => focusTab(key));
+                },
+                hideDrawer: () => toggleDock("bottom"),
                 selection,
                 select,
                 close: requestClose,
@@ -1900,7 +2039,13 @@ export function WorkspacePage() {
                 copyId: (kind, id) => {
                   void navigator.clipboard
                     .writeText(id)
-                    .catch(() => problem("Could not copy the " + kind + " ID. Check clipboard access and try again."));
+                    .catch(() =>
+                      problem(
+                        kind === "terminal"
+                          ? "Could not copy the terminal ID. Check clipboard access and try again."
+                          : "Could not copy the thread ID. Check clipboard access and try again.",
+                      ),
+                    );
                 },
                 keepFile: () => {
                   if (displayedFile && displayedFile.owner === chat?.id) newFileTab(chat.id, displayedFile.file);
@@ -1912,6 +2057,12 @@ export function WorkspacePage() {
                   void navigator.clipboard
                     .writeText(value)
                     .catch(() => problem("Could not copy the path. Check clipboard access and try again."));
+                },
+                copyFile: (tab, path) => {
+                  const owner = place(tab);
+                  return owner && !owner.remote_host && !owner.remote_cwd
+                    ? () => void copyFile(owner.id, path, t)
+                    : undefined;
                 },
                 browsers,
                 duplicate: (key) => {
@@ -1961,12 +2112,13 @@ export function WorkspacePage() {
                         void client.invalidateQueries({ queryKey: ["sidebar"] });
                       }}
                       projects={addProject}
-                      openProjects={() => setModal("projects")}
+                      startIn={(from, path) => void moveDraft(from, path)}
+                      landing={landing ? { failed: landingFailed, retry: () => void land() } : undefined}
                       mentionProject={(path) => void openProject(path).catch((e) => problem(String(e)))}
                       mentionEnvironment={() => settings("Environments")}
                       providers={() => settings("Providers")}
                       openBrowser={openBrowser}
-                      openTerminalWeb={browserPrefs.openLinksIn === "builtin" ? openBrowserTab : undefined}
+                      openTerminalWeb={(url) => openThreadPage(owner?.id ?? chat?.id, url)}
                       browserRequest={!thread && isMainBrowser(tab) ? browserRequest : undefined}
                       browserView={tab.kind === "browser" ? browserView(browsers, tabKey(tab)) : undefined}
                       agentBrowser={agentBrowser}
@@ -2035,6 +2187,7 @@ export function WorkspacePage() {
                             }
                           : undefined
                       }
+                      runInTerminal={runInTerminal}
                       mentionSession={(mention) => {
                         mentionIn(mention.parent, mention.link);
                       }}
@@ -2088,6 +2241,9 @@ export function WorkspacePage() {
                       deviceHidden={device.floating}
                       onFloat={(floating) => (floating ? floatDevice() : openDevice())}
                       onClose={() => requestClose([tab])}
+                      onExit={() => shellEnded(tab)}
+                      onDock={thread ? undefined : () => setWorkspace((old) => old && showTab(old, tab))}
+                      beside={allTabs(workspace).flatMap((item) => (item.kind === "lane" ? [item.session] : []))}
                     />
                     {visible && tab.kind === "chat" && device.floating && chat && (
                       <Suspense fallback={null}>
@@ -2105,14 +2261,9 @@ export function WorkspacePage() {
                       <ThreadDetails
                         openBrowser={openBrowser}
                         workspaceControls={
-                          showsPlace(chat) && (
-                            <WorkspaceRow
-                              session={chat}
-                              choose={() => choose(chat, "choose")}
-                              chooseHost={chooseHost(chat)}
-                            />
-                          )
+                          showsPlace(chat) && <WorkspaceRow session={chat} choose={() => choose(chat, "choose")} />
                         }
+                        chooseHost={showsPlace(chat) ? chooseHost(chat) : undefined}
                         key={chat.id}
                         session={chat}
                         showRelated={showRelated}
@@ -2129,9 +2280,9 @@ export function WorkspacePage() {
                         panelAvailable={!panel.compact}
                         inline={canvas.inline}
                         close={toggleDetails}
-                        editScript={() => {
+                        editScript={(edit) => {
                           if (!canvas.inline) setDetails({ id: chat.id, open: false });
-                          setScriptEditor(chat.id);
+                          setScriptEditor({ session: chat.id, edit });
                         }}
                         actions={canLoad ? scripts.data?.actions : undefined}
                         runAction={(action) => {
@@ -2152,7 +2303,7 @@ export function WorkspacePage() {
       <EachAlone>
         {scriptEditor && (
           <Suspense fallback={<p role="status">{t("Reading project scripts…")}</p>}>
-            <ProjectScriptDialog session={scriptEditor} mode="add" close={() => setScriptEditor(undefined)} />
+            <ProjectScriptDialog {...scriptEditor} mode="add" close={() => setScriptEditor(undefined)} />
           </Suspense>
         )}
         {deviceLogin && (
@@ -2170,50 +2321,99 @@ export function WorkspacePage() {
             aria-label={t("Bots")}
             data-covering-page
             tabIndex={-1}
-            className="beside-sidebar fixed top-[52px] right-0 bottom-0 z-20 flex bg-background outline-none"
+            className="beside-sidebar fixed top-(--title-height) right-0 bottom-0 z-20 flex bg-background outline-none"
           >
             <RenderErrorBoundary resetKey="">
-              <Suspense fallback={<p role="status">Opening…</p>}>
+              <Suspense
+                fallback={
+                  <p role="status" className="sr-only">
+                    {t("Opening…")}
+                  </p>
+                }
+              >
                 <BotsPages place={botPage} go={openBots} close={() => setBotPlace(null)} openSession={openBotSession} />
               </Suspense>
             </RenderErrorBoundary>
           </div>
         )}
-        <PageModal open={modal === "projects"} name={t("Projects")} close={() => setModal(null)}>
+        {forgePage && (
+          <div
+            role="region"
+            aria-label={t("Pull requests and issues")}
+            data-covering-page
+            tabIndex={-1}
+            className="beside-sidebar fixed top-(--title-height) right-0 bottom-0 z-20 flex bg-background outline-none"
+          >
+            <RenderErrorBoundary resetKey={forgePage}>
+              <Suspense
+                fallback={
+                  <p role="status" className="sr-only">
+                    {t("Opening…")}
+                  </p>
+                }
+              >
+                <ForgePage
+                  key={pullRequest ? `${pullRequest.session}#${pullRequest.number}` : forgePage}
+                  titleBar={forgeTitle}
+                  session={pullRequest?.session ?? chat?.id ?? ""}
+                  project={pullRequest?.project ?? projectOf(chat)}
+                  initialNumber={pullRequest?.number}
+                  openSession={setCurrent}
+                  handOff={handOff}
+                  addProject={addProject}
+                  kind={forgePage}
+                  close={() => setModal(null)}
+                />
+              </Suspense>
+            </RenderErrorBoundary>
+          </div>
+        )}
+        {workflowsPage && (
+          <div
+            role="region"
+            aria-label={t("Workflows")}
+            data-covering-page
+            tabIndex={-1}
+            className="beside-sidebar fixed top-(--title-height) right-0 bottom-0 z-20 flex bg-background outline-none"
+          >
+            <RenderErrorBoundary resetKey="">
+              <Suspense fallback={null}>
+                <WorkflowsPage
+                  project={projectOf(chat) || undefined}
+                  agent={chat?.command}
+                  titleBar={forgeTitle}
+                  close={() => setModal(null)}
+                  openSession={setCurrent}
+                />
+              </Suspense>
+            </RenderErrorBoundary>
+          </div>
+        )}
+        <PageModal open={modal === "activity"} name={t("Activity")} close={() => setModal(null)}>
           <RenderErrorBoundary resetKey="">
-            <Suspense fallback={<p role="status">Opening…</p>}>
-              <ProjectsPage selected={projectOf(chat) || undefined} close={() => setModal(null)} />
-            </Suspense>
-          </RenderErrorBoundary>
-        </PageModal>
-        <PageModal open={modal === "workflows"} name={t("Workflows")} close={() => setModal(null)}>
-          <RenderErrorBoundary resetKey="">
-            <Suspense fallback={<p role="status">Reading workflows…</p>}>
-              <WorkflowsPage
-                project={projectOf(chat) || undefined}
-                agent={chat?.command}
-                close={() => setModal(null)}
-                openSession={setCurrent}
-              />
-            </Suspense>
-          </RenderErrorBoundary>
-        </PageModal>
-        <PageModal open={modal === "activity"} name="Activity" close={() => setModal(null)}>
-          <RenderErrorBoundary resetKey="">
-            <Suspense fallback={<p role="status">Opening…</p>}>
+            <Suspense
+              fallback={
+                <p role="status" className="sr-only">
+                  {t("Opening…")}
+                </p>
+              }
+            >
               <ActivityPage open={setCurrent} close={() => setModal(null)} />
             </Suspense>
           </RenderErrorBoundary>
         </PageModal>
         <PageModal open={modal === "settings"} name={t("Settings")} close={() => setModal(null)}>
-          <RenderErrorBoundary resetKey={initialSettings ?? ""}>
-            <Suspense fallback={<p role="status">Opening…</p>}>
+          <RenderErrorBoundary resetKey={JSON.stringify(initialSettings)}>
+            <Suspense fallback={<p role="status">{t("Loading…")}</p>}>
               <SettingsPage
-                key={initialSettings}
+                key={JSON.stringify(initialSettings)}
+                prepareRestart={prepareRestart}
                 sessionTitle={chat?.title}
                 skillScope={chat && !chat.private ? chat : undefined}
                 openWorkflows={() => setModal("workflows")}
-                initialPage={initialSettings}
+                initialPage={initialSettings.page}
+                initialProject={initialSettings.project}
+                addProject={addProject}
                 project={projectOf(chat) || undefined}
                 session={chat?.id}
                 startOn={(launch) => void newSession(projectOf(chat), false, launch)}
@@ -2229,7 +2429,7 @@ export function WorkspacePage() {
             <Suspense
               fallback={
                 <div role="status" className="p-6 text-sm text-muted">
-                  Opening usage…
+                  {t("Opening usage…")}
                 </div>
               }
             >
@@ -2237,52 +2437,26 @@ export function WorkspacePage() {
             </Suspense>
           </RenderErrorBoundary>
         </PageModal>
-        <PageModal
-          open={modal === "pull_requests" || modal === "issues"}
-          name={t("Pull requests and issues")}
-          close={() => {
-            if (!document.querySelector(".page-modal :is([data-unsaved], [data-takes-escape])")) setModal(null);
-          }}
-        >
-          <RenderErrorBoundary resetKey={modal ?? ""}>
-            <Suspense fallback={<p role="status">Opening…</p>}>
-              {(modal === "pull_requests" || modal === "issues") &&
-                (pullRequest ? (
-                  <ForgePage
-                    key={`${pullRequest.session}#${pullRequest.number}`}
-                    modal
-                    session={pullRequest.session}
-                    project={pullRequest.project}
-                    openSession={setCurrent}
-                    handOff={handOff}
-                    kind={modal}
-                    initialNumber={pullRequest.number}
-                    close={() => setModal(null)}
-                  />
-                ) : chat ? (
-                  <ForgePage
-                    key={modal + chat.id}
-                    modal
-                    session={chat.id}
-                    project={chat.project}
-                    openSession={canLoad && !chat.remote_cwd && !chat.remote_host ? setCurrent : undefined}
-                    handOff={handOff}
-                    kind={modal}
-                    close={() => setModal(null)}
-                  />
-                ) : (
-                  <ProjectsPage selected={undefined} close={() => setModal(null)} />
-                ))}
+        <PageModal full open={modal === "wrapped"} name="Wrapped 2026" close={() => setModal(null)}>
+          <RenderErrorBoundary resetKey="">
+            <Suspense fallback={null}>
+              <WrappedPage close={() => setModal(null)} />
             </Suspense>
           </RenderErrorBoundary>
         </PageModal>
         <PageModal
           open={botsOn && !!botModal}
-          name={botModal ? placeName(botModal, bots) : t("Bots")}
+          name={botModal ? placeName(botModal, bots, t) : t("Bots")}
           close={() => setBotModal(null)}
         >
           <RenderErrorBoundary resetKey="">
-            <Suspense fallback={<p role="status">Opening…</p>}>
+            <Suspense
+              fallback={
+                <p role="status" className="sr-only">
+                  {t("Opening…")}
+                </p>
+              }
+            >
               {botModal && (
                 <BotsPages
                   place={botModal}
@@ -2323,7 +2497,7 @@ export function WorkspacePage() {
           </div>
         )}
         {picker && (
-          <Suspense fallback={<p role="status">Reading the repository…</p>}>
+          <Suspense fallback={<p role="status">{t("Reading the repository…")}</p>}>
             <WorkspacePicker
               {...picker}
               close={() => setPicker(null)}
@@ -2341,7 +2515,9 @@ export function WorkspacePage() {
         )}
         {closing && (
           <CloseTerminalDialog
-            count={closing.length}
+            terminals={closing.flatMap((tab) =>
+              tab.kind === "terminal" && terminalRunning(tab.terminal) ? [tab.terminal] : [],
+            )}
             finish={(confirmed) => {
               setClosing(null);
               if (confirmed) closeTabs(closing);
@@ -2353,7 +2529,7 @@ export function WorkspacePage() {
           />
         )}
         {pendingCommand && (
-          <Suspense fallback={<p role="status">Opening command…</p>}>
+          <Suspense fallback={<p role="status">{t("Opening command…")}</p>}>
             <ProjectActionDialog
               key={pendingCommand.session.id + ":" + pendingCommand.action.id}
               request={pendingCommand}
@@ -2374,7 +2550,7 @@ export function WorkspacePage() {
           activeProject={chat?.project ?? null}
         />
         {adding && (
-          <Suspense fallback={<p role="status">Opening projects…</p>}>
+          <Suspense fallback={<p role="status">{t("Opening projects…")}</p>}>
             <AddProject
               close={() => setAdding(false)}
               back={() => {
@@ -2382,6 +2558,7 @@ export function WorkspacePage() {
                 setPalette("commands");
               }}
               cwd={chat && !isScratch(chat) ? chat.project : null}
+              start={{ kind: adding }}
               added={(path) => openProject(path)}
             />
           </Suspense>
@@ -2392,7 +2569,7 @@ export function WorkspacePage() {
           </Suspense>
         )}
         {mcpOpen && (
-          <Suspense fallback={<p role="status">Reading connected apps…</p>}>
+          <Suspense fallback={<p role="status">{t("Reading connected apps…")}</p>}>
             <ExternalMcpDialog
               onClose={() => setMcpOpen(false)}
               onManageAccess={() => {
@@ -2413,6 +2590,7 @@ export function WorkspacePage() {
               session={floating.session}
               url={floating.url}
               agents={agents}
+              openInPanel={() => openBrowser(floating.url)}
               {...(floatingAgent && {
                 agent: floatingAgent,
                 muted: browserView(browsers, tabKey(agentTab(floatingAgent.tab, ""))).muted,
@@ -2430,14 +2608,13 @@ export function WorkspacePage() {
           openProject={openProject}
           newProjectSession={(path) => void newSession(path)}
           openSettings={settings}
-          openProjectSettings={(project) => setSettingsProject({ project })}
+          openProjectSettings={openProjectSettings}
           openBrowser={openBrowser}
-          popoutTitle={
-            chat && poppedOut.has(chat.id)
-              ? t("Return to main window")
-              : chat && threadWindows
-                ? t("Pop out into window")
-                : undefined
+          newProject={() => setAdding("new")}
+          openPanel={openConversationPanel}
+          openSessionAt={openSessionAt}
+          threadMenu={(id) =>
+            headerActions.current?.read(id, () => void newSession(projectOf(chat), false, [], chat)) ?? null
           }
           openMcp={() => setMcpOpen(true)}
           actions={localProject(chat) ? (scripts.data?.actions ?? []) : []}
@@ -2452,7 +2629,6 @@ export function WorkspacePage() {
           openSession={setCurrent}
           rows={jumpRows}
           chat={chat?.id}
-          files={listing.isError ? [] : (listing.data?.paths ?? [])}
           openFile={(path, line) => {
             if (!chat) return;
             setOpenFile({ owner: chat.id, request: { path, line } });
@@ -2478,7 +2654,7 @@ export function WorkspacePage() {
           </Suspense>
         )}
         {moving && (
-          <Suspense fallback={<p role="status">Reading available hosts…</p>}>
+          <Suspense fallback={<p role="status">{t("Reading available hosts…")}</p>}>
             <HandoffWindow
               session={list.data?.find((item) => item.id === moving.id) ?? moving}
               close={() => setMoving(null)}
@@ -2495,11 +2671,11 @@ export function WorkspacePage() {
               if (!open) setSettingsProject(undefined);
             }}
           >
-            <DialogPopup size="xl">
-              <DialogHeader title="Project settings" description={settingsProject.project} />
+            <DialogPopup className="w-[min(96vw,44rem)]">
+              <DialogHeader title={t("Project settings")} description={settingsProject.project} />
               <DialogBody>
                 <RenderErrorBoundary resetKey={settingsProject.project}>
-                  <Suspense fallback={<p role="status">Reading project settings…</p>}>
+                  <Suspense fallback={<p role="status">{t("Reading project settings…")}</p>}>
                     <ProjectSettings {...settingsProject} />
                   </Suspense>
                 </RenderErrorBoundary>
@@ -2542,9 +2718,8 @@ function useSave(workspace: Workspace | null) {
       await writer.flush();
       setIssue((previous) => (previous?.kind === "layout" ? null : previous));
     } catch (error) {
-      setIssue(
-        (previous) => previous ?? { kind: "layout", message: `Could not save the window layout. ${String(error)}` },
-      );
+      const message = `${translate("Could not save the window layout.")} ${String(error)}`;
+      setIssue((previous) => previous ?? { kind: "layout", message });
     }
   }, [writer]);
   useLayoutEffect(() => {
@@ -2557,16 +2732,21 @@ function useSave(workspace: Workspace | null) {
     return () => clearTimeout(timer);
   }, [workspace, writer, saveNow]);
   const prepareRestart = useCallback(async () => {
-    if (!canLeaveMemory()) throw new Error("Restart cancelled. Save your memory changes and try again.");
+    if (!canLeaveMemory()) throw new Error(translate("Restart cancelled. Save your memory changes and try again."));
     await flushDrafts();
     await flushEditorDrafts();
     await writer.flush();
   }, [writer]);
   /** False when the app stays open. */
   const saveAndQuit = useCallback(async () => {
-    if (quitting.current || !canLeaveMemory()) return false;
+    if (quitting.current) return false;
+    if (!canLeaveMemory()) {
+      await concealWindows(false);
+      return false;
+    }
     quitting.current = true;
     try {
+      await concealWindows(true);
       await flushDrafts();
       await flushEditorDrafts();
       await writer.flush();
@@ -2574,7 +2754,8 @@ function useSave(workspace: Workspace | null) {
       return true;
     } catch (error) {
       quitting.current = false;
-      setIssue({ kind: "quit", message: `Agent stayed open because saving failed. ${String(error)}` });
+      setIssue({ kind: "quit", message: `${translate("Agent stayed open because saving failed.")} ${String(error)}` });
+      await concealWindows(false);
       return false;
     }
   }, [writer]);
@@ -2583,45 +2764,64 @@ function useSave(workspace: Workspace | null) {
 
 const QUIT_DOUBLE_PRESS_MS = 500;
 
-function useQuitHold(key: Stroke | null, mode: DevicePreferences["confirmQuit"], saveAndQuit: () => Promise<boolean>) {
+/** `asked`: the menu and the system ask this window to quit. Only the main one answers them for the app. */
+function useQuitHold(
+  key: Stroke | null,
+  mode: DevicePreferences["confirmQuit"],
+  saveAndQuit: () => Promise<boolean>,
+  asked = true,
+) {
   const [hint, setHint] = useState<QuitHint | null>(null);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let last: number | undefined;
-    // The window stays covered until the app is gone, whatever keys or focus do meanwhile.
+    let holding = false;
     let closing = false;
-    const release = () => {
-      if (closing) return;
+    let releasing = false;
+    const held = followHeldKey();
+    const clear = () => {
       clearTimeout(timer);
-      timer = undefined;
+      holding = false;
       setHint(null);
     };
     const cancel = () => {
       last = undefined;
-      release();
+      clear();
     };
-    const finish = async () => {
+    const finish = async (byHold = false) => {
       if (closing) return;
-      clearTimeout(timer);
-      setHint((shown) => shown && { ...shown, phase: "closing" });
-      closing = true;
-      closing = await saveAndQuit();
       cancel();
+      closing = true;
+      if (byHold && canLeaveMemory()) {
+        releasing = true;
+        // Elsewhere a window out of sight gives the keyboard away, and with it the key's repeats.
+        if (isMac()) await concealWindows(true);
+        await held.gone();
+        releasing = false;
+      }
+      closing = await saveAndQuit();
     };
     const show = (twice: boolean) => {
       if (closing) return;
-      release();
+      clearTimeout(timer);
+      holding = !twice;
       setHint({ phase: twice ? "twice" : "hold", shortcut: key ? label(key) : "" });
-      timer = twice ? setTimeout(cancel, QUIT_DOUBLE_PRESS_MS) : setTimeout(finish, QUIT_HOLD_MS);
+      timer = twice ? setTimeout(cancel, QUIT_DOUBLE_PRESS_MS) : setTimeout(() => finish(true), QUIT_HOLD_MS);
     };
     const down = (event: KeyboardEvent) => {
+      if (releasing) {
+        event.preventDefault();
+        if (event.key.toLowerCase() === key?.key) held.repeat();
+        return;
+      }
       if (!key || document.activeElement?.closest("[data-recording]")) return;
       if (!matches(event, key)) {
         if (!event.repeat && !["Meta", "Control", "Alt", "Shift"].includes(event.key)) cancel();
         return;
       }
       event.preventDefault();
-      if (event.repeat) return;
+      if (event.repeat) return held.repeat();
+      held.press();
       const now = performance.now();
       if (mode === "direct") return void finish();
       const second = last !== undefined && now - last <= QUIT_DOUBLE_PRESS_MS;
@@ -2630,33 +2830,63 @@ function useQuitHold(key: Stroke | null, mode: DevicePreferences["confirmQuit"],
       if (second) void finish();
     };
     const up = (event: KeyboardEvent) => {
-      if (
-        timer &&
-        mode !== "double-click" &&
-        (event.key.toLowerCase() === key?.key || ["Meta", "Control", "Alt", "Shift"].includes(event.key))
-      )
-        release();
+      if (releasing && event.key.toLowerCase() === key?.key) held.release();
+      if (!holding) return;
+      if (event.key.toLowerCase() !== key?.key && !["Meta", "Control", "Alt", "Shift"].includes(event.key)) return;
+      clearTimeout(timer);
+      holding = false;
+      setHint((hint) => hint && { ...hint, released: true });
+      // Long enough to read, after a tap too.
+      timer = setTimeout(clear, QUIT_HOLD_MS);
     };
     addEventListener("keydown", down);
     addEventListener("keyup", up);
     addEventListener("blur", cancel);
-    const menu = listen("quit-menu", finish);
-    const unlisten = listen("quit", () => show(false));
+    const menu = asked ? listen("quit-menu", () => finish()) : null;
+    // A key held over a browser tab's page comes as the menu's item, once for each repeat.
+    const request = asked
+      ? listen("quit", () => {
+          if (releasing) held.repeat();
+          else if (!holding) show(false);
+        })
+      : null;
     return () => {
       removeEventListener("keydown", down);
       removeEventListener("keyup", up);
       removeEventListener("blur", cancel);
-      void unlisten.then((stop) => stop());
-      void menu.then((stop) => stop());
+      void request?.then((stop) => stop());
+      void menu?.then((stop) => stop());
       cancel();
     };
-  }, [key, mode, saveAndQuit]);
+  }, [key, mode, saveAndQuit, asked]);
   return hint;
 }
 
 async function quitStandalone() {
+  await concealWindows(true);
   await quit();
   return true;
+}
+
+/** Saves what this window holds; the main window's page saves the rest and quits, or brings them all back. */
+async function quitPopOut() {
+  try {
+    await concealWindows(true);
+    await flushDrafts();
+    await flushEditorDrafts();
+    await quitFromPopOut();
+  } catch (error) {
+    await concealWindows(false);
+    notify({ type: "error", title: localeStore.get().translate("Agent did not quit."), description: String(error) });
+  }
+  return false;
+}
+
+export function PopOutQuit() {
+  const keys = useKeys();
+  const { confirmQuit } = useDevicePreferences();
+  const hint = useQuitHold(keys.get("ade::Quit") ?? null, confirmQuit, quitPopOut, false);
+  return <QuitOverlay hint={hint} />;
 }
 
 export function StandaloneQuit() {

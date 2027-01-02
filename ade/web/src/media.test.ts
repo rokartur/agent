@@ -8,6 +8,7 @@ test("a relative media path stays under its own workspace", () => {
     expect(relativeMediaPath(path, "/work")).toBeUndefined();
   expect(attachmentActions("a.png", undefined, "a.png").map((item) => item.id)).toEqual([
     "copy-image",
+    "copy-file",
     "copy-full-path",
     "copy-relative-path",
     "open-file",

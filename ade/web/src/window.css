@@ -14,12 +14,15 @@
 
 :root {
   --composer-outline: var(--border);
+  --toast-top: var(--title-height);
   /* The lights of a macOS window need more of it (native.css). */
-  --window-inset: 12px;
+  --window-inset: 10px;
+  --title-height: 52px;
+  /* The width of the window's buttons at the right end of the title bar (window-caption.css). */
+  --window-caption: 0px;
 }
 .workspace {
   --window-font: -apple-system, "system-ui", "Inter Variable", "Segoe UI", system-ui, sans-serif;
-  --title-height: 52px;
   font-family: var(--window-font);
   letter-spacing: normal;
   background: var(--background);
@@ -41,11 +44,79 @@
   inherits: false;
   initial-value: 1;
 }
+/* How far the right panel is on its way to the whole width. */
+@property --wide {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+/* Sizes that change in each frame of a slide or a drag, handed down only to what reads them: WebKit styles all that
+   inherits a variable anew, 130 ms a frame in a long thread. */
+@property --sidebar-width {
+  syntax: "*";
+  inherits: false;
+}
+@property --preferred-panel-width {
+  syntax: "*";
+  inherits: false;
+}
+@property --panel-overshoot {
+  syntax: "*";
+  inherits: false;
+}
+@property --drag-panel-width {
+  syntax: "*";
+  inherits: false;
+}
+@property --panel-width {
+  syntax: "*";
+  inherits: false;
+}
+@property --notice-shift {
+  syntax: "*";
+  inherits: false;
+}
+@property --chat-inset {
+  syntax: "*";
+  inherits: false;
+}
+/* WebKit 27.3 caches what `var()` made of the first value and keeps it. A container unit keeps an element out of that
+   cache; `shape-margin` has no other effect here. */
+:is(.sidebar-surface, .sidebar-overlay, .session-list, .beside-sidebar, .sidebar-rail) {
+  --sidebar-width: inherit;
+  shape-margin: 1cqw;
+}
+:is(.window-titlebar, [data-panels], .dock-place, [data-dock="right"]) {
+  --preferred-panel-width: inherit;
+  --panel-overshoot: inherit;
+  --drag-panel-width: inherit;
+  shape-margin: 1cqw;
+}
+:is(body, #root, .workspace, .add-project-toasts) {
+  --notice-shift: inherit;
+  shape-margin: 1cqw;
+}
+:is(.chat-body, .chat-backdrop, .transcript, .transcript > *, .thread-find) {
+  --chat-inset: inherit;
+  shape-margin: 1cqw;
+}
+/* The share a panel that slides will end with, there only while `useSlots` measures. */
+@property --ends {
+  syntax: "*";
+  inherits: false;
+}
+[data-slide-ends] :is(.session-list, [data-dock]) {
+  --ends: 1;
+}
+[data-slide-ends] :is([hidden] > .session-list, [data-dock][data-closed]) {
+  --ends: 0;
+}
 .session-list,
 .beside-sidebar,
 [data-dock],
 [data-dock] .panel-controls {
-  transition: --shown var(--appearance-panel-duration, 0ms) var(--ease-standard);
+  transition: var(--appearance-panel-duration, 0ms) var(--ease-panel);
+  transition-property: --shown, --wide;
 }
 [hidden] > .session-list,
 /* Not `[inert]`: an open modal dialog puts that on the docks behind it. */
@@ -96,7 +167,7 @@
   flex: none;
   flex-direction: column;
   width: min(100%, var(--list-width));
-  margin-inline-start: calc(var(--list-width) * (var(--shown) - 1));
+  margin-inline-start: calc(var(--list-width) * (var(--ends, var(--shown)) - 1));
   min-height: 0;
   /* T3 Code 6517, MIT, public/licenses/t3-code-MIT.txt. Keep the theme's colour underneath the grain. */
   --surface-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
@@ -128,7 +199,7 @@
 /* The toggles of the panels stay under the pointer while the bar they belong to slides. */
 :is(.sidebar-header, .window-titlebar) > .window-tool {
   position: fixed;
-  top: 12px;
+  top: calc((var(--title-height) - var(--tool-size, 28px)) / 2);
   left: var(--window-inset);
 }
 .sidebar-header > .window-tool {
@@ -154,24 +225,42 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: var(--tool-size, 28px);
+  height: var(--tool-size, 28px);
   border-radius: var(--radius-control);
   color: inherit;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
-.window-tool:disabled {
+.window-tool:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.5;
 }
-.window-tool:enabled:hover {
-  color: var(--foreground);
-  background: var(--state-hover);
-}
+.window-tool:enabled:not([aria-disabled="true"]):hover,
 .window-tool:is([aria-pressed="true"], [aria-expanded="true"]) {
   color: var(--foreground);
   background: var(--state-selected);
 }
-.window-tool:enabled:active {
-  background: var(--surface-pressed);
+.window-tool:enabled:not([aria-disabled="true"]):active {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+/* The title bar's own buttons, T3 Code's toggle and ghost button. */
+:is(.window-titlebar, .panel-controls) button.window-tool,
+.title-tools button.bots-chip {
+  border-radius: 8px;
+  color: color-mix(in srgb, var(--foreground) 80%, transparent);
+}
+:is(.window-titlebar, .panel-controls)
+  button.window-tool:is(:enabled:not([aria-disabled="true"]):hover, [aria-pressed="true"]),
+.title-tools button.bots-chip:hover {
+  color: color-mix(in srgb, var(--foreground) 80%, transparent);
+  background: var(--state-hover);
+}
+:is(.window-titlebar, .window-history) > button.window-tool {
+  color: var(--text-muted);
+}
+.window-titlebar button.window-tool:is(:disabled, [aria-disabled="true"]) {
+  opacity: 0.64;
 }
 .sidebar-rail {
   position: fixed;
@@ -243,42 +332,95 @@
 .window-titlebar {
   --shown: 0;
   --gap: 12px;
+  --tool-size: 28px;
   width: calc(100% - var(--panel-width) * var(--shown));
   /* Room for the two buttons of .panel-controls. */
-  padding: 0 77px 0 20px;
+  padding: 0 calc(78px + var(--window-caption)) 0 20px;
   gap: var(--gap);
   font: 500 14px/20px var(--window-font);
-  transition: var(--appearance-panel-duration, 0ms) var(--ease-standard);
+  transition: var(--appearance-panel-duration, 0ms) var(--ease-panel);
   transition-property: --shown, padding;
 }
 .window-content[data-panel-mode="inline"] .window-titlebar {
   --shown: 1;
-  padding-right: 13px;
+  padding-right: 12px;
+}
+.window-titlebar[data-empty] {
+  border-bottom: 1px solid var(--border);
 }
 .workspace[data-sidebar="false"] .window-titlebar,
 .workspace[data-compact="true"] .window-titlebar {
-  padding-left: calc(var(--window-inset) + 28px + var(--gap));
+  padding-left: calc(var(--window-inset) + var(--tool-size) + var(--gap));
+}
+.thread-window .window-titlebar {
+  padding-left: max(20px, var(--window-inset));
 }
 .window-crumbs {
+  flex: 1;
+  min-width: 0;
+}
+.window-crumbs ol {
   display: flex;
   min-width: 0;
-  max-width: 58%;
   align-items: center;
-  gap: 12px;
+  gap: var(--gap);
+}
+.window-crumbs li {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 auto;
   color: var(--text-muted);
+}
+.window-crumbs li[aria-hidden] {
+  font-weight: 400;
+}
+/* Out of room, the origin gives way first, then the title, and the project last. */
+.window-crumbs [data-crumb="project"] {
+  flex-shrink: 1;
+}
+.window-crumbs [data-crumb="origin"] {
+  flex-shrink: 10000;
+}
+.window-crumbs [data-crumb="title"] {
+  flex-shrink: 100;
+  min-width: 40px;
+  color: var(--foreground);
+}
+.window-crumbs [data-crumb="title"]:has(input) {
+  flex: 1;
+}
+.window-crumbs [data-crumb]:not([data-crumb="title"]) > * {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  border-radius: 4px;
+}
+.window-crumbs button:focus-visible {
+  --focus-outline-offset: -2px;
+}
+.window-crumbs .window-crumb-mark {
+  width: 14px;
+  height: 14px;
+  font-size: 9px;
 }
 .thread-details {
   position: absolute;
-  top: 8px;
+  top: 12px;
   right: 12px;
   z-index: 12;
+  display: flex;
+  flex-direction: column;
   width: min(17.5rem, calc(100% - 24px));
-  max-height: calc(100% - 20px);
-  overflow: auto;
+  max-height: calc(100% - 24px);
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-surface);
-  background: var(--surface-raised);
   box-shadow: var(--shadow-raised);
+  /* T3 Code's glass: 84% at the default setting, solid at 100. */
+  background: color-mix(in srgb, var(--surface-raised) calc(18% + var(--appearance-glass, 80%) * 0.82), transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   color: color-mix(in srgb, var(--foreground) 80%, transparent);
   font: 500 0.875rem/1.25rem var(--window-font);
   transform-origin: top right;
@@ -291,8 +433,9 @@
     scale: 0.96;
   }
 }
-.thread-details[data-inline="true"] {
-  top: 12px;
+:root[data-high-contrast="true"] .thread-details {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
 }
 /* T3 Code's blocks: a hairline to both edges of the card between neighbors, none around an empty one. */
 .thread-details-section,
@@ -303,7 +446,14 @@
 .thread-details-item:not(:has(> [data-details-block] > :not(:empty))) {
   display: none;
 }
-.thread-details-unit:has([data-details-block] > :not(:empty)) ~ .thread-details-unit {
+/* The card clips the first one's line: `:has() ~` made WebKit style the whole thread anew when the card came or went. */
+.thread-details-units {
+  margin-top: -1px;
+}
+.thread-details-units + .thread-details-group {
+  margin-top: 1px;
+}
+.thread-details-unit {
   border-top: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
 }
 .thread-details-item {
@@ -311,9 +461,6 @@
 }
 .thread-details-group .thread-details-section {
   padding: 0;
-}
-.thread-location [role="group"] {
-  border-color: transparent;
 }
 /* The grip stays out of the flow in the card's left gutter, and shows for the block under the pointer. */
 .thread-details-grip {
@@ -361,47 +508,22 @@
 .thread-details-item[data-drop="after"]::after {
   bottom: -1px;
 }
-.thread-location-bare {
-  padding: 8px 8px 0;
-  height: 2.5rem;
-}
-/* At rest the card reads as T3 Code's; its own buttons come with the pointer or the focus. */
-.thread-details-tools,
-.thread-location > .thread-location-folder {
-  display: flex;
-  opacity: 0;
-}
-.thread-details:hover .thread-details-tools,
-.thread-details-tools:focus-within,
-.thread-details-tools:has([aria-expanded="true"]),
-.thread-location:hover > .thread-location-folder,
-.thread-location > .thread-location-folder:focus-visible {
-  opacity: 1;
-}
-.thread-location {
-  display: flex;
-  align-items: center;
-  height: 2rem;
-}
-.thread-action,
-.thread-location-folder {
+.thread-action {
   display: flex;
   align-items: center;
   gap: 10px;
   height: 2rem;
   border-radius: var(--radius-control);
   padding-inline: 10px;
+  transition:
+    scale var(--duration-spring) var(--ease-spring),
+    background-color var(--duration-fast) var(--ease-standard);
 }
-.thread-location-folder {
-  justify-content: center;
-  width: 2rem;
+.thread-action:active {
+  scale: 0.97;
+  transition-duration: var(--duration-instant);
 }
-.thread-action,
-.thread-location-folder {
-  @apply press;
-}
-.thread-action:hover,
-.thread-location-folder:hover {
+.thread-action:hover {
   background: var(--state-hover);
 }
 .thread-details .toolbar-glyph {
@@ -410,10 +532,6 @@
 }
 .window-crumbs button:hover {
   color: var(--foreground);
-}
-.window-crumbs > span:last-child {
-  color: var(--text-muted);
-  font-weight: 400;
 }
 .thread-heading {
   container: thread-heading / inline-size;
@@ -448,20 +566,14 @@
 .thread-title-button:is(:hover, :focus-visible) [data-thread-title-chevron] {
   opacity: 1;
 }
-@media (prefers-reduced-motion: reduce) {
-  [data-thread-title-chevron] {
-    transition: none;
-  }
-}
 .title-tools {
   gap: 4px;
-  color: color-mix(in srgb, var(--foreground) 70%, transparent);
 }
-.title-tools .window-tool:first-child {
-  opacity: 0;
-}
-.title-tools:is(:hover, :focus-within) .window-tool:first-child {
-  opacity: 1;
+@media (width < 640px) {
+  .title-tools .bots-chip > span:last-child,
+  .window-crumbs .window-crumb-mark + span {
+    display: none;
+  }
 }
 .home-empty {
   padding-block: 0;
@@ -485,11 +597,6 @@
   gap: 8px;
   margin-top: 24px;
 }
-@media (hover: none) {
-  .title-tools .window-tool:first-child {
-    opacity: 1;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .workspace *,
   .workspace *::before,
@@ -498,64 +605,83 @@
     animation-duration: 0s;
   }
 }
-/* Below this the crumbs shrink to their slashes. */
-@container thread-heading (width < 24rem) {
-  .window-crumbs,
-  [data-thread-title-chevron] {
-    display: none;
-  }
-}
-@media (max-width: 560px) {
+@media (width < 640px) {
   .window-titlebar {
-    --gap: 6px;
-    padding-right: 62px;
+    --gap: 8px;
+    --tool-size: 32px;
+    padding: 0 calc(88px + var(--window-caption)) 0 12px;
   }
-  .workspace .window-titlebar > .panel-controls {
-    right: 6px;
-    gap: 0;
-  }
-  .window-crumbs {
-    max-width: 28%;
-    gap: 4px;
-  }
-  .title-tools {
-    gap: 0;
-  }
-  .title-tools .window-tool:first-child {
-    display: none;
+  .panel-controls {
+    --tool-size: 32px;
   }
 }
 
 /* The right dock has its own part of the title bar. The shared variable
    updates both edges in the same frame throughout a pointer drag. */
-.window-content {
+.window-titlebar,
+[data-turning],
+[data-dock="right"] {
+  --panel-most: max(360px, min(70vw, calc(100% - 360px)));
+  /* The chat keeps 640px, less what the user dragged the panel past that (softPanelLimit in panel-width.ts). */
+  --panel-soft: calc(max(540px, min(var(--panel-most), calc(100% - 640px))) + var(--panel-overshoot, 0px));
   --panel-width: clamp(
     360px,
-    var(--drag-panel-width, var(--preferred-panel-width)),
-    max(360px, min(70vw, calc(100% - 360px)))
+    var(--drag-panel-width, min(var(--preferred-panel-width), var(--panel-soft))),
+    var(--panel-most)
   );
 }
 [data-dock="left"] {
   width: var(--dock-size);
-  margin-left: calc(var(--dock-size) * (var(--shown) - 1));
+  margin-left: calc(var(--dock-size) * (var(--ends, var(--shown)) - 1));
 }
 [data-dock="bottom"] {
   height: var(--dock-size);
-  margin-bottom: calc(var(--dock-size) * (var(--shown) - 1));
+  margin-bottom: calc(var(--dock-size) * (var(--ends, var(--shown)) - 1));
 }
 [data-dock="right"] {
   margin-top: calc(-1 * var(--title-height));
-  margin-right: calc(var(--panel-width) * (var(--shown) - 1));
+  margin-right: calc(var(--panel-width) * (var(--ends, var(--shown)) - 1));
   width: var(--panel-width);
   position: relative;
   background: var(--background);
   border-left: 1px solid var(--border);
 }
+/* On its way to the whole width and back the panel has the width it ends with, and its edge goes from one to the other. */
+[data-dock][data-wide] {
+  --wide: 1;
+}
+[data-turning="wider"] {
+  padding-right: var(--panel-width);
+}
+[data-turning="wider"] > .dock-place > [data-dock="right"] {
+  position: absolute;
+  inset: 0 auto 0 calc((100% - var(--panel-width)) * (1 - var(--wide)));
+}
+[data-turning="narrower"] > .dock-place > [data-dock="right"] {
+  left: calc((var(--panel-width) - 100%) * var(--wide));
+}
+[data-slide-ends] [data-turning] > .dock-place > [data-dock="right"] {
+  left: 0;
+}
+[data-turning="narrower"] > .dock-place > [data-dock="right"]::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 100%;
+  width: 100vw;
+  background: inherit;
+}
+[data-turning] [data-dock="right"] .panel-controls {
+  position: fixed;
+  z-index: 1;
+  top: 0;
+  right: calc(12px + var(--window-caption));
+  height: var(--title-height);
+}
 [data-panel-header] {
   flex: 0 0 var(--title-height);
   min-width: 0;
   gap: 4px;
-  padding-inline: 8px 12px;
+  padding-inline: 8px calc(12px + var(--window-caption));
 }
 .panel-controls {
   position: relative;
@@ -567,14 +693,14 @@
   margin-inline-start: auto;
   /* The tabs of the dock slide under them. */
   background: var(--background);
-  color: color-mix(in srgb, var(--foreground) 70%, transparent);
 }
 .window-titlebar > .panel-controls {
   position: fixed;
   z-index: 1;
   top: 0;
-  right: 12px;
+  right: calc(13px + var(--window-caption));
   height: var(--title-height);
+  background: none;
 }
 [data-dock][data-closed] .panel-controls {
   visibility: hidden;
@@ -583,17 +709,25 @@
   position: absolute;
   top: 0;
   bottom: 0;
+  /* Half of it stands outside the panel: a browser tab's native view covers what is inside. */
   left: -5px;
   width: 9px;
   cursor: col-resize;
   z-index: 4;
   touch-action: none;
 }
-.workspace-divider:is(:focus-visible, :hover, :active)::before {
+.workspace-divider::before {
   content: "";
   position: absolute;
-  inset: 0 3px;
-  background: var(--accent);
+  inset: 0 auto 0 4px;
+  width: 1px;
+  transition: background-color var(--duration-standard) var(--ease-standard);
+}
+.workspace-divider:hover::before {
+  background: var(--border);
+}
+.workspace-divider:is(:focus-visible, :active)::before {
+  background: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 .window-content[data-panel-mode="maximized"] [data-dock="right"] {
   border-left: none;
@@ -603,14 +737,42 @@
   .window-content:not([data-panel-mode="maximized"]) [data-dock="right"] {
     --panel-width: clamp(320px, 42vw, 448px);
     position: fixed;
-    inset: 0 0 0 auto;
+    inset: 0 calc(-32px * (1 - var(--ends, var(--shown)))) 0 auto;
     z-index: 21;
     margin-top: 0;
+    margin-right: 0;
+    background: var(--background);
     box-shadow: var(--shadow-floating);
+    opacity: var(--shown);
   }
   .window-content:not([data-panel-mode="maximized"]) [data-panel-content] {
     z-index: 22;
     background: var(--background);
+  }
+  .window-content:not([data-panel-mode="maximized"])
+    [data-panel-content]
+    :is([data-file-toolbar], [data-slot="diff-review-toolbar"]) {
+    height: 40px;
+    margin-bottom: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  }
+  .window-content:not([data-panel-mode="maximized"]) [data-dock="right"] .panel-controls {
+    right: 0;
+    background: none;
+  }
+}
+@media (width <= 980px) and (prefers-reduced-motion: no-preference) {
+  .window-content:not([data-panel-mode="maximized"]) [data-dock="right"] {
+    transition-duration: var(--duration-layout);
+  }
+  .window-content:not([data-panel-mode="maximized"]) [data-panel-content] {
+    transition: opacity var(--duration-layout) var(--ease-panel);
+    @starting-style {
+      opacity: 0;
+    }
+  }
+  .window-content:not([data-panel-mode="maximized"]) [data-panel-content][inert] {
+    opacity: 0;
   }
 }
 @media (width <= 760px) {

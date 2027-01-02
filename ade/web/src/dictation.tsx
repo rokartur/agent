@@ -21,7 +21,7 @@ import {
   type Ref,
 } from "react";
 import { createPortal } from "react-dom";
-import { useTranslation } from "./internationalization";
+import { msg, translate, useTranslation } from "./internationalization";
 import { Icon, ToolbarGlyph } from "./icon";
 import { formatDuration } from "./media";
 import {
@@ -129,7 +129,7 @@ function deviceVoice() {
     start: async (options, onEvent) => {
       const prefs = loadPrefs();
       if (options.mode === "transcribe" && prefs.voiceEngine === "off")
-        throw new Error("unavailable: Transcription is turned off.");
+        throw new Error("unavailable: " + msg("Transcription is turned off."));
       // The app ends a running recording for a new one, so another window's is asked about first.
       if (!(await own.take())) throw new Error("start-failed: " + DICTATION_REFUSALS.busy);
       return dictationStart(
@@ -277,7 +277,11 @@ export function VoiceButton({
   const t = useTranslation();
   const recording = phase === "preparing" || phase === "recording";
   const label =
-    phase === "transcribing" ? "Transcribing voice input" : recording ? "Stop voice input" : "Start voice input";
+    phase === "transcribing"
+      ? t("Transcribing voice input")
+      : recording
+        ? t("Stop voice input")
+        : t("Start voice input");
   return (
     <Tip
       label={recording ? t("Stop voice input. Esc discards the recording") : label}
@@ -335,8 +339,8 @@ export function VoicePill({
     : state.phase === "preparing"
       ? t("Starting…")
       : state.phase === "transcribing"
-        ? "Transcribing…"
-        : "Listening…";
+        ? t("Transcribing…")
+        : t("Listening…");
   const recording = state.phase === "recording";
   const heard = recording ? state.partial : "";
   const words = useMemo(() => heard.split(/\s+/).filter(Boolean), [heard]);
@@ -389,7 +393,7 @@ export function VoicePill({
           {t("Skip")}
         </Button>
       )}
-      {hint && state.phase !== "transcribing" && <span className="whitespace-nowrap text-muted">{hint}</span>}
+      {hint && state.phase !== "transcribing" && <span className="whitespace-nowrap text-muted">{t(hint)}</span>}
       {state.phase !== "transcribing" && (
         <Tip label={t("Discard recording")} keys="escape">
           <Button type="button" variant="ghost" size="icon-xs" aria-label={t("Discard recording")} onClick={onCancel}>
@@ -434,13 +438,16 @@ export function VoiceNote({
   return (
     <div
       role="alert"
-      title={error.message}
-      className="flex min-w-0 items-center gap-1.5 rounded-control bg-surface-raised py-1 pr-1 pl-3 text-xs text-secondary shadow-raised transition-[opacity,translate] duration-(--duration-standard) ease-enter starting:translate-y-2 starting:opacity-0"
+      title={t(error.message)}
+      className={cn(
+        "flex min-w-0 items-center gap-1.5 rounded-control bg-surface-raised py-1 pr-1 pl-3 text-xs text-secondary shadow-raised transition-[opacity,translate] duration-(--duration-standard) ease-enter starting:translate-y-2 starting:opacity-0",
+        full ? "rounded-control" : "rounded-full",
+      )}
     >
       <Icon name="triangle-alert" className="size-3.5 shrink-0" />
       <span className={full ? "min-w-0 break-words" : "truncate"}>
-        <span className="font-medium text-foreground">{error.label}</span>
-        {error.message !== error.label && <span className={full ? undefined : "sr-only"}>. {error.message}</span>}
+        <span className="font-medium text-foreground">{t(error.label)}</span>
+        {error.message !== error.label && <span className={full ? undefined : "sr-only"}>. {t(error.message)}</span>}
       </span>
       {onRetry && RETRIABLE.includes(error.code) && (
         <Button type="button" variant="ghost" size="xs" onClick={onRetry}>
@@ -494,7 +501,7 @@ export function takesDictation<Field extends DictationField>(
 }
 
 /** The CLI's line for a `/voice` recording, as short as the pill allows. */
-export const VOICE_COMMAND_HINT = "Enter to finish";
+export const VOICE_COMMAND_HINT = msg("Enter to finish");
 
 /** The seconds a recording has run, refreshed while it records. */
 export function useElapsed(startedAt: number | null) {
@@ -552,6 +559,7 @@ export function DictationControls({
   rack,
   ref,
 }: Props) {
+  const t = useTranslation();
   const owner = useId();
   const project = useContext(SpeechProject);
   const prefs = useMediaPrefs();
@@ -588,7 +596,7 @@ export function DictationControls({
         const words = transcriptInsertion(field.value, start, end, text);
         if (!words) return;
         insertText(field, words, start, end);
-        now.announce("Voice input added to the message.");
+        now.announce(translate("Voice input added to the message."));
       },
       audio: (file) => composer.current.addFiles([file]),
     }),
@@ -604,7 +612,7 @@ export function DictationControls({
   const answerSink = (started: HTMLTextAreaElement | HTMLInputElement): VoiceSink => ({
     text: (text) => {
       if (!takesDictation(started, aim.current)) {
-        setSaid("Voice input was discarded: its answer is no longer shown.");
+        setSaid(msg("Voice input was discarded: its answer is no longer shown."));
         return;
       }
       const start = started.selectionStart ?? started.value.length;
@@ -613,10 +621,10 @@ export function DictationControls({
       if (!words) return;
       // The kit's insertion asks of the field only what a one-line text field has too.
       insertText(started as HTMLTextAreaElement, words, start, end);
-      setSaid("Voice input added to the answer.");
+      setSaid(msg("Voice input added to the answer."));
     },
     // An answer takes no recording yet, and the message's attachments are not the place for one made here.
-    audio: () => setSaid("The recording was not kept: an answer takes text only."),
+    audio: () => setSaid(msg("The recording was not kept: an answer takes text only.")),
   });
   /** Whether a recording can start now: always for the message, for an answer only while its field takes words. */
   const ready = () => aim.current === undefined || takesDictation(aim.current, aim.current);
@@ -642,7 +650,7 @@ export function DictationControls({
     if (off || busy) return;
     if (mine && (state.phase === "preparing" || state.phase === "recording")) return void voice.stop();
     if (mine && state.phase === "transcribing") return;
-    if (!ready()) return setSaid("The answer cannot take voice input right now.");
+    if (!ready()) return setSaid(msg("The answer cannot take voice input right now."));
     // Idle, or showing an error: a click starts over.
     voice.dismiss();
     void begin("send");
@@ -667,9 +675,9 @@ export function DictationControls({
             const field = aim.current;
             // Enter and Esc reach the recording through the field the words are for.
             (field ?? composer.current.textareaRef.current)?.focus();
-            const keys = "Recording. Enter ends it, Esc or Ctrl+C discards it.";
+            const keys = msg("Recording. Enter ends it, Esc or Ctrl+C discards it.");
             if (field) setSaid(keys);
-            else if (mode === "stop") composer.current.announce(keys);
+            else if (mode === "stop") composer.current.announce(translate(keys));
             return latest.current.begin(mode);
           },
         }),
@@ -798,7 +806,7 @@ export function DictationControls({
     <div ref={root} className="flex min-w-0 items-center gap-1.5" data-voice={shown ? state.phase : "idle"}>
       {target !== undefined && (
         <span role="status" className="sr-only">
-          {said}
+          {t(said)}
         </span>
       )}
       {place ? createPortal(recording, place) : recording}

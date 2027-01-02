@@ -78,7 +78,7 @@ function Editor({ edit }: { edit: MemoryEdit }) {
       await navigator.clipboard.writeText(text);
       setCopied(true);
     } catch {
-      setCopyError("Copy failed. Select the text in the editor and copy it manually.");
+      setCopyError(t("Copy failed. Select the text in the editor and copy it manually."));
     }
   };
   return (
@@ -88,8 +88,8 @@ function Editor({ edit }: { edit: MemoryEdit }) {
         if (!shown) requestClose();
       }}
     >
-      <DialogPopup size="xl" initialFocus={() => input.current}>
-        <DialogHeader title={file.title ?? "Edit memory document"} description={file.path} />
+      <DialogPopup className="w-[44rem] max-w-[94vw]" initialFocus={() => input.current}>
+        <DialogHeader title={file.title ?? t("Edit memory document")} description={file.path} />
         <DialogBody>
           <div className="flex flex-col gap-3 text-sm" ref={region}>
             {status ? (
@@ -97,7 +97,7 @@ function Editor({ edit }: { edit: MemoryEdit }) {
             ) : (
               <textarea
                 ref={input}
-                aria-label={file.title ? "Document" : "Memory document"}
+                aria-label={file.title ? t("Document") : t("Memory document")}
                 spellCheck={false}
                 readOnly={saving || confirm}
                 className="field h-[44vh] w-full resize-y rounded-control border p-3 font-mono text-sm leading-5"
@@ -108,10 +108,10 @@ function Editor({ edit }: { edit: MemoryEdit }) {
                 }}
               />
             )}
-            {saving && <p role="status">Saving the document…</p>}
+            {saving && <p role="status">{t("Saving the document…")}</p>}
             {error && (
               <p role="alert" className="text-danger">
-                {error} Your text is still here. Copy it, reopen the document and compare with the current file.
+                {error} {t("Your text is still here. Copy it, reopen the document and compare with the current file.")}
               </p>
             )}
             {copyError && (
@@ -120,22 +120,26 @@ function Editor({ edit }: { edit: MemoryEdit }) {
               </p>
             )}
             {confirm ? (
-              <div role="group" aria-label="Unsaved changes" className="flex flex-wrap items-center justify-end gap-2">
+              <div
+                role="group"
+                aria-label={t("Unsaved changes")}
+                className="flex flex-wrap items-center justify-end gap-2"
+              >
                 <p className="me-auto" role="alert">
-                  Discard your unsaved edits?
+                  {t("Discard your unsaved edits?")}
                 </p>
                 <Button size="sm" variant="secondary" ref={keep} onClick={() => setConfirm(false)}>
-                  Keep editing
+                  {t("Keep editing")}
                 </Button>
-                <Button size="sm" className="[--lit:var(--danger-fill)]" onClick={() => closeMemory(edit)}>
-                  Discard changes
+                <Button size="sm" onClick={() => closeMemory(edit)}>
+                  {t("Discard changes")}
                 </Button>
               </div>
             ) : (
               <div className="flex justify-end gap-2">
                 {error && (
                   <Button size="sm" variant="secondary" onClick={() => void copy()}>
-                    {copied ? t("Copied") : "Copy edits"}
+                    {copied ? t("Copied") : t("Copy edits")}
                   </Button>
                 )}
                 <Button size="sm" variant="secondary" disabled={saving} onClick={requestClose}>

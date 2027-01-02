@@ -60,6 +60,10 @@ export function canOperate(known: Me | null | undefined, method: string) {
   return !!known?.client.scopes.includes(OPERATE) && offers(known, method);
 }
 
+export function canReadChanges(known: Me | null | undefined) {
+  return !!known?.client.scopes.includes(FILES) && offers(known, "review_snapshot");
+}
+
 /** A file the computer is taking in pieces. `path` names it once it is whole. */
 export type UploadStatus = {
   id: string;
@@ -84,12 +88,15 @@ export class TransportError extends Error {
   readonly code: string;
   readonly status: number;
   readonly scope: string | undefined;
-  constructor(code: string, message: string, status = 0, scope?: string) {
+  /** Seconds after which the computer wants to be asked again; 0 when it named none. */
+  readonly retryAfter: number;
+  constructor(code: string, message: string, status = 0, scope?: string, retryAfter = 0) {
     super(message);
     this.name = "TransportError";
     this.code = code;
     this.status = status;
     this.scope = scope;
+    this.retryAfter = retryAfter;
   }
   get network() {
     return this.code === "network" || this.code === "timeout";
@@ -257,7 +264,8 @@ export function createTransport(options: TransportOptions = {}) {
     const code = body.error?.code ?? (response.status === 401 ? "unpaired" : "failed");
     const message = body.error?.message || messageFor(code, response.status, body.error?.scope);
     if (response.status === 401 && current()) lose(unauthorized(code));
-    throw new TransportError(code, message, response.status, body.error?.scope);
+    const retryAfter = Number(response.headers.get("Retry-After")) || 0;
+    throw new TransportError(code, message, response.status, body.error?.scope, retryAfter);
   }
 
   function lose(reason: Unpaired) {

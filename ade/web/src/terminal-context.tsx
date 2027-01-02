@@ -30,8 +30,11 @@ export function TerminalContextInlineChip({ text, remove }: { text: string; remo
   const t = useTranslation();
   if (!text.includes("> Terminal output (")) return null;
   return quoteBlocks(text).map((block) => {
-    const label = /^> (Terminal output \(lines? \d+(?:–\d+)?\)):\n/u.exec(block.markdown)?.[1];
-    if (!label) return null;
+    const lines = /^> Terminal output \(lines? (\d+(?:–\d+)?)\):\n/u.exec(block.markdown)?.[1];
+    if (!lines) return null;
+    const label = lines.includes("–")
+      ? t("Terminal output (lines {lines})", { lines })
+      : t("Terminal output (line {line})", { line: lines });
     return (
       <span
         key={block.start}

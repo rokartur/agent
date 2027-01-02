@@ -74,7 +74,7 @@ export function SidebarMenu({
   return (
     <Menu controller={controller} onAction={(value) => controller.getPayload()?.run(value)}>
       <MenuContent
-        className={threadTitle ? "sb-menu sb-thread-title-menu" : "sb-menu sb-row-menu"}
+        className="sb-menu"
         sideOffset={0}
         collisionPadding={threadTitle ? 12 : 4}
         container={container}
@@ -111,27 +111,32 @@ function RequestedItems({ request, threadTitle }: { request: MenuRequest; thread
 }
 
 const threadGlyphs: Readonly<Partial<Record<string, IconName>>> = {
-  find: "search",
-  popout: "external-link",
-  "new-thread-on-branch": "message-circle",
+  find: "text-search",
+  popout: "square-arrow-out-up-right",
+  "new-thread-on-branch": "message-square-plus",
   pin: "pin",
-  unpin: "pin",
+  unpin: "pin-off",
   settle: "circle-check",
   unsettle: "circle-check",
   snooze: "clock",
-  unsnooze: "bell",
-  group: "layers",
-  groups: "layers",
-  ungroup: "layers",
+  unsnooze: "clock",
+  group: "list-tree",
+  groups: "list-tree",
+  ungroup: "ungroup",
   rename: "pencil",
   "regenerate-title": "refresh-cw",
   "force-stop": "square",
-  "mark-unread": "inbox",
+  "mark-read": "mail-open",
+  "mark-unread": "mail-open",
+  "give-to-bot": "bot",
   "move-workspace": "folder",
-  "continue-elsewhere": "network",
+  "continue-elsewhere": "monitor-up",
   "turn-into-project": "folder-plus",
-  "auto-settle": "clock",
-  "copy-thread": "external-link",
+  "auto-settle": "timer",
+  "copy-thread": "message-circle",
+  "copy-thread-id": "hash",
+  "copy-branch": "git-branch",
+  "copy-path": "folder",
   copy: "copy",
   "project-settings": "settings",
   archive: "archive",
@@ -140,7 +145,7 @@ const threadGlyphs: Readonly<Partial<Record<string, IconName>>> = {
 };
 
 function ThreadGlyph({ item }: { item: MenuNode }) {
-  const name = threadGlyphs[item.id];
+  const name = item.label === "Return to main window" ? "square-arrow-down-left" : threadGlyphs[item.id];
   if (!name) return null;
   return <Icon name={name} className={item.destructive ? "size-4 shrink-0" : "size-4 shrink-0 text-muted"} />;
 }
@@ -158,7 +163,7 @@ export function MenuNodes({ items, threadTitle = false }: { items: MenuNode[]; t
             {t(item.label)}
           </MenuSubTrigger>
           <MenuSubContent className="sb-menu">
-            <MenuNodes items={item.children} />
+            <MenuNodes items={item.children} threadTitle={threadTitle} />
           </MenuSubContent>
         </MenuSub>
       ) : (

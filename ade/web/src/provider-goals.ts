@@ -1,3 +1,4 @@
+import { translate } from "./internationalization";
 import type { Command } from "./ipc";
 
 export const GOAL_HINT = "objective | pause | resume | clear";
@@ -56,7 +57,7 @@ export function goalMenu(adapter: GoalAdapter, commands: Command[]): Command[] {
   const existing = commands.find(({ name }) => name === "goal");
   const goal = {
     name: "goal",
-    description: existing?.description || "Set, check or manage a thread goal",
+    description: existing?.description || translate("Set, check or manage a thread goal"),
     hint: GOAL_HINT,
     wait_for_turn: false,
   };

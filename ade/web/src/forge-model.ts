@@ -1,117 +1,8 @@
-// What the forge page, Git actions and linked items work out without asking Rust: filters, groups, saved views, the
-// Shift-drag selection, which Git actions a checkout offers, how a link or an artifact may open, and what a watch says.
+// What the forge page, Git actions and linked items work out without asking Rust: which Git actions a checkout offers,
+// how a link or an artifact may open, and what a watch says. The lists have forge-list-model.ts.
 import type { DiffComment } from "@rokartur/ui/diff-review";
-import type {
-  ForgeCheck,
-  ForgeGitStatus,
-  ForgeKind,
-  ForgeLineComment,
-  ForgeRow,
-  ForgeView,
-  ForgeWatchState,
-} from "./forge-ipc";
-
-export type RowFilter = { text?: string; group?: string; author?: string; assignee?: string; label?: string };
-export type Grouping = "review" | "author" | "none";
-export type Sorting = "updated" | "number" | "title";
-
-/** The list groups in T3 Code's order; closed and merged ones show when the state filter asks for them. */
-export const GROUPS = ["Changes requested", "Waiting for review", "Approved", "Draft", "Merged", "Closed"];
-
-export function filterRows(rows: ForgeRow[], filter: RowFilter): ForgeRow[] {
-  const text = (filter.text ?? "").trim().toLowerCase();
-  return rows.filter(
-    (row) =>
-      `#${row.number} ${row.title} ${row.author}`.toLowerCase().includes(text) &&
-      (!filter.group || row.group === filter.group) &&
-      (!filter.author || row.author === filter.author) &&
-      (!filter.assignee || row.assignees.includes(filter.assignee)) &&
-      (!filter.label || row.labels.includes(filter.label)),
-  );
-}
-
-export function sortRows(rows: ForgeRow[], sort: Sorting): ForgeRow[] {
-  const sorted = [...rows];
-  if (sort === "title") return sorted.sort((a, b) => a.title.localeCompare(b.title));
-  if (sort === "number") return sorted.sort((a, b) => b.number - a.number);
-  return sorted.sort((a, b) => b.updated.localeCompare(a.updated));
-}
-
-/** Rows without a group, issues, come back as one unnamed group. */
-export function groupRows(rows: ForgeRow[], by: Grouping): { name: string; rows: ForgeRow[] }[] {
-  if (by === "none" || rows.every((row) => !row.group)) return [{ name: "", rows }];
-  const names = by === "review" ? GROUPS : [...new Set(rows.map((row) => row.author))].sort();
-  const of = (row: ForgeRow) => (by === "review" ? row.group : row.author);
-  return names
-    .map((name) => ({ name, rows: rows.filter((row) => of(row) === name) }))
-    .filter((group) => group.rows.length > 0);
-}
-
-/** The rows a Shift-drag covers, from the row it began on to the row it is over, in the list's order. */
-export function dragSelection(order: number[], from: number, to: number): number[] {
-  const [start, end] = [order.indexOf(from), order.indexOf(to)];
-  if (start < 0 || end < 0) return [];
-  return order.slice(Math.min(start, end), Math.max(start, end) + 1);
-}
-
-export function viewOf(
-  name: string,
-  kind: ForgeKind,
-  filter: RowFilter & { state?: string },
-  group: Grouping,
-  sort: Sorting,
-): ForgeView {
-  return {
-    name: name.trim(),
-    kind,
-    state: filter.state ?? "open",
-    search: filter.text ?? "",
-    author: filter.author ?? "",
-    assignee: kind === "issues" ? (filter.assignee ?? "") : "",
-    label: filter.label ?? "",
-    group: kind === "pull_requests" ? (filter.group ?? "") : "",
-    grouping: kind === "pull_requests" ? group : "review",
-    sort,
-  };
-}
-
-/** Restore only filters the destination list can offer. Older views used the
- * same field for group-by and the review filter, which have disjoint values. */
-export function restoreView(view: ForgeView, rows: ForgeRow[]) {
-  const dropped: string[] = [];
-  const keep = (name: string, value: string, valid: boolean) => {
-    if (!value || valid) return value;
-    dropped.push(name);
-    return "";
-  };
-  const legacy = !view.grouping && ["author", "none", "review"].includes(view.group);
-  const grouping = legacy ? view.group : (view.grouping ?? "");
-  return {
-    author: keep(
-      "author",
-      view.author,
-      rows.some((row) => row.author === view.author),
-    ),
-    assignee: keep(
-      "assignee",
-      view.assignee ?? "",
-      rows.some((row) => row.assignees.includes(view.assignee ?? "")),
-    ),
-    label: keep(
-      "label",
-      view.label,
-      rows.some((row) => row.labels.includes(view.label)),
-    ),
-    group: keep(
-      "review status",
-      legacy ? "" : view.group,
-      view.kind === "pull_requests" && GROUPS.includes(view.group),
-    ),
-    grouping: (keep("grouping", grouping, ["review", "author", "none"].includes(grouping)) as Grouping) || "review",
-    sort: (keep("sorting", view.sort, ["updated", "number", "title"].includes(view.sort)) as Sorting) || "updated",
-    dropped,
-  };
-}
+import type { ForgeCheck, ForgeGitStatus, ForgeKind, ForgeLineComment, ForgeWatchState } from "./forge-ipc";
+import { msg, translate } from "./internationalization";
 
 /** What Rust says of a watch that has only begun. The row already says "Watching", so there is no more to add. */
 export const WATCHING = "Watching.";
@@ -125,7 +16,7 @@ export const watchKey = (session: string, number: number) => `${session}#${numbe
  */
 export function watchNote(state: ForgeWatchState | undefined, ended: string | undefined): string {
   if (state?.watching) return state.status === WATCHING ? "" : state.status;
-  return ended ? `The watch ended: ${ended}` : "";
+  return ended ? translate("The watch ended: {reason}", { reason: ended }) : "";
 }
 
 /** Whether a link someone else wrote opens: a custom scheme or a file URL opened on a click can run code. */
@@ -162,7 +53,11 @@ export function linkRefusal(text: string) {
 export function checksSummary(checks: ForgeCheck[]) {
   const passed = checks.filter((check) => check.outcome === "passed").length;
   const failed = checks.filter((check) => check.outcome === "failed").length;
-  return `Checks: ${passed} passed, ${failed} failed, ${checks.length - passed - failed} running`;
+  return translate("Checks: {passed} passed, {failed} failed, {running} running", {
+    passed,
+    failed,
+    running: checks.length - passed - failed,
+  });
 }
 
 /** The review's line comments from the comments drafted on the diff; the guide's notes and empty drafts stay out. */
@@ -211,41 +106,46 @@ export type GitOffer =
   | "push"
   | "pull"
   | "publish"
-  | "create_pr"
-  | "cancel";
+  | "create_pr";
 
-/** What the Git actions row offers for a checkout with `picked` files chosen, and why push and PR are held back. */
-export function gitOffers(
-  status: ForgeGitStatus,
-  picked: number,
-): { primary: string; actions: GitOffer[]; blocked: string } {
-  if (!status.repo) return { primary: "Initialize Git", actions: ["init"], blocked: "" };
-  if (status.pushing) return { primary: "Cancel", actions: ["cancel"], blocked: "" };
-  const changed = status.files.length > 0 && picked > 0;
+export type GitOffers = {
+  /** What the row itself does. */
+  primary: GitOffer;
+  /** Its menu: every action of a checkout with a remote, those with nothing to do disabled. */
+  menu: { offer: GitOffer; disabled: boolean }[];
+  /** Why push and PR are held back. */
+  blocked: string;
+};
+
+/** What the Git actions row offers, as T3 Code's `resolveQuickAction` and `buildMenuItems` do. */
+export function gitOffers(status: ForgeGitStatus): GitOffers {
+  if (!status.repo) return { primary: "init", menu: [], blocked: "" };
+  const changed = status.files.length > 0;
+  const commit = { offer: "commit" as const, disabled: !changed };
+  const { ahead, behind } = status;
   if (status.detached) {
-    const actions: GitOffer[] = changed ? ["commit", "commit_branch", "create_branch"] : ["create_branch"];
     return {
-      primary: changed ? "Commit" : "Create branch",
-      actions,
-      blocked: "HEAD is detached: create a branch to push or open a pull request.",
+      primary: changed ? "commit" : "create_branch",
+      menu: [commit, { offer: "create_branch", disabled: false }],
+      blocked: msg("HEAD is detached: create a branch to push or open a pull request."),
     };
   }
   if (!status.remote) {
-    return changed
-      ? { primary: "Commit", actions: ["commit", "publish"], blocked: "" }
-      : { primary: "Publish repository...", actions: ["publish"], blocked: "" };
+    return {
+      primary: changed ? "commit" : "publish",
+      menu: [commit, { offer: "publish", disabled: false }],
+      blocked: "",
+    };
   }
-  if (changed) {
-    const actions: GitOffer[] = status.on_default
-      ? ["commit", "commit_push", "commit_branch", "pull"]
-      : ["commit", "commit_push", "create_pr", "pull"];
-    return { primary: "Commit", actions, blocked: "" };
-  }
-  if (!status.upstream || status.ahead > 0) {
-    const actions: GitOffer[] = status.on_default ? ["push", "pull"] : ["push", "create_pr", "pull"];
-    return { primary: "Push", actions, blocked: "" };
-  }
-  return status.on_default
-    ? { primary: "Pull", actions: ["pull"], blocked: "" }
-    : { primary: "Create PR", actions: ["create_pr", "pull"], blocked: "" };
+  const unpushed = !status.upstream || ahead > 0;
+  const menu: GitOffers["menu"] = [
+    commit,
+    { offer: "push", disabled: !unpushed || behind > 0 },
+    { offer: "create_pr", disabled: status.on_default },
+    { offer: "pull", disabled: !status.upstream },
+  ];
+  if (changed) return { primary: behind > 0 ? "commit" : "commit_push", menu, blocked: "" };
+  if (behind > 0) return { primary: "pull", menu, blocked: "" };
+  if (unpushed) return { primary: "push", menu, blocked: "" };
+  return { primary: status.on_default ? "pull" : "create_pr", menu, blocked: "" };
 }

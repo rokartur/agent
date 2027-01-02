@@ -1,0 +1,97 @@
+/* The project picker of a new thread: T3's `ComboboxPopup` at `w-72`. */
+.project-picker[data-slot] {
+  display: flex;
+  flex-direction: column;
+  width: 18rem;
+  max-height: min(var(--available-height), 23rem);
+  padding: 0;
+  overflow: hidden;
+  border-radius: 10px;
+}
+.project-picker-search {
+  position: relative;
+  flex: none;
+  margin: 10px 12px 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  transform: translateY(-1px);
+  transition: border-color 150ms;
+}
+.project-picker-search:focus-within {
+  border-color: var(--system-accent);
+}
+.project-picker-search > span {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  opacity: 0.8;
+}
+.project-picker-search input {
+  width: 100%;
+  height: 26px;
+  padding-inline-start: 20px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  outline: none;
+}
+/* The underline shows the focus, too thin for high contrast. */
+:root:not([data-high-contrast="true"]) .project-picker-search input:focus-visible {
+  --focus-outline-width: 0px;
+}
+.project-picker-search input::placeholder {
+  color: var(--text-muted);
+}
+.project-picker-list {
+  min-height: 0;
+  padding: 4px;
+  overflow-y: auto;
+}
+.project-picker-list:empty {
+  display: none;
+}
+.project-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding-inline: 8px;
+  border-radius: 6px;
+  color: var(--foreground);
+  cursor: pointer;
+}
+.project-picker-row[aria-selected="true"] {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+.project-picker-row[data-highlighted="true"] {
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+}
+.project-picker-pin {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  opacity: 0;
+}
+.project-picker-pin:hover {
+  color: var(--foreground);
+}
+.project-picker-row[data-highlighted="true"] .project-picker-pin {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .project-picker-pin {
+    opacity: 1;
+  }
+}
+@media (forced-colors: active) {
+  .project-picker-row[data-highlighted="true"] {
+    color: HighlightText;
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+}

@@ -2,35 +2,28 @@ import { DiffVoice } from "./review-voice";
 import { canCompare, ReviewImage, type Comparison } from "./review-image";
 import { devicePreferences, useDevicePreferences } from "./settings-store";
 import { Button } from "@rokartur/ui/button";
-import {
-  DiffReviewBody,
-  DiffReviewEmpty,
-  DiffReviewEmptyDescription,
-  DiffReviewEmptyTitle,
-  DiffReviewFileTree,
-  DiffReviewRoot,
-  useDiffReviewSurface,
-  type ReviewFile,
-} from "@rokartur/ui/diff-review";
+import { DiffReviewBody, DiffReviewRoot, useDiffReviewSurface, type ReviewFile } from "@rokartur/ui/diff-review";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { coalesceRefresh, reviewPath, type DiffRequest } from "./diff-request";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { coalesceRefresh, pathInFolder, reviewPath, type DiffRequest } from "./diff-request";
 import { DiffPreview } from "./recorded-diff";
-import { useDiffDecoration } from "./diff-decoration";
-import { DiffFindBar } from "./diff-find";
+import { DiffFileTree, FilesHeader } from "./diff-file-tree";
 import { useReviewQueue } from "./file-review";
 import { DiffHeader } from "./diff-header";
-import { LargeDiffFiles } from "./diff-large";
+import { LargeDiffFiles, usePreferredWrap } from "./diff-large";
 import type { DiffBlock } from "./diff-large-model";
+import { useRevealedLines } from "./diff-revealed";
 import { ExplorerColumn } from "./file-explorer-pane";
+import { FindBar } from "./find-bar";
 import { Icon } from "./icon";
+import { PanelLoading } from "./panel-loading";
 import { useTranslation } from "./internationalization";
 import { useFinish } from "./review-finish";
-import type { SessionInfo } from "./ipc";
+import { readTextFile, type SessionInfo } from "./ipc";
 import { onRecords } from "./live";
 import { ReviewCommitBar } from "./review-commit-bar";
-import { ReviewFileActionsStrip, ReviewGitSidebar } from "./review-git-panel";
+import { HunkActions, ReviewFileHeader, ReviewGitSidebar } from "./review-git-panel";
 import {
   tauriReviewClient,
   type CommitRequest,
@@ -45,6 +38,7 @@ import {
 } from "./review-ipc";
 import {
   buildEvalBuilderRequest,
+  chosenScope,
   defaultScopeForMode,
   findDiffMatches,
   isTestFile,
@@ -72,35 +66,40 @@ export type DiffTabProps = {
   onSendPrompt?: (prompt: string) => Promise<void>;
   /** Injectable IPC client (defaults to Tauri commands). */
   client?: ReviewClient;
+  /** A paired device reads and comments; the repository changes only in the computer's window. */
+  readOnly?: boolean;
 };
 
 const TREE_KEY = "ade.diff.fileTree";
+const SCOPE_KEY = "ade.diff.scope";
 
 export function DiffTab({
   request,
   onTaken,
   onWorktreeRemoved,
   session,
-  initialMode = request ? "changes" : "git",
+  initialMode,
   initialScope = request ? { kind: "session" } : undefined,
   onEvalBuilder,
   onSendPrompt,
   client = tauriReviewClient,
+  readOnly = false,
 }: DiffTabProps) {
   const t = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
 
   const [opening, setOpening] = useState(request);
-  const [scope, setScope] = useState<DiffScope>(initialScope ?? defaultScopeForMode(initialMode));
+  const [scope, setScope] = useState<DiffScope>(
+    () =>
+      initialScope ?? (initialMode ? defaultScopeForMode(initialMode) : chosenScope(localStorage.getItem(SCOPE_KEY))),
+  );
   const mode = modeOf(scope);
   const [checkout, setCheckout] = useState<string | null>(null);
-  const {
-    diffLayout,
-    diffColorScheme,
-    diffFilesCollapsed,
-    diffIgnoreWhitespace: ignoreWhitespace,
-  } = useDevicePreferences();
+  const { diffLayout, diffColorScheme, diffFilesCollapsed, diffIgnoreWhitespace } = useDevicePreferences();
+  // Git cannot apply a change whose whitespace lines were left out.
+  const byHunk = scope.kind === "unstaged" || scope.kind === "staged";
+  const ignoreWhitespace = diffIgnoreWhitespace && !byHunk;
   // A press folds or opens every file anew, those opened one by one since included.
   const [fold, setFold] = useState({ folded: diffFilesCollapsed, presses: 0 });
   const [preferred, prefer] = useState(diffFilesCollapsed);
@@ -111,9 +110,12 @@ export function DiffTab({
   const [tree, setTree] = useState(() => localStorage.getItem(TREE_KEY) === "true");
   const [hideTests, setHideTests] = useState(false);
   const [markWhitespace, setMarkWhitespace] = useState(false);
+  const [committing, setCommitting] = useState(false);
   const [finding, setFinding] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findIndex, setFindIndex] = useState(0);
+  const findField = useRef<HTMLInputElement>(null);
+  useEffect(() => findField.current?.select(), [finding]);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const activeScopeKey = scopeKey(mode, scope, checkout);
@@ -193,7 +195,7 @@ export function DiffTab({
     (event) => {
       event.preventDefault();
       setFinding(true);
-      containerRef.current?.querySelector<HTMLInputElement>("[data-diff-find]")?.select();
+      findField.current?.select();
     },
     { target: containerRef },
   );
@@ -249,7 +251,28 @@ export function DiffTab({
     applyHunkMutation.isPending;
 
   const snapshot = snapshotQuery.data;
-  const allDiffFiles = useMemo(() => parseGitPatch(snapshot?.patch ?? ""), [snapshot?.patch]);
+  const parsedFiles = useMemo(
+    // The host appends untracked files after git's own list; here all of them stand in git's order.
+    () => parseGitPatch(snapshot?.patch ?? "").sort((left, right) => (left.path < right.path ? -1 : 1)),
+    [snapshot?.patch],
+  );
+  // Only a diff that ends in the thread's own files on this device has their other lines at hand.
+  const onDisk =
+    !readOnly &&
+    checkout === null &&
+    !session.remote_cwd &&
+    !session.command.includes("--on") &&
+    !["staged", "commit"].includes(scope.kind);
+  const prefix = snapshot?.path_prefix;
+  const read = useMemo(() => {
+    if (!onDisk || prefix === undefined) return;
+    return async (path: string) => {
+      const inside = pathInFolder(path, prefix);
+      if (inside === undefined) throw new Error(t("The file is outside this thread's folder."));
+      return readTextFile(session.id, inside);
+    };
+  }, [onDisk, prefix, session.id, t]);
+  const { files: allDiffFiles, gaps } = useRevealedLines(parsedFiles, read);
   const parsedHunkFiles = useMemo(() => {
     const map = new Map<string, ParsedGitFile>();
     for (const file of parseGitPatchWithHunks(snapshot?.patch ?? "")) {
@@ -275,11 +298,13 @@ export function DiffTab({
   waiting.current = !!opening && !targetPath;
   const recorded = opening && !targetPath && (
     <section
-      aria-label="Recorded change"
+      aria-label={t("Recorded change")}
       className="max-h-64 shrink-0 overflow-auto border-b border-border p-2 text-xs"
     >
       <div className="mb-1 flex items-center justify-between gap-2">
-        <p role="status">Showing the change recorded in this conversation. The file isn’t in the current diff.</p>
+        <p role="status">
+          {t("Showing the change recorded in this conversation. The file isn’t in the current diff.")}
+        </p>
         <Button size="sm" variant="ghost" onClick={() => setOpening(undefined)}>
           {t("Dismiss")}
         </Button>
@@ -289,8 +314,12 @@ export function DiffTab({
   );
 
   const review = useReviewQueue(session.id, activeScopeKey, client, onSendPrompt);
-  const { comments: rawComments, replace: setComments, sendError } = review;
+  const { comments: rawComments, replace: setComments } = review;
   const comments = useMemo(() => relocateComments(rawComments, allDiffFiles), [rawComments, allDiffFiles]);
+  // The composer sends the comments, so the lines it names follow the diff.
+  useEffect(() => {
+    if (comments.some((comment, index) => comment !== rawComments[index])) setComments(comments);
+  }, [comments, rawComments, setComments]);
 
   const searchMatches = useMemo(
     () => (finding ? findDiffMatches(visibleFiles, findQuery) : []),
@@ -302,11 +331,12 @@ export function DiffTab({
     setOpening(undefined);
     setActionError(null);
     setScope(next);
+    // A commit or an earlier turn is looked up once; the next diff opens on what stays true.
+    if (next.kind !== "commit" && !(next.kind === "turn" && next.turn_index !== null))
+      localStorage.setItem(SCOPE_KEY, next.kind);
     // What the agent changed is read in the thread's own folder.
     if (modeOf(next) === "changes") setCheckout(null);
   };
-
-  const handleSendComments = () => review.send(comments);
 
   const command = useMutation({
     retry: false,
@@ -318,12 +348,17 @@ export function DiffTab({
       }
       // The attached CLI expands its own templates and keeps the command in
       // history. A regular prompt cannot run a slash command on this transport.
-      if (!client.runCommand) throw new Error("Session commands are unavailable.");
+      if (!client.runCommand) throw new Error(t("Thread commands are unavailable."));
       const reply = await client.runCommand(session.id, text);
-      if (!reply.started) throw new Error(reply.text || "The session did not start a review.");
+      if (!reply.started) throw new Error(reply.text || t("The thread did not start a review."));
     },
     onError: (error, text) =>
-      setActionError(`Could not run ${text}: ${error instanceof Error ? error.message : String(error)}`),
+      setActionError(
+        t("Could not run {command}: {error}", {
+          command: text,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      ),
   });
 
   const handleEvalBuilder = (evalMode: EvalBuilderMode) => {
@@ -360,17 +395,17 @@ export function DiffTab({
         <p className="font-medium text-danger">{String(snapshotQuery.error)}</p>
         {recorded}
         <p className="text-xs text-secondary">
-          Your draft review comments were preserved. Reset the comparison base or refresh to recover.
+          {t("Your draft review comments were preserved. Reset the comparison base or refresh to recover.")}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           {scope.kind === "branch" && scope.against && (
             <Button size="sm" onClick={() => setScope({ kind: "branch", against: null })}>
-              Compare with start commit
+              {t("Compare with start commit")}
             </Button>
           )}
           {scope.kind === "commit" && (
             <Button size="sm" onClick={() => setScope({ kind: "uncommitted" })}>
-              Back to uncommitted changes
+              {t("Back to uncommitted changes")}
             </Button>
           )}
           <Button variant="ghost" size="sm" onClick={refreshAll}>
@@ -384,15 +419,15 @@ export function DiffTab({
   if (snapshot === null) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm">
-        <Icon name="git-branch" className="mb-1 size-6 text-muted" />
-        <p className="font-medium">No repository</p>
         {recorded}
-        <p className="max-w-52 text-xs leading-5 text-secondary">Open a Git project to review changes here.</p>
+        <p className="text-xs text-muted/70">
+          {t("Turn diffs are unavailable because this project is not a git repository.")}
+        </p>
       </div>
     );
   }
 
-  if (!snapshot) return null;
+  if (!snapshot) return <PanelLoading kind="diff" label={t("Loading diff…")} />;
 
   const fileStatusByPath = new Map<string, FileStatusEntry>(snapshot.files.map((file) => [file.path, file]));
   const checkouts = checkoutsQuery.data ?? [];
@@ -401,7 +436,7 @@ export function DiffTab({
   const remote = served && hostOption >= 0 && session.command[hostOption + 1] !== "local";
   const current = checkout === null || checkouts.some((entry) => entry.path === checkout && entry.is_current);
   const wrongCheckout = served && (remote || !current);
-  const showCommitBar = mode === "git" && scope.kind !== "commit";
+  const commits = !readOnly && (scope.kind === "uncommitted" || byHunk);
   const ends =
     mode === "git" &&
     current &&
@@ -437,6 +472,7 @@ export function DiffTab({
         className="min-h-0 flex-1"
       >
         <DiffHeader
+          session={session.id}
           snapshot={snapshot}
           scope={scope}
           onScope={chooseScope}
@@ -452,7 +488,9 @@ export function DiffTab({
           folded={fold.folded}
           onFold={(folded) => setFold({ folded, presses: fold.presses + 1 })}
           ignoreWhitespace={ignoreWhitespace}
-          onIgnoreWhitespace={(diffIgnoreWhitespace) => devicePreferences.set({ diffIgnoreWhitespace })}
+          onIgnoreWhitespace={
+            byHunk ? undefined : (diffIgnoreWhitespace) => devicePreferences.set({ diffIgnoreWhitespace })
+          }
           tests={
             allDiffFiles.some((file) => isTestFile(file.path))
               ? { hidden: hideTests, count: hiddenTestCount, toggle: () => setHideTests((hidden) => !hidden) }
@@ -467,6 +505,7 @@ export function DiffTab({
             onFind: () => setFinding(true),
             markWhitespace,
             onMarkWhitespace: () => setMarkWhitespace((marked) => !marked),
+            commit: commits ? { shown: committing, toggle: () => setCommitting(!committing) } : undefined,
             review:
               served && !remote && scope.kind === "uncommitted"
                 ? {
@@ -515,25 +554,30 @@ export function DiffTab({
         )}
 
         {finding && (
-          <DiffFindBar
-            query={findQuery}
-            onQueryChange={(next) => {
-              setFindQuery(next);
-              setFindIndex(0);
-            }}
-            matches={searchMatches}
-            activeIndex={findIndex}
-            onStep={(delta) =>
-              setFindIndex((current) =>
-                searchMatches.length === 0 ? 0 : (current + delta + searchMatches.length) % searchMatches.length,
-              )
-            }
-            onClose={() => {
-              setFinding(false);
-              setFindIndex(0);
-              containerRef.current?.focus();
-            }}
-          />
+          <div className="relative h-0 flex-none">
+            <FindBar
+              label={t("Find in diff")}
+              inputRef={findField}
+              query={findQuery}
+              matches={{
+                active: searchMatches.length && (findIndex % searchMatches.length) + 1,
+                total: searchMatches.length,
+              }}
+              onQuery={(next) => {
+                setFindQuery(next);
+                setFindIndex(0);
+              }}
+              onStep={(delta) =>
+                searchMatches.length &&
+                setFindIndex((current) => (current + delta + searchMatches.length) % searchMatches.length)
+              }
+              onClose={() => {
+                setFinding(false);
+                setFindIndex(0);
+                containerRef.current?.focus();
+              }}
+            />
+          </div>
         )}
 
         <DiffReviewBodyWithControls
@@ -543,11 +587,14 @@ export function DiffTab({
           onRevealed={() => setOpening(undefined)}
           fold={fold}
           tree={tree}
-          mode={mode}
           hideTests={hideTests}
+          hiddenTests={hiddenTestCount}
+          onShowTests={() => setHideTests(false)}
+          gaps={gaps}
           comparison={{ id: session.id, scope, checkout, revision: snapshotQuery.dataUpdatedAt }}
           scope={scope}
           snapshot={snapshot}
+          readOnly={readOnly}
           fileStatusByPath={fileStatusByPath}
           parsedHunkFiles={parsedHunkFiles}
           activeSearchMatch={activeSearchMatch ?? null}
@@ -559,35 +606,7 @@ export function DiffTab({
         />
       </DiffReviewRoot>
 
-      {comments.length > 0 && (
-        <div
-          data-testid="review-comments-bar"
-          className="flex flex-none flex-wrap items-center gap-2 border-t border-border-subtle px-3 py-2 text-xs"
-        >
-          <span className={`min-w-0 flex-1 ${sendError ? "text-danger" : "text-secondary"}`}>
-            {sendError
-              ? t("Could not send comments ({error}). Your draft comments were preserved.", { error: sendError })
-              : "The agent receives every comment in one prompt."}
-          </span>
-          <Button variant="ghost" size="sm" onClick={() => setComments([])}>
-            {t("Clear")}
-          </Button>
-          <Button
-            variant={showCommitBar ? "secondary" : "primary"}
-            size="sm"
-            disabled={review.busy}
-            onClick={() => void handleSendComments()}
-          >
-            {sendError
-              ? t("Retry send")
-              : comments.length === 1
-                ? t("Send 1 comment")
-                : t("Send {count} comments", { count: comments.length })}
-          </Button>
-        </div>
-      )}
-
-      {showCommitBar && (
+      {commits && committing && (
         <ReviewCommitBar snapshot={snapshot} busy={mutating} onCommit={handleCommit} onRefresh={refreshAll} />
       )}
     </div>
@@ -600,12 +619,15 @@ function DiffReviewBodyWithControls({
   needle,
   markWhitespace,
   hideTests,
+  hiddenTests,
+  onShowTests,
+  gaps,
   comparison,
   target,
   onRevealed,
-  mode,
   scope,
   snapshot,
+  readOnly,
   fileStatusByPath,
   parsedHunkFiles,
   activeSearchMatch,
@@ -620,12 +642,15 @@ function DiffReviewBodyWithControls({
   needle: string;
   markWhitespace: boolean;
   hideTests: boolean;
+  hiddenTests: number;
+  onShowTests: () => void;
+  gaps: ReturnType<typeof useRevealedLines>["gaps"];
   comparison: Comparison;
   target?: string;
   onRevealed: () => void;
-  mode: ReviewMode;
   scope: DiffScope;
   snapshot: ReviewSnapshot;
+  readOnly: boolean;
   fileStatusByPath: Map<string, FileStatusEntry>;
   parsedHunkFiles: Map<string, ParsedGitFile>;
   activeSearchMatch: DiffSearchMatch | null;
@@ -635,9 +660,11 @@ function DiffReviewBodyWithControls({
   onDiscardFile: (path: string, untracked: boolean) => void;
   onApplyHunk: (patch: string, action: HunkAction) => void;
 }) {
+  const t = useTranslation();
   const { state, actions } = useDiffReviewSurface();
+  usePreferredWrap();
   const [selected, setSelected] = useState<{ path: string } | null>(null);
-  useDiffDecoration(state.listRef, needle, markWhitespace, activeSearchMatch, snapshot.agent_lines);
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   useLayoutEffect(() => {
     if (!target) return;
     const file = state.review.files.find((entry) => entry.path === target);
@@ -647,86 +674,104 @@ function DiffReviewBodyWithControls({
     onRevealed();
   }, [target, onRevealed, actions, state.review.files]);
 
-  const controls = (file: ReviewFile, block: DiffBlock, onToggle: () => void): ReactNode => (
-    <>
-      <ReviewFileActionsStrip
-        path={file.path}
-        block={block}
-        onToggle={onToggle}
-        scope={scope}
-        fileStatus={fileStatusByPath.get(file.path)}
-        parsedFile={parsedHunkFiles.get(file.path)}
-        agentLines={snapshot.agent_lines[file.path]}
-        busy={busy}
-        onStageFile={onStageFile}
-        onApplyHunk={onApplyHunk}
-      />
-      {block.expanded && canCompare(file) && (
-        <ReviewImage comparison={comparison} path={file.path} oldPath={file.oldPath} />
-      )}
-    </>
+  const header = (file: ReviewFile, block: DiffBlock, onToggle: () => void) => (
+    <ReviewFileHeader
+      block={block}
+      onToggle={onToggle}
+      scope={scope}
+      fileStatus={fileStatusByPath.get(file.path)}
+      agentLines={snapshot.agent_lines[file.path]}
+      busy={busy}
+      onStageFile={readOnly ? undefined : onStageFile}
+    />
   );
+  const preview = (file: ReviewFile) =>
+    canCompare(file) && <ReviewImage comparison={comparison} path={file.path} oldPath={file.oldPath} />;
 
-  const emptyCopy =
-    mode === "changes"
-      ? {
-          title: "No agent changes in this scope",
-          description:
-            scope.kind === "turn"
-              ? "This turn did not edit any tracked or untracked files. Choose This thread or Uncommitted to inspect the repository."
-              : "No agent-authored edits recorded in this session yet. Choose Uncommitted to inspect the changes of the repository.",
-        }
-      : {
-          title: scope.kind === "staged" ? "No staged changes" : "No changes",
-          description:
-            scope.kind === "staged"
-              ? "Stage files or changes from Unstaged to prepare your commit."
-              : "Working tree matches the selected base.",
-        };
-
+  const hunkActions = (file: ReviewFile, block: DiffBlock) => (
+    <HunkActions
+      block={block}
+      scope={scope}
+      fileStatus={fileStatusByPath.get(file.path)}
+      parsedFile={parsedHunkFiles.get(file.path)}
+      busy={busy}
+      onApplyHunk={onApplyHunk}
+    />
+  );
   const files = hideTests ? snapshot.files.filter((file) => !isTestFile(file.path)) : snapshot.files;
+  const staging = !readOnly && (scope.kind === "uncommitted" || scope.kind === "unstaged" || scope.kind === "staged");
+  const select = (path: string) => {
+    actions.selectFile(path);
+    setSelected({ path });
+  };
   return (
     <DiffReviewBody className="relative overflow-hidden">
       {state.review.files.length > 0 ? (
         <LargeDiffFiles
           key={fold.presses}
           collapsed={fold.folded}
-          controls={controls}
+          header={header}
+          preview={preview}
+          gaps={gaps}
+          hunkActions={readOnly ? undefined : hunkActions}
           match={activeSearchMatch}
           selected={selected}
+          needle={needle}
+          markWhitespace={markWhitespace}
+          agentLines={snapshot.agent_lines}
         />
       ) : (
-        <div className="min-w-0 flex-1 overflow-y-auto">
-          <DiffReviewEmpty>
-            <DiffReviewEmptyTitle>{emptyCopy.title}</DiffReviewEmptyTitle>
-            <DiffReviewEmptyDescription>{emptyCopy.description}</DiffReviewEmptyDescription>
-          </DiffReviewEmpty>
+        <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 overflow-y-auto px-5 text-center text-xs text-muted/70">
+          {hiddenTests > 0 ? (
+            <>
+              <p>{t(hiddenTests === 1 ? "1 test file hidden" : "{count} test files hidden", { count: hiddenTests })}</p>
+              <Button variant="secondary" size="sm" onClick={onShowTests}>
+                {t("Show test files")}
+              </Button>
+            </>
+          ) : (
+            <p>
+              {t(
+                scope.kind === "turn" && !snapshot.turns.length
+                  ? "No completed turns yet."
+                  : "No net changes in this selection.",
+              )}
+            </p>
+          )}
         </div>
       )}
       {tree && (
         <ExplorerColumn
-          label="Changed files"
-          resize="Resize changed files"
+          label={t("Changed files")}
+          resize={t("Resize changed files")}
           widthKey="ade.diff.fileTreeWidth"
           part={0.4}
         >
-          <div className="h-full overflow-y-auto p-1.5">
-            {mode === "git" ? (
-              <ReviewGitSidebar
-                filtered={files.length < snapshot.files.length}
-                files={files}
-                busy={busy}
-                onSelectFile={(path) => {
-                  actions.selectFile(path);
-                  setSelected({ path });
-                }}
-                onStageFile={onStageFile}
-                onStageAll={onStageAll}
-                onDiscardFile={onDiscardFile}
-              />
-            ) : (
-              <DiffReviewFileTree />
-            )}
+          <div className="flex h-full flex-col">
+            <FilesHeader files={staging ? files : state.review.files} closed={closed} onClosed={setClosed} />
+            <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5">
+              {staging ? (
+                <ReviewGitSidebar
+                  filtered={files.length < snapshot.files.length}
+                  files={files}
+                  busy={busy}
+                  onSelectFile={select}
+                  onStageFile={onStageFile}
+                  onStageAll={onStageAll}
+                  onDiscardFile={onDiscardFile}
+                  closed={closed}
+                  onClosed={setClosed}
+                />
+              ) : (
+                <DiffFileTree
+                  files={state.review.files}
+                  active={state.activeFile}
+                  onSelect={({ path }) => select(path)}
+                  closed={closed}
+                  onClosed={setClosed}
+                />
+              )}
+            </div>
           </div>
         </ExplorerColumn>
       )}

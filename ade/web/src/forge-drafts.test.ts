@@ -2,7 +2,14 @@ import type { DiffComment } from "@rokartur/ui/diff-review";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
-import { createReviewDrafts, REVIEW_DRAFTS_STORAGE_KEY, useReviewDraft } from "./forge-drafts";
+import {
+  createEditDrafts,
+  createIssueDrafts,
+  createReviewDrafts,
+  ISSUE_DRAFTS_STORAGE_KEY,
+  REVIEW_DRAFTS_STORAGE_KEY,
+  useReviewDraft,
+} from "./forge-drafts";
 
 const comment = (id: string, text = "Fix this"): DiffComment => ({
   id,
@@ -20,6 +27,30 @@ function memory(first: string | null = null) {
   let value = first;
   return { getItem: () => value, setItem: (_: string, next: string) => void (value = next), read: () => value };
 }
+
+test("a new issue is there after a restart, for its own repository, until it is filed or emptied", () => {
+  const storage = memory();
+  const typed = { title: "Crash", body: "On start", template: "Bug", labels: ["bug"] };
+  createIssueDrafts(() => storage).set("/orbit", typed);
+  const later = createIssueDrafts(() => storage);
+  expect(later.get("/orbit")).toEqual(typed);
+  expect(later.get("/other").title).toBe("");
+  later.set("/orbit", { title: "", body: "" });
+  expect(later.get("/orbit").labels).toEqual(["bug"]);
+  later.set("/orbit", { template: "", labels: [] });
+  expect(storage.read()).toBe("{}");
+  expect(ISSUE_DRAFTS_STORAGE_KEY).not.toBe(REVIEW_DRAFTS_STORAGE_KEY);
+});
+
+test("an edited text is there after a restart, an emptied one too, until it is saved or cancelled", () => {
+  const storage = memory();
+  createEditDrafts(() => storage).set("pull/7 body", { text: "", from: "What the host had" });
+  const later = createEditDrafts(() => storage);
+  expect(later.get("pull/7 body")).toEqual({ text: "", from: "What the host had" });
+  expect(later.get("pull/7 comment 1").text).toBe(undefined);
+  later.set("pull/7 body", { text: undefined });
+  expect(storage.read()).toBe("{}");
+});
 
 describe("review drafts", () => {
   test("storage that is damaged or full loses nothing that is typed now", () => {

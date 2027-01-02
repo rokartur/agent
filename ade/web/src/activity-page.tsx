@@ -16,13 +16,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { entryLabel, KIND_LABELS } from "./activity-labels";
+import { Fold } from "./fold";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { activity, fileSessions, restoreSessions, setUnread, type ActivityEntry, type Filed } from "./ipc";
 import { composing } from "./keys";
 import { selectRows } from "./selection";
+import { plainText } from "./tool-summary";
 
-const KIND_LABELS = { needs_you: "Needs you", finished: "Finished", failed: "Failed", new_worktree: "New worktree" };
 const KIND_COLORS = {
   needs_you: "text-warning",
   finished: "text-secondary",
@@ -30,12 +32,12 @@ const KIND_COLORS = {
   new_worktree: "text-secondary",
 };
 const KINDS = [
-  { value: "all", label: "All kinds" },
+  { value: "all", label: msg("All kinds") },
   ...Object.entries(KIND_LABELS).map(([value, label]) => ({ value, label })),
 ];
 const ORDERS = [
-  { value: "newest", label: "Newest first" },
-  { value: "oldest", label: "Oldest first" },
+  { value: "newest", label: msg("Newest first") },
+  { value: "oldest", label: msg("Oldest first") },
 ];
 
 type Change = { action: "read" | "unread" | "archive"; ids: string[] } | { action: "restore"; filed: Filed[] };
@@ -57,11 +59,11 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
     const rows = (feed.data ?? []).filter((entry) => {
       if (kind !== "all" && entry.kind !== kind) return false;
       if (!terms[0]) return true;
-      const text = [entry.title, entry.project, KIND_LABELS[entry.kind], entry.reply].join(" ").toLowerCase();
+      const text = [entry.title, entry.project, t(entryLabel(entry)), entry.reply].join(" ").toLowerCase();
       return terms.every((term) => text.includes(term));
     });
     return sort === "oldest" ? rows.reverse() : rows;
-  }, [feed.data, query, kind, sort]);
+  }, [feed.data, query, kind, sort, t]);
   const order = entries.map((entry) => entry.id);
   const active = Math.max(0, order.indexOf(picked ?? ""));
   const shown = entries[active];
@@ -192,9 +194,9 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
     { target: viewport, preventDefault: true, enabled: !busy },
   );
   return (
-    <section aria-label="Activity" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-1.5">
-        <h1 className="mr-auto text-sm font-medium">Activity</h1>
+    <section aria-label={t("Activity")} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <header className="flex min-h-12 flex-wrap items-center gap-1.5 border-b border-border px-4 py-1.5">
+        <h1 className="mr-auto text-sm font-medium">{t("Activity")}</h1>
         {checked.size > 0 && (
           <span role="status" className="text-xs text-secondary">
             {t("{n} selected", { n: checked.size })}
@@ -206,7 +208,7 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
           disabled={busy || !readIds.length}
           onClick={() => update.mutate({ action: "read", ids: readIds })}
         >
-          {checked.size ? "Mark read" : filtered ? "Mark matches read" : t("Mark all read")}
+          {checked.size ? t("Mark read") : filtered ? t("Mark matches read") : t("Mark all read")}
         </Button>
         {checked.size > 0 && (
           <>
@@ -216,7 +218,7 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
               disabled={busy || !unreadIds.length}
               onClick={() => update.mutate({ action: "unread", ids: unreadIds })}
             >
-              Mark unread
+              {t("Mark unread")}
             </Button>
             <Button
               size="sm"
@@ -224,7 +226,7 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
               disabled={busy}
               onClick={() => update.mutate({ action: "archive", ids: selectedIds })}
             >
-              {t("Archive")}
+              {t("Archive|button")}
             </Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSelected([])}>
               {t("Clear selection")}
@@ -235,9 +237,9 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
           {t("Done")}
         </Button>
       </header>
-      {undo.length > 0 && (
+      <Fold open={undo.length > 0}>
         <div role="status" className="flex items-center gap-2 border-b border-border px-3 py-1 text-xs">
-          {undo.length === 1 ? "1 session archived" : undo.length + " sessions archived"}
+          {undo.length === 1 ? t("1 thread archived") : t("{count} threads archived", { count: undo.length })}
           <Button
             size="sm"
             variant="ghost"
@@ -250,7 +252,7 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
             {t("Dismiss")}
           </Button>
         </div>
-      )}
+      </Fold>
       {update.isError && (
         <p role="alert" className="px-3 py-2 text-sm wrap-anywhere text-danger">
           {String(update.error)}
@@ -266,7 +268,7 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
       )}
       {feed.isPending && (
         <p role="status" className="p-3 text-sm text-secondary">
-          Loading activity…
+          {t("Loading activity…")}
         </p>
       )}
       <div className="flex min-h-0 flex-1">
@@ -280,12 +282,12 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
           <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5">
             <div className="relative min-w-36 flex-1">
               <SearchField
-                label="Filter activity"
+                label={t("Filter activity")}
                 hideLabel
                 ref={search}
                 value={query}
                 aria-controls={listId}
-                placeholder="Filter activity"
+                placeholder={t("Filter activity")}
                 onValueChange={filter}
                 onKeyDown={(event) => {
                   if (composing(event.nativeEvent)) return;
@@ -309,7 +311,7 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
               )}
             </div>
             <FilterSelect
-              label="Activity kind"
+              label={t("Activity kind")}
               options={KINDS}
               value={kind}
               onChange={(value) => {
@@ -318,7 +320,7 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
               }}
             />
             <FilterSelect
-              label="Order"
+              label={t("Order")}
               options={ORDERS}
               value={sort}
               onChange={(value) => {
@@ -331,7 +333,7 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
             ref={viewport}
             id={listId}
             role="list"
-            aria-label="Activity list"
+            aria-label={t("Activity list")}
             className={cn("min-h-0 flex-1 overflow-y-auto", !shown && "hidden")}
           >
             <div className="relative" style={{ height: virtual.getTotalSize() }}>
@@ -380,20 +382,22 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
                 <Icon name="inbox" />
               </EmptyStateIcon>
               <EmptyStateBody>
-                <EmptyStateTitle>{filtered ? "No matching activity" : "No activity yet"}</EmptyStateTitle>
+                <EmptyStateTitle>{filtered ? t("No matching activity") : t("No activity yet")}</EmptyStateTitle>
                 <EmptyStateDescription>
                   {filtered
-                    ? "Try a different title, project, status or reply."
-                    : "Finished turns, agents waiting on you and new worktrees show here."}
+                    ? t("Try a different title, project, status or reply.")
+                    : t("Finished turns, agents waiting on you and new worktrees show here.")}
                 </EmptyStateDescription>
               </EmptyStateBody>
             </EmptyStateRoot>
           )}
           <footer className="flex items-center gap-2 border-t border-border px-3 py-1.5 text-xs text-secondary">
             <span className="mr-auto" role="status">
-              {entries.length} {entries.length === 1 ? t("session") : "sessions"}
+              {entries.length === 1
+                ? t("{count} thread", { count: 1 })
+                : t("{count} threads", { count: entries.length })}
             </span>
-            <span className="hidden md:inline">J / K to move · Enter to open</span>
+            <span className="hidden md:inline">{t("J / K to move · Enter to open")}</span>
           </footer>
         </div>
         {shown && (
@@ -417,18 +421,18 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
                   {shown.title}
                 </h2>
                 <p className="truncate text-xs text-secondary">
-                  {KIND_LABELS[shown.kind]} in {shown.project}, {shown.ago}
+                  {t(entryLabel(shown))} · {shown.project} · {shown.ago}
                 </p>
               </div>
               <Button size="sm" variant="secondary" className="shrink-0" onClick={() => open(shown.id)}>
-                {t("Open session")}
+                {t("Open thread")}
               </Button>
             </div>
             <div key={shown.id} ref={reply} className="min-h-0 flex-1 overflow-auto p-4">
               {shown.reply ? (
                 <Markdown text={shown.reply} smooth={false} />
               ) : (
-                <p className="text-sm text-secondary">No reply yet.</p>
+                <p className="text-sm text-secondary">{t("No reply yet.")}</p>
               )}
             </div>
           </article>
@@ -449,8 +453,10 @@ function FilterSelect({
   value: string;
   onChange: (value: string) => void;
 }) {
+  const t = useTranslation();
+  const named = options.map((option) => ({ ...option, label: t(option.label) }));
   return (
-    <SelectRoot label={label} options={options} value={value} onValueChange={onChange}>
+    <SelectRoot label={label} options={named} value={value} onValueChange={onChange}>
       <SelectControl>
         <SelectTrigger aria-label={label} className="w-auto gap-1 px-2" />
         <SelectPopup />
@@ -470,10 +476,12 @@ function ActivityRow({ entry }: { entry: ActivityEntry }) {
           <span className="flex-none text-xs text-secondary">{entry.ago}</span>
         </span>
         <span className="flex gap-1 text-xs">
-          <span className={cn("flex-none", KIND_COLORS[entry.kind])}>{KIND_LABELS[entry.kind]}</span>
-          <span className="min-w-0 truncate text-secondary">in {entry.project}</span>
+          <span className={cn("flex-none", KIND_COLORS[entry.kind])}>{t(entryLabel(entry))}</span>
+          <span className="min-w-0 truncate text-secondary">· {entry.project}</span>
         </span>
-        {entry.reply && <span className="truncate text-xs text-secondary">{entry.reply.split("\n", 1)[0]}</span>}
+        {entry.reply && (
+          <span className="truncate text-xs text-secondary">{plainText(entry.reply.split("\n", 1)[0])}</span>
+        )}
         {entry.unread && <span className="sr-only">{t("Unread")}</span>}
       </span>
     </>

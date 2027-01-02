@@ -2,16 +2,17 @@
 // lead the page, what Set up does next for one, the numbered steps of an open agent, which found projects start
 // picked, where the page lands and what it reports. Nothing here reads or writes; the page gives it what it decides on.
 import type { AuthFlow, CredentialField, ImportSelection, InstallState, ProjectCandidate } from "./onboarding-ipc";
+import { translate, type Translate } from "./internationalization";
 import type { ProviderEntry, ProviderStatus } from "./providers";
 
 /** Agent and Antigravity head the page whatever their state; Claude Code and Codex follow with `providers.showAll`. */
 export const FIRST_CLASS = ["agent-serve", "antigravity", "claudeAgent", "codex"] as const;
 
-/** The agents whose sign-in runs on the page: their CLIs print a sign-in page and take its code. */
-export const SIGNS_IN_HERE: ReadonlySet<string> = new Set(["claudeAgent", "codex", "antigravity"]);
+/** The agents whose sign-in runs on the page: their CLIs name a sign-in page and the code it gives or takes. */
+export const SIGNS_IN_HERE: ReadonlySet<string> = new Set(["claudeAgent", "codex", "antigravity", "copilot"]);
 
-/** Claude Code and Codex report a missing sign-in, so a failed check there is not one. */
-const REPORTS_SIGNED_OUT: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
+/** These report a missing sign-in, so a failed check there is not one. */
+const REPORTS_SIGNED_OUT: ReadonlySet<string> = new Set(["claudeAgent", "codex", "copilot"]);
 
 /** An agent as the page knows it: its catalog entry, and its status once checked, or why the check failed. */
 export interface Agent {
@@ -102,9 +103,10 @@ export type AgentStep =
       readonly message: string | null;
     }
   // The page the user opens, which Rust opens on the click.
-  | { readonly kind: "openPage"; readonly host: string }
+  | { readonly kind: "openPage"; readonly host: string; readonly code: string }
   | { readonly kind: "pasteCode"; readonly host: string }
-  | { readonly kind: "credentials"; readonly fields: ReadonlyArray<CredentialField> };
+  | { readonly kind: "credentials"; readonly fields: ReadonlyArray<CredentialField> }
+  | { readonly kind: "plainFile" };
 
 /** What the user did on this sign-in that the agent's CLI cannot see. */
 export interface SetupMarks {
@@ -141,10 +143,11 @@ function signInSteps(flow: AuthFlow | null): AgentStep[] {
   }
   const interaction = flow.interaction;
   if (interaction?.kind === "browser") {
-    const open: AgentStep = { kind: "openPage", host: interaction.host };
+    const open: AgentStep = { kind: "openPage", host: interaction.host, code: interaction.user_code };
     return interaction.accepts_code ? [open, { kind: "pasteCode", host: interaction.host }] : [open];
   }
   if (interaction?.kind === "credentials") return [{ kind: "credentials", fields: interaction.fields }];
+  if (interaction?.kind === "plain_file") return [{ kind: "plainFile" }];
   return [{ kind: "signIn", status: flow.phase === "verifying" ? "verifying" : "starting", message: null }];
 }
 
@@ -174,9 +177,9 @@ export function importSources(entries: ReadonlyArray<ProviderEntry>): ImportSour
 }
 
 /** "Claude Code, Codex, and Pi": the sources in a sentence. */
-export function sourcesLabel(sources: ReadonlyArray<ImportSource>): string {
+export function sourcesLabel(sources: ReadonlyArray<ImportSource>, language: string): string {
   const names = IMPORT_SOURCES.filter((source) => sources.includes(source.id)).map((source) => source.name);
-  return new Intl.ListFormat("en", { type: "conjunction" }).format(names);
+  return new Intl.ListFormat(language, { type: "conjunction" }).format(names);
 }
 
 export const sourceName = (id: string) => IMPORT_SOURCES.find((source) => source.id === id)?.name ?? id;
@@ -315,45 +318,57 @@ export function landingProject<T>(
 }
 
 const plural = (count: number, one: string, other: string) => (count === 1 ? one : other);
-const threads = (count: number) => `${count} ${plural(count, "thread", "threads")}`;
 
 /**
  * What an import that left something behind says, as T3 Code words it. Empty when every picked project and its history
  * came in.
  */
-export function importWarning(input: { imported: number; skipped: number; complete: boolean }): string {
+export function importWarning(input: { imported: number; skipped: number; complete: boolean }, t: Translate): string {
   const { imported, skipped, complete } = input;
   if (complete) return "";
-  const notImported = `${threads(skipped)} could not be imported.`;
-  if (imported > 0 && skipped > 0) return `Imported ${threads(imported)}. ${notImported}`;
+  const notImported = t(
+    plural(skipped, "{count} thread could not be imported.", "{count} threads could not be imported."),
+    { count: skipped },
+  );
+  if (imported > 0 && skipped > 0) return `${importedTitle(imported, t)}. ${notImported}`;
   if (skipped > 0) return notImported;
-  if (imported > 0) return `Imported ${threads(imported)}. Some thread history could not be imported.`;
-  return "Could not import thread history.";
+  if (imported > 0) return `${importedTitle(imported, t)}. ${t("Some thread history could not be imported.")}`;
+  return t("Could not import thread history.");
 }
 
-export const importedTitle = (count: number) => `Imported ${threads(count)}`;
+export const importedTitle = (count: number, t: Translate) =>
+  t(plural(count, "Imported {count} thread", "Imported {count} threads"), { count });
 
 /** The Start button's words. */
-export function startLabel(input: { importing: boolean; selected: number; newCount: number }): string {
-  if (input.importing) return input.selected > 0 ? "Importing…" : "Starting…";
-  if (input.newCount > 0) return `Import ${input.newCount} ${plural(input.newCount, "project", "projects")} and start`;
-  if (input.selected > 0) return "Import threads and start";
-  return "Start";
+export function startLabel(input: { importing: boolean; selected: number; newCount: number }, t: Translate): string {
+  const { importing, selected, newCount } = input;
+  if (importing) return selected > 0 ? t("Importing…") : t("Starting…");
+  if (newCount > 0)
+    return t(plural(newCount, "Import {count} project and start", "Import {count} projects and start"), {
+      count: newCount,
+    });
+  if (selected > 0) return t("Import threads and start");
+  return t("Start");
 }
 
 /** The headline: a bright first sentence and a muted second one. */
-export function headline(readyCount: number): readonly [string, string] {
-  if (readyCount > 0) return ["You're set.", `${readyCount} ${plural(readyCount, "agent", "agents")} ready.`];
-  return ["Set up your agents.", "Install, sign in, paste a code."];
+export function headline(readyCount: number, t: Translate): readonly [string, string] {
+  if (readyCount > 0)
+    return [
+      t("You're set."),
+      t(plural(readyCount, "{count} agent ready.", "{count} agents ready."), { count: readyCount }),
+    ];
+  return [t("Set up your agents."), t("Install, sign in, paste a code.")];
 }
 
 /** The master checkbox's line. */
-export const importLabel = (selected: number) =>
-  selected > 0
-    ? `Import ${selected} ${plural(selected, "project and its threads", "projects and their threads")}`
-    : "Import projects and their threads";
+export const importLabel = (count: number, t: Translate) =>
+  count > 0
+    ? t(plural(count, "Import {count} project and its threads", "Import {count} projects and their threads"), { count })
+    : t("Import projects and their threads");
 
-export const folderCount = (count: number) => `${count} ${plural(count, "folder", "folders")}`;
+export const folderCount = (count: number, t: Translate) =>
+  t(plural(count, "{count} folder", "{count} folders"), { count });
 
 /** A folder path as a muted parent and its name, which stays whole when the row is narrow. */
 export function splitProjectPath(path: string): { readonly name: string; readonly parent: string } {
@@ -369,7 +384,7 @@ export function splitProjectPath(path: string): { readonly name: string; readonl
 /** How long ago, as the project list shows it: now, 5m, 3h, 12d. */
 export function ageLabel(at: number, now: number): string {
   const seconds = Math.floor(Math.max(0, now - at) / 1000);
-  if (seconds < 60) return "now";
+  if (seconds < 60) return translate("now");
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
@@ -455,41 +470,4 @@ export function starPromptSession(deps: StarPromptDeps) {
     }
   };
   return { recordPromptSent, markDismissed, isDismissed, wasShown: () => shown };
-}
-
-/** A row of the New session menu (WIN-27): a project, or No project, which starts in a scratch folder. */
-export interface NewSessionEntry {
-  readonly id: string;
-  readonly label: string;
-  readonly description: string;
-  readonly keywords: readonly string[];
-  /** The folder the session starts in; "" for No project. */
-  readonly path: string;
-}
-
-export const NO_PROJECT_ID = "new-session:no-project";
-
-/**
- * The New session menu's rows: the projects in their order, and No project after the first of them, where T3 Code's
- * `newThreadNoProjectIndex` puts it when no project is pinned.
- */
-export function newSessionEntries(
-  projects: ReadonlyArray<{ readonly name: string; readonly path: string }>,
-): NewSessionEntry[] {
-  const rows = projects.map((project) => ({
-    id: `project:${project.path}`,
-    label: project.name || splitProjectPath(project.path).name,
-    description: project.path,
-    keywords: [project.path],
-    path: project.path,
-  }));
-  const noProject: NewSessionEntry = {
-    id: NO_PROJECT_ID,
-    label: "No project",
-    description: "Starts in a scratch folder",
-    keywords: ["no project", "without project", "none"],
-    path: "",
-  };
-  const at = Math.min(1, rows.length);
-  return [...rows.slice(0, at), noProject, ...rows.slice(at)];
 }

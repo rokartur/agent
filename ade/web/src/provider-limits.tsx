@@ -1,25 +1,25 @@
-// The banner over a session's composer once its account's usage limit is reached: which window, when it resets, and
-// what the failover offers. In `auto` mode the window makes that switch itself, once a limit, after the turn ends. It
-// sends the stopped prompt once more by itself only when its turn did nothing that could happen twice and no new draft
-// waits; otherwise it asks here first. That send goes past the composer, so the draft there stays as it is, and a send
-// that fails says why and is never retried. The banner reads only this session's records and the limits the window saw.
-import { AlertContent, AlertDescription, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
-import { Button } from "@rokartur/ui/button";
+// The banner over a session's composer once its account's usage limit is reached: when it resets, and what the failover
+// offers. In `auto` mode the window makes that switch itself, once a limit, after the turn ends. It sends the stopped
+// prompt once more by itself only when its turn did nothing that could happen twice and no new draft waits; otherwise
+// it asks here first. That send goes past the composer, so the draft there stays as it is, and a send that fails says
+// why and is never retried. The banner reads only this session's records and the limits the window saw.
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@rokartur/ui/menu";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { ActivityPill } from "./activity-pill";
-import { ChatGptUsageButton } from "./chatgpt-plan";
-import { useTranslation } from "./internationalization";
+import { openUsage } from "./chatgpt-plan";
+import { BannerButton, ComposerBanner } from "./composer-banner";
+import { Icon } from "./icon";
+import { useLocale, useTranslation } from "./internationalization";
 import { sendPrompt, switchAgent } from "./ipc";
-import { LimitRecovery } from "./limit-recovery";
-import { LimitBars } from "./provider-detail";
+import { limitLine } from "./limit-line";
+import { LimitRecovery, useLimitStatus } from "./limit-recovery";
 import {
   accountLabel,
   bannerShows,
   confirmLines,
   failureText,
-  formatReset,
   listedActions,
+  movedText,
   outcomeText,
   promptLine,
   resendFailed,
@@ -28,6 +28,8 @@ import {
   type SessionLimits,
 } from "./providers";
 import { sessionFailover, sessionLimits, sessionSwitchAccount } from "./providers-ipc";
+import { upcoming } from "./thread-usage-model";
+import { ProviderMark } from "./usage-mark";
 
 /** The limits record at which each session's banner was dismissed, while the app runs: a later one shows it again. */
 const dismissed = new Map<string, number>();
@@ -52,6 +54,7 @@ export function UsageLimitBanner({
   /** Changes when a limits record or the end of a turn comes, so the banner reads the limits again. */
   revision: number;
 }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const query = useQuery({
     queryKey: ["session-limits", session, revision, running],
@@ -110,68 +113,59 @@ export function UsageLimitBanner({
     setStopped(null);
     sendOnce(session, prompt, (failed) => setStopped({ resend: prompt, failed }));
   };
+  const shows = bannerShows(limits, dismissed.get(session) ?? 0);
+  const turns = running || !!limits?.running;
+  const recovers = shows && !limits.agent_cli && !limits.slash_commands && !turns;
+  const recovery = useLimitStatus(session, limits?.seq, recovers);
   const said = note?.revision === revision ? note.text : "";
-  const panel = stopped && (
-    <StoppedPrompt
-      resend={stopped.resend}
-      failed={stopped.failed}
-      onSend={() => sendAgain(stopped.resend)}
-      onClose={() => setStopped(null)}
-    />
-  );
-  if (!bannerShows(limits, dismissed.get(session) ?? 0)) {
-    if (!said && !panel) return null;
-    return (
-      <>
-        {said && (
-          <p role="status" className="px-3 py-1 text-xs text-secondary">
-            {said}
-          </p>
-        )}
-        {panel}
-      </>
-    );
-  }
   return (
     <>
-      <LimitBanner
-        limits={limits}
-        recovery={
-          !limits.agent_cli &&
-          !limits.slash_commands && <LimitRecovery id={session} seq={limits.seq} running={running || limits.running} />
-        }
-        now={Date.now()}
-        running={running || limits.running}
-        busy={busy}
-        note={said}
-        onSwitchAccount={(account) =>
-          void act(
-            () => sessionSwitchAccount(session, account),
-            `Moved to ${accountLabel(account)}: the next prompt runs there.`,
-          )
-        }
-        onSwitchModel={(model) =>
-          void act(
-            async () => {
-              const result = await sessionFailover(session, limits.seq, model);
-              if (result.done.type !== "switched_model") throw new Error(outcomeText(result));
-            },
-            "Switched to model " + model + ".",
-          )
-        }
-        onSwitchAgent={(name, command) =>
-          void act(
-            () => switchAgent(session, command),
-            `Moved to ${name}: the next prompt carries the conversation so far.`,
-          )
-        }
-        onDismiss={() => {
-          if (client.getQueryData<{ due: number }>(["limit-recovery", session, limits.seq])?.due) return;
-          dismissed.set(session, limits.seq);
-          setHidden(limits.seq);
-        }}
-      />
-      {panel}
+      {shows ? (
+        <LimitBanner
+          limits={limits}
+          due={(recovers && recovery?.due) || 0}
+          recovery={recovers && recovery && <LimitRecovery id={session} seq={limits.seq} status={recovery} />}
+          now={Date.now()}
+          running={turns}
+          busy={busy}
+          note={said || (recovers && !recovery?.due && recovery?.reason) || ""}
+          onSwitchAccount={(account) => void act(() => sessionSwitchAccount(session, account), movedText(account))}
+          onSwitchModel={(model) =>
+            void act(
+              async () => {
+                const result = await sessionFailover(session, limits.seq, model);
+                if (result.done.type !== "switched_model") throw new Error(outcomeText(result));
+              },
+              t("Switched to model {model}.", { model }),
+            )
+          }
+          onSwitchAgent={(name, command) =>
+            void act(
+              () => switchAgent(session, command),
+              t("Moved to {name}: the next prompt carries the conversation so far.", { name }),
+            )
+          }
+          // A planned retry must stay in sight.
+          onDismiss={
+            recovery?.due
+              ? undefined
+              : () => {
+                  dismissed.set(session, limits.seq);
+                  setHidden(limits.seq);
+                }
+          }
+        />
+      ) : (
+        said && <ComposerBanner icon={<Icon name="gauge" className="size-3" />} title={said} />
+      )}
+      {stopped && (
+        <StoppedPrompt
+          resend={stopped.resend}
+          failed={stopped.failed}
+          onSend={() => sendAgain(stopped.resend)}
+          onClose={() => setStopped(null)}
+        />
+      )}
     </>
   );
 }
@@ -200,19 +194,27 @@ export function StoppedPrompt({ resend, failed, onSend, onClose }: StoppedPrompt
   };
   const lines = failed ? [failed] : confirmLines(resend);
   return (
-    <AlertRoot tone={failed ? "danger" : "warning"} open aria-label="Stopped prompt">
-      <AlertIcon />
-      <AlertContent>
-        <AlertTitle>{failed ? "The stopped prompt was not sent again" : "Send the stopped prompt again?"}</AlertTitle>
-        <AlertDescription>
-          <p className="truncate">{`“${promptLine(resend)}”`}</p>
+    <ComposerBanner
+      variant={failed ? "error" : "warning"}
+      aria-label={t("Stopped prompt")}
+      icon={<Icon name={failed ? "circle-alert" : "triangle-alert"} className="size-3" />}
+      title={failed ? t("The stopped prompt was not sent again") : t("Send the stopped prompt again?")}
+      description={promptLine(resend)}
+      actions={
+        <>
+          {!failed && <BannerButton onClick={onSend}>{t("Send it again")}</BannerButton>}
+          <BannerButton onClick={copy}>{t(COPY[copied])}</BannerButton>
+          <BannerButton onClick={onClose}>{failed ? t("Close") : t("Don't send")}</BannerButton>
+        </>
+      }
+    >
+      {(lines.length > 0 || resend.actions.length > 0) && (
+        <div className="composer-banner-body text-muted wrap-anywhere">
           {lines.map((line) => (
-            <p key={line} className="mt-1">
-              {line}
-            </p>
+            <p key={line}>{line}</p>
           ))}
           {!failed && resend.actions.length > 0 && (
-            <ul aria-label="What its turn did" className="mt-1 list-disc ps-4">
+            <ul aria-label={t("What its turn did")} className="list-disc ps-4">
               {listedActions(resend.actions).map((action) => (
                 <li key={action} className="truncate">
                   {action}
@@ -220,27 +222,16 @@ export function StoppedPrompt({ resend, failed, onSend, onClose }: StoppedPrompt
               ))}
             </ul>
           )}
-        </AlertDescription>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {!failed && (
-            <Button size="sm" variant="primary" onClick={onSend}>
-              Send it again
-            </Button>
-          )}
-          <Button size="sm" variant="secondary" onClick={copy}>
-            {COPY[copied]}
-          </Button>
-          <Button size="sm" variant="ghost" onClick={onClose}>
-            {failed ? t("Close") : "Don't send"}
-          </Button>
         </div>
-      </AlertContent>
-    </AlertRoot>
+      )}
+    </ComposerBanner>
   );
 }
 
 export interface LimitBannerProps {
   recovery?: React.ReactNode;
+  /** When the stopped prompt goes again by itself, in milliseconds; 0 when it does not. */
+  due?: number;
   limits: SessionLimits;
   /** Milliseconds since the Unix epoch. */
   now: number;
@@ -251,12 +242,13 @@ export interface LimitBannerProps {
   onSwitchAccount: (account: string) => void;
   onSwitchAgent: (name: string, command: string[]) => void;
   onSwitchModel?: (model: string) => void;
-  onDismiss: () => void;
+  onDismiss?: () => void;
 }
 
-/** The banner itself, from what `session_limits` says; the page and the tests render it alike. */
+/** The banner itself, from what `session_limits` says. The bars of each window are in the thread's details. */
 export function LimitBanner({
   recovery,
+  due = 0,
   limits,
   now,
   running,
@@ -267,94 +259,69 @@ export function LimitBanner({
   onSwitchModel,
   onDismiss,
 }: LimitBannerProps) {
-  const t = useTranslation();
-  const reset = formatReset(limits.resets_at, now);
-  const who = limits.accounts_supported ? `${limits.agent} · ${accountLabel(limits.account)}` : limits.agent;
+  const { translate: t, time, formattingLocale } = useLocale();
   const suggestion = limits.suggestion;
   const suggested = suggestion.type === "switch_account" ? suggestion.account : null;
-  // Any other account no limit holds is one press away too; the suggested one comes first.
+  // Any other account no limit holds can be picked too; the suggested one comes first.
   const others = limits.accounts.filter(
     (account) => !account.current && !account.limited && account.name !== suggested,
   );
-  const waiting = suggestion.type === "wait" || suggestion.type === "stop" ? suggestionText(suggestion, now) : "";
-  const lines = [
-    limits.agent_cli ? "Agent moves to another of its accounts itself; /account in the session picks one." : "",
-    waiting,
-    running ? "A switch waits for the turn to end." : "",
+  const switches: { label: string; run: () => void }[] = [];
+  if (suggestion.type === "switch_account")
+    switches.push({ label: suggestionText(suggestion, now), run: () => onSwitchAccount(suggestion.account) });
+  if (suggestion.type === "switch_model" && onSwitchModel)
+    switches.push({ label: suggestionText(suggestion, now), run: () => onSwitchModel(suggestion.model) });
+  if (suggestion.type === "switch_agent")
+    switches.push({
+      label: suggestionText(suggestion, now),
+      run: () => onSwitchAgent(suggestion.name, suggestion.command),
+    });
+  for (const account of others)
+    switches.push({
+      label: t("Switch to {name}", { name: accountLabel(account.name) }),
+      run: () => onSwitchAccount(account.name),
+    });
+  const line = limitLine(due, limits.resets_at * 1000, now);
+  const description = [
+    t(line.text, { time: upcoming(line.at, now, time, formattingLocale) }),
+    limits.accounts.length > 1 && accountLabel(limits.account),
+    limits.agent_cli && t("Agent moves to another of its accounts itself; /account in the thread picks one."),
+    (suggestion.type === "wait" || suggestion.type === "stop") && suggestionText(suggestion, now),
+    running && switches.length > 0 && t("A switch waits for the turn to end."),
     note,
   ].filter(Boolean);
   return (
-    <div role="alert" aria-label="Usage limit reached" className="flex flex-none flex-col pb-1">
-      <ActivityPill
-        icon="circle-alert"
-        iconClass="text-danger"
-        label={limits.chatgpt ? t("ChatGPT usage limit reached") : "Usage limit reached"}
-        detail={reset ? `${who} · ${reset}` : who}
-        defaultOpen
-      >
-        <div className="px-1">
-          <p className="text-secondary">{lines.join(" ")}</p>
-          {limits.limits && limits.limits.windows.length > 0 && (
-            <div className="mt-2">
-              <LimitBars limits={limits.limits} now={now} />
-            </div>
-          )}
+    <ComposerBanner
+      variant="warning"
+      icon={
+        limits.chatgpt ? <ProviderMark provider="codex" className="size-3" /> : <Icon name="gauge" className="size-3" />
+      }
+      title={limits.chatgpt ? t("ChatGPT usage limit reached") : t("Usage limit reached")}
+      description={description.join(" · ")}
+      onDismiss={onDismiss}
+      actions={
+        <>
           {recovery}
-          {(limits.chatgpt ||
-            suggestion.type === "switch_account" ||
-            suggestion.type === "switch_agent" ||
-            suggestion.type === "switch_model" ||
-            others.length > 0) && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {limits.chatgpt && <ChatGptUsageButton variant="secondary" />}
-              {suggestion.type === "switch_account" && (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={busy || running}
-                  onClick={() => onSwitchAccount(suggestion.account)}
-                >
-                  {suggestionText(suggestion, now)}
-                </Button>
-              )}
-              {suggestion.type === "switch_model" && onSwitchModel && (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={busy || running}
-                  onClick={() => onSwitchModel(suggestion.model)}
-                >
-                  {suggestionText(suggestion, now)}
-                </Button>
-              )}
-              {suggestion.type === "switch_agent" && (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={busy || running}
-                  onClick={() => onSwitchAgent(suggestion.name, suggestion.command)}
-                >
-                  {suggestionText(suggestion, now)}
-                </Button>
-              )}
-              {others.map((account) => (
-                <Button
-                  key={account.name}
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy || running}
-                  onClick={() => onSwitchAccount(account.name)}
-                >
-                  {`Switch to ${accountLabel(account.name)}`}
-                </Button>
-              ))}
-            </div>
+          {switches.length > 0 && (
+            <Menu>
+              <MenuTrigger render={<BannerButton disabled={busy || running} />}>{t("Switch…")}</MenuTrigger>
+              <MenuContent side="top" align="end">
+                {switches.map(({ label, run }) => (
+                  <MenuItem key={label} onSelect={run}>
+                    {label}
+                  </MenuItem>
+                ))}
+              </MenuContent>
+            </Menu>
           )}
-          <Button size="sm" variant="ghost" className="mt-2" onClick={onDismiss}>
-            {t("Dismiss")}
-          </Button>
-        </div>
-      </ActivityPill>
-    </div>
+          {limits.chatgpt && (
+            <BannerButton onClick={openUsage}>
+              {t("Manage usage")}
+              <Icon name="external-link" className="size-3.5" />
+            </BannerButton>
+          )}
+        </>
+      }
+    />
   );
 }

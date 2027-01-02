@@ -36,8 +36,10 @@ export function useTabRecording(id: string, active: boolean, onError: (message: 
       setCopied(false);
       void recording.saved
         .then((path) => {
-          if (path) setSaved(path);
-          else onError(t("No frames were captured. Nothing was saved."));
+          if (path) {
+            setSaved(path);
+            setOpen(true);
+          } else onError(t("No frames were captured. Nothing was saved."));
         })
         .catch(fail)
         .finally(() => {
@@ -49,6 +51,10 @@ export function useTabRecording(id: string, active: boolean, onError: (message: 
       fail(error);
     }
   }
+  const stop = () => {
+    setSaving(true);
+    current.current?.stop();
+  };
   const bar = open ? (
     <div
       role="group"
@@ -62,15 +68,7 @@ export function useTabRecording(id: string, active: boolean, onError: (message: 
             {saving ? t("Saving recording…") : progress.frames ? t("Recording") : t("Starting recording…")}{" "}
             {Math.floor(progress.seconds / 60)}:{String(progress.seconds % 60).padStart(2, "0")}
           </span>
-          <Button
-            size="xs"
-            variant="secondary"
-            disabled={saving}
-            onClick={() => {
-              setSaving(true);
-              current.current?.stop();
-            }}
-          >
+          <Button size="sm" variant="secondary" disabled={saving} onClick={stop}>
             {t("Stop recording")}
           </Button>
         </>
@@ -123,6 +121,9 @@ export function useTabRecording(id: string, active: boolean, onError: (message: 
   return {
     shortcut: (key: import("./browser-ipc").BrowserKey) => current.current?.key(key),
     show: () => setOpen(true),
+    recording: progress !== null,
+    start,
+    stop,
     bar,
   };
 }

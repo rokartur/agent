@@ -55,7 +55,7 @@ export function rotateDevice(host: string, device: string) {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="flex flex-col gap-2 border-b border-border py-3 last:border-b-0">
-      <h3 className="text-xs font-medium text-secondary">{title}</h3>
+      <h3 className="text-xs font-medium uppercase tracking-wide text-secondary">{title}</h3>
       {children}
     </section>
   );
@@ -72,10 +72,11 @@ function Choice<T extends string>({
   options: { value: T; label: string }[];
   onChange: (value: T) => void;
 }) {
+  const t = useTranslation();
   return (
     <SelectRoot
       label={label}
-      options={options}
+      options={options.map((option) => ({ ...option, label: t(option.label) }))}
       value={value ?? ""}
       placeholder={label}
       onValueChange={(next) => onChange(next as T)}
@@ -121,12 +122,18 @@ export function DeviceTools({
   };
   const settings = detail.settings;
   return (
-    <aside aria-label="Device tools" className="device-tools">
+    <aside aria-label={t("Device tools")} className="device-tools">
       <header className="flex items-center gap-2 pb-1">
         <h2 className="flex-1 text-sm font-medium">{t("Tools")}</h2>
-        <Button variant="ghost" size="icon-xs" aria-label="Close tools" title="Close tools" onClick={onClose}>
+        <button
+          type="button"
+          aria-label={t("Close tools")}
+          title={t("Close tools")}
+          onClick={onClose}
+          className="rounded-md p-1 text-secondary hover:bg-surface-muted"
+        >
           <Icon name="close" />
-        </Button>
+        </button>
       </header>
       {error && (
         <p role="alert" className="text-xs text-danger">
@@ -149,9 +156,9 @@ export function DeviceTools({
         </Section>
       )}
       {takes("set_text_size") && (
-        <Section title="Text size">
+        <Section title={t("Text size")}>
           <Choice<TextSize>
-            label="Device text size"
+            label={t("Device text size")}
             value={settings.text_size}
             options={TEXT_SIZES}
             onChange={(value) => void act({ type: "set_text_size", value })}
@@ -162,14 +169,14 @@ export function DeviceTools({
         <Section title={t("Accessibility")}>
           {takes("set_toggle:reduce_motion") && (
             <Switch
-              label="Reduce Motion"
+              label={t("Reduce Motion")}
               checked={!!settings.reduce_motion}
               onCheckedChange={(value) => void act({ type: "set_toggle", setting: "reduce_motion", value })}
             />
           )}
           {takes("set_toggle:increase_contrast") && (
             <Switch
-              label="Increase Contrast"
+              label={t("Increase Contrast")}
               checked={!!settings.increase_contrast}
               onCheckedChange={(value) => void act({ type: "set_toggle", setting: "increase_contrast", value })}
             />
@@ -177,18 +184,18 @@ export function DeviceTools({
         </Section>
       )}
       {takes("set_toggle:network_enabled") && (
-        <Section title="Network">
+        <Section title={t("Network")}>
           <Switch
-            label="Wi-Fi and mobile data"
+            label={t("Wi-Fi and mobile data")}
             checked={settings.network_enabled !== false}
             onCheckedChange={(value) => void act({ type: "set_toggle", setting: "network_enabled", value })}
           />
         </Section>
       )}
       {takes("set_orientation") && (
-        <Section title="Orientation">
+        <Section title={t("Orientation")}>
           <Choice<Orientation>
-            label="Rotate to…"
+            label={t("Rotate to…")}
             value={null}
             options={ORIENTATIONS}
             onChange={(value) => {
@@ -218,9 +225,9 @@ function LocationSection({ act, clear }: { act: Act; clear: boolean }) {
   const [longitude, setLongitude] = useState("");
   const parsed = parseLocation(latitude, longitude);
   return (
-    <Section title="Location">
+    <Section title={t("Location")}>
       <Choice
-        label="Location preset"
+        label={t("Location preset")}
         value={null}
         options={LOCATION_PRESETS.map((preset, index) => ({ value: String(index), label: preset.label }))}
         onChange={(value) => {
@@ -233,26 +240,21 @@ function LocationSection({ act, clear }: { act: Act; clear: boolean }) {
       />
       <div className="flex gap-2">
         <Input
-          label="Latitude"
+          label={t("Latitude")}
           value={latitude}
           inputMode="decimal"
           onChange={(event) => setLatitude(event.target.value)}
         />
         <Input
-          label="Longitude"
+          label={t("Longitude")}
           value={longitude}
           inputMode="decimal"
           onChange={(event) => setLongitude(event.target.value)}
         />
       </div>
       <div className="flex gap-2">
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={!parsed}
-          onClick={() => parsed && void act({ type: "set_location", ...parsed })}
-        >
-          Set
+        <Button size="sm" disabled={!parsed} onClick={() => parsed && void act({ type: "set_location", ...parsed })}>
+          {t("Set")}
         </Button>
         {clear && (
           <Button size="sm" variant="ghost" onClick={() => void act({ type: "clear_location" })}>
@@ -284,13 +286,13 @@ function PermissionsSection({
   return (
     <Section title={t("Permissions")}>
       <Input
-        label={ios ? "Bundle ID" : "Package name"}
+        label={ios ? t("Bundle ID") : t("Package name")}
         placeholder={foreground || "com.example.app"}
         value={app}
         onChange={(event) => setApp(event.target.value)}
       />
       <Choice<Permission>
-        label="Permission"
+        label={t("Permission")}
         value={permission}
         options={permissions(platform)}
         onChange={setPermission}
@@ -304,11 +306,11 @@ function PermissionsSection({
             disabled={!validAppId(target)}
             onClick={() => decide(decision)}
           >
-            {decision === "grant" ? "Grant" : decision === "revoke" ? "Revoke" : "Reset"}
+            {decision === "grant" ? t("Grant") : decision === "revoke" ? t("Revoke") : t("Reset")}
           </Button>
         ))}
       </div>
-      {!target && <p className="text-xs text-secondary">Open an app first.</p>}
+      {!target && <p className="text-xs text-secondary">{t("Open an app first.")}</p>}
     </Section>
   );
 }
@@ -317,21 +319,16 @@ function LinkSection({ act }: { act: Act }) {
   const t = useTranslation();
   const [url, setUrl] = useState("");
   return (
-    <Section title="Open link">
+    <Section title={t("Open link")}>
       <Input
-        label={t("Link")}
+        label={t("Link|address")}
         hideLabel
-        placeholder="https://… or myapp://"
+        placeholder={t("https://… or myapp://")}
         value={url}
         onChange={(event) => setUrl(event.target.value)}
       />
       <div>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={!validUrl(url)}
-          onClick={() => void act({ type: "open_url", url: url.trim() })}
-        >
+        <Button size="sm" disabled={!validUrl(url)} onClick={() => void act({ type: "open_url", url: url.trim() })}>
           {t("Open")}
         </Button>
       </div>
@@ -345,9 +342,9 @@ function AppSection({ foreground, act }: { foreground: string; act: Act }) {
   const target = app.trim() || foreground;
   return (
     <Section title={t("App")}>
-      {foreground && <p className="truncate text-xs text-secondary">In front: {foreground}</p>}
+      {foreground && <p className="truncate text-xs text-secondary">{t("In front: {app}", { app: foreground })}</p>}
       <Input
-        label="App ID"
+        label={t("App ID")}
         placeholder={foreground || "com.example.app"}
         value={app}
         onChange={(event) => setApp(event.target.value)}
@@ -355,11 +352,10 @@ function AppSection({ foreground, act }: { foreground: string; act: Act }) {
       <div className="flex gap-2">
         <Button
           size="sm"
-          variant="secondary"
           disabled={!validAppId(target)}
           onClick={() => void act({ type: "launch_app", app_id: target })}
         >
-          Relaunch
+          {t("Relaunch")}
         </Button>
         <Button
           size="sm"
@@ -367,7 +363,7 @@ function AppSection({ foreground, act }: { foreground: string; act: Act }) {
           disabled={!validAppId(target)}
           onClick={() => void act({ type: "terminate_app", app_id: target })}
         >
-          Terminate
+          {t("Terminate")}
         </Button>
       </div>
     </Section>
@@ -375,31 +371,31 @@ function AppSection({ foreground, act }: { foreground: string; act: Act }) {
 }
 
 function PushSection({ foreground, act }: { foreground: string; act: Act }) {
+  const t = useTranslation();
   const [app, setApp] = useState("");
   const [payload, setPayload] = useState("");
   const target = app.trim() || foreground;
   return (
-    <Section title="Push notification">
+    <Section title={t("Push notification")}>
       <Input
-        label="Bundle ID"
+        label={t("Bundle ID")}
         placeholder={foreground || "com.example.app"}
         value={app}
         onChange={(event) => setApp(event.target.value)}
       />
       <Textarea
-        label="Alert text"
-        placeholder={'Alert text, or a payload such as {"aps":{"alert":"Hi"}}'}
+        label={t("Alert text")}
+        placeholder={t("Alert text, or a payload such as {example}", { example: '{"aps":{"alert":"Hi"}}' })}
         value={payload}
         onChange={(event) => setPayload(event.target.value)}
       />
       <div>
         <Button
           size="sm"
-          variant="secondary"
           disabled={!validAppId(target) || payload.trim() === ""}
           onClick={() => void act({ type: "send_push", app_id: target, payload })}
         >
-          Send
+          {t("Send")}
         </Button>
       </div>
     </Section>

@@ -9,7 +9,6 @@
 @import "@rokartur/ui/sources/input.css";
 @import "@rokartur/ui/sources/select.css";
 @import "@rokartur/ui/sources/switch.css";
-@import "@rokartur/ui/sources/text-shimmer.css";
 @import "@rokartur/ui/sources/diff-review.css";
 @import "./review-colors.css";
 @import "@rokartur/ui/sources/command-palette.css";
@@ -37,8 +36,10 @@
 @import "@rokartur/ui/sources/tabs.css";
 @import "@rokartur/ui/sources/combobox.css";
 @import "@rokartur/ui/sources/radio-cards.css";
+@import "@rokartur/ui/sources/rolling-number.css";
 @import "@rokartur/ui/sources/row-light.css";
 @import "@rokartur/ui/sources/toggle-group.css";
+@import "./motion.css";
 @import "./window.css";
 @import "./focus.css";
 @import "./raw-controls.css";
@@ -54,6 +55,9 @@
     }
   }
 }
+/* Tailwind's own ask the system alone, and ADE has a setting too. */
+@custom-variant motion-reduce (&:where([data-reduced-motion="true"] *));
+@custom-variant motion-safe (&:where(:root:not([data-reduced-motion="true"]) *));
 
 @font-face {
   font-family: "JetBrains Mono";
@@ -63,10 +67,19 @@
 }
 
 @theme {
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
   /* @rokartur/ui resets the colors too, which leaves `bg-black/5` and `bg-white/10` without a rule. */
   --color-black: #000;
   --color-white: #fff;
+}
+
+/* The phone's page has no system font of a desktop window to match. */
+:root:not([data-native]) {
+  --font-sans: "Inter Variable", sans-serif;
 }
 
 /* Reduced motion gives every element a transition of 0.01 ms (@rokartur/ui, appearance.css), and an element that names
@@ -121,14 +134,27 @@ input[type="number"]::-webkit-outer-spin-button {
   visibility: hidden;
 }
 
-/* Find in thread, the warning color at 25% and 60%. */
+/* T3 Code's colors of a found text. */
+:root {
+  --find-match: oklch(0.915 0.11 85);
+  --find-match-text: oklch(0.216 0.028 77.4);
+  --find-current: oklch(0.774 0.152 74.3);
+  --find-current-text: oklch(0.216 0.028 77.4);
+}
+
+:root[data-theme="dark"] {
+  --find-match: oklch(0.55 0.1 85);
+  --find-match-text: oklch(0.97 0 0);
+}
+
 ::highlight(diff-whitespace) {
   background-color: color-mix(in srgb, var(--color-danger) 25%, transparent);
 }
 
 ::highlight(diff-find),
 ::highlight(find) {
-  background-color: color-mix(in srgb, var(--color-warning) 25%, transparent);
+  background-color: var(--find-match);
+  color: var(--find-match-text);
 }
 
 /* The cited text while its comment is written. */
@@ -142,30 +168,45 @@ input[type="number"]::-webkit-outer-spin-button {
 
 ::highlight(diff-find-current),
 ::highlight(find-current) {
-  background-color: color-mix(in srgb, var(--color-warning) 60%, transparent);
+  background-color: var(--find-current);
+  color: var(--find-current-text);
 }
 
-main header button[aria-pressed="true"] {
-  background: var(--state-selected);
+main header button[aria-pressed="true"]:not([data-value]) {
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
 }
 [data-testid="chat"],
 [data-testid^="lane-"] {
-  container-type: size;
+  contain: size layout style;
 }
 /* Keep the editor mounted while the first turn changes the conversation from centered to scrolling. */
 .chat-body {
-  --content-gutter: clamp(12px, calc(10cqw - 24px), 48px);
+  --content-gutter: 12px;
   --content-width: min(46rem, calc(100% - var(--content-gutter) * 2));
+}
+@media (width >= 640px) {
+  .chat-body {
+    --content-gutter: 48px;
+  }
 }
 .chat-body[data-empty="true"] {
   /* The background is laid under the rest of the chat, and over the ground of the pane. */
   position: relative;
   isolation: isolate;
-  justify-content: center;
-  padding-bottom: min(100px, max(0px, 100cqh - 340px));
+}
+/* The top of the composer has one place, whatever stands over it and however tall the draft grows. */
+.chat-body[data-empty="true"]::before {
+  content: "";
+  flex: 0 1 max(0px, 50% - 5rem);
+}
+@media (max-height: 34rem) {
+  .chat-body[data-empty="true"]::before {
+    flex-basis: max(0px, 100% - 12rem);
+  }
 }
 .chat-body[data-empty="true"] .transcript {
-  flex: 0 0 auto;
+  flex: none;
+  height: 0;
 }
 .chat-body[data-empty="true"] .transcript > :not(.welcome) {
   display: none;
@@ -217,12 +258,14 @@ main header button[aria-pressed="true"] {
   display: none;
 }
 .welcome {
+  position: absolute;
+  inset: auto 0 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 10px;
-  margin: 0 auto 18px;
+  margin-inline: auto;
+  padding-bottom: 16px;
   width: var(--content-width);
 }
 .welcome h1 {
@@ -230,23 +273,15 @@ main header button[aria-pressed="true"] {
   font: 400 30px/36px var(--window-font, system-ui);
   letter-spacing: -0.025em;
 }
-.welcome :is(button, span) {
-  max-width: 100%;
-  font: 500 14px/20px var(--window-font, system-ui);
-  border-radius: var(--radius-sm);
-}
-.welcome-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-secondary);
-}
-.welcome button:hover {
-  background: var(--state-hover);
+@media (width < 640px) {
+  .welcome h1 {
+    font-size: 24px;
+    line-height: 32px;
+  }
 }
 /* Neutral, so that no accent here reads as the action to take. */
-.composer-wrap,
-.activity-pill {
+.composer-wrap {
+  --composer-stop: #d64545;
   --focus-outline: color-mix(in srgb, var(--foreground) 45%, transparent);
 }
 .composer-wrap {
@@ -273,7 +308,7 @@ main header button[aria-pressed="true"] {
   backdrop-filter: var(--composer-backdrop);
   box-shadow: var(--composer-shadow);
   overflow-y: auto;
-  max-height: min(480px, 56cqh);
+  max-height: min(480px, calc(var(--chat-height, 100vh) * 0.56));
 }
 @supports not (backdrop-filter: blur(1px)) {
   .composer-wrap [data-slot="prompt-input"] {
@@ -294,6 +329,10 @@ main header button[aria-pressed="true"] {
 }
 .composer-wrap [data-slot="prompt-input"] > * {
   grid-column: 1 / -1;
+}
+/* WebKit otherwise places the live region one pixel past the last grid row and adds a scrollbar. */
+.composer-wrap [data-slot="prompt-input"] > .sr-only[role="status"] {
+  top: 1px;
 }
 .composer-wrap [data-slot="prompt-input-body"] {
   grid-area: 3 / 2 / auto / 3;
@@ -424,15 +463,6 @@ main header button[aria-pressed="true"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.composer-rack {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-.composer-rack:empty {
-  display: none;
-}
 /* A recording takes the place of the field, which stays under it unseen: it keeps the focus, and Enter and Escape reach
    the recording through it. */
 .composer-wrap [data-slot="prompt-input"] > .voice-field {
@@ -508,25 +538,26 @@ main header button[aria-pressed="true"] {
   font: 400 12px/16px var(--window-font, system-ui);
   color: color-mix(in oklab, var(--foreground) 70%, transparent);
 }
-@container (width < 460px) {
-  .provider-settings {
-    font-size: 0;
-    gap: 0;
-  }
+.composer-wrap[data-narrow-chat] .provider-settings {
+  font-size: 0;
+  gap: 0;
 }
-@container (height < 350px) {
-  .chat-body[data-empty="true"] .transcript {
-    display: none;
-  }
-  .chat-body:not([data-empty="true"]) .composer-wrap {
-    padding-bottom: 6px;
-  }
+.composer-wrap[data-narrow-chat] .composer-meta {
+  flex: none;
+}
+.composer-wrap[data-narrow-chat] .composer-meta button:has(> .toolbar-glyph) {
+  padding-inline: 6px;
+  font-size: 0;
+  gap: 0;
+}
+.chat-body:not([data-empty="true"]) .composer-wrap[data-short-chat] {
+  padding-bottom: 6px;
 }
 [data-slot="composer-picker"] {
   display: flex;
   align-items: center;
   min-width: 0;
-  max-width: min(200px, 48cqw);
+  max-width: min(200px, calc(var(--chat-width, 100vw) * 0.48));
   height: 24px;
   gap: 6px;
   padding-inline: 7px;

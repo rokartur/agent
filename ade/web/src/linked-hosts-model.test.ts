@@ -2,12 +2,14 @@
 // pull request sharing on both sides, the load balancing weights, the map's layout and moves, and what a linked
 // computer's session records become. Pure functions, so each case is a line.
 import { describe, expect, test } from "vitest";
-import { NOW } from "./linked-hosts-fixtures";
+import { interpolate } from "./internationalization";
+import { inbound, link, linked, NOW } from "./linked-hosts-fixtures";
 import {
   ACCESSES,
   accessTitle,
   accessWidth,
   addressProblem,
+  mapOf,
   mergeLines,
   readUpdates,
   tighterAccess,
@@ -39,6 +41,40 @@ describe("addresses", () => {
       "http://studio.tail1234.ts.net",
     ])
       expect(addressProblem(address), address).toBe("");
+  });
+});
+
+describe("the map", () => {
+  test("a computer linked both ways, or linked and used directly, stands once", () => {
+    const host = (id: string, label: string) =>
+      ({ id, label, icon: "server", tone: "success", detail: "Online", route: "Tailscale" }) as const;
+    const { nodes, edges, routes, columns } = mapOf(
+      linked({
+        name: "Mac",
+        links: [link({ id: "l1", environment: "studio", label: "Studio" })],
+        inbound: [inbound({ id: "i1", environment: "studio" }), inbound({ id: "i2", environment: "laptop" })],
+      }),
+      [host("studio", "Studio"), host("box", "Box")],
+      interpolate,
+    );
+    expect(nodes.map((node) => [node.id, node.kind])).toEqual([
+      ["local", "local"],
+      ["box", "host"],
+      ["l1", "both"],
+      ["in:i2", "in"],
+    ]);
+    expect(edges.map((edge) => [edge.from, edge.to])).toEqual([
+      ["local", "l1"],
+      ["l1", "local"],
+      ["in:i2", "local"],
+    ]);
+    expect(routes.map((route) => route.to)).toEqual(["local", "box"]);
+    expect(columns.map((column) => column.title)).toEqual(["This app", "Environments", "Linked machines"]);
+  });
+
+  test("without a link the third column goes", () => {
+    const { columns } = mapOf(linked({ links: [], inbound: [] }), [], interpolate);
+    expect(columns.map((column) => column.title)).toEqual(["This app", "Environments"]);
   });
 });
 

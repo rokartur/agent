@@ -37,7 +37,7 @@ export function ServersStatus({ session, open }: { session?: string; open: (url:
   if (servers.length === 0) return null;
   const items = servers.map(({ port, command }) => ({
     id: String(port),
-    label: `Open localhost:${port} (${command})`,
+    label: `${t("Open")} localhost:${port} (${command})`,
     onSelect: () => open(`http://localhost:${port}`),
   }));
   return (

@@ -6,6 +6,7 @@ import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dial
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState } from "react";
 import { openBots, openBotSession } from "./bots-events";
 import { Figure } from "./bots-figure";
@@ -14,10 +15,12 @@ import { askedAbout, askedBot, ended, JOB_LABEL, jobsOn, jobTone } from "./bots-
 import { BotName, Choice, Notices, Text, useActs } from "./bots-parts";
 import { Icon } from "./icon";
 import { forgeRepo } from "./forge-ipc";
+import { GlyphButton, MetaRow } from "./forge-panel-parts";
 import { sessions } from "./ipc";
+import { rise } from "./motion";
 import { useDevicePreferences } from "./settings-store";
 import "./bots.css";
-import { useTranslation } from "./internationalization";
+import { localeStore, useTranslation } from "./internationalization";
 
 /** The bot of the open session, with what the user can do about it. */
 export function SessionBot({ session, project }: { session: string; project: string }) {
@@ -37,9 +40,12 @@ export function SessionBot({ session, project }: { session: string; project: str
       .then((done) => done !== null && to === "" && setOpen(false));
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger className="bots-chip press" title={bot ? `${bot.name} works here` : "Give this session to a bot"}>
+      <PopoverTrigger
+        className="bots-chip"
+        title={bot ? t("{name} works here", { name: bot.name }) : t("Give this thread to a bot")}
+      >
         {bot ? <Figure avatar={bot.avatar} size={14} /> : <Icon name="bot" className="size-3.5" />}
-        <span>{bot?.name ?? "No bot"}</span>
+        <span>{bot?.name ?? t("No bot")}</span>
       </PopoverTrigger>
       <PopoverContent className="bots-filter">
         {bot ? (
@@ -63,7 +69,7 @@ export function SessionBot({ session, project }: { session: string; project: str
                   openBotSession(about);
                 }}
               >
-                Open the session it is about
+                {t("Open the thread it is about")}
               </Button>
             )}
             <Button
@@ -72,9 +78,9 @@ export function SessionBot({ session, project }: { session: string; project: str
               disabled={!!job || held?.running || !!acts.busy}
               onClick={() => give("", "")}
             >
-              Take it from the bot
+              {t("Take it from the bot")}
             </Button>
-            {job && <p className="bots-quiet">A job runs here. Cancel it to take the session.</p>}
+            {job && <p className="bots-quiet">{t("A job runs here. Cancel it to take the thread.")}</p>}
             <Button
               size="sm"
               variant="secondary"
@@ -82,26 +88,28 @@ export function SessionBot({ session, project }: { session: string; project: str
               onClick={() =>
                 void acts.change(
                   { type: "learn", bot: bot.id, session, what: "" },
-                  "It writes the steps down. They wait in the Inbox.",
+                  t("It writes the steps down. They wait in the Inbox."),
                 )
               }
             >
-              Learn how this was done
+              {t("Learn how this was done")}
             </Button>
           </>
         ) : (
           <Choice
-            label="Give the session to"
+            label={t("Give the thread to")}
             value=""
             disabled={!!acts.busy || view.read_only}
             options={[
-              ["", "Choose a bot"],
+              ["", t("Choose a bot")],
               ...ranked(view.bots, project).map((one) => [one.id, one.name] as [string, string]),
             ]}
             onChange={(to) => {
+              if (!to) return;
               const account = view.bots.find((one) => one.id === to)?.account;
-              const under = account ? ` It goes on under the account ${account}, with its history.` : "";
-              if (to) give(to, `Its tools and memory come with the next message.${under}`);
+              const next = t("Its tools and memory come with the next message.");
+              const under = account && t("It goes on under the account {account}, with its history.", { account });
+              give(to, under ? `${next} ${under}` : next);
             }}
           />
         )}
@@ -142,7 +150,10 @@ export function useBotsToAsk(session: string, off: boolean) {
   const ask = (message: string, files: string[]): false | Promise<unknown> => {
     const asked = askedBot(message, bots);
     if (!asked) return false;
-    if (!asked.text.trim()) return Promise.reject(new Error(`Write what ${asked.bot.name} should do.`));
+    if (!asked.text.trim())
+      return Promise.reject(
+        new Error(localeStore.get().translate("Write what {name} should do.", { name: asked.bot.name })),
+      );
     return changeBots(client, {
       type: "start",
       job: askAbout(session, asked.bot.id, asked.text),
@@ -159,67 +170,74 @@ export function BotAnswers({ session, onUse }: { session: string; onUse?: (text:
   const { data: view } = useBots(on);
   const acts = useActs();
   const jobs = on ? askedAbout(view, session) : [];
-  if (!view || !jobs.length) return null;
+  if (!view) return null;
   return (
-    <section aria-label="Bots asked about this session" className="bots-answers">
-      {jobs.map((job) => {
-        const bot = view.bots.find((one) => one.id === job.bot);
-        const over = ended(job.state);
-        return (
-          <article key={job.id} className="bots-card" aria-label={`${bot?.name ?? "A bot"}: ${job.title}`}>
-            <header>
-              <BotName bot={bot} onOpen={bot && (() => openBots({ page: "bot", id: bot.id }))} />
-              <Badge size="sm" tone={jobTone(job.state)}>
-                {JOB_LABEL[job.state]}
-              </Badge>
-              <span className="bots-quiet flex-1 truncate">{job.title}</span>
-              {job.session && (
-                <Button size="sm" variant="ghost" onClick={() => openBotSession(job.session)}>
-                  {job.state === "waiting" ? "Answer it" : "Its session"}
-                </Button>
-              )}
-              {over ? (
-                <>
-                  {onUse && job.state === "done" && (
+    <section aria-label={t("Bots asked about this thread")} className="bots-answers">
+      <AnimatePresence initial={false}>
+        {jobs.map((job) => {
+          const bot = view.bots.find((one) => one.id === job.bot);
+          const over = ended(job.state);
+          return (
+            <motion.article
+              {...rise}
+              key={job.id}
+              className="bots-card"
+              aria-label={`${bot?.name ?? t("A bot")}: ${job.title}`}
+            >
+              <header>
+                <BotName bot={bot} onOpen={bot && (() => openBots({ page: "bot", id: bot.id }))} />
+                <Badge size="sm" tone={jobTone(job.state)}>
+                  {t(JOB_LABEL[job.state])}
+                </Badge>
+                <span className="bots-quiet flex-1 truncate">{job.title}</span>
+                {job.session && (
+                  <Button size="sm" variant="ghost" onClick={() => openBotSession(job.session)}>
+                    {job.state === "waiting" ? t("Answer it") : t("Its thread")}
+                  </Button>
+                )}
+                {over ? (
+                  <>
+                    {onUse && job.state === "done" && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          onUse(`${t("{name} says:", { name: bot?.name ?? t("A bot") })}\n\n${job.report}`);
+                          void acts.change({ type: "read", jobs: [job.id] });
+                        }}
+                      >
+                        {t("Use in the message")}
+                      </Button>
+                    )}
                     <Button
                       size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        onUse(`${bot?.name ?? "A bot"} says:\n\n${job.report}`);
-                        void acts.change({ type: "read", jobs: [job.id] });
-                      }}
+                      variant="ghost"
+                      disabled={!!acts.busy}
+                      onClick={() => void acts.change({ type: "read", jobs: [job.id] })}
                     >
-                      Use in the message
+                      {t("Dismiss")}
                     </Button>
-                  )}
+                  </>
+                ) : (
                   <Button
                     size="sm"
                     variant="ghost"
                     disabled={!!acts.busy}
-                    onClick={() => void acts.change({ type: "read", jobs: [job.id] })}
+                    onClick={() => void acts.change({ type: "cancel", job: job.id })}
                   >
-                    {t("Dismiss")}
+                    {t("Cancel")}
                   </Button>
-                </>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={!!acts.busy}
-                  onClick={() => void acts.change({ type: "cancel", job: job.id })}
-                >
-                  {t("Cancel")}
-                </Button>
+                )}
+              </header>
+              {over && job.report && (
+                <div className="bots-answer" tabIndex={0} role="group" aria-label={t("Its answer")}>
+                  <Text text={job.report} />
+                </div>
               )}
-            </header>
-            {over && job.report && (
-              <div className="bots-answer" tabIndex={0} role="group" aria-label="Its answer">
-                <Text text={job.report} />
-              </div>
-            )}
-          </article>
-        );
-      })}
+            </motion.article>
+          );
+        })}
+      </AnimatePresence>
       <Notices acts={acts} />
     </section>
   );
@@ -257,8 +275,8 @@ export function GiveSession({
   };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup>
-        <DialogHeader title="Give to a bot" description={title} />
+      <DialogPopup className="w-[min(96vw,32rem)]">
+        <DialogHeader title={t("Give to a bot")} description={title} />
         <DialogBody>
           <form
             className="flex flex-col gap-3"
@@ -268,22 +286,31 @@ export function GiveSession({
             }}
           >
             {bots.length ? (
-              <Choice label="Bot" value={bot} options={bots.map((one) => [one.id, one.name])} onChange={setPicked} />
+              <Choice
+                label={t("Bot")}
+                value={bot}
+                options={bots.map((one) => [one.id, one.name])}
+                onChange={setPicked}
+              />
             ) : (
-              <p className="bots-quiet">No bot can take it now. Make one, or resume a paused one.</p>
+              <p className="bots-quiet">{t("No bot can take it now. Make one, or resume a paused one.")}</p>
             )}
             <Choice
-              label="How"
+              label={t("How")}
               value={how}
               options={[
-                ["ask", "Ask it: the session stays yours and the answer comes back"],
-                ["hand", "Hand it over: the bot goes on in this session"],
+                ["ask", t("Ask it: the thread stays yours and the answer comes back")],
+                ["hand", t("Hand it over: the bot goes on in this thread")],
               ]}
               onChange={setHow}
             />
-            {account && <p className="bots-quiet">It goes on under the account {account}, with its history.</p>}
+            {account && (
+              <p className="bots-quiet">
+                {t("It goes on under the account {account}, with its history.", { account })}
+              </p>
+            )}
             <Textarea
-              label={hand ? "What to do next (optional)" : "What to do"}
+              label={hand ? t("What to do next (optional)") : t("What to do")}
               rows={4}
               value={text}
               onChange={(event) => setText(event.target.value)}
@@ -294,7 +321,7 @@ export function GiveSession({
                 {t("Cancel")}
               </Button>
               <Button type="submit" disabled={!bot || view?.read_only || (!hand && !text.trim())} loading={!!acts.busy}>
-                {hand ? "Hand it over" : t("Ask")}
+                {hand ? t("Hand it over") : t("Ask")}
               </Button>
             </div>
           </form>
@@ -332,8 +359,7 @@ export function ForgeBots({
   const key = `${host}/${owner}/${name}`.toLowerCase();
   const jobs = jobsOn(view, key, kind, number);
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="text-sm text-secondary">{t("Bots")}</span>
+    <MetaRow icon="bot" label={t("Bots")}>
       {jobs.map((job) => (
         <span key={job.id} className="flex items-center gap-1">
           <BotName
@@ -341,13 +367,12 @@ export function ForgeBots({
             onOpen={() => (job.session ? openBotSession(job.session) : openBots({ page: "work" }))}
           />
           <Badge size="sm" tone={jobTone(job.state)}>
-            {JOB_LABEL[job.state]}
+            {t(JOB_LABEL[job.state])}
           </Badge>
         </span>
       ))}
-      <Button size="sm" variant="secondary" disabled={view.read_only} onClick={() => setAsking(true)}>
-        Give to a bot…
-      </Button>
+      {jobs.length === 0 && t("None")}
+      <GlyphButton icon="plus" label={t("Give to a bot…")} disabled={view.read_only} onClick={() => setAsking(true)} />
       {asking && (
         <Order
           bots={ranked(view.bots, project)}
@@ -359,7 +384,7 @@ export function ForgeBots({
           onClose={() => setAsking(false)}
         />
       )}
-    </div>
+    </MetaRow>
   );
 }
 
@@ -395,8 +420,8 @@ function Order({
   const what = `${kind === "pr" ? t("Pull request") : t("Issue")} #${number}`;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup>
-        <DialogHeader title={`Give ${what.toLowerCase()} to a bot`} description={title} />
+      <DialogPopup className="w-[min(96vw,32rem)]">
+        <DialogHeader title={t("Give {what} to a bot", { what: what.toLowerCase() })} description={title} />
         <DialogBody>
           <form
             className="flex flex-col gap-3"
@@ -420,17 +445,17 @@ function Order({
                 .then((made) => made && onClose());
             }}
           >
-            <Choice label="Bot" value={bot} options={bots.map((one) => [one.id, one.name])} onChange={setBot} />
-            <Textarea label="What to do" rows={4} value={text} onChange={(event) => setText(event.target.value)} />
+            <Choice label={t("Bot")} value={bot} options={bots.map((one) => [one.id, one.name])} onChange={setBot} />
+            <Textarea label={t("What to do")} rows={4} value={text} onChange={(event) => setText(event.target.value)} />
             <Checkbox
-              label="In a new worktree"
+              label={t("In a new worktree")}
               checked={worktree || own}
               disabled={own}
               onCheckedChange={(next) => setWorktree(next === true)}
             />
             <Checkbox
-              label="Do not merge"
-              description="It holds even when every check passes."
+              label={t("Do not merge")}
+              description={t("It holds even when every check passes.")}
               checked={noMerge}
               onCheckedChange={(next) => setNoMerge(next === true)}
             />
@@ -440,7 +465,7 @@ function Order({
                 {t("Cancel")}
               </Button>
               <Button type="submit" disabled={!bot || !text.trim()} loading={!!acts.busy}>
-                Start
+                {t("Start")}
               </Button>
             </div>
           </form>

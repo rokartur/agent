@@ -116,7 +116,7 @@ export function DoctorSettingsView({ state, actions }: { state: DoctorState; act
         id="doctor-database"
         title={t("Database")}
         description={t(
-          "Agent's store: the index of projects and sessions, each session's transcript, and the copies kept next to them. The check only reads it.",
+          "Agent's store: the index of projects and threads, each thread's transcript, and the copies kept next to them. The check only reads it.",
         )}
         action={
           <Button variant="ghost" size="sm" loading={state.checking} onClick={actions.check}>
@@ -149,7 +149,7 @@ export function DoctorSettingsView({ state, actions }: { state: DoctorState; act
       />
       {confirming && (
         <ConfirmDialog
-          title={t("Run {repair}?", { repair: confirming.title })}
+          title={t("Run {repair}?", { repair: t(confirming.title) })}
           description={descriptionLines(confirming.description).join(" ")}
           confirmLabel={t("Run repair")}
           danger={destructive(confirming)}
@@ -186,7 +186,7 @@ function StoreRows({ report }: { report: Report }) {
       />
       {findings.length > 0 && (
         <ToolRow title={t("Findings")}>
-          <ul aria-label={t("Findings")} className="mt-3 flex flex-col gap-2">
+          <ul aria-label={t("Findings")} className="flex flex-col gap-2">
             {findings.map((finding, at) => (
               <li key={`${finding.kind}-${at}`} className="flex items-start gap-2 text-xs leading-[18px]">
                 <StateBadge label={t(SEVERITY[finding.severity].label)} tone={SEVERITY[finding.severity].tone} />
@@ -237,17 +237,17 @@ function RepairRows({
           key={repair.id}
           title={
             <>
-              {repair.title}
+              {t(repair.title)}
               {repair.recommended && <StateBadge label={t("Recommended")} tone="info" />}
             </>
           }
-          label={repair.title}
+          label={t(repair.title)}
           description={<Lines text={repair.description} />}
           control={
             <Button
               variant={repair.recommended ? "primary" : "secondary"}
               size="sm"
-              aria-label={t("Run {repair}", { repair: repair.title })}
+              aria-label={t("Run {repair}", { repair: t(repair.title) })}
               onClick={() => ask(repair)}
             >
               {t("Run")}
@@ -260,12 +260,12 @@ function RepairRows({
           key={repair.id}
           title={
             <>
-              {repair.title}
+              {t(repair.title)}
               {repair.recommended && <StateBadge label={t("Recommended")} tone="info" />}
               <StateBadge label={t("Needs Agent closed")} tone="neutral" />
             </>
           }
-          label={repair.title}
+          label={t(repair.title)}
           description={<Lines text={repair.description} />}
           status={
             <>
@@ -276,7 +276,7 @@ function RepairRows({
             <Button
               variant="secondary"
               size="sm"
-              aria-label={t("Copy the command for {repair}", { repair: repair.title })}
+              aria-label={t("Copy the command for {repair}", { repair: t(repair.title) })}
               onClick={() => void copyCommand()}
             >
               {copied ? t("Copied") : t("Copy command")}
@@ -375,13 +375,13 @@ function AccountRows({
           </>
         }
       >
-        {error && <p className="mt-3 text-xs text-secondary">{error}</p>}
+        {error && <p className="text-xs text-muted">{error}</p>}
         {result && result.lines.length > 0 && (
-          <ul aria-label={t("Account results")} className="mt-3 flex flex-col gap-2">
+          <ul aria-label={t("Account results")} className="flex flex-col gap-2">
             {result.lines.map((line) => (
               <li key={line.account} className="flex items-start gap-2 text-xs leading-[18px]">
                 <StateBadge
-                  label={line.state === "ok" ? "OK" : "FAIL"}
+                  label={line.state === "ok" ? "OK" : t("FAIL")}
                   tone={line.state === "ok" ? "success" : "danger"}
                 />
                 <Mono>{line.account}</Mono>

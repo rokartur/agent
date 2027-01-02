@@ -5,6 +5,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { bundleCheck, chunkGroups, galleryFlag } from "./bundling.ts";
 import { icons } from "./icons.ts";
+import { npmLicenses } from "./npm-licenses.ts";
 import { pdfAssets } from "./pdf-assets.ts";
 
 // Tauri loads the dev server at this fixed port (`devUrl` in ade/tauri.conf.json).
@@ -22,7 +23,7 @@ export default defineConfig(({ command }) => {
         ),
       },
     },
-    plugins: [react(), tailwindcss(), icons(), pdfAssets(), bundleCheck({ gallery })],
+    plugins: [react(), tailwindcss(), icons(), pdfAssets(), npmLicenses(), bundleCheck({ gallery })],
     define: { __ADE_GALLERY__: JSON.stringify(gallery) },
     // The dev server bundles @rokartur/ui ahead, without the plugins above: its icons need this one there too.
     optimizeDeps: { rolldownOptions: { plugins: [icons()] } },

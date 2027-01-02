@@ -1,6 +1,7 @@
 // The CLI's Page tool (ADR 0003): HTML the agent writes, served by the session's server and opened in the user's
 // browser. In ADE it opens in the browser tab; the call's row shows the page and, for a waited page, its answer.
 
+import { translate } from "./internationalization";
 import type { Call } from "./thread";
 
 export type PageCall = {
@@ -26,7 +27,7 @@ const WAITING = /^waiting for (\S+), Esc cancels$/;
 
 const webUrl = (url: string | undefined) => (url && /^https?:\/\/[^\s/]+\//i.test(url) ? url : null);
 
-function texts(call: Call): string[] {
+export function texts(call: Call): string[] {
   const found: string[] = [];
   for (const item of call.content) {
     const block = isObject(item) && isObject(item.content) ? item.content : item;
@@ -64,7 +65,7 @@ export function pageOfCall(call: Call): PageCall | null {
     if (waiting) url = webUrl(waiting[1]);
   }
   const running = call.status !== "completed" && call.status !== "failed";
-  const failed = call.status === "failed" ? lines.join("\n").trim() || "The page could not be sent." : null;
+  const failed = call.status === "failed" ? lines.join("\n").trim() || translate("The page could not be sent.") : null;
   return {
     title: input.title,
     url,

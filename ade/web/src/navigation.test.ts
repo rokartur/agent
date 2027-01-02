@@ -1,5 +1,12 @@
 import { expect, test } from "vitest";
-import { bottomLimits, clampWidth, initialSession, rememberSession } from "./navigation";
+import { bottomLimits, clampWidth, initialSession, lastProject, rememberSession } from "./navigation";
+
+test("an empty window starts in the project used last", () => {
+  const projects = [{ path: "/a" }, { path: "/b" }];
+  expect(lastProject(projects, [{ project: "/gone" }, { project: "/b" }, { project: "/a" }])).toBe("/b");
+  expect(lastProject(projects, [])).toBe("/a");
+  expect(lastProject([], [{ project: "/b" }])).toBeUndefined();
+});
 
 test("the selected session wins over a newer terminal message after a restart", () => {
   const values = new Map<string, string>();
