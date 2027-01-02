@@ -617,6 +617,8 @@ const wakeOf = (row: ThreadRow) => {
   return until === undefined ? Infinity : (time(until) ?? Infinity);
 };
 const settledAtOf = (row: ThreadRow) => time(row.info?.sidebar.settledAt) ?? updatedOf(row);
+const bySettled = (a: ThreadRow, b: ThreadRow) =>
+  settledAtOf(b) - settledAtOf(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 export function threadOrder(sort: ThreadSort) {
   return sort === "created_at"
@@ -687,7 +689,7 @@ export function partition(rows: ThreadRow[], options: PartitionOptions): Partiti
   }
   parts.working.sort(byNewest);
   parts.snoozed.sort((a, b) => wakeOf(a) - wakeOf(b) || byNewest(a, b));
-  parts.settled.sort((a, b) => settledAtOf(b) - settledAtOf(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  parts.settled.sort(bySettled);
   parts.archived.sort(byNewest);
   parts.drafts.sort(byNewest);
   const next = parts.snoozed.map(wakeOf).find((wake) => Number.isFinite(wake));
@@ -1021,19 +1023,36 @@ export function buildItems(parts: Partition, options: BuildOptions): Item[] {
     shelf("snoozed", snoozed.length, prefs.shelves.snoozed);
     pushSection(prefs.shelves.snoozed ? snoozed : routeOnly(snoozed), "snoozed");
   }
-  shelf("settled", settled.length, prefs.shelves.settled);
-  const limit = options.settledLimit ?? SETTLED_INITIAL_COUNT;
-  const page = settled.slice(0, limit);
-  const route = settled.find((row) => row.id === current && !page.includes(row));
-  const paged = route ? [...page, route] : page;
-  pushSection(prefs.shelves.settled ? paged : routeOnly(settled), "settled");
-  const hiddenSettled = settled.length - paged.length;
-  if (prefs.shelves.settled && hiddenSettled > 0) {
-    const count = Math.min(hiddenSettled, SETTLED_PAGE_COUNT);
-    items.push({ kind: "more", key: "more:settled", target: "settled", label: `Show ${count} more`, count });
-  }
+  pushSettledShelf(items, settled, options, (rows) => pushSection(rows, "settled"));
   pushExtraShelves(items, parts, options, shown, pushRow);
   return items;
+}
+
+/** Folded or paged, the shelf keeps the open thread's row, so the user can see where they are. */
+function pushSettledShelf(
+  items: Item[],
+  settled: ThreadRow[],
+  options: { prefs: SidebarPrefs; current: string | undefined; settledLimit?: number },
+  pushRows: (rows: ThreadRow[]) => void,
+) {
+  const expanded = options.prefs.shelves.settled;
+  items.push({
+    kind: "shelf",
+    key: "shelf:settled",
+    shelf: "settled",
+    label: SHELF_LABELS.settled,
+    count: settled.length,
+    expanded,
+  });
+  const page = expanded ? settled.slice(0, options.settledLimit ?? SETTLED_INITIAL_COUNT) : [];
+  const route = settled.find((row) => row.id === options.current && !page.includes(row));
+  const paged = route ? [...page, route] : page;
+  pushRows(paged);
+  const hidden = settled.length - paged.length;
+  if (expanded && hidden > 0) {
+    const count = Math.min(hidden, SETTLED_PAGE_COUNT);
+    items.push({ kind: "more", key: "more:settled", target: "settled", label: `Show ${count} more`, count });
+  }
 }
 
 /** ADE's own shelves, under Settled: hidden projects and the archive, while their toggles show them. */
@@ -1105,8 +1124,8 @@ function foldersOf(active: ThreadRow[], options: BuildOptions) {
 }
 
 /**
- * ADE's Group by project: core's project groups as folders, each with every row of its project whatever its section,
- * in core's order (pinned first, then the order a drag gave); drafts on top and the archive last, as core lists them.
+ * ADE's Group by project: core's project groups as folders, each with the rows of its project that are not settled,
+ * in core's order (pinned first, then the order a drag gave); drafts on top, the Settled shelf and the archive last.
  * A project's bots come first in its folder; one that has bots and no session has a folder too.
  */
 export function buildProjectItems(
@@ -1116,6 +1135,7 @@ export function buildProjectItems(
     prefs: SidebarPrefs;
     current: string | undefined;
     now: number;
+    settledLimit?: number;
     aliases?: ReadonlyMap<string, string>;
     bots?: ReadonlyMap<string, readonly { id: string }[]>;
   },
@@ -1153,9 +1173,15 @@ export function buildProjectItems(
   };
   const sectionFor = (row: ThreadRow): ListSection =>
     row.archived ? "archived" : sectionOf(row, now, false, () => true);
+  const settled: ThreadRow[] = [];
+  let archive: { rows: ThreadRow[]; count: number } | undefined;
   for (const group of groupedProjects(groups, options.aliases)) {
-    // A discarded draft waits out its undo unseen, as in `partition`.
-    const rows = threadRows([group], infos).filter((row) => time(row.info?.sidebar.discardedAt) === null);
+    const rows: ThreadRow[] = [];
+    for (const row of threadRows([group], infos)) {
+      // A discarded draft waits out its undo unseen, as in `partition`.
+      if (time(row.info?.sidebar.discardedAt) !== null) continue;
+      (sectionFor(row) === "settled" ? settled : rows).push(row);
+    }
     const kind = group.kind;
     if (kind.kind === "drafts") {
       for (const row of rows) pushRow(row, "drafts", 0);
@@ -1174,7 +1200,7 @@ export function buildProjectItems(
         pinned: kind.pinned,
         hidden: kind.hidden,
         collapsed,
-        count: group.rows.length + botsIn(group.title),
+        count: all.length + botsIn(group.title),
         urgency: groupUrgency(all),
       });
       if (!collapsed) pushBots(group.title);
@@ -1204,22 +1230,28 @@ export function buildProjectItems(
         }
       }
     } else if (kind.kind === "archived") {
-      pushOthers();
-      if (!items.some((item) => item.kind === "spacer")) items.push({ kind: "spacer", key: "spacer" });
-      items.push({
-        kind: "shelf",
-        key: "shelf:archived",
-        shelf: "archived",
-        label: SHELF_LABELS.archived,
-        count: group.rows.length,
-        expanded: true,
-      });
-      for (const row of rows) pushRow(row, "archived", 0);
+      archive = { rows, count: group.rows.length };
     } else {
       for (const row of rows) pushRow(row, sectionFor(row), 0);
     }
   }
   pushOthers();
+  if (settled.length || archive) items.push({ kind: "spacer", key: "spacer" });
+  if (settled.length)
+    pushSettledShelf(items, settled.sort(bySettled), options, (rows) => {
+      for (const row of rows) pushRow(row, "settled", 0);
+    });
+  if (archive) {
+    items.push({
+      kind: "shelf",
+      key: "shelf:archived",
+      shelf: "archived",
+      label: SHELF_LABELS.archived,
+      count: archive.count,
+      expanded: true,
+    });
+    for (const row of archive.rows) pushRow(row, "archived", 0);
+  }
   return items;
 }
 

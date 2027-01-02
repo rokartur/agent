@@ -2,9 +2,10 @@
 // `threadSettled.ts` (snooze presets and early wake), `threadActionMenu.logic.ts` (row, draft and group menus),
 // `projectMonogram.ts`, `contracts/settings.ts` (defaults) and `docs/user/thread-sidebar.md`.
 import { describe, expect, it } from "vitest";
-import type { Row } from "./ipc";
+import type { Row, SidebarGroup } from "./ipc";
 import {
   autoSettleCandidates,
+  buildProjectItems,
   normalizePrefs,
   prefsPatch,
   pullsToCheck,
@@ -98,6 +99,35 @@ describe("sections", () => {
       const untimed = thread("b", { section: "snoozed", status }, { updated: NOW });
       expect(sectionOf(untimed, NOW, false)).toBe("snoozed");
     }
+  });
+});
+
+describe("group by project", () => {
+  it("lists a settled thread in the Settled shelf, not in its project's folder", () => {
+    const groups: SidebarGroup[] = [
+      {
+        title: "/work/repo",
+        kind: { kind: "project", label: "repo", monogram: "R", pinned: false, hidden: false },
+        rows: [row("open"), row("older", { section: "settled" }), row("newer", { section: "settled" })],
+      },
+      { title: "Archived", kind: { kind: "archived" }, rows: [row("gone", { section: "settled", archived: true })] },
+    ];
+    const infos = [
+      info("open"),
+      info("older", { sidebar: { settledAt: new Date(NOW - 2_000).toISOString() } }),
+      info("newer", { sidebar: { settledAt: new Date(NOW - 1_000).toISOString() } }),
+      info("gone"),
+    ];
+    const keys = (settled: boolean, current?: string) =>
+      buildProjectItems(groups, infos, {
+        prefs: { ...normalizePrefs({}), shelves: { working: true, snoozed: false, settled } },
+        current,
+        now: NOW,
+      }).map((item) => item.key);
+    const folder = ["folder:/work/repo", "row:open", "spacer", "shelf:settled"];
+    expect(keys(false)).toEqual([...folder, "shelf:archived", "row:gone"]);
+    expect(keys(false, "older")).toEqual([...folder, "row:older", "shelf:archived", "row:gone"]);
+    expect(keys(true)).toEqual([...folder, "row:newer", "row:older", "shelf:archived", "row:gone"]);
   });
 });
 

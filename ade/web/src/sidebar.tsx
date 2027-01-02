@@ -635,9 +635,9 @@ export function Sidebar(props: Props) {
   const items = useMemo(
     () =>
       byProject
-        ? buildProjectItems(groups, infos, { prefs, current, now, aliases, bots: inProjects })
+        ? buildProjectItems(groups, infos, { ...itemOptions, bots: inProjects })
         : buildItems(parts, { ...itemOptions, folders: folderInfos }),
-    [byProject, groups, infos, prefs, current, now, aliases, parts, itemOptions, folderInfos, inProjects],
+    [byProject, groups, infos, parts, itemOptions, folderInfos, inProjects],
   );
   const order = useMemo(() => items.flatMap((item) => (item.kind === "row" ? [item.row.id] : [])), [items]);
   const woke = useMemo(
@@ -1475,9 +1475,11 @@ export function Sidebar(props: Props) {
       case "group":
         return void run(async () => {
           const section = intent.kind === "reorder" ? intent.section : "active";
+          // By project a drop only reorders, except that a settled thread leaves its shelf.
+          const keeps = (id: string) => byProject && filedIn(id) !== "settled";
           if (intent.target)
             for (const [id, below] of groupMoves(ids, intent.target))
-              await dropSession(id, below, byProject ? null : section, byProject, filedIn(id));
+              await dropSession(id, below, keeps(id) ? null : section, byProject, filedIn(id));
           for (const { id, intent } of each) if (intent?.kind === "group") await join([id], intent.group);
           // Out among the loose rows, by hand: a fork's group does not take it back.
           if (leaving.length) await updateViews(leaving, { group: null, groupRemoved: true });
