@@ -8,6 +8,9 @@ use std::sync::Mutex;
 use super::*;
 use crate::automations::store::scratch;
 
+#[path = "engine_events_tests.rs"]
+mod events;
+
 const T0: u64 = 1_780_272_000_000;
 const MINUTE: u64 = 60_000;
 
@@ -17,7 +20,6 @@ type RecordedAnswer = (String, String, Option<String>, Option<String>);
 struct FakeHost {
     tracker: Mutex<Vec<serde_json::Value>>,
     offline: Mutex<bool>,
-    polls: Mutex<Vec<(String, bool, String)>>,
     sessions: Mutex<HashMap<String, SessionState>>,
     launches: Mutex<Vec<Launch>>,
     fail: Mutex<Option<String>>,
@@ -45,8 +47,7 @@ impl FakeHost {
 }
 
 impl Host for FakeHost {
-    fn opened(&self, project: &str, pr: bool, query: &str) -> Result<Vec<serde_json::Value>, String> {
-        self.polls.lock().unwrap().push((project.into(), pr, query.into()));
+    fn items(&self, _trigger: &Trigger) -> Result<Vec<serde_json::Value>, String> {
         if *self.offline.lock().unwrap() {
             return Err("offline".into());
         }
@@ -221,7 +222,7 @@ fn a_due_task_runs_once_for_every_time_it_missed_and_is_marked_before_it_starts(
     let runs = lab.runs();
     assert_eq!((runs.len(), runs[0].status, runs[0].cause, runs[0].session.as_deref()), (1, RunStatus::Running, Cause::Schedule, Some("s1")));
     let target = Target::New { project: String::new(), command: Vec::new(), workspace: None, starting: Starting::default(), title: "Build watch".into() };
-    assert_eq!(lab.host.launches(), [Launch { run: runs[0].id.clone(), target, prompt: "Check the build".into(), bot: String::new(), max_mode: String::new() }]);
+    assert_eq!(lab.host.launches(), [Launch { run: runs[0].id.clone(), target, prompt: "Check the build".into(), bot: String::new(), about: String::new(), max_mode: String::new() }]);
     let view = lab.task(&task.id).unwrap();
     assert_eq!((view.task.last_status, view.task.run_count, view.next_run_at, view.active_runs), (TaskStatus::Running, 1, Some(T0 + 190 * MINUTE), 1));
     // A restart at the same minute finds the run already made and its time already moved.

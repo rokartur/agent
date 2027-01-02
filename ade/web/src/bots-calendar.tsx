@@ -5,6 +5,7 @@ import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
+import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -28,14 +29,18 @@ import {
   describeTrigger,
   draftOf,
   emptyForm,
+  EVENTS,
   formOf,
   formProblem,
   HERE,
+  onEvent,
   relativeTime,
   RUN_STATUS,
   WEEK,
+  type EventName,
   type TaskForm,
 } from "./automations-model";
+import { WEBHOOK_PROMPT, WebhookFields } from "./automations-task-form";
 import { Confirm, PostponeDialog, useAutomationEvents } from "./automations-tasks";
 import type { Bot } from "./bots-ipc";
 import { dayIn, timeIn, week } from "./bots-model";
@@ -43,6 +48,7 @@ import { BotName, botOptions, Choice, Empty, Notices, PageHead, type PageProps }
 import { setBotPrefs, useBotPrefs } from "./bots-prefs";
 import { DateField } from "./date-field";
 import { useLocale, useTranslation } from "./internationalization";
+import { projects } from "./ipc";
 import { arriving, leaving, ms } from "./motion";
 
 export { HERE };
@@ -288,6 +294,7 @@ function Routine({
   const { translate: t, formattingLocale } = useLocale();
   const next = task.next_run_at;
   const due = task.enabled && next != null;
+  const waits = onEvent(task.trigger.type);
   return (
     <article className="bots-card" aria-label={task.title}>
       <header>
@@ -316,42 +323,53 @@ function Routine({
       </header>
       <h2>{task.title}</h2>
       <p>
-        {describeTrigger(task.trigger, t)}, {task.time_zone || t("this computer's time ({zone})", { zone: HERE })}
+        {describeTrigger(task.trigger, t)}
+        {!waits && `, ${task.time_zone || t("this computer's time ({zone})", { zone: HERE })}`}
       </p>
       <p className="bots-quiet">
         {!task.enabled
           ? t("Paused")
           : (task.blocked ??
             (next == null
-              ? t("No next run")
+              ? t(waits ? "Listening" : "No next run")
               : `${t("Next|time")} ${relativeTime(next, now, t)}: ${dayIn(next, zone)} ${timeIn(next, zone, formattingLocale)}`))}
         {". "}
-        {task.skip_missed
-          ? t("A run more than 10 minutes late is left out.")
-          : t("A missed time runs once when Agent opens.")}
+        {!waits &&
+          (task.skip_missed
+            ? t("A run more than 10 minutes late is left out.")
+            : t("A missed time runs once when Agent opens."))}
         {view.read_only && ` ${t("Bots are read-only, so runs wait.")}`}
         {bot?.state === "paused" && ` ${t("{name} is paused, so runs wait.", { name: bot.name })}`}
       </p>
       <footer>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={locked}
-          onClick={() => void act(() => runTask(task.id), t("Started."))}
-        >
-          {t("Run now")}
-        </Button>
-        <Button size="sm" variant="ghost" disabled={locked || !due} onClick={() => open({ kind: "postpone", task })}>
-          {t("Postpone…")}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={locked || !due}
-          onClick={() => void act(() => skipTask(task.id), t("The next run is left out."))}
-        >
-          {t("Skip next")}
-        </Button>
+        {!waits && (
+          <>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={locked}
+              onClick={() => void act(() => runTask(task.id), t("Started."))}
+            >
+              {t("Run now")}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={locked || !due}
+              onClick={() => open({ kind: "postpone", task })}
+            >
+              {t("Postpone…")}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={locked || !due}
+              onClick={() => void act(() => skipTask(task.id), t("The next run is left out."))}
+            >
+              {t("Skip next")}
+            </Button>
+          </>
+        )}
         <Button size="sm" variant="ghost" onClick={() => open({ kind: "edit", task })}>
           {t("Edit…")}
         </Button>
@@ -387,7 +405,7 @@ function RoutineDialog({
   );
   const [problem, setProblem] = useState("");
   const set = (patch: Partial<TaskForm>) => setForm((old) => ({ ...old, ...patch }));
-  const hook = form.kind === "webhook";
+  const waits = onEvent(form.kind);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogPopup size="lg">
@@ -400,11 +418,13 @@ function RoutineDialog({
             className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault();
-              const found = !form.bot ? t("Choose a bot.") : (formProblem(form, Date.now(), t)?.message ?? "");
-              setProblem(found);
-              if (found) return;
               const owner = bots.find((one) => one.id === form.bot);
-              void onSave({ ...form, project: form.project || (owner?.project ?? "") });
+              // Without a project, a routine that waits for a thread waits for any.
+              const project = form.project || (form.kind === "thread" ? "" : (owner?.project ?? ""));
+              const ready = { ...form, project };
+              const found = !form.bot ? t("Choose a bot.") : (formProblem(ready, Date.now(), t)?.message ?? "");
+              setProblem(found);
+              if (!found) void onSave(ready);
             }}
           >
             <Choice label={t("Bot")} value={form.bot} options={options} onChange={(bot) => set({ bot })} />
@@ -415,10 +435,25 @@ function RoutineDialog({
               value={form.prompt}
               onChange={(event) => set({ prompt: event.target.value })}
             />
-            {hook ? (
-              <p className="bots-quiet">
-                {t("Runs when a request arrives. Its address is in Settings → Scheduled tasks.")}
-              </p>
+            <div className="bots-field">
+              <span aria-hidden>{t("Starts")}</span>
+              <SegmentedControlRoot
+                className="self-start"
+                label={t("Starts")}
+                options={[
+                  { value: "time", label: t("At a time") },
+                  { value: "event", label: t("On event") },
+                ]}
+                value={waits ? "event" : "time"}
+                onValueChange={(value) =>
+                  set({ kind: value === "event" ? EVENTS[form.event].trigger.type : "fixed_time" })
+                }
+              >
+                <SegmentedControlList />
+              </SegmentedControlRoot>
+            </div>
+            {waits ? (
+              <EventFields form={form} set={set} />
             ) : (
               <>
                 <Choice
@@ -530,5 +565,73 @@ function RoutineDialog({
         </DialogBody>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+const EVENT_OPTIONS = Object.entries(EVENTS) as [EventName, (typeof EVENTS)[EventName]][];
+
+/** What the routine waits for, and which of these start it. */
+function EventFields({ form, set }: { form: TaskForm; set: (patch: Partial<TaskForm>) => void }) {
+  const t = useTranslation();
+  const folders = useQuery({ queryKey: ["projects"], queryFn: projects });
+  const choose = (event: EventName) =>
+    set({
+      event,
+      kind: EVENTS[event].trigger.type,
+      ...(event === "webhook" && !form.prompt.trim() && { prompt: WEBHOOK_PROMPT }),
+    });
+  const thread = form.kind === "thread";
+  return (
+    <>
+      <Choice
+        label={t("Event")}
+        value={form.event}
+        options={EVENT_OPTIONS.map(([name, { label }]) => [name, t(label)])}
+        onChange={(name) => choose(name as EventName)}
+      />
+      {form.kind === "webhook" ? (
+        // The dialog shows the problem above its buttons.
+        <WebhookFields form={form} error={() => undefined} set={set} />
+      ) : (
+        <>
+          <Choice
+            label={t("Project")}
+            value={form.project}
+            options={[
+              ["", thread ? t("Any project") : t("The bot's own project")],
+              ...(folders.data ?? []).map((one): [string, string] => [one.path, one.name]),
+            ]}
+            onChange={(project) => set({ project })}
+          />
+          {!thread && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Input
+                label={t("Labels, all of them")}
+                value={form.labels}
+                placeholder="bug, ui"
+                onChange={(event) => set({ labels: event.target.value })}
+              />
+              <Input
+                label={t("Search on the host")}
+                value={form.query}
+                placeholder="author:@me"
+                onChange={(event) => set({ query: event.target.value })}
+              />
+            </div>
+          )}
+          <p className="bots-quiet">
+            {thread
+              ? t(
+                  "The bot works in the thread's folder and may read the thread. What it does then starts no other routine of this kind.",
+                )
+              : t(
+                  "Agent looks every minute. Anyone who can write there writes a part of the bot's prompt: think twice before you give it full access.",
+                )}
+            {(form.event === "checks_failed" || form.event === "checks_passed") &&
+              ` ${t("Checks work on GitHub only, once for each commit.")}`}
+          </p>
+        </>
+      )}
+    </>
   );
 }

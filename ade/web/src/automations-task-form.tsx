@@ -66,7 +66,7 @@ import { BaseRefPicker, useWorktreeOptions } from "./worktrees.tsx";
 /** The chat the settings were opened from, which a task can be bound to. */
 export type OpenSession = { id: string; title: string };
 
-const WEBHOOK_PROMPT = "Handle this webhook:\n{{body}}";
+export const WEBHOOK_PROMPT = "Handle this webhook:\n{{body}}";
 const KINDS: TriggerKind[] = ["fixed_time", "once", "interval", "webhook", "cron"];
 const UNITS: { value: Unit; label: string }[] = [
   { value: "minutes", label: msg("minutes") },
@@ -638,11 +638,13 @@ function Schedule({ form, error, set }: FieldsProps) {
     case "webhook":
       return <WebhookFields form={form} error={error} set={set} />;
     case "opened":
-      return null;
+    case "pull_request":
+    case "thread":
+      return <p className="text-sm text-muted">{t("Choose another event in the bot's calendar.")}</p>;
   }
 }
 
-function WebhookFields({ form, error, set }: FieldsProps) {
+export function WebhookFields({ form, error, set }: FieldsProps) {
   const t = useTranslation();
   return (
     <div className="space-y-4">

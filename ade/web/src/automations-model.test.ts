@@ -5,7 +5,9 @@ import {
   describeTrigger,
   draftOf,
   emptyForm,
+  EVENTS,
   filterForm,
+  formOf,
   formProblem,
   shownDays,
   TASK_TEMPLATES,
@@ -13,8 +15,10 @@ import {
   workflowFileName,
   workflowTemplate,
   workspaceOf,
+  type EventName,
   type TaskForm,
 } from "./automations-model";
+import type { Task } from "./automations-ipc";
 
 const form = (patch: Partial<TaskForm> = {}): TaskForm => ({
   ...emptyForm("/work/site"),
@@ -60,6 +64,47 @@ describe("the task form", () => {
     expect(toggleDay([], 0)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(toggleDay([1, 2], 3)).toEqual([1, 2, 3]);
     expect(toggleDay([1], 1)).toEqual([1]);
+  });
+
+  test("every event is saved and comes back as the same form", () => {
+    for (const event of Object.keys(EVENTS) as EventName[]) {
+      const kind = EVENTS[event].trigger.type;
+      const filled = form({ event, kind, bot: "rex", labels: "bug, ui", query: "author:@me" });
+      expect(formProblem(filled, 0)).toBeNull();
+      const { id: _, secret: _secret, ...draft } = draftOf(filled);
+      const saved: Task = {
+        ...draft,
+        id: "task-1",
+        enabled: true,
+        postponed: null,
+        created_at: 0,
+        updated_at: 0,
+        anchor: 0,
+        last_run_at: null,
+        last_status: "never",
+        last_error: null,
+        run_count: 0,
+        next_run_at: null,
+        blocked: null,
+        has_secret: false,
+        active_runs: 0,
+      };
+      expect(draftOf(formOf(saved, false))).toMatchObject(draft);
+    }
+    expect(draftOf(form({ event: "merged", kind: "pull_request", labels: "bug, ui" })).trigger).toEqual({
+      type: "pull_request",
+      on: "merged",
+      project: "/work/site",
+      labels: ["bug", "ui"],
+      query: "",
+    });
+  });
+
+  test("an issue or a pull request needs a project, and a thread may be of any", () => {
+    expect(formProblem(form({ kind: "opened", project: "" }), 0)?.field).toBe("project");
+    const any = form({ kind: "thread", event: "needs_you", project: "" });
+    expect(formProblem(any, 0)).toBeNull();
+    expect(describeTrigger(draftOf(any).trigger)).toBe("Thread needs you · Any project");
   });
 
   test("each example runs when its badge says", () => {

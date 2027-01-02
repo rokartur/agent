@@ -243,17 +243,17 @@ pub fn refused(app: &AppHandle, bot: &str) -> Result<(), String> {
     if file.spent(bot, now_ms()) { Err("The bot used up what it may use in 24 hours.".into()) } else { Ok(()) }
 }
 
-/// Makes a scheduled run a job of `bot`, whose id is the run's, and starts it. Asked twice with one run, it starts one.
-pub fn run_task(app: &AppHandle, run: &str, bot: &str, session: &str, project: &str, title: &str, prompt: &str) -> Result<String, String> {
+/// Starts the `job` of a scheduled run, which has the run's id. Asked twice with one run, it starts one.
+pub fn run_task(app: &AppHandle, job: Job) -> Result<String, String> {
     let bots = state(app);
     let file = bots.load()?;
-    if file.job(run).is_err() {
+    let run = job.id.clone();
+    if file.job(&run).is_err() {
         // Before the job is kept: one left in the queue would start later, after its run failed.
         file.writable()?;
-        let job = Job { id: run.into(), bot: bot.into(), title: title.into(), prompt: prompt.into(), session: session.into(), project: project.into(), ..Job::default() };
         bots.change(app, |bots| bots.add_job(job, now_ms()))?;
     }
-    engine::begin(app, run)
+    engine::begin(app, &run)
 }
 
 /// Cancels the job of run `run`, with what it handed on. False when the run is no bot's.

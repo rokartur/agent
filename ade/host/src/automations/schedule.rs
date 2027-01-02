@@ -43,7 +43,7 @@ pub fn validate_zone(zone: &str) -> Result<(), String> {
 pub fn validate(trigger: &Trigger) -> Result<(), String> {
     match trigger {
         Trigger::Interval { every_ms } if *every_ms < MIN_INTERVAL_MS => Err("A task repeats every minute at the shortest.".into()),
-        Trigger::Opened { project, query, labels, .. } => {
+        Trigger::Opened { project, query, labels, .. } | Trigger::PullRequest { project, query, labels, .. } => {
             if !std::path::Path::new(project).is_absolute()
                 || query.len() > 1024
                 || query.contains('\0')
@@ -54,7 +54,7 @@ pub fn validate(trigger: &Trigger) -> Result<(), String> {
             }
             Ok(())
         }
-        Trigger::Interval { .. } | Trigger::Once { .. } => Ok(()),
+        Trigger::Interval { .. } | Trigger::Once { .. } | Trigger::Thread { .. } => Ok(()),
         Trigger::FixedTime { time_of_day, weekdays } => fixed_cron(time_of_day, weekdays).map(|_| ()),
         Trigger::Cron { cron } => Cron::parse(cron).map(|_| ()),
         Trigger::Webhook { signature, replay_key, coalesce_key, coalesce_window_seconds, filters } => {
@@ -98,7 +98,7 @@ fn validate_filter(filter: &Filter) -> Result<(), String> {
 }
 
 /// The first time after `anchor` the trigger asks for a run, with its fixed times read in `zone` or, when that is
-/// empty, in this computer's. A webhook asks for none, and a one-time task for none once it ran.
+/// empty, in this computer's. A webhook or an event asks for none, and a one-time task for none once it ran.
 pub fn next(trigger: &Trigger, zone: &str, anchor: u64, ran: bool) -> Option<u64> {
     let after = |cron: Cron| if zone.is_empty() { cron.next_after(anchor) } else { cron.next_in(anchor, &Zone::named(zone).ok()?) };
     match trigger {
@@ -106,8 +106,7 @@ pub fn next(trigger: &Trigger, zone: &str, anchor: u64, ran: bool) -> Option<u64
         Trigger::FixedTime { time_of_day, weekdays } => fixed_cron(time_of_day, weekdays).ok().and_then(after),
         Trigger::Cron { cron } => Cron::parse(cron).ok().and_then(after),
         Trigger::Once { run_at } => (!ran).then_some(*run_at),
-        Trigger::Opened { .. } => Some(anchor.saturating_add(60_000)),
-        Trigger::Webhook { .. } => None,
+        Trigger::Opened { .. } | Trigger::PullRequest { .. } | Trigger::Thread { .. } | Trigger::Webhook { .. } => None,
     }
 }
 

@@ -27,11 +27,12 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::shell::AppHandle;
+use ade_core::event::Event;
 use ade_core::store::now_ms;
 
-use engine::{Engine, Host, SessionEvent};
+use engine::{Engine, Host, SessionEvent, ThreadNews};
 use listener::Listener;
-use model::{Definition, DefinitionText, Delivery, ListenerView, Run, SettingsPatch, TaskDraft, Upcoming, View, WebhookAddress};
+use model::{Definition, DefinitionText, Delivery, ListenerView, Run, SettingsPatch, TaskDraft, ThreadEvent, Upcoming, View, WebhookAddress};
 
 /// Sent to every window when a task, a run or a setting changed; its payload is the engine's revision.
 pub const EVENT: &str = "automations";
@@ -224,6 +225,41 @@ impl Automations {
     }
 }
 
+/// What a routine may wait for that `event` of a thread means. A turn the user stopped is no news.
+pub(crate) fn thread_event(event: &Event) -> Option<ThreadEvent> {
+    match event {
+        Event::TurnEnd { stop_reason, .. } if stop_reason == "end_turn" => Some(ThreadEvent::Finished),
+        Event::TurnEnd { stop_reason, .. } if stop_reason == "error" => Some(ThreadEvent::Failed),
+        Event::Question { .. } | Event::Permission { .. } => Some(ThreadEvent::NeedsYou),
+        _ => None,
+    }
+}
+
+/// Starts the bots' routines that wait for what session `id` got to. The caller does not hold the store's lock.
+pub(crate) fn thread_news(app: &AppHandle, id: &str, on: ThreadEvent) {
+    let Some(automations) = app.try_state::<Automations>().filter(|state| state.inner.engine.awaits_threads()) else { return };
+    let (root, meta) = {
+        let store = app.state::<Mutex<ade_core::store::Store>>();
+        let store = store.lock().unwrap();
+        (store.root.clone(), store.session(id))
+    };
+    // A thread that another one started reports to that one.
+    let Some(meta) = meta.filter(|meta| !meta.archived && !meta.private && meta.parent.is_empty() && meta.remote_host().is_none()) else { return };
+    let told = ade_core::bots::load(&root).map_err(|error| error.to_string()).and_then(|bots| {
+        let request = bots.request_of(id);
+        if request.is_some_and(|job| job.look) {
+            return Ok(());
+        }
+        let request = request.map(|job| job.id.clone()).unwrap_or_default();
+        let news = ThreadNews { session: id.into(), title: ade_core::sidebar::title(&meta), project: meta.project().into(), bot: meta.bot, request, on };
+        automations.inner.engine.thread_news(&news, now_ms())
+    });
+    match told {
+        Ok(()) => automations.changed(app),
+        Err(error) => eprintln!("ade: routines of a thread: {error}"),
+    }
+}
+
 /// Writes the built-in skill to `<app data root>/skills`, which the agent reads after the user's own skills.
 fn install_skill(root: &Path) -> std::io::Result<()> {
     const TEXT: &str = include_str!("../skills/durable-workflows/SKILL.md");
@@ -255,7 +291,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
                 std::thread::sleep(Duration::from_secs(3));
                 let Some(inner) = tracker.upgrade() else { break };
                 if let Ok(host) = inner.host() {
-                    match inner.engine.poll_opened(host, now_ms()) {
+                    match inner.engine.poll_trackers(host, now_ms()) {
                         Ok(true) => inner.poke(),
                         Ok(false) => {}
                         Err(error) => eprintln!("ade: tracker trigger: {}", ade_core::log::redact(&error)),
@@ -504,6 +540,28 @@ mod tests {
         assert_eq!(skills.iter().map(|skill| skill.name.as_str()).collect::<Vec<_>>(), ["durable-workflows"]);
         assert!(on.enabled(&skills[0]) && skills[0].model_invocable);
         assert!(!rules(serde_json::json!({"disabled_skills": ["durable-workflows"]})).enabled(&skills[0]));
+    }
+
+    #[test]
+    fn a_threads_end_starts_a_waiting_routine_unless_another_thread_or_the_bot_began_it() {
+        use ade_core::bots::{Bot, change};
+        use ade_core::store::{SessionMeta, Store};
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        for (id, parent, bot, private) in [("own", "", "", false), ("child", "own", "", false), ("bots", "", "a", false), ("private", "", "", true)] {
+            store.save_session(SessionMeta { id: id.into(), parent: parent.into(), bot: bot.into(), private, ..Default::default() }).unwrap();
+        }
+        change(root.path(), |bots| bots.save(Bot { id: "a".into(), name: "Ada".into(), ..Default::default() }, 1)).unwrap();
+        let (app, _requests) = crate::shell::app();
+        app.manage(Mutex::new(store));
+        app.manage(Automations::open(root.path(), &Default::default()));
+        let draft = serde_json::json!({ "title": "Review", "prompt": "Review it", "trigger": { "type": "thread", "project": "", "on": "finished" }, "bot": "a" });
+        app.state::<Automations>().save(&app, serde_json::from_value(draft).unwrap()).unwrap();
+        for id in ["own", "child", "bots", "private", "gone"] {
+            thread_news(&app, id, ThreadEvent::Finished);
+        }
+        let about: Vec<_> = app.state::<Automations>().inner.engine.runs(None, false).into_iter().map(|run| run.about).collect();
+        assert_eq!(about, ["own"]);
     }
 
     const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/automations-bindings.ts");

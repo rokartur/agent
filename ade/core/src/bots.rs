@@ -1074,6 +1074,12 @@ impl Bots {
         self.jobs.iter().rev().find(|job| job.session == session && !job.state.ended())
     }
 
+    /// The first job of the request that `session` last worked on.
+    pub fn request_of(&self, session: &str) -> Option<&Job> {
+        let job = self.jobs.iter().rev().find(|job| job.session == session)?;
+        self.job(&self.root_of(job)).ok()
+    }
+
     /// Whether the user asked the bot that works in `session` about session `other`, linked it there, or handed over work
     /// begun in it: it may read that one then, whatever else it may see.
     pub fn asked_about(&self, session: &str, other: &str) -> bool {

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::shell::AppHandle;
+use ade_core::bots::Job;
 use ade_core::event::{Event, Record};
 use ade_core::store::tail::Tail;
 use ade_core::store::{Section, SessionMeta, Store};
@@ -16,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 use super::Automations;
 use super::engine::{Host, Launch, Launched, SessionEvent, SessionState, Target, Via};
-use super::model::{Choice, Question};
+use super::model::{Choice, Question, Trigger};
 use crate::ipc::{self, SessionAction, Sessions};
 
 /// How often a run's session is read for what its turn did.
@@ -142,8 +143,8 @@ fn wait<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<
 }
 
 impl Host for SessionHost {
-    fn opened(&self, project: &str, pull_requests: bool, query: &str) -> Result<Vec<Value>, String> {
-        crate::forge::workflow_items(&self.app.state::<Mutex<Store>>(), project, pull_requests, query)
+    fn items(&self, trigger: &Trigger) -> Result<Vec<Value>, String> {
+        crate::forge::watched_items(&self.app.state::<Mutex<Store>>(), trigger)
     }
 
     fn tracker(&self, project: &str, tool: &str, input: &Value) -> Result<Value, String> {
@@ -186,7 +187,8 @@ impl Host for SessionHost {
                 }
             };
             let title = if title.is_empty() { launch.prompt.lines().next().unwrap_or_default().chars().take(80).collect() } else { title };
-            let session = crate::bots::run_task(&self.app, &launch.run, &launch.bot, &session, &project, &title, &launch.prompt)?;
+            let job = Job { id: launch.run.clone(), bot: launch.bot.clone(), title, prompt: launch.prompt.clone(), session, project, about: launch.about.clone(), ..Job::default() };
+            let session = crate::bots::run_task(&self.app, job)?;
             return Ok(Launched { session, queued: false });
         }
         let (session, via) = match &launch.target {

@@ -99,6 +99,25 @@ The **Calendar** shows a week of runs in the time zone you choose. For each rout
 
 Routines run on this computer while Agent runs. For each one, choose what happens to a time missed while it did not: run once when Agent starts, or leave the run out. The rest of the scheduler is in Settings → Scheduled tasks, webhooks included.
 
+### When something happens
+
+A routine can wait for an event instead of a time. In **New routine** choose **On event**, then the event:
+
+| Event | What it waits for |
+| --- | --- |
+| Issue opened, Pull request opened | A new one in the project, with all the labels you name and found by your search |
+| Checks failed, Checks passed | The checks of an open pull request, once for each commit. GitHub only |
+| Pull request merged, Pull request closed | The end of a pull request; closed means without a merge |
+| Thread finished, Thread failed, Thread needs you | A thread of the project you choose, or of any project |
+| Webhook request | A request to the routine's own address. Turn on **Receive webhooks on this computer** in **Settings → Scheduled tasks** first. Save the routine and open it again to copy the address |
+
+The bot gets your prompt with what happened below it.
+
+- Agent looks at issues and pull requests once a minute while it runs. What was opened, merged or closed while it did not run is found at the next start. What happened before you made the routine, or while it was paused, is left out.
+- Anyone who can open an issue or a pull request writes a part of the bot's prompt. That part is marked as untrusted, but think twice before you give such a bot full access, and set a limit on tokens. A bot that pushes a fix for failed checks runs again when they fail on its new commit.
+- For a thread, the bot works in the thread's folder and may read the thread. Its answer appears above that thread's message field.
+- Threads of the routine's own bot, private threads, threads on another computer and threads that another thread started do not count. Work that began with a thread's event starts no other routine of this kind, and one routine gets at most 20 such runs in an hour.
+
 ### Work it finds itself
 
 A bot can look for work on its own. Choose how often under **More options → Looks for work on its own**; a new bot never does. The first look starts when you save.

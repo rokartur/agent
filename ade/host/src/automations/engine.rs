@@ -11,7 +11,7 @@ use ade_core::workspace::plan::Pick;
 use serde_json::json;
 
 use super::model::*;
-use super::store::{BODY_KEPT, Files, Held, Memory, Secret, Signal};
+use super::store::{BODY_KEPT, Files, Held, Memory, Secret, Signal, TrackerCursor};
 use super::webhook::{self, Request};
 use super::{crypto, durable, schedule, workflows};
 use crate::ipc::Starting;
@@ -28,8 +28,10 @@ pub const MAX_PROMPT_CHARS: usize = 120_000;
 pub const RETRY_MS: [u64; 3] = [5 * 60_000, 20 * 60_000, 80 * 60_000];
 /// Ended runs kept per task, skipped ones aside.
 const RUNS_KEPT: usize = 100;
-/// How often a run looks at the pull request it waits for.
+/// How often a run looks at the pull request it waits for, and a task at the issues or pull requests it watches.
 const POLL_MS: u64 = 60_000;
+/// Runs one routine gets from threads in an hour.
+const WAKES_PER_HOUR: usize = 20;
 /// How long a stopped turn may still be followed: longer than `session_host` takes to notice.
 const STOPPING_MS: u64 = 5000;
 const CLOSED: &str = "Agent was closed before the run ended. Its thread keeps what was done.";
@@ -86,8 +88,23 @@ pub struct Launch {
     pub prompt: String,
     /// The bot whose job the run becomes; empty for a plain session.
     pub bot: String,
+    /// The thread whose event caused the run; empty for another cause. Its bot may read it.
+    pub about: String,
     /// The loosest permission mode the turn may run in; empty for no limit.
     pub max_mode: String,
+}
+
+/// What a thread got to, for the routines that wait for it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThreadNews {
+    pub session: String,
+    pub title: String,
+    pub project: String,
+    /// Empty for a thread of no bot.
+    pub bot: String,
+    /// The first job of the request the thread works on; empty for a thread without one.
+    pub request: String,
+    pub on: ThreadEvent,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -99,7 +116,8 @@ pub struct Launched {
 
 /// What the automations need from the session layer. The window's adapter is `session_host.rs`.
 pub trait Host: Send + Sync {
-    fn opened(&self, project: &str, pull_requests: bool, query: &str) -> Result<Vec<serde_json::Value>, String>;
+    /// The issues or pull requests among which `trigger` looks for its event.
+    fn items(&self, trigger: &Trigger) -> Result<Vec<serde_json::Value>, String>;
     /// Reads or changes an issue or a pull request of `project`, by the tools a session's agent has for it.
     fn tracker(&self, project: &str, tool: &str, input: &serde_json::Value) -> Result<serde_json::Value, String>;
 
@@ -209,6 +227,80 @@ enum Decision {
 
 fn id(prefix: &str) -> String {
     format!("{prefix}-{}", crypto::random_hex(8))
+}
+
+/// The names of the row's labels.
+fn labels_of(row: &serde_json::Value) -> Vec<&str> {
+    row["labels"].as_array().into_iter().flatten().filter_map(|label| label["name"].as_str()).collect()
+}
+
+/// The `rows` in which the event of `trigger` happened since `since` and was not told yet. `cursor` remembers them.
+fn news<'a>(trigger: &Trigger, rows: &'a [serde_json::Value], cursor: &mut TrackerCursor, since: u64, now: u64) -> Vec<&'a serde_json::Value> {
+    let (labels, on) = match trigger {
+        Trigger::Opened { labels, .. } => (labels, None),
+        Trigger::PullRequest { labels, on, .. } => (labels, Some(*on)),
+        _ => return Vec::new(),
+    };
+    let rows = rows.iter().filter(|row| {
+        let names = labels_of(row);
+        row["number"].as_u64().is_some_and(|number| number > 0)
+            && row["url"].as_str().is_some_and(|url| url.starts_with("https://") || url.starts_with("http://"))
+            && labels.iter().all(|wanted| names.contains(&wanted.as_str()))
+    });
+    let key = |row: &serde_json::Value, of: &str| crypto::hex(&crypto::sha256(format!("{}{of}", row["url"].as_str().unwrap_or_default()).as_bytes()));
+    let mut found = Vec::new();
+    let (field, state) = match on {
+        None => ("createdAt", "OPEN"),
+        Some(PullRequestEvent::Merged) => ("mergedAt", "MERGED"),
+        Some(PullRequestEvent::Closed) => ("closedAt", "CLOSED"),
+        Some(checks) => {
+            // The list does not say when checks ended, so the first look only learns where each commit stands.
+            let first = cursor.after < since;
+            let mut told = BTreeMap::new();
+            for row in rows {
+                let (running, passed, failed) = ade_core::forge::tally(&row["statusCheckRollup"]);
+                let there = if checks == PullRequestEvent::ChecksFailed { failed > 0 } else { running == 0 && failed == 0 && passed > 0 };
+                let key = key(row, row["headRefOid"].as_str().unwrap_or_default());
+                let known = cursor.delivered.contains_key(&key);
+                if there && !known && !first {
+                    found.push(row);
+                }
+                if there || known {
+                    told.insert(key, now);
+                }
+            }
+            (cursor.after, cursor.delivered) = (now, told);
+            return found;
+        }
+    };
+    let after = cursor.after.max(since);
+    for row in rows {
+        let Some(at) = row[field].as_str().and_then(crate::usage::rfc3339_ms) else { continue };
+        if at > after && at <= now && row["state"] == state && cursor.delivered.insert(key(row, ""), at).is_none() {
+            found.push(row);
+        }
+    }
+    cursor.after = after.max(now.saturating_sub(600_000));
+    cursor.delivered.retain(|_, at| *at > cursor.after);
+    found
+}
+
+/// The routine's prompt with what happened. The values come from outside, so they are framed as a webhook's are.
+fn event_prompt(task: &Task, payload: &serde_json::Value) -> String {
+    let happened = match &task.trigger {
+        Trigger::Opened { pull_requests: true, .. } => "A pull request was opened",
+        Trigger::Opened { .. } => "An issue was opened",
+        Trigger::PullRequest { on: PullRequestEvent::ChecksFailed, .. } => "Checks failed on a pull request",
+        Trigger::PullRequest { on: PullRequestEvent::ChecksPassed, .. } => "All checks passed on a pull request",
+        Trigger::PullRequest { on: PullRequestEvent::Merged, .. } => "A pull request was merged",
+        Trigger::PullRequest { on: PullRequestEvent::Closed, .. } => "A pull request was closed without a merge",
+        Trigger::Thread { on: ThreadEvent::Finished, .. } => "A thread finished its turn. Read it with session_read",
+        Trigger::Thread { on: ThreadEvent::Failed, .. } => "The turn of a thread failed. Read it with session_read",
+        Trigger::Thread { on: ThreadEvent::NeedsYou, .. } => "A thread waits for the user's answer. Read it with session_read",
+        _ => unreachable!("only a watched event has a prompt of its own"),
+    };
+    let request = Request { body: payload.to_string().into_bytes(), ..Request::default() };
+    webhook::render(&format!("{}\n\n{happened}:\n{{{{body}}}}", task.prompt), &request, Some(&crypto::random_hex(8))).text
 }
 
 fn blocked(task: &Task, settings: &Settings) -> Option<String> {
@@ -528,8 +620,11 @@ impl Engine {
         if prompt.chars().count() > MAX_PROMPT_CHARS {
             return Err(format!("The prompt is longer than {MAX_PROMPT_CHARS} characters. Nothing was saved."));
         }
-        if matches!(draft.trigger, Trigger::Opened { .. }) || draft.id.as_deref().is_some_and(|id| id.starts_with("wf-")) {
+        if draft.id.as_deref().is_some_and(|id| id.starts_with("wf-")) {
             return Err("Review and save script triggers in Workflows → Definitions.".into());
+        }
+        if draft.trigger.is_watch() && (draft.bot.is_empty() || draft.workflow.is_some()) {
+            return Err("Only a bot's routine starts on this event. Make it in the Calendar.".into());
         }
         schedule::validate(&draft.trigger)?;
         schedule::validate_zone(&draft.time_zone)?;
@@ -752,6 +847,7 @@ impl Engine {
             question: None,
             reason: None,
             delivery: None,
+            about: String::new(),
             max_mode: task.max_mode.clone(),
             untrusted: false,
         }
@@ -761,8 +857,8 @@ impl Engine {
     pub fn run_now(&self, task: &str, now: u64) -> Result<Run, String> {
         self.write(|data| {
             let task = data.tasks.iter().find(|saved| saved.id == task).ok_or("The task no longer exists.")?.clone();
-            if matches!(task.trigger, Trigger::Opened { .. }) {
-                return Err("This task runs when a tracker item is opened.".into());
+            if task.trigger.is_watch() {
+                return Err("This task runs when its event happens.".into());
             }
             if task.trigger.is_webhook() {
                 return Err("A webhook task runs when its address is called. Send a request to it instead.".into());
@@ -1206,7 +1302,7 @@ impl Engine {
     /// Poll one due project at a time away from the session timer. The caller serializes polls.
     /// Advance the cursor only after success, with a ten-minute overlap for delayed results.
     /// The cursor and delivery IDs commit together with runs, including across app restarts.
-    pub(super) fn poll_opened(&self, host: &dyn Host, now: u64) -> Result<bool, String> {
+    pub(super) fn poll_trackers(&self, host: &dyn Host, now: u64) -> Result<bool, String> {
         let task = {
             let state = self.state.lock().unwrap();
             let data = &state.data;
@@ -1214,27 +1310,27 @@ impl Engine {
                 .iter()
                 .filter(|task| {
                     task.enabled
-                        && task.id.starts_with("wf-")
+                        && matches!(task.trigger, Trigger::Opened { .. } | Trigger::PullRequest { .. })
                         && blocked(task, &data.settings).is_none()
-                        && matches!(task.trigger, Trigger::Opened { .. })
-                        && schedule::next(&task.trigger, &task.time_zone, task.anchor, false).is_some_and(|due| due <= now)
+                        && task.anchor.saturating_add(POLL_MS) <= now
                 })
                 .min_by_key(|task| task.anchor)
                 .cloned()
         };
         let Some(task) = task else { return Ok(false) };
-        let Trigger::Opened { project, pull_requests, labels, query } = &task.trigger else { return Ok(false) };
-        let file = task.workflow.as_deref().ok_or("Missing workflow.")?;
-        let approved = || workflows::read(&self.files.workflows(), file).is_ok_and(|script| task.id.starts_with(&format!("wf-{}-", script.definition.hash)));
-        let rows = approved().then(|| host.opened(project, *pull_requests, query)).filter(|_| approved());
+        let approved =
+            || task.workflow.as_deref().is_none_or(|file| workflows::read(&self.files.workflows(), file).is_ok_and(|script| task.id.starts_with(&format!("wf-{}-", script.definition.hash))));
+        let rows = approved().then(|| host.items(&task.trigger)).filter(|_| approved());
         self.write(|data| {
-            let Some(saved) = data.tasks.iter_mut().find(|t| t.id == task.id && t.enabled && t.anchor == task.anchor && data.settings.workflows) else {
+            let Some(saved) = data.tasks.iter_mut().find(|t| t.id == task.id && t.enabled && t.anchor == task.anchor && blocked(t, &data.settings).is_none()) else {
                 return Ok(false);
             };
             saved.anchor = now;
+            let cursor = data.memory.trackers.entry(task.id.clone()).or_default();
             let rows = match rows {
                 Some(Ok(rows)) => rows,
                 Some(Err(error)) => {
+                    cursor.failed = true;
                     saved.last_error = Some(ade_core::log::redact(&error));
                     saved.last_status = TaskStatus::Failed;
                     return Ok(true);
@@ -1246,41 +1342,62 @@ impl Engine {
                     return Ok(true);
                 }
             };
-            if saved.last_error.take().is_some() && saved.last_status == TaskStatus::Failed {
-                saved.last_status = TaskStatus::Never;
+            if std::mem::take(&mut cursor.failed) {
+                (saved.last_error, saved.last_status) = (None, TaskStatus::Never);
             }
-            let cursor = data.memory.trackers.entry(task.id.clone()).or_default();
-            let after = cursor.after.max(task.updated_at);
-            for row in rows {
-                let Some(created) = row["createdAt"].as_str().and_then(crate::usage::rfc3339_ms) else { continue };
-                let Some(number) = row["number"].as_u64().filter(|n| *n > 0) else { continue };
-                let Some(url) = row["url"].as_str().filter(|u| u.starts_with("https://") || u.starts_with("http://")) else { continue };
-                if created <= after || created > now || row["state"] != "OPEN" {
-                    continue;
-                }
-                let names: Vec<_> = row["labels"].as_array().into_iter().flatten().filter_map(|label| label["name"].as_str()).collect();
-                if !labels.iter().all(|wanted| names.contains(&wanted.as_str())) {
-                    continue;
-                }
-                let key = crypto::hex(&crypto::sha256(url.as_bytes()));
-                if cursor.delivered.contains_key(&key) {
-                    continue;
-                }
+            for row in news(&task.trigger, &rows, cursor, task.updated_at, now) {
                 let payload = json!({
-                    "id":url, "projectId":project, "host":row["host"], "url":url, "number":number, "displayKey":format!("#{number}"),
+                    "id":row["url"], "projectId":task.project, "host":row["host"], "url":row["url"], "number":row["number"], "displayKey":format!("#{}", row["number"]),
                     "title":row["title"], "author":row["author"]["login"], "createdAt":row["createdAt"], "updatedAt":row["updatedAt"],
-                    "labels":names, "headRefName":row["headRefName"], "baseRefName":row["baseRefName"], "isDraft":row["isDraft"], "state":"open"
+                    "labels":labels_of(row), "headRefName":row["headRefName"], "baseRefName":row["baseRefName"], "isDraft":row["isDraft"], "state":row["state"].as_str().map(str::to_lowercase)
                 });
-                let text = payload.to_string();
-                if text.len() > MAX_PROMPT_CHARS {
+                if payload.to_string().len() > MAX_PROMPT_CHARS {
                     continue;
                 }
-                cursor.delivered.insert(key, created);
-                data.runs.push(self.new_run(&task, Cause::Opened, &text, now));
+                let run = match task.workflow {
+                    Some(_) => self.new_run(&task, Cause::Opened, &payload.to_string(), now),
+                    None => self.new_run(&task, Cause::Event, &event_prompt(&task, &payload), now),
+                };
+                data.runs.push(run);
             }
-            cursor.after = after.max(now.saturating_sub(600_000));
-            cursor.delivered.retain(|_, created| *created > cursor.after);
             Ok(true)
+        })
+    }
+
+    /// Whether a routine waits for a thread, so that the caller reads up on one only then.
+    pub fn awaits_threads(&self) -> bool {
+        self.state.lock().unwrap().data.tasks.iter().any(|task| task.enabled && matches!(task.trigger, Trigger::Thread { .. }))
+    }
+
+    /// Starts the routines that wait for what the thread got to.
+    pub fn thread_news(&self, thread: &ThreadNews, now: u64) -> Result<(), String> {
+        self.write(|data| {
+            // Work that such a run began starts no other, or two bots would wake each other without end.
+            if data.runs.iter().any(|run| run.id == thread.request && !run.about.is_empty()) {
+                return Ok(());
+            }
+            for index in 0..data.tasks.len() {
+                let task = data.tasks[index].clone();
+                let Trigger::Thread { project, on } = &task.trigger else { continue };
+                if !task.enabled || *on != thread.on || task.bot == thread.bot || !project.is_empty() && *project != thread.project {
+                    continue;
+                }
+                let own = || data.runs.iter().filter(|run| run.task == task.id);
+                if own().any(|run| run.about == thread.session && run.status == RunStatus::Queued && run.started_at.is_none()) {
+                    continue;
+                }
+                // A bot with tools can still start or prompt threads, whose ends come back here.
+                if own().filter(|run| run.created_at.saturating_add(3_600_000) > now).count() >= WAKES_PER_HOUR {
+                    data.tasks[index].last_status = TaskStatus::Failed;
+                    data.tasks[index].last_error = Some(format!("It started {WAKES_PER_HOUR} times in an hour, so it leaves out threads until the hour is over."));
+                    continue;
+                }
+                let payload = json!({"session": thread.session, "title": thread.title, "project": thread.project});
+                let mut run = self.new_run(&task, Cause::Event, &event_prompt(&task, &payload), now);
+                run.about.clone_from(&thread.session);
+                data.runs.push(run);
+            }
+            Ok(())
         })
     }
 
@@ -1290,7 +1407,7 @@ impl Engine {
         self.write(|data| {
             for index in 0..data.tasks.len() {
                 let task = data.tasks[index].clone();
-                if matches!(task.trigger, Trigger::Opened { .. }) || !task.enabled || blocked(&task, &data.settings).is_some() {
+                if !task.enabled || blocked(&task, &data.settings).is_some() {
                     continue;
                 }
                 let Some(due) = due(&task).filter(|due| *due <= now) else { continue };
@@ -1393,6 +1510,7 @@ impl Engine {
                     target: new_session(run, &run.title),
                     prompt: run.prompt.clone(),
                     bot: run.bot.clone(),
+                    about: run.about.clone(),
                     max_mode: run.max_mode.clone(),
                 }));
             }
@@ -1404,6 +1522,7 @@ impl Engine {
                 target: Target::Session { id: session.clone(), fresh, via },
                 prompt: run.prompt.clone(),
                 bot: run.bot.clone(),
+                about: run.about.clone(),
                 max_mode: run.max_mode.clone(),
             }))
         };
@@ -1724,7 +1843,7 @@ impl Engine {
     pub fn next_wake(&self, now: u64) -> Option<u64> {
         let state = self.state.lock().unwrap();
         let data = &state.data;
-        let due = data.tasks.iter().filter(|task| !matches!(task.trigger, Trigger::Opened { .. }) && task.enabled && blocked(task, &data.settings).is_none()).filter_map(due);
+        let due = data.tasks.iter().filter(|task| task.enabled && blocked(task, &data.settings).is_none()).filter_map(due);
         let held = data.memory.held.iter().map(|held| held.fire_at);
         let retries = data.runs.iter().filter(|run| run.status == RunStatus::Queued).filter_map(|run| run.retry_at);
         let questions = data.runs.iter().filter_map(durable::deadline);

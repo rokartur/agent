@@ -41,6 +41,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::automations::model::{PullRequestEvent, Trigger};
 use crate::shell::State;
 use ade_core::forge::{self, Outcome, Stop};
 use ade_core::store::{SessionMeta, Store};
@@ -1127,12 +1128,24 @@ fn place(store: &State<'_, Mutex<Store>>, scope: &ForgeScope) -> Result<Place, S
 
 /// Only projects already admitted by the same scope check as the Forge panel.
 /// Resolve the host outside the store lock. Never take a URL or command from a script.
-pub(crate) fn workflow_items(store: &State<'_, Mutex<Store>>, project: &str, pull_requests: bool, search: &str) -> Result<Vec<Value>, String> {
+pub(crate) fn watched_items(store: &State<'_, Mutex<Store>>, trigger: &Trigger) -> Result<Vec<Value>, String> {
+    let (project, kind, state, search) = match trigger {
+        Trigger::Opened { project, pull_requests: false, query, .. } => (project, ForgeKind::Issues, "open", query),
+        Trigger::Opened { project, query, .. } => (project, ForgeKind::PullRequests, "open", query),
+        Trigger::PullRequest { project, query, on: PullRequestEvent::Merged, .. } => (project, ForgeKind::PullRequests, "merged", query),
+        Trigger::PullRequest { project, query, on: PullRequestEvent::Closed, .. } => (project, ForgeKind::PullRequests, "closed", query),
+        Trigger::PullRequest { project, query, .. } => (project, ForgeKind::PullRequests, "open", query),
+        _ => return Ok(Vec::new()),
+    };
     let place = place(store, &ForgeScope::Project(project.to_owned()))?;
     let reach = place.reach().map_err(Blocked::message)?;
     let provider = reach.provider;
-    let kind = if pull_requests { ForgeKind::PullRequests } else { ForgeKind::Issues };
-    let mut items = reach.list(&place.dir, kind, &ForgeQuery { search: search.to_owned(), limit: 500, ..Default::default() })?;
+    if matches!(trigger, Trigger::PullRequest { on: PullRequestEvent::ChecksFailed | PullRequestEvent::ChecksPassed, .. }) && provider != Provider::Github {
+        return Err(format!("Agent can wait for checks only on GitHub, not on {}.", provider.label()));
+    }
+    // GitHub lists the newest first, so an old pull request that was merged now would be past the limit.
+    let (search, limit) = if state != "open" && provider == Provider::Github { (format!("{search} sort:updated-desc"), 100) } else { (search.clone(), 500) };
+    let mut items = reach.list(&place.dir, kind, &ForgeQuery { state: state.into(), search, limit, ..Default::default() })?;
     for item in &mut items {
         if item.is_object() {
             item["host"] = Value::String(provider.id().into());

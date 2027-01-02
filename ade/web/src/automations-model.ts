@@ -46,7 +46,27 @@ export const TRIGGER_LABEL: Record<TriggerKind, string> = {
   once: msg("Once"),
   webhook: msg("On webhook"),
   opened: msg("New issue or pull request"),
+  pull_request: msg("Pull request"),
+  thread: msg("Thread"),
 };
+
+/** What a bot's routine can wait for, in the form's order, with the part of the trigger that says so. */
+export const EVENTS = {
+  issue_opened: { label: msg("Issue opened"), trigger: { type: "opened", pull_requests: false } },
+  pull_request_opened: { label: msg("Pull request opened"), trigger: { type: "opened", pull_requests: true } },
+  checks_failed: { label: msg("Checks failed"), trigger: { type: "pull_request", on: "checks_failed" } },
+  checks_passed: { label: msg("Checks passed"), trigger: { type: "pull_request", on: "checks_passed" } },
+  merged: { label: msg("Pull request merged"), trigger: { type: "pull_request", on: "merged" } },
+  closed: { label: msg("Pull request closed"), trigger: { type: "pull_request", on: "closed" } },
+  finished: { label: msg("Thread finished"), trigger: { type: "thread", on: "finished" } },
+  failed: { label: msg("Thread failed"), trigger: { type: "thread", on: "failed" } },
+  needs_you: { label: msg("Thread needs you"), trigger: { type: "thread", on: "needs_you" } },
+  webhook: { label: msg("Webhook request"), trigger: { type: "webhook" } },
+} as const;
+export type EventName = keyof typeof EVENTS;
+
+/** Whether something that happens starts a task of this kind, and not the clock. */
+export const onEvent = (kind: TriggerKind) => Object.values(EVENTS).some(({ trigger }) => trigger.type === kind);
 
 export const THREAD_MODE_LABEL: Record<ThreadMode, string> = {
   new_thread: msg("New thread each run"),
@@ -172,6 +192,12 @@ export type TaskForm = {
   coalesceKey: string;
   coalesceWindow: string;
   filters: FilterForm[];
+  /** The event a bot's routine waits for while `kind` is an event's. */
+  event: EventName;
+  /** Separated by commas; an issue or a pull request needs all of them. */
+  labels: string;
+  /** The host's own search text. */
+  query: string;
   /** What the Scheduled tasks page keeps as it is: the bots' calendar sets these. */
   timeZone: string;
   bot: string;
@@ -223,6 +249,9 @@ export function emptyForm(project: string | undefined, command: string[] = []): 
     coalesceKey: "",
     coalesceWindow: String(DEFAULT_COALESCE_SECONDS),
     filters: [],
+    event: "issue_opened",
+    labels: "",
+    query: "",
     timeZone: "",
     bot: "",
     source: "",
@@ -278,7 +307,17 @@ export function formOf(task: Task, hasSecret: boolean): TaskForm {
   const trigger = task.trigger;
   switch (trigger.type) {
     case "opened":
-      throw new Error(localeStore.get().translate("Edit tracker triggers in Workflows → Definitions."));
+    case "pull_request":
+      return {
+        ...form,
+        project: trigger.project,
+        labels: (trigger.labels ?? []).join(", "),
+        query: trigger.query ?? "",
+        event:
+          trigger.type === "pull_request" ? trigger.on : trigger.pull_requests ? "pull_request_opened" : "issue_opened",
+      };
+    case "thread":
+      return { ...form, project: trigger.project, event: trigger.on };
     case "interval": {
       const { every, unit } = splitInterval(trigger.every_ms);
       return { ...form, every: String(every), unit };
@@ -292,6 +331,7 @@ export function formOf(task: Task, hasSecret: boolean): TaskForm {
     case "webhook":
       return {
         ...form,
+        event: "webhook",
         signed: !!trigger.signature,
         signatureHeader: trigger.signature?.header ?? form.signatureHeader,
         signatureEncoding: trigger.signature?.encoding ?? form.signatureEncoding,
@@ -319,11 +359,14 @@ export function placeholders(text: string): string[] {
 function filterValues(filter: FilterForm): string[] {
   if (filter.op === "exists") return [];
   if (filter.op !== "is_one_of") return [filter.value];
-  return filter.value
+  return commaList(filter.value);
+}
+
+const commaList = (text: string) =>
+  text
     .split(",")
     .map((value) => value.trim())
     .filter(Boolean);
-}
 
 /** The first thing wrong with the form, in the order the user reads it; null when it can be sent. */
 export function formProblem(form: TaskForm, now: number, t: Translate = interpolate): FormProblem | null {
@@ -348,6 +391,10 @@ export function formProblem(form: TaskForm, now: number, t: Translate = interpol
       if (at <= now) return { field: "runAt", message: t("Pick a time in the future.") };
       break;
     }
+    case "opened":
+    case "pull_request":
+      if (!form.project) return { field: "project", message: t("Choose the project to watch.") };
+      break;
     case "webhook": {
       if (form.signed && !form.signatureHeader.trim())
         return { field: "signatureHeader", message: t("Name the header that carries the signature.") };
@@ -418,7 +465,14 @@ function workspaceSent(form: TaskForm): Workspace | null {
 function triggerOf(form: TaskForm): Trigger {
   switch (form.kind) {
     case "opened":
-      throw new Error(localeStore.get().translate("Edit tracker triggers in Workflows → Definitions."));
+    case "pull_request":
+    case "thread": {
+      const { trigger } = EVENTS[form.event];
+      const project = form.project.trim();
+      if (trigger.type === "webhook") throw new Error("A webhook form has the kind webhook.");
+      if (trigger.type === "thread") return { ...trigger, project };
+      return { ...trigger, project, labels: commaList(form.labels), query: form.query.trim() };
+    }
     case "interval":
       return { type: "interval", every_ms: (whole(form.every) ?? 1) * UNIT_MS[form.unit] };
     case "fixed_time": {
@@ -490,9 +544,22 @@ export function describeTrigger(
 ): string {
   switch (trigger.type) {
     case "opened":
-      return [trigger.pull_requests ? t("New pull requests") : t("New issues"), ...trigger.labels, trigger.query]
+      return [
+        trigger.pull_requests ? t("New pull requests") : t("New issues"),
+        folderName(trigger.project),
+        ...trigger.labels,
+        trigger.query,
+      ]
         .filter(Boolean)
         .join(" · ");
+    case "pull_request":
+      return [t(EVENTS[trigger.on].label), folderName(trigger.project), ...(trigger.labels ?? []), trigger.query]
+        .filter(Boolean)
+        .join(" · ");
+    case "thread":
+      return [t(EVENTS[trigger.on].label), trigger.project ? folderName(trigger.project) : t("Any project")].join(
+        " · ",
+      );
     case "interval": {
       const { every, unit } = splitInterval(trigger.every_ms);
       if (unit === "minutes") return every === 1 ? t("Every minute") : t("Every {minutes} min", { minutes: every });
@@ -628,6 +695,7 @@ export const CAUSE_LABEL: Record<Run["cause"], string> = {
   manual: msg("Run now"),
   webhook: "Webhook",
   opened: msg("New issue or pull request"),
+  event: msg("Event"),
 };
 
 /** Where J, K and the arrows move the selection in a list of `count` rows; it stops at the ends. */

@@ -249,6 +249,7 @@ fn shown_schedule(task: &Value) -> Value {
         "fixed_time" => json!({"type": "fixed_time", "timeOfDay": trigger["time_of_day"], "weekdays": trigger["weekdays"]}),
         "cron" => json!({"type": "cron", "cron": trigger["cron"]}),
         "once" => json!({"type": "once", "runAt": trigger["run_at"].as_u64().map(iso)}),
+        "opened" | "pull_request" | "thread" => trigger.clone(),
         _ => {
             let filters = trigger["filters"].as_array().into_iter().flatten().map(|filter| {
                 let op = OPS.iter().find(|(_, name)| filter["op"] == *name).map(|(shown, _)| *shown).unwrap_or_default();

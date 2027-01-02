@@ -3618,10 +3618,12 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
     let sessions = app.state::<Sessions>();
     let mut first_turn = true;
     let mut new_reports = Vec::new();
+    let mut replaying = false;
     while let Ok(first) = received.recv_blocking() {
         let Some(live) = source.upgrade() else { return };
         let mut records = Vec::new();
         let mut plugins = None;
+        let mut news = None;
         for event in std::iter::once(first).chain(std::iter::from_fn(|| received.try_recv().ok()).take(511)) {
             if let Event::Background { running } = event {
                 waits::changed(app, id, &live, running);
@@ -3665,6 +3667,13 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
             let event = event::bound(event);
             if !live.commands.lock().unwrap().changes(&event) {
                 continue;
+            }
+            // A session server sends the turns before now again, until it says that it is live.
+            match &event {
+                Event::Replay => replaying = log.is_none(),
+                Event::Link { up: true } => replaying = false,
+                _ if !replaying => news = crate::automations::thread_event(&event).or(news),
+                _ => {}
             }
             records.push(Record { seq: next, at: store::now_ms(), event });
             next += 1;
@@ -3764,6 +3773,9 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
                 waits::stop(app, id);
             }
             crate::client_access::turn_over(app, id, &reason);
+        }
+        if let Some(on) = news {
+            crate::automations::thread_news(app, id, on);
         }
         if let Err(reason) = saved.and(indexed) {
             let text = format!("Agent could not save this thread ({reason}). Copy any unsaved text, check disk access and reopen the thread.");

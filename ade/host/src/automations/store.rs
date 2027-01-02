@@ -82,7 +82,7 @@ pub struct Memory {
     /// Per task, the hash of each duplicate key seen and when it may be forgotten.
     #[serde(default)]
     pub seen: BTreeMap<String, BTreeMap<String, u64>>,
-    /// Each approved tracker keeps only the last ten minutes of successful polling.
+    /// Each tracker keeps the last ten minutes of successful polling, or the commits whose checks it told of.
     #[serde(default)]
     pub trackers: BTreeMap<String, TrackerCursor>,
     #[serde(default)]
@@ -93,6 +93,9 @@ pub struct Memory {
 pub struct TrackerCursor {
     pub after: u64,
     pub delivered: BTreeMap<String, u64>,
+    /// The last look failed, which the task shows as its error.
+    #[serde(default)]
+    pub failed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

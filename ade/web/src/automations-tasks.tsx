@@ -41,6 +41,7 @@ import {
   formOf,
   HERE,
   localInput,
+  onEvent,
   RUN_STATUS,
   runDetail,
   TASK_TEMPLATES,
@@ -269,7 +270,7 @@ function TaskRow({
   const nextRun = () => {
     if (task.blocked) return t(task.blocked);
     if (!task.enabled) return t("Paused");
-    if (hook) return t("Listening");
+    if (onEvent(task.trigger.type)) return t("Listening");
     if (task.next_run_at === null) return t("Not scheduled");
     return t("Next run {when}", { when: until(task.next_run_at, now, t) });
   };
@@ -314,7 +315,7 @@ function TaskRow({
               hook && { label: t("Deliveries"), run: () => onOpen({ kind: "deliveries", task }) },
               !hook && {
                 label: t("Run now"),
-                disabled: !!task.blocked || task.trigger.type === "opened",
+                disabled: !!task.blocked || onEvent(task.trigger.type),
                 run: () => void act(() => runTask(task.id)),
               },
               !hook && { label: t("Postpone…"), disabled: !due, run: () => onOpen({ kind: "postpone", task }) },

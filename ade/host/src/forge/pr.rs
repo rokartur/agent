@@ -14,7 +14,7 @@ use super::run::{Cli, Program, READ, WRITE};
 use super::settings::ForgeSettings;
 use super::{ForgeAction, ForgeKind, Reach, gitlab, history};
 
-const PR_LIST: &str = "createdAt,number,title,author,headRefName,baseRefName,headRefOid,isDraft,state,url,labels,reviewDecision,statusCheckRollup,mergeStateStatus,mergeable,reviewRequests,additions,deletions,updatedAt";
+const PR_LIST: &str = "createdAt,number,title,author,headRefName,baseRefName,headRefOid,isDraft,state,url,labels,reviewDecision,statusCheckRollup,mergeStateStatus,mergeable,reviewRequests,additions,deletions,updatedAt,mergedAt,closedAt";
 const ISSUE_LIST: &str = "id,createdAt,number,title,author,labels,updatedAt,state,url,assignees";
 const PR_DETAIL: &str = "id,number,title,body,url,author,state,isDraft,headRefName,baseRefName,headRefOid,isCrossRepository,maintainerCanModify,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,reviews,comments,commits,labels,reviewRequests,assignees,files,additions,deletions,autoMergeRequest,createdAt,updatedAt,mergedAt,closedAt";
 const LINKED_PR: &str =

@@ -29,8 +29,19 @@ pub enum Trigger {
     Cron { cron: String },
     /// Once at `run_at`, in epoch milliseconds; a time that passed while the app was closed runs when it opens.
     Once { run_at: u64 },
-    /// Script-only trigger for newly created items in an existing project.
+    /// When an issue or a pull request is opened in `project`, for a workflow's script or a bot's routine.
     Opened { project: String, pull_requests: bool, labels: Vec<String>, query: String },
+    /// When a pull request of `project` gets `on`. Only a bot's routine has it.
+    PullRequest {
+        project: String,
+        #[serde(default)]
+        labels: Vec<String>,
+        #[serde(default)]
+        query: String,
+        on: PullRequestEvent,
+    },
+    /// When a thread of `project`, or any thread when that is empty, gets `on`. Only a bot's routine has it.
+    Thread { project: String, on: ThreadEvent },
     /// On each request to the task's webhook address.
     Webhook {
         #[serde(default)]
@@ -52,6 +63,32 @@ impl Trigger {
     pub fn is_webhook(&self) -> bool {
         matches!(self, Trigger::Webhook { .. })
     }
+
+    /// Whether something the app watches starts it, and neither the clock nor a request.
+    pub fn is_watch(&self) -> bool {
+        matches!(self, Trigger::Opened { .. } | Trigger::PullRequest { .. } | Trigger::Thread { .. })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PullRequestEvent {
+    /// Once for each commit.
+    ChecksFailed,
+    /// Once for each commit.
+    ChecksPassed,
+    Merged,
+    /// Without a merge.
+    Closed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadEvent {
+    Finished,
+    Failed,
+    /// It asks the user something.
+    NeedsYou,
 }
 
 /// An HMAC-SHA256 check of the raw body against a header. The secret is kept apart and never shown again.
@@ -298,6 +335,8 @@ pub enum Cause {
     Manual,
     Webhook,
     Opened,
+    /// What a bot's routine watches happened.
+    Event,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -407,6 +446,10 @@ pub struct Run {
     /// The webhook delivery that caused it.
     #[serde(default)]
     pub delivery: Option<String>,
+    /// The thread whose event caused it, which the bot may read.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[specta(skip)]
+    pub about: String,
     /// The task's limit when the run was made.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[specta(skip)]
@@ -419,7 +462,7 @@ pub struct Run {
 
 impl Run {
     pub fn is_untrusted(&self) -> bool {
-        self.untrusted || matches!(self.cause, Cause::Webhook | Cause::Opened)
+        self.untrusted || matches!(self.cause, Cause::Webhook | Cause::Opened | Cause::Event)
     }
 }
 
