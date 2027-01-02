@@ -338,6 +338,8 @@ export type ThreadCardProps = {
   readOnly?: boolean;
   /** The bot the session belongs to. */
   bot?: { name: string; avatar: number };
+  /** This computer's name, for a thread that runs here. */
+  device: string;
   handlers: RowHandlers;
 };
 
@@ -455,12 +457,14 @@ export function ThreadCard(props: ThreadCardProps) {
       <Icon name="triangle-alert" className="size-3.5 text-warning" />
     </span>
   );
-  const environment = info?.host && (
-    <span className="sb-environment" title={info.host}>
-      <Icon name="hard-drive" className="size-3.5" />
-      <span className="truncate">{info.host}</span>
-    </span>
-  );
+  const device = info && (info.host ?? props.device);
+  const environment = (compact: boolean) =>
+    device && (
+      <span className="sb-environment" title={device}>
+        <Icon name="hard-drive" className="size-3.5" />
+        {!compact && <span className="truncate">{device}</span>}
+      </span>
+    );
   // What the thread waits for or failed on, else where it belongs.
   const context = (
     <span className="sb-project">
@@ -597,7 +601,7 @@ export function ThreadCard(props: ThreadCardProps) {
               context
             )}
             <span className="sb-spacer" />
-            {environment}
+            {environment(false)}
             {pulls && (
               <span className="sb-environment max-w-1/2 shrink-0">
                 <Icon name="git-pull-request" className="size-3.5" />
@@ -633,13 +637,7 @@ export function ThreadCard(props: ThreadCardProps) {
       case "agents":
         return <AgentMark agent={row.agent} accent={info?.sidebar.agentAccent} />;
       case "environment":
-        return compact && info?.host ? (
-          <span className="sb-environment" title={info.host}>
-            <Icon name="hard-drive" className="size-3.5" />
-          </span>
-        ) : (
-          environment
-        );
+        return environment(compact);
       case "branch":
         return branch(compact);
       case "terminals":

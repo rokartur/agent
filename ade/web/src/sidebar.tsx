@@ -38,6 +38,7 @@ import { Icon, ToolbarGlyph } from "./icon";
 import { msg, translate, useLocale } from "./internationalization";
 import {
   addProject as addFolder,
+  deviceName,
   dropSession,
   fileSessions,
   forceStopTurn,
@@ -454,6 +455,7 @@ export function Sidebar(props: Props) {
   });
   const generator = useTextGenerators().data?.default;
   const folders = useQuery({ queryKey: ["projects"], queryFn: projects });
+  const device = useQuery({ queryKey: ["device-name"], queryFn: deviceName, staleTime: Infinity });
   const [now, setNow] = useNow(60_000);
   const [picked, setPicked] = useState<string[]>([]);
   const [chips, setChips] = useState(false);
@@ -2001,6 +2003,7 @@ export function Sidebar(props: Props) {
         dropTarget={dropTarget ?? (bots.target?.startsWith("project:") ? `folder:${bots.target.slice(8)}` : null)}
         projectIcon={(project) => prefs.projectIcons[project] ?? null}
         childToggle={childToggle}
+        device={device.data || t("This device")}
         handlers={handlers}
         onToggleShelf={(shelf) => {
           if (shelf === "working" || shelf === "snoozed" || shelf === "settled")

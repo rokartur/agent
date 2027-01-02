@@ -4,7 +4,10 @@ import { normalizePrefs, type ThreadRow } from "./sidebar-model";
 import { ThreadCard, type RowHandlers } from "./sidebar-row";
 
 /** The second line of a thread's row in a project folder, with the preferences of a device that set none. */
-function secondLine(patch: Partial<ThreadRow>, info: { branch?: string; links?: [string, number][] } = {}) {
+function secondLine(
+  patch: Partial<ThreadRow>,
+  info: { branch?: string; host?: string; links?: [string, number][] } = {},
+) {
   const row = {
     id: "s1",
     title: "Greeting",
@@ -14,7 +17,7 @@ function secondLine(patch: Partial<ThreadRow>, info: { branch?: string; links?: 
     agent: "codex",
     ago: "2h",
     section: "active",
-    info: { branch: null, links: [], sidebar: {}, ...info },
+    info: { branch: null, host: null, links: [], sidebar: {}, ...info },
     ...patch,
   } as unknown as ThreadRow;
   const markup = renderToStaticMarkup(
@@ -29,6 +32,7 @@ function secondLine(patch: Partial<ThreadRow>, info: { branch?: string; links?: 
       presets={[]}
       renaming={false}
       woke={false}
+      device="Studio"
       handlers={{} as RowHandlers}
     />,
   );
@@ -42,7 +46,7 @@ function secondLine(patch: Partial<ThreadRow>, info: { branch?: string; links?: 
   };
 }
 
-test("a folder row says under its title where the thread works, its pull requests and its agent", () => {
+test("a folder row says under its title where the thread works, its device, its pull requests and its agent", () => {
   const line = secondLine(
     {},
     {
@@ -53,11 +57,15 @@ test("a folder row says under its title where the thread works, its pull request
       ],
     },
   );
-  expect(line).toEqual({ text: "fix-queue #612", agent: true });
+  expect(line).toEqual({ text: "fix-queue Studio #612", agent: true });
+});
+
+test("a thread on another computer shows that computer, not this one", () => {
+  expect(secondLine({}, { branch: "fix-queue", host: "build-box" }).text).toBe("fix-queue build-box");
 });
 
 test("a failed row says why instead of the branch, or that it failed when no reason was kept", () => {
   const info = { branch: "fix-queue" };
-  expect(secondLine({ status: "failed", state: "Usage limit reached" }, info).text).toBe("Usage limit reached");
-  expect(secondLine({ status: "failed", state: "Failed" }, info).text).toBe("Failed");
+  expect(secondLine({ status: "failed", state: "Usage limit reached" }, info).text).toBe("Usage limit reached Studio");
+  expect(secondLine({ status: "failed", state: "Failed" }, info).text).toBe("Failed Studio");
 });

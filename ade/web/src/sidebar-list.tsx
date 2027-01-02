@@ -70,6 +70,8 @@ export type ListProps = {
   projectIcon: (project: string) => string | null;
   /** ADE's toggle under a parent: its crew or its folded children. */
   childToggle: (row: ThreadRow) => string | null;
+  /** This computer's name. */
+  device: string;
   handlers: RowHandlers;
   onToggleShelf: (shelf: ShelfKey) => void;
   onToggleFolder: (project: string) => void;
@@ -731,6 +733,7 @@ function ItemView({ item, index, target, props }: { item: Item; index: number; t
           dropTarget={target}
           readOnly={readOnly(item.section, row)}
           bot={props.bots?.ofSession(row.id)}
+          device={props.device}
           handlers={handlers}
         />
       );
