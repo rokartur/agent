@@ -106,13 +106,9 @@ export type { Citation, ForkRequest, TranscriptSettings } from "./transcript-mod
 
 /** From the end, within which the list keeps following new output. */
 const FOLLOW_SLACK = 32;
-/** T3 Code's CHAT_TIMELINE_ANCHOR_OFFSET: a prompt just sent stays this far below the top while its turn runs. */
-const ANCHOR_OFFSET = 24;
 /** The space over the first row and under the last, as T3 Code's list header and footer leave. */
 const LIST_START = 24;
 const LIST_END = 16;
-/** The rows of a running turn that make T3 Code let go of its prompt and follow the end again: tool activity. */
-const WORK = new Set<Row["kind"]>(["tools", "subagent", "permission", "question", "html"]);
 /** The chat column, `--chat-content-max-width` in T3 Code, and its padding from `sm` on and under it. */
 const LANE = 736;
 const mac = navigator.userAgent.includes("Mac");
@@ -174,8 +170,8 @@ type Props = {
   /** Who serves the current model, whose mark a subagent's row has. */
   provider?: string;
   onOpenDiff?: (path: string, change: Diff) => void;
-  /** The session's stored records are read. Rows empty then are a new thread's, whose first prompt is held at the top
-   * as any later one; rows empty before are only not read yet, and the history that comes holds nothing. */
+  /** The session's stored records are read. Rows empty then are a new thread's, whose first prompt is one just sent as
+   * any later one; rows empty before are only not read yet, and the history that comes is none. */
   loaded?: boolean;
   /** Only the last turns are in `rows` so far. */
   partial?: boolean;
@@ -259,13 +255,6 @@ export function ThreadView(props: Props) {
   }, [lines]);
   const [find, setFind] = useState<{ query: string; at: number } | null>(null);
   const findInput = useRef<HTMLInputElement>(null);
-  // T3 Code's anchoring: a prompt just sent is held ANCHOR_OFFSET below the top, with room under its reply to grow
-  // into, until its turn's first tool activity hands the view back to the end. A scroll of the user's lets go of it.
-  const [anchor, setAnchor] = useState<{ id: number; held: boolean } | null>(null);
-  const anchored = useRef(anchor);
-  anchored.current = anchor;
-  /** The view's top while a prompt is held: set by each render, and cleared at once when the prompt is let go. */
-  const heldTop = useRef<number | null>(null);
   const [scroll] = useState(() => createThreadScroll(() => scroller.current));
   useEffect(() => {
     window.addEventListener("keyup", scroll.release);
@@ -279,13 +268,6 @@ export function ThreadView(props: Props) {
   const letGo = () => {
     // A way to the end that is stopped ends there: the follow would jump the rest of it.
     if (scroll.stop()) following.current = false;
-    const current = anchored.current;
-    if (!current?.held) return;
-    // Before the next render: the scroll of the gesture that lets go is read first, and it alone shows the pill; a
-    // pin a frame already asked for would take that scroll back.
-    anchored.current = { ...current, held: false };
-    heldTop.current = null;
-    setAnchor(anchored.current);
   };
   // The thread's size, and its top in the window, where the minimap centres as T3 Code's does under its composer.
   const [viewport, setViewport] = useState({ width: 0, height: 0, top: 0 });
@@ -414,68 +396,46 @@ export function ThreadView(props: Props) {
   const streamed = live ? streamedReply(rows, list, running) : -1;
 
   // CHAT-55: with `openAtLastPrompt` the thread opens with its last prompt at the top, and stays there.
-  const opened = useRef(false);
-  useLayoutEffect(() => {
-    if (opened.current || list.length === 0) return;
-    opened.current = true;
-    if (!(settings.openAtLastPrompt ?? TRANSCRIPT_DEFAULTS.openAtLastPrompt)) return;
+  const openAtLastPrompt = settings.openAtLastPrompt ?? TRANSCRIPT_DEFAULTS.openAtLastPrompt;
+  const showLastPrompt = () => {
     const at = openingRow(list);
     if (at === null) return;
     following.current = false;
     virtual.scrollToIndex(at, { align: "start" });
+  };
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    if (opened.current || list.length === 0) return;
+    opened.current = true;
+    if (openAtLastPrompt) showLastPrompt();
   }, [list.length]);
 
-  // A prompt newer than the last one seen is held at the top; not on opening, nor after a rewind or a reload, which
-  // bring back an older one. A new thread's first prompt is newer than none.
+  // A prompt newer than the last one seen takes the view to the end; not on opening, nor after a rewind or a reload,
+  // which bring back an older one. A new thread's first prompt is newer than none.
   const prompt = useMemo(() => rows.findLast((row) => row.kind === "user")?.id ?? null, [rows]);
   const seenPrompt = useRef<{ session: string; id: number | null } | null>(null);
   useLayoutEffect(() => {
     if (rows.length === 0 && !loaded) return;
     const before = seenPrompt.current;
     seenPrompt.current = { session, id: prompt };
-    // Another session's rows: its prompt is not one just sent, and the last session's anchor is not its.
-    if (before !== null && before.session !== session) setAnchor(null);
     if (before?.session !== session || prompt === null || (before.id !== null && prompt <= before.id)) return;
     // A replay opens the thread anew: at its end, or at its last prompt.
-    const held = prompt >= replayedTo || (settings.openAtLastPrompt ?? TRANSCRIPT_DEFAULTS.openAtLastPrompt);
-    following.current = !held;
+    if (openAtLastPrompt && prompt < replayedTo) return showLastPrompt();
+    following.current = true;
     setBehind(false);
-    setAnchor(held ? { id: prompt, held } : null);
   }, [session, prompt, rows.length === 0, loaded]);
-  useLayoutEffect(() => {
-    if (anchor === null) return;
-    const at = rows.findIndex((row) => row.id === anchor.id);
-    if (at < 0) {
-      setAnchor(null);
-      return;
-    }
-    for (let ix = Math.max(at + 1, running); ix < rows.length; ix++)
-      if (WORK.has(rows[ix].kind)) {
-        following.current = anchor.held;
-        setAnchor(null);
-        return;
-      }
-  }, [rows, running, anchor]);
-  // The room under the held prompt's turn: enough for the prompt to reach its place at the top.
-  const anchorAt = anchor === null ? -1 : list.findIndex((row) => row.id === anchor.id);
-  const anchorStart = anchorAt < 0 ? undefined : virtual.measurementsCache[anchorAt]?.start;
   const total = virtual.getTotalSize();
-  const room = anchorStart === undefined ? 0 : Math.max(0, anchorStart - ANCHOR_OFFSET + viewport.height - total);
-  const roomRef = useRef(room);
-  roomRef.current = room;
-  heldTop.current = anchor?.held && anchorStart !== undefined ? Math.max(0, anchorStart - ANCHOR_OFFSET) : null;
 
   // At the next frame, not in the commit: a read of scrollHeight after each commit forced a layout per view per
   // commit, 11% of the main thread with 8 sessions streaming. In one frame's callbacks only the first read lays out.
   const pinning = useRef(0);
   useLayoutEffect(() => {
-    if ((!following.current && heldTop.current === null) || pinning.current) return;
+    if (!following.current || pinning.current) return;
     pinning.current = requestAnimationFrame(() => {
       pinning.current = 0;
       const element = scroller.current;
       if (!element || scroll.goesToEnd()) return;
-      if (heldTop.current !== null) element.scrollTop = heldTop.current;
-      else if (following.current) element.scrollTop = element.scrollHeight;
+      if (following.current) element.scrollTop = element.scrollHeight;
     });
   });
   useEffect(
@@ -548,15 +508,8 @@ export function ThreadView(props: Props) {
     scroll.stop();
     following.current = true;
     setBehind(false);
-    if (anchored.current) setAnchor(null);
     if (seen) scroll.end();
-    // Without the room under a held prompt the end is where the next frame pins it.
-    else if (!anchored.current) scroller.current!.scrollTop = scroller.current!.scrollHeight;
-  };
-
-  const follow = () => {
-    following.current = true;
-    if (anchored.current) setAnchor(null);
+    else scroller.current!.scrollTop = scroller.current!.scrollHeight;
   };
 
   // CHAT-60: the turns, and the row at the top of the view they step from.
@@ -718,7 +671,7 @@ export function ThreadView(props: Props) {
     scrollPage(direction) {
       const element = scroller.current;
       if (!element) return;
-      if (anchored.current?.held || scroll.goesToEnd()) letGo();
+      if (scroll.goesToEnd()) letGo();
       // At the end already no scroll comes that would follow it again.
       if (direction > 0 && element.scrollTop + element.clientHeight >= element.scrollHeight - 1) return toEnd();
       turnedUp.current = direction < 0;
@@ -824,7 +777,6 @@ export function ThreadView(props: Props) {
           // A log is live by itself: Orca read "Working for" every second and VoiceOver the whole thread each turn.
           aria-live="off"
           aria-busy={live}
-          data-held={anchor?.held || undefined}
           data-finding={finding ? "" : undefined}
           // Focusable, so a click in the thread gives it the keys: the arrows scroll it and mod+f finds in it.
           tabIndex={0}
@@ -875,16 +827,13 @@ export function ThreadView(props: Props) {
           }}
           onScroll={(event) => {
             const element = event.currentTarget;
-            // The end of the rows, above the room a held prompt keeps under them.
-            const atEnd =
-              element.scrollHeight - roomRef.current - element.scrollTop - element.clientHeight < FOLLOW_SLACK;
-            const held = anchored.current?.held ?? false;
+            const atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_SLACK;
             // The first steps up are still within the slack. To follow again there would take the user back down.
             const up = turnedUp.current || element.scrollTop < scrolledTo.current;
             scrolledTo.current = element.scrollTop;
             setScrolled(element.scrollTop > 0);
-            if (atEnd && !held && !up) follow();
-            setBehind(!atEnd && !held && !scroll.goesToEnd());
+            if (atEnd && !up) following.current = true;
+            setBehind(!atEnd && !scroll.goesToEnd());
             if (picked) reselect.current();
           }}
 
@@ -900,7 +849,7 @@ export function ThreadView(props: Props) {
           onClick={click}
           onAuxClick={click}
         >
-          <div className="relative w-full" style={{ height: total + room }}>
+          <div className="relative w-full" style={{ height: total }}>
             {virtual.getVirtualItems().map((item) => {
               const row = list[item.index];
               const at = sourceOf(shown, item.index);
@@ -1008,7 +957,7 @@ export function ThreadView(props: Props) {
         )}
         <button
           type="button"
-          data-shown={behind && !anchor?.held && !finding ? "" : undefined}
+          data-shown={behind && !finding ? "" : undefined}
           onClick={() => toEnd(true)}
           // The press leaves the text cursor in the composer.
           onPointerDown={(event) => event.preventDefault()}

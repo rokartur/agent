@@ -83,7 +83,6 @@ test("a page goes on from where the list has moved the view", () => {
 test("the way to the end is two screens at most and follows an end that moves", () => {
   const { view, scroll, draw } = thread({ scrollTop: 100 });
   scroll.end();
-  // The room under a held prompt goes with the press.
   view.scrollHeight -= 400;
   draw(1);
   expect(view.scrollTop).toBe(99_600 - 536 - 2 * 536);

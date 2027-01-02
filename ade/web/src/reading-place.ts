@@ -16,8 +16,7 @@ export function holdReading(scroller: HTMLElement) {
     held.until = until;
     return;
   }
-  // The list itself keeps a held prompt at the top, and a followed end at the bottom.
-  if ("held" in scroller.dataset) return;
+  // The list itself keeps a followed end at the bottom.
   if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < AT_END) return;
   const line = firstLine(scroller);
   if (!line) return;

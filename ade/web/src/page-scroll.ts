@@ -82,11 +82,12 @@ export function createThreadScroll(view: () => View | null, frames = drawn, jump
         return;
       }
       toEnd = true;
-      let way = 0;
+      const way = Math.min(
+        element.scrollHeight - element.clientHeight - element.scrollTop,
+        END_SCREENS * element.clientHeight,
+      );
       run((elapsed) => {
         const end = element.scrollHeight - element.clientHeight;
-        // Known at the first frame only: the press may take away the room kept under the last rows.
-        if (elapsed === 0) way = Math.min(end - element.scrollTop, END_SCREENS * element.clientHeight);
         const part = Math.min(1, elapsed / ms.considered);
         element.scrollTop = end - Math.round(way * (1 - part) ** 4);
         return part < 1 && way > 0;
