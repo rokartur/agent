@@ -649,6 +649,12 @@ pub fn title(meta: &SessionMeta) -> String {
     if meta.title.is_empty() { "New thread".into() } else { meta.title.clone() }
 }
 
+/// A thread's title until its agent or a text generator names it: the first five words of the prompt's first line.
+pub fn prompt_title(prompt: &str) -> String {
+    let words: Vec<&str> = prompt.lines().next().unwrap_or_default().split_whitespace().collect();
+    if words.len() <= 5 { words.join(" ") } else { format!("{}…", words[..5].join(" ")) }
+}
+
 /// The title without the folder the CLI puts before it, `agent｜Fix the queue`: for a scratch session that is an id.
 pub(crate) fn without_folder(meta: &SessionMeta) -> String {
     let folder = Path::new(meta.remote_cwd().unwrap_or(&meta.cwd)).file_name().unwrap_or_default().to_string_lossy();

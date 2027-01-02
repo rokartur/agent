@@ -2,7 +2,7 @@ use super::*;
 use compaction::serialize;
 
 const NAMING_SYSTEM: &str =
-    "Name a coding session from the user's first message. Reply with the name only: 3 to 6 words naming the concrete task, in the language of the message, one line, no quotes, no markdown.";
+    "Name a coding session from the user's first message. Reply with the name only: 4 or 5 words naming the concrete task, in the language of the message, one line, no quotes, no markdown.";
 const NAMING_PROMPT_CHARS: usize = 2000;
 const NAMING_MAX_TOKENS: u64 = 1000;
 const TITLE_CHARS: usize = 80;

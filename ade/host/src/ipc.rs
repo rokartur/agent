@@ -3852,7 +3852,7 @@ fn update_meta(store: &mut Store, id: &str, records: &[Record], effects: &[Effec
             Event::Title { title } => meta.title = title.clone(),
             Event::User { text, .. } => {
                 if meta.title.is_empty() {
-                    meta.title = text.lines().next().unwrap_or_default().to_string();
+                    meta.title = ade_core::sidebar::prompt_title(text);
                 }
                 meta.handoff = false;
             }
@@ -4012,6 +4012,18 @@ mod tests {
         assert!(matches!(&shown[4], Record { seq: 4, event: Event::Agents { id, status, .. }, .. } if id == "call" && status == "stopped"));
         store.set_running("s1", true);
         assert_eq!(sessions.shown_records(&store, &meta).unwrap().len(), 3, "a turn that runs stays open");
+    }
+
+    #[test]
+    fn a_new_thread_is_titled_with_the_first_five_words_of_its_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        for (id, prompt, title) in [("long", "Jest problem z paskiem bocznym, bo dziwnie wygląda\nDrugi wiersz", "Jest problem z paskiem bocznym,…"), ("short", "wywal to", "wywal to")] {
+            store.save_session(store::SessionMeta { id: id.into(), ..Default::default() }).unwrap();
+            let asked = Event::User { text: prompt.into(), attachments: Vec::new() };
+            update_meta(&mut store, id, &[Record { seq: 0, at: 0, event: asked }], &[], true, None).unwrap();
+            assert_eq!(store.session(id).unwrap().title, title);
+        }
     }
 
     #[test]
