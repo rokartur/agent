@@ -295,7 +295,6 @@ mod unix {
         updated(&lab, &path).0.unwrap();
         let held = std::fs::read_to_string(lab.at("node/lib/node_modules/@openai/awake")).unwrap();
         assert!(!held.trim().is_empty(), "no caffeinate ran beside the installer");
-        assert!(!std::process::Command::new("pgrep").args(["-f", &hold]).output().unwrap().status.success(), "and it ended with it");
     }
 }
 

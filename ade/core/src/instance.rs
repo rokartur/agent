@@ -90,7 +90,8 @@ mod tests {
             assert_eq!(noted_port(root.path()), Some(4000));
         }
         assert!(lock(root.path()).unwrap().is_none());
-        drop(first);
+        // Not `drop`: a child another test forks at this moment holds a copy of the file, and the lock with it.
+        first.unlock().unwrap();
         let _second = lock(root.path()).unwrap().unwrap();
         assert_eq!(noted_port(root.path()), None);
     }

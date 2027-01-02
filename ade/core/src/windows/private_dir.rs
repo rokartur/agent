@@ -185,6 +185,9 @@ fn user() -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::Security::{AdjustTokenPrivileges, ImpersonateSelf, SecurityImpersonation, TOKEN_ADJUST_PRIVILEGES};
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
+
     use super::*;
     use crate::local_socket;
 
@@ -217,6 +220,25 @@ mod tests {
         }
     }
 
+    /// Connects from a thread without this process' privileges: Git Bash turns on an administrator's SeBackupPrivilege
+    /// and SeRestorePrivilege, which open a file whatever its access list says.
+    fn connect_unprivileged(path: &Path) -> io::Result<local_socket::Stream> {
+        let connect = || {
+            let mut token = null_mut();
+            // SAFETY: the pseudo handle needs no closing; the out pointer is live.
+            unsafe {
+                assert_ne!(ImpersonateSelf(SecurityImpersonation), 0);
+                assert_ne!(OpenThreadToken(GetCurrentThread(), TOKEN_ADJUST_PRIVILEGES, 0, &mut token), 0);
+            }
+            // SAFETY: a new handle that nothing else owns.
+            let token = unsafe { OwnedHandle::from_raw_handle(token) };
+            // SAFETY: an open token; turning every privilege off reads no list.
+            assert_ne!(unsafe { AdjustTokenPrivileges(token.as_raw_handle(), 1, null_mut(), 0, null_mut(), null_mut()) }, 0);
+            local_socket::connect(path)
+        };
+        std::thread::scope(|scope| scope.spawn(connect).join().unwrap())
+    }
+
     /// Connecting needs the right to write to the socket's file, which is what keeps other accounts out. This account
     /// stands in for another one.
     #[test]
@@ -226,9 +248,9 @@ mod tests {
         make(&folder).unwrap();
         let socket = folder.join("app.sock");
         let _listener = local_socket::bind(&socket).unwrap();
-        local_socket::connect(&socket).unwrap();
+        connect_unprivileged(&socket).unwrap();
         let_in(&socket, "D:P(A;;FA;;;SY)");
-        assert_eq!(local_socket::connect(&socket).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(connect_unprivileged(&socket).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     }
 
     #[test]

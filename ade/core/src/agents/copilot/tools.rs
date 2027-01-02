@@ -236,9 +236,9 @@ mod tests {
         let diff = "diff --git a/new.rs b/new.rs\n--- /dev/null\n+++ b/new.rs\n@@ -0,0 +1,1 @@\n+x\ndiff --git a/old.rs b/old.rs\n--- a/old.rs\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-y\n";
         let (started, ended) = run(call, json!({"toolCallId": "3", "success": true, "result": {"detailedContent": diff}}));
         assert!(matches!(&started, Event::ToolCall { title, .. } if title == "Edit new.rs"));
-        let wrote: Vec<_> = ended.iter().filter_map(|event| if let Event::Wrote { path, added, .. } = event { Some((path.as_str(), *added)) } else { None }).collect();
-        assert_eq!(wrote, [("/repo/new.rs", 1)], "a deleted file has no lines to mark");
-        assert!(matches!(ended.last(), Some(Event::ToolUpdate { content: Some(content), .. }) if content.len() == 2 && content[1]["path"] == "/repo/old.rs"));
+        let wrote: Vec<_> = ended.iter().filter_map(|event| if let Event::Wrote { path, added, .. } = event { Some((Path::new(path), *added)) } else { None }).collect();
+        assert_eq!(wrote, [(Path::new("/repo/new.rs"), 1)], "a deleted file has no lines to mark");
+        assert!(matches!(ended.last(), Some(Event::ToolUpdate { content: Some(content), .. }) if content.len() == 2 && Path::new(content[1]["path"].as_str().unwrap()) == Path::new("/repo/old.rs")));
     }
 
     #[test]
