@@ -534,7 +534,7 @@ impl App {
             let typed = display.text.clone();
             self.push(Item::User(typed.clone()));
             if !display.attachments.is_empty() {
-                self.push(Item::Images(display.attachments.clone()));
+                self.push(Item::Images(display.names().map(String::from).collect()));
             }
             self.prompted_by = Some(client);
             let display = (display.text != prompt || !display.attachments.is_empty()).then_some(display);
@@ -587,7 +587,7 @@ impl App {
     }
 }
 
-/// Keep names only. A window on another machine cannot use the originating computer's paths, and an
+/// Keep names only, or the place in ADE's store. A window on another machine cannot use the originating computer's paths, and an
 /// attachment URI may carry private query parameters. The provider still gets the original ACP blocks.
 fn prompt_display(blocks: &Value) -> Result<PromptDisplay, String> {
     let mut parts = Vec::new();
@@ -615,7 +615,7 @@ fn prompt_display(blocks: &Value) -> Result<PromptDisplay, String> {
                     .or_else(|| source["uri"].as_str().filter(|uri| uri.starts_with("file://")))
                     .and_then(PromptDisplay::filename)
                     .unwrap_or_else(|| format!("{} {}", if kind == "image" { "Image" } else { "Attachment" }, attachments.len() + 1));
-                attachments.push(name);
+                attachments.push(source["uri"].as_str().and_then(PromptDisplay::stored).unwrap_or(name));
             }
             _ => return Err("Unsupported prompt block.".into()),
         }

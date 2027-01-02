@@ -222,7 +222,7 @@ function Media({
           />
         </button>
       ) : (
-        preview.isError && (
+        !preview.isPending && (
           <span className="flex size-full items-center justify-center p-2 text-center text-xs break-all text-muted">
             {name}
           </span>

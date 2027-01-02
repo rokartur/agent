@@ -3660,7 +3660,7 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
             }
             let Some(event) = plugin_status::separate(event, &mut plugins) else { continue };
             // Before the event is cut to the log's size: an app's page is often larger.
-            let event = if log.is_some() { crate::mcp_apps::keep(&live.root.join("blobs"), event) } else { event };
+            let event = if log.is_some() { crate::mcp_apps::keep(&live.root.join("blobs"), event) } else { crate::media::sent(&live.root, event) };
             let replay = matches!(event, Event::Replay);
             let event = event::bound(event);
             if !live.commands.lock().unwrap().changes(&event) {

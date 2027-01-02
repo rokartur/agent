@@ -566,6 +566,7 @@ fn user_messages_show_names_not_file_contents_or_context_live_and_after_a_proces
         json!({"type":"resource","resource":{"uri":"file:///private/project/notes.md","text":"attachment contents"}}),
         json!({"type":"resource_link","uri":"file:///private/project/archive.zip","name":"archive.zip"}),
         json!({"type":"image","data":image,"mimeType":"image/png","uri":"file:///private/project/a.png"}),
+        json!({"type":"image","data":image,"mimeType":"image/png","uri":"file:///private/project/blobs/1a2d/b.png"}),
     ];
     window.send(&json!({"id":7,"prompt":blocks}));
     let live = window.until(|line| line["turn"] == "end" || line["control"]["error"].is_string());
@@ -573,7 +574,7 @@ fn user_messages_show_names_not_file_contents_or_context_live_and_after_a_proces
         let user = events.iter().filter(|line| line["update"]["sessionUpdate"] == "user_message_chunk").map(|line| line["update"]["content"]["text"].as_str().unwrap()).collect::<String>();
         assert_eq!(user, "Read these files.", "{events:?}");
         let turn = events.iter().find(|line| line["turn"] == "start").unwrap();
-        assert_eq!(turn["attachments"], json!(["notes.md", "archive.zip", "a.png"]));
+        assert_eq!(turn["attachments"], json!(["notes.md", "archive.zip", "a.png", "blobs/1a2d/b.png"]));
         let wire = json!(events).to_string();
         for private in ["historical context", "attachment contents", "/private/project/", image] {
             assert!(!wire.contains(private));

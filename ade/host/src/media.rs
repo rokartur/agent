@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::shell::State;
+use ade_core::event::Event;
 use ade_core::store::Store;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -496,6 +497,25 @@ fn attachment(blobs: &Path, path: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// A served agent names a sent file by its place in the store, `blobs/<folder>/<name>`: the window needs its path.
+pub fn sent(root: &Path, mut event: Event) -> Event {
+    if let Event::User { attachments, .. } = &mut event {
+        for path in attachments {
+            if let Some(file) = stored(root, path) {
+                *path = file.to_string_lossy().into_owned();
+            }
+        }
+    }
+    event
+}
+
+fn stored(root: &Path, place: &str) -> Option<PathBuf> {
+    let (folder, name) = place.strip_prefix("blobs/")?.split_once('/')?;
+    // The agent cuts a name at `#` or `?`. Each upload has a folder of its own, so the start of the name is enough.
+    let files = std::fs::read_dir(root.join("blobs").join(folder)).ok()?;
+    files.flatten().find(|file| file.file_name().to_string_lossy().starts_with(name)).map(|file| file.path())
+}
+
 /// Whether the system's app for this kind of file shows it rather than runs it. Anything else is shown in its folder.
 fn opens_safely(path: &Path) -> bool {
     const SHOWN: &[&str] = &[
@@ -890,6 +910,21 @@ mod tests {
             assert_eq!(attachment(&blobs, &path.to_string_lossy()), refused, "{}", path.display());
         }
         assert_eq!(attachment(&dir.path().join("no-store"), &inside.to_string_lossy()), refused);
+    }
+
+    #[test]
+    fn a_sent_file_named_by_a_served_agent_gets_its_path_back() {
+        let dir = tempfile::Builder::new().prefix("ade-media-sent-").tempdir_in("/tmp").unwrap();
+        let file = |folder: &str, name: &str| {
+            let path = dir.path().join("blobs").join(folder).join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "x").unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let (first, second, cut) = (file("1a", "image.png"), file("2b", "image.png"), file("3c", "Bug #12.png"));
+        let named = ["blobs/2b/image.png", "blobs/1a/image.png", "blobs/3c/Bug ", "blobs/4d/gone.png", "notes.md"].map(String::from);
+        let Event::User { attachments, .. } = sent(dir.path(), Event::User { text: "Look".into(), attachments: named.to_vec() }) else { panic!("another event") };
+        assert_eq!(attachments, [second, first, cut, "blobs/4d/gone.png".into(), "notes.md".into()]);
     }
 
     #[test]

@@ -409,7 +409,20 @@ pub struct PromptDisplay {
 
 impl PromptDisplay {
     fn label(&self) -> &str {
-        if self.text.trim().is_empty() { self.attachments.first().map_or("Attachment", String::as_str) } else { &self.text }
+        if self.text.trim().is_empty() { self.names().next().unwrap_or("Attachment") } else { &self.text }
+    }
+
+    /// The attachments without their place in ADE's store.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.attachments.iter().map(|source| source.rsplit('/').next().unwrap_or(source))
+    }
+
+    /// `blobs/<folder>/<name>` of a file in ADE's store: ADE finds it by that, and the folder is a random id.
+    pub fn stored(source: &str) -> Option<String> {
+        let name = Self::filename(source)?;
+        let mut folders = source.split(['?', '#']).next()?.rsplit(['/', '\\']).skip(1);
+        let folder = folders.next()?;
+        (folders.next() == Some("blobs")).then(|| format!("blobs/{folder}/{name}"))
     }
 
     /// Only a filename can travel to another computer, never its original path or URI parameters.
@@ -480,7 +493,13 @@ impl History {
                 if entry["message"]["role"] == "user"
                     && let Some(text) = entry["display"]["text"].as_str()
                 {
-                    let attachments = entry["display"]["attachments"].as_array().into_iter().flatten().filter_map(Value::as_str).filter_map(PromptDisplay::filename).collect();
+                    let attachments = entry["display"]["attachments"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .filter_map(|source| PromptDisplay::stored(source).or_else(|| PromptDisplay::filename(source)))
+                        .collect();
                     self.prompt_displays.insert(self.messages.len(), PromptDisplay { text: text.to_string(), attachments });
                 } else if entry["message"]["role"] == "user"
                     && let Some(indices) = entry["steered"].as_array()
