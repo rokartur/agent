@@ -446,16 +446,15 @@ fn a_lasting_conversation_is_compacted_once_its_cache_is_cold_and_hears_its_rule
     ask(&mut editor, "two");
 
     editor.request("session/close", json!({"sessionId": session_id})).unwrap();
-    for path in files_under(&home.dir.join(".agents")).iter().filter(|path| path.extension().is_some_and(|extension| extension == "jsonl")) {
-        let aged = std::fs::read_to_string(path).unwrap().lines().fold(String::new(), |aged, line| {
-            let mut entry: Value = serde_json::from_str(line).unwrap();
-            if let Some(at) = entry["timestamp"].as_u64() {
-                entry["timestamp"] = json!(at - 600_000);
-            }
-            aged + &entry.to_string() + "\n"
-        });
-        std::fs::write(path, aged).unwrap();
-    }
+    let saved = home.dir.join(format!(".agents/sessions/{session_id}.jsonl"));
+    let aged = std::fs::read_to_string(&saved).unwrap().lines().fold(String::new(), |aged, line| {
+        let mut entry: Value = serde_json::from_str(line).unwrap();
+        if let Some(at) = entry["timestamp"].as_u64() {
+            entry["timestamp"] = json!(at - 600_000);
+        }
+        aged + &entry.to_string() + "\n"
+    });
+    std::fs::write(&saved, aged).unwrap();
     editor.request("session/load", json!({"sessionId": session_id, "cwd": home.project(), "mcpServers": []})).unwrap();
     ask(&mut editor, "three");
 
