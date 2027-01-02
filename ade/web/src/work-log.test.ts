@@ -56,3 +56,25 @@ test("the open row of a running command shows the one line it has printed so far
   );
   expect(markup).toContain("http://localhost:5173");
 });
+
+test("a running thought opens before its first words come, and an empty one of the past shows nothing", () => {
+  const markup = (text: string, live: boolean, open: boolean) =>
+    renderToStaticMarkup(
+      createElement(WorkGroup, {
+        row: { id: 1, kind: "thought", text },
+        session: "s",
+        live,
+        open,
+        onToggle: () => {},
+        isPartOpen: () => false,
+        onTogglePart: () => {},
+        inlineDiffs: false,
+        markdown: { wordWrap: true, math: false },
+      }),
+    );
+  expect(markup("", true, false)).toContain('aria-expanded="false"');
+  expect(markup("", true, true)).toContain("No thoughts yet.");
+  expect(markup("Count the primes", true, true)).toContain("Count the primes");
+  expect(markup("Count the primes", true, true)).not.toContain("No thoughts yet.");
+  expect(markup("", false, false)).toBe("");
+});

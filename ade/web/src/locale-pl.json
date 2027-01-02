@@ -2799,6 +2799,7 @@
   "Does not load: it needs a description between --- lines at the top.": "Nie wczytuje się: potrzebuje pola description między liniami --- na początku.",
   "Thinking": "Myślenie",
   "Thought": "Myśl",
+  "No thoughts yet.": "Nie ma jeszcze myśli.",
   "Working for {time}": "Pracuje od {time}",
   "tool call failed": "wywołanie narzędzia nie powiodło się",
   "Running command": "Uruchamianie polecenia",

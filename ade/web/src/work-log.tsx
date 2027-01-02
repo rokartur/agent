@@ -91,7 +91,8 @@ export function WorkGroup(props: Props) {
   return (
     <>
       {single && <PartRow {...props} part={single.part} />}
-      {!single && lines.length > 0 && (
+      {/* Claude sends empty pieces for up to 15 s before the first words of a thought. */}
+      {!single && (live || lines.length > 0) && (
         <div>
           <GroupHead {...props} calls={calls} thoughts={thoughts} />
           <Unfold open={open}>
@@ -296,8 +297,10 @@ function PartRow({ part, ...props }: PartProps & { part: WorkPart }) {
 }
 
 function Thoughts({ thoughts, live, markdown }: { thoughts: Thought[]; live: boolean; markdown: MarkdownOptions }) {
+  const t = useTranslation();
   return (
     <WorkDetails follow={live}>
+      {thoughts.length === 0 && <p className="text-muted">{t("No thoughts yet.")}</p>}
       {thoughts.map((thought) => (
         <div key={thought.id} className="transcript-markdown">
           <TranscriptMarkdown text={thought.text} options={markdown} />
