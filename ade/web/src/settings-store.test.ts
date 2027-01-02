@@ -38,6 +38,16 @@ describe("device preferences", () => {
     expect(createDevicePreferencesStore(storage).get().foldBackgroundUpdates).toBe(true);
   });
 
+  test("diffs show in the chat until this device hides them, also after a restart", () => {
+    const storage = memory();
+    const store = createDevicePreferencesStore(storage);
+    expect(store.get().diffsInChat).toBe(true);
+    store.set({ diffsInChat: false });
+    const restarted = createDevicePreferencesStore(storage).get();
+    expect(restarted.diffsInChat).toBe(false);
+    expect(changedDevicePreferences(restarted)).toEqual(["Diffs in chat"]);
+  });
+
   test("a file link opens in the dialog until this device picks the side panel", () => {
     const opens = (stored: unknown) =>
       parseDevicePreferences(JSON.stringify({ fileLinkOpenTarget: stored })).preferences;

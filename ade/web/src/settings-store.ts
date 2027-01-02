@@ -49,6 +49,8 @@ export interface DevicePreferences {
   readonly diffColorScheme: "red-green" | "blue-orange";
   readonly diffIgnoreWhitespace: boolean;
   readonly diffFilesCollapsed: boolean;
+  /** Whether a finished edit shows its diff in the chat. The CLI's `inline_diffs` can still turn it off. */
+  readonly diffsInChat: boolean;
   readonly usageLimitsShowUsed: boolean;
   readonly adeNavigationKeys: boolean;
   /** How a reply shows while its turn runs. The transcript pins it when a turn starts. */
@@ -95,6 +97,7 @@ export const DEFAULT_DEVICE_PREFERENCES: DevicePreferences = Object.freeze({
   diffColorScheme: "red-green",
   diffIgnoreWhitespace: true,
   diffFilesCollapsed: true,
+  diffsInChat: true,
   usageLimitsShowUsed: false,
   adeNavigationKeys: false,
   // T3 Code's defaults, as TRANSCRIPT_DEFAULTS of transcript-model.ts.
@@ -145,6 +148,7 @@ export function parseDevicePreferences(text: string | null | undefined): {
     diffColorScheme,
     diffIgnoreWhitespace,
     diffFilesCollapsed,
+    diffsInChat,
     usageLimitsShowUsed,
     adeNavigationKeys,
     screenReaderAnnouncements,
@@ -189,6 +193,7 @@ export function parseDevicePreferences(text: string | null | undefined): {
       diffColorScheme: diffColorScheme === "blue-orange" ? "blue-orange" : "red-green",
       diffIgnoreWhitespace: diffIgnoreWhitespace !== false,
       diffFilesCollapsed: diffFilesCollapsed !== false,
+      diffsInChat: diffsInChat !== false,
       usageLimitsShowUsed: usageLimitsShowUsed === true,
       adeNavigationKeys: adeNavigationKeys === true,
       screenReaderAnnouncements:
@@ -350,6 +355,7 @@ const RESTORED: readonly (readonly [keyof DevicePreferences, string])[] = [
   ["diffColorScheme", "Diff colors"],
   ["diffIgnoreWhitespace", "Hide whitespace changes"],
   ["diffFilesCollapsed", "Collapse files by default"],
+  ["diffsInChat", "Diffs in chat"],
   ["usageLimitsShowUsed", "Show usage consumed"],
   ["adeNavigationKeys", "Use ADE navigation shortcuts"],
   ["effortDisplay", "Effort display"],

@@ -948,7 +948,7 @@ export function ThreadView(props: Props) {
                       agents={row.kind === "footer" ? activeAgents(rows, at, running) : 0}
                       compacting={at >= running && compacting}
                       provider={props.provider}
-                      inlineDiffs={props.hostPreferences?.inline_diffs ?? false}
+                      inlineDiffs={device.diffsInChat && (props.hostPreferences?.inline_diffs ?? false)}
                       toggle={toggle}
                       folded={folded.has(row.id)}
                       onFold={toolCalls === "zen" || bareHead(rows, at, final, updates) ? undefined : fold}

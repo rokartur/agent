@@ -13,11 +13,27 @@ import { DEFAULT_DEVICE_PREFERENCES, devicePreferences, useDevicePreferences } f
 
 export function DiffsSettings() {
   const t = useTranslation();
-  const { diffLayout, diffIgnoreWhitespace, diffFilesCollapsed, proactivePanelsEnabled } = useDevicePreferences();
+  const { diffsInChat, diffLayout, diffIgnoreWhitespace, diffFilesCollapsed, proactivePanelsEnabled } =
+    useDevicePreferences();
   return (
     <>
       <SettingsSection id="diffs" title={t("Diffs")}>
         <SettingsGroup>
+          <SwitchRow
+            id="diffs-in-chat"
+            title={t("Diffs in chat")}
+            description={t(
+              "Show the changed lines under each finished edit. When off, expand the edit to open its diff.",
+            )}
+            checked={diffsInChat}
+            onChange={(on) => devicePreferences.set({ diffsInChat: on })}
+            reset={
+              diffsInChat !== DEFAULT_DEVICE_PREFERENCES.diffsInChat && {
+                label: t("Reset diffs in chat to default"),
+                run: () => devicePreferences.reset(["diffsInChat"]),
+              }
+            }
+          />
           <ChoiceRow
             id="diff-layout"
             title={t("Diff layout")}

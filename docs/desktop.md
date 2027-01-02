@@ -29,7 +29,7 @@ If a project's `AGENTS.md` or `CLAUDE.md` imports files from outside the project
 
 Expand **Worked for** to see why auto mode allowed or denied a tool call. A completed foreground agent also reports its status, call count, elapsed time and token usage when available.
 
-A finished edit shows its diff under the call. Longer diffs end with **+N lines**, which opens the rest. Set `"inline_diffs": false` in `~/.agents/settings.json` to hide them in the terminal and the window.
+A finished edit shows its diff under the call. Longer diffs end with **+N lines**, which opens the rest. Turn off **Settings → Diffs & pull requests → Diffs in chat** to hide them in the window, or set `"inline_diffs": false` in `~/.agents/settings.json` to hide them in the terminal and the window.
 
 After a turn, an empty composer can suggest the next prompt in gray. Press Tab to take it, or type your own. The suggestion comes from the session's small model as a short request of its own. Set `"prompt_suggestions": false` in the same file to stop it.
 

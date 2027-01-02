@@ -459,6 +459,11 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
     scope: "device",
     search: [
       {
+        id: "diffs-in-chat",
+        title: msg("Diffs in chat"),
+        searchTerms: [msg("hide show inline diff changed lines under edit tool call inline_diffs")],
+      },
+      {
         id: "diff-layout",
         title: msg("Diff layout"),
         searchTerms: [msg("stacked split side by side unified inline view")],
