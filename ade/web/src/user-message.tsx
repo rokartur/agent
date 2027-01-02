@@ -6,6 +6,7 @@ import { SentAttachments } from "./sent-attachments";
 import { promptComments } from "./thread";
 import { TranscriptMarkdown, type MarkdownOptions } from "./transcript-markdown";
 import { TALL } from "./unfold";
+import { MoreChevron } from "./work-row";
 
 /** The 22rem from which T3 Code folds a prompt. */
 const FOLD_AT = 352;
@@ -108,6 +109,7 @@ function Foldable({ open, onFold, children }: { open: boolean; onFold: () => voi
         <div data-find-ignore="" className="mt-1.5 flex justify-end">
           <button type="button" aria-expanded={open} onClick={onFold} className="transcript-small-button">
             {t(open ? "Show less" : "Show full message")}
+            <MoreChevron open={open} />
           </button>
         </div>
       )}

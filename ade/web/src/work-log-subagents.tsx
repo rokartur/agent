@@ -14,7 +14,7 @@ import { runOf, type AgentRun } from "./thread-details-source";
 import { plainText } from "./tool-summary";
 import { Unfold } from "./unfold";
 import { brandOf, ProviderMark } from "./usage-mark";
-import { CHEVRON, WORK_FOCUS } from "./work-row";
+import { MoreChevron, WORK_FOCUS } from "./work-row";
 
 type SubagentRow = Extract<Row, { kind: "subagent" }>;
 
@@ -80,7 +80,7 @@ export function SubagentRows({
           )}
         >
           {all ? t("Show less") : t("Show {count} more", { count: more })}
-          <Icon name="chevron-down" className={cn("size-3.5", CHEVRON, all && "rotate-180")} />
+          <MoreChevron open={all} />
         </button>
       )}
     </div>

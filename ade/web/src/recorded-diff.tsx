@@ -6,6 +6,7 @@ import { diffLines } from "./thread";
 import type { RecordedDiff as Diff } from "./diff-request";
 import { useTranslation } from "./internationalization";
 import { wordMarks, type Marks } from "./word-marks";
+import { MoreChevron } from "./work-row";
 import "./work-row.css";
 
 /** A file a call changed; "Open diff" shows it in the diff panel (CHAT-52). The diff is in the record, so a file
@@ -52,9 +53,10 @@ export function DiffPreview({
         <button
           type="button"
           onClick={onMore}
-          className="px-3 py-0.5 font-sans text-xs text-muted hover:text-foreground"
+          className="flex items-center gap-1 px-3 py-0.5 font-sans text-xs text-muted hover:text-foreground"
         >
           {t(rest === 1 ? "+{count} line" : "+{count} lines", { count: rest })}
+          <MoreChevron open={false} />
         </button>
       )}
     </div>

@@ -15,6 +15,7 @@ import {
   type RefObject,
 } from "react";
 import { useTranslation } from "./internationalization";
+import { MoreChevron } from "./work-row";
 import "./work-row.css";
 
 /** An open row draws at most the end of a long output. */
@@ -103,9 +104,10 @@ function CommandText({ command }: { command: string }) {
           aria-expanded={open}
           aria-controls={id}
           onClick={() => setOpen(!open)}
-          className="mt-1 cursor-pointer rounded-sm font-sans text-xs text-muted hover:text-foreground"
+          className="mt-1 flex cursor-pointer items-center gap-1 rounded-sm font-sans text-xs text-muted hover:text-foreground"
         >
           {t(open ? "Show less" : "Show more")}
+          <MoreChevron open={open} />
         </button>
       )}
     </div>

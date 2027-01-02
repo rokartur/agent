@@ -26,6 +26,7 @@ import {
 import { mediaAttachment, mediaAttachmentSize, mediaOpen, mediaSave } from "./media-ipc";
 import { copyImage, Lightbox, useNotice } from "./media-view";
 import { MessageButton } from "./message-button";
+import { MoreChevron } from "./work-row";
 
 type Report = (action: Promise<string>) => void;
 
@@ -109,6 +110,7 @@ function Files({
       {folds && (
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="transcript-small-button">
           {open ? t("Show less") : t("Show {count} more", { count: files.length - shown.length })}
+          <MoreChevron open={open} />
         </button>
       )}
     </>

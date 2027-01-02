@@ -286,7 +286,6 @@ function PartRow({ part, ...props }: PartProps & { part: WorkPart }) {
         icon="brain"
         label={open ? t("Thought") : plainText(part.text)}
         at={part.at}
-        chevron
         grouped={grouped}
         open={open}
         onClick={onToggle}
@@ -325,7 +324,6 @@ function CallRow(props: PartProps & { call: Call }) {
         failed={failed}
         failedLabel={failed ? `${label}, ${t("tool call failed")}` : undefined}
         at={call.at}
-        chevron
         grouped={grouped}
         open={open}
         onClick={onToggle}

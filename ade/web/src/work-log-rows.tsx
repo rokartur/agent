@@ -18,7 +18,7 @@ import { TranscriptMarkdown, type MarkdownOptions } from "./transcript-markdown"
 import { arrive } from "./transcript-motion";
 import { duration, workingFor } from "./transcript-status";
 import { Unfold } from "./unfold";
-import { CHEVRON, Shine, WORK_FOCUS, WorkRow } from "./work-row";
+import { CHEVRON, MoreChevron, Shine, WORK_FOCUS, WorkRow } from "./work-row";
 
 type RowOf<Kind extends Row["kind"]> = Extract<Row, { kind: Kind }>;
 type Disclosed = { open: boolean; onToggle: () => void };
@@ -116,7 +116,7 @@ export function FoldedMessage({
             className={cn(WORK_FOCUS, "flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-start")}
           >
             <span className="min-w-0 flex-1 truncate text-foreground">{!open && message.start}</span>
-            <Icon name="chevron-down" className={cn("size-3.5 shrink-0", CHEVRON, open && "rotate-180")} />
+            <MoreChevron open={open} />
           </button>
         </div>
         <Unfold open={open}>
@@ -220,7 +220,6 @@ export function GateRow({
         icon="triangle-alert"
         label={row.decided ? t("Decision sent") : <Strong>{t("Needs your decision")}</Strong>}
         at={row.at}
-        chevron={row.decided}
         open={row.decided ? open : undefined}
         onClick={row.decided ? onToggle : undefined}
       />
@@ -252,7 +251,6 @@ export function PermissionRow({
         icon="triangle-alert"
         label={<Pair first={row.title} second={row.answer ?? t("not answered")} />}
         at={row.at}
-        chevron
         open={open}
         onClick={onToggle}
       />
@@ -295,7 +293,6 @@ export function QuestionRow({
         icon="message-circle"
         label={<Pair first={plainText(answers[0]![0])} second={answers.map(([, answer]) => answer).join(", ")} />}
         at={row.at}
-        chevron
         open={open}
         onClick={onToggle}
       />
@@ -338,7 +335,6 @@ export function TasksRow({ entries, at, open, onToggle }: Disclosed & { entries:
         }
         about={current ?? "all"}
         at={at}
-        chevron
         open={open}
         onClick={onToggle}
       />

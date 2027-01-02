@@ -2,6 +2,7 @@ import { Button } from "@rokartur/ui/button";
 import { useEffect, useRef, useState } from "react";
 import type { Row } from "./thread";
 import { useTranslation } from "./internationalization";
+import { MoreChevron } from "./work-row";
 
 export function SubagentBar({
   session,
@@ -56,6 +57,7 @@ export function SubagentBar({
       {agents.length > 3 && (
         <Button type="button" variant="ghost" size="xs" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {expanded ? t("Show less") : t("Show more")}
+          <MoreChevron open={expanded} />
         </Button>
       )}
     </section>

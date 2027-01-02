@@ -13,6 +13,7 @@ import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 import { planFile, readPlan } from "./plan-text";
 import { TranscriptMarkdown, type MarkdownOptions } from "./transcript-markdown";
+import { MoreChevron } from "./work-row";
 
 type Props = { plan: string; session: string; cwd?: string; markdown: MarkdownOptions };
 
@@ -43,6 +44,7 @@ export function PlanCard({ plan, session, cwd, markdown }: Props) {
           <div className="mt-4 flex justify-center">
             <Button size="sm" variant="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
               {t(open ? "Collapse plan" : "Expand plan")}
+              <MoreChevron open={open} />
             </Button>
           </div>
         )}

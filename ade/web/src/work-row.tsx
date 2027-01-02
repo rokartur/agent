@@ -12,6 +12,11 @@ export const WORK_FOCUS =
 /** How the chevron of what opens turns. */
 export const CHEVRON = "transition-[rotate] duration-(--duration-standard) ease-spring";
 
+/** The chevron after the words of a button that shows more. */
+export function MoreChevron({ open }: { open: boolean }) {
+  return <Icon name="chevron-down" className={cn("size-3.5 shrink-0", CHEVRON, open && "rotate-180")} />;
+}
+
 type Props = {
   icon: IconName;
   label: ReactNode;
@@ -24,8 +29,6 @@ type Props = {
   live?: "text" | "row";
   /** When it came, on hover. */
   at?: number;
-  /** Shown on hover while closed, as T3 Code's entries have it and its groups do not. */
-  chevron?: boolean;
   /** A row of an open group, whose list spaces it. */
   grouped?: boolean;
   /** Lets the label take more lines than one. */
@@ -38,7 +41,7 @@ type Props = {
 
 /** One line of an agent's work in T3 Code's geometry (components/chat/WorkLog.tsx): an icon in a 24px slot, its text on
  * one line, and on hover its time. */
-export function WorkRow({ above, at, chevron, grouped, open, onClick, failedLabel, ...line }: Props) {
+export function WorkRow({ above, at, grouped, open, onClick, failedLabel, ...line }: Props) {
   const row = (
     <>
       {above && <Line icon={above.icon} label={<span className="line-clamp-4">{above.label}</span>} wrap />}
@@ -48,16 +51,8 @@ export function WorkRow({ above, at, chevron, grouped, open, onClick, failedLabe
             <Clock at={at} />
           </span>
         )}
-        {chevron && (
-          <span
-            className={cn(
-              "flex size-4 shrink-0 items-center justify-center",
-              !open &&
-                "opacity-0 transition-opacity group-hover/work:opacity-100 group-focus-visible/work:opacity-100 pointer-coarse:opacity-100",
-            )}
-          >
-            <Icon name="chevron-right" className={cn("size-3 text-muted opacity-70", CHEVRON, open && "rotate-90")} />
-          </span>
+        {onClick && (
+          <Icon name="chevron-right" className={cn("size-3.5 shrink-0 text-muted", CHEVRON, open && "rotate-90")} />
         )}
       </Line>
     </>
