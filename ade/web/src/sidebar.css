@@ -154,17 +154,6 @@
 .sb-row-folder {
   padding-inline-start: 1.5rem;
 }
-.sb-row-folder.sb-row-two > .sb-line:first-child {
-  height: auto;
-  min-height: 1.25rem;
-}
-.sb-row-folder.sb-row-two .sb-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
 .sb-line {
   display: flex;
   align-items: center;
